@@ -966,8 +966,8 @@ suspend fun animatedFullscreen(owner: Window, area: () -> Rectangle, change: () 
 | Drag to reorder custom folders | Missing | Drag with mouse, long-press-drag with touch, controller: X then D-pad |
 | Hide and unhide videos and folders | Partial | A "Hidden" view in Library settings with Unhide |
 | Backup and restore with ticks (choose what to include) | Missing | Same JSON format as Android (11, item 1), with ticks per part |
-| Scene and movie posters per section, with a review step | Partial | Same review grid and per-section choice as Android |
-| Performer portraits per section | Partial | Same per-section setting |
+| Scene and movie posters per section, with a review step | Partial | Same review grid and per-section choice as Android; ThePornDB posters (11.5) |
+| Performer portraits per section | Partial | Same per-section setting; ThePornDB next to StashDB (11.5) |
 | Lock controls in the player | Missing | Lock button (board "Handheld · Player") |
 | Playback speed menu | Missing | 9.1 |
 | Resume from where I stopped | Yes, but racy | B22 |
@@ -1057,6 +1057,45 @@ Do these after P7, in this order. The first three come first because I'd notice 
 **14. Optional motion component in the installer**
 - An MSI feature "Motion smoothing engine" (VapourSynth, Python, open-svpflow), on by default, so a small install without it is possible. The app hides smoothing with a plain reason when it's missing (the fallback already exists).
 - Keep the MSI upgrade code and the in-place upgrade behaviour. Test: clean install with and without it, and upgrade from the current build keeping the library.
+
+### 11.5 Online artwork: ThePornDB next to StashDB
+
+*Added 26 November (owner).* **When:** right after M4, together with the new actor pages from the clickable mock-up,
+before M5. Not in M3: M3 is the new look and is finished, and this adds internet look-ups, a second key and scene
+matching that reads the videos, which must follow M4's drive rules. It closes the two "Partial" artwork rows in 11.3.
+
+**What the newest Android build does** (branch `claude/android-audit-fixes`, read only):
+- Two providers, each with the user's own key, entered once and stored encrypted: **StashDB**
+  (`https://stashdb.org/graphql`, header `ApiKey`) and **ThePornDB** (`https://theporndb.net/graphql`, its stash-box
+  endpoint, header `Authorization: Bearer`; plus its REST API `https://api.theporndb.net/scenes` and `/movies`). One
+  provider's key is never sent to the other.
+- Performer portraits from either provider ("From StashDB" and "From ThePornDB" in Change cover).
+- Scene pictures for videos: an exact match by file fingerprint (OSHASH or PHASH, many videos in one request), otherwise
+  a title search. Clear matches are applied; the rest wait for review.
+- Movie posters for movie folders: ThePornDB movies, by the folder name first, then by file names. Only an unambiguous
+  match is applied; StashDB scene pictures are the fallback. Settings say which provider is asked first.
+- One review pop-up for unclear portraits, scenes and posters.
+
+**What Windows has today:** StashDB portraits only. The key is encrypted with DPAPI and never logged, pictures are cached
+under `%LOCALAPPDATA%`, a portrait is applied by itself only on one exact name, and Change cover offers StashDB, Google
+Images, this PC, video frames and collages.
+
+**To add:**
+1. ThePornDB as a second provider in Settings › Artwork: its own key (DPAPI, never logged, HTTPS only, no redirects for
+   API calls, never sent to StashDB), Test connection, on or off per provider, and which one is asked first.
+2. Change photo on the actor page (⋯ or right-click › Change photo… › Find online): one search on both providers,
+   each result labelled with where it came from.
+3. Change picture on a video: Film poster (ThePornDB movies) and Scene picture (StashDB or ThePornDB scenes), with
+   16:9, 3:4 and 2:3 crops. The movie poster is the 2:3 picture the Poster view shows.
+4. Scene matching by OSHASH (the file size plus 64 KB from its start and end) runs only when the user asks (a folder's
+   menu or Refresh) or straight after a scan that already reads that folder, never in the background against a sleeping
+   drive. PHASH needs decoded frames, so it stays off for network drives in the first version.
+5. One review list for unclear matches (Settings › Review), like Android.
+6. Only a cleaned name or a fingerprint leaves the PC, never a path, server name or address (as `NameCleaner` does now).
+
+**Tests:** each provider gets only its own header and key; the REST movie answer and AutoMatch with recorded answers (no
+live calls in CI); OSHASH of a small sample file; the 2:3 crop; and no drive read without a user action. A live check
+with the owner's own keys is a manual step on this PC; keys are never printed.
 
 ---
 
