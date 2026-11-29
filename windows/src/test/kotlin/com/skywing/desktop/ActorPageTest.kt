@@ -210,10 +210,11 @@ class ActorPageTest {
         assertEquals(0.dp, actorPageInset(32.dp, showList = true), "the list starts 16 dp from the rail")
     }
 
-    @Test fun studioCardsShareTheRow() {
-        assertEquals(260.dp, studioCardWidth(500.dp), "never narrower than 260 dp")
-        assertEquals(342.dp, studioCardWidth(700.dp), "two cards and the 16 dp gap fill the row")
-        assertEquals(400.dp, studioCardWidth(1200.dp), "never wider than 400 dp")
+    @Test fun studioCardsTakeAThirdOfTheRow() {
+        // Owner, 2026-11-29: the cards shrink with the window, so they don't push the videos down.
+        assertEquals(200.dp, studioCardWidth(500.dp), "never narrower than 200 dp")
+        assertEquals(244.dp, studioCardWidth(764.dp), "a third of the row, less two 16 dp gaps")
+        assertEquals(400.dp, studioCardWidth(1400.dp), "never wider than 400 dp")
     }
 
     @Test fun theRailFoldsOnAnActorPageInEitherLayout() {

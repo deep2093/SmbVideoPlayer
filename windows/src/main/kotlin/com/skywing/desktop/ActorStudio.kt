@@ -41,8 +41,11 @@ import com.skywing.desktop.ui.theme.SkyRadius
 
 private val STUDIO_PHOTO = 132.dp
 
-/** A Studio card's width: the two cards and their 16 dp gap share the row, each 260 to 400 dp (M3 review). */
-internal fun studioCardWidth(rowWidth: Dp): Dp = ((rowWidth - 16.dp) / 2).coerceIn(260.dp, 400.dp)
+/**
+ * A Studio card's width: a third of the row (less two 16 dp gaps), 200 to 400 dp, so the cards shrink with the window
+ * and leave room for the videos (owner, 2026-11-29; they shared the row before, 260 to 400 dp each).
+ */
+internal fun studioCardWidth(rowWidth: Dp): Dp = ((rowWidth - 32.dp) / 3).coerceIn(200.dp, 400.dp)
 
 /**
  * The Studio header. [resume] is what Resume does (the Continue card shows it); [upNext] the video after it in the grid's
@@ -100,7 +103,7 @@ internal fun ActorStudioHeader(
             }
         }
         if (cards && (resume != ResumeChoice.None || upNext != null)) {
-            // The cards start at the page's left edge, under Back, and share the row's width.
+            // The cards start at the page's left edge, under Back, each a third of the row.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val width = studioCardWidth(maxWidth)
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

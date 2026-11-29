@@ -94,6 +94,51 @@ class FolderTabsTest {
         assertEquals(0, hub.tab, "a drag does not open the tab it moved")
     }
 
+    @Test fun theOtherTabMakesRoomOncePassedItsMiddle() {
+        // Owner, 2026-11-29: the other tab slides aside while you drag, not only when you let go.
+        // Two tabs 100 px wide, 4 px apart.
+        val places = mapOf(0 to (0f to 100f), 1 to (104f to 100f))
+        assertEquals(104f, tabShift(listOf(0, 1), places, tab = 1, offset = -60f, other = 0, gap = 4f), "Custom slides right by Virtual's width and the gap")
+        assertEquals(0f, tabShift(listOf(0, 1), places, tab = 1, offset = -40f, other = 0, gap = 4f), "not yet")
+        assertEquals(-104f, tabShift(listOf(0, 1), places, tab = 0, offset = 60f, other = 1, gap = 4f))
+        assertEquals(0f, tabShift(listOf(0, 1), places, tab = 0, offset = 60f, other = 0, gap = 4f), "the dragged tab follows the pointer instead")
+    }
+
+    @Test fun theOtherTabSlidesAsideBeforeTheTabIsLetGo() {
+        page()
+        val custom = x("Custom folders")
+        val step = -width("Custom folders") / 10
+        tab("Virtual folders").performMouseInput {
+            moveTo(center)
+            press()
+            repeat(10) { moveBy(Offset(step, 0f)) }
+        }
+        compose.waitForIdle()
+
+        assertTrue(x("Custom folders") > custom + width("Virtual folders") / 2, "Custom folders moved over while the button is still down")
+        assertEquals(listOf(0, 1), organizer.data.prefs.tabs, "nothing is saved yet")
+
+        tab("Virtual folders").performMouseInput { release() }
+        compose.waitForIdle()
+        assertEquals(listOf(1, 0), organizer.data.prefs.tabs)
+        assertTrue(x("Virtual folders") < x("Custom folders"))
+    }
+
+    @Test fun foldersOpensOnTheTabUsedLast() {
+        val path = folder.resolve("views.json")
+        val first = LibraryViews(LibraryViewStore(path), FolderPrefs())
+        var opened: HubState? = null
+        compose.setContent { opened = rememberHub(first) }
+        compose.waitForIdle()
+        assertEquals(1, opened!!.tab, "Virtual folders the first time")
+
+        compose.runOnIdle { opened!!.tab = 0 }
+        compose.waitForIdle()
+        first.flush()
+
+        assertEquals(0, LibraryViews(LibraryViewStore(path), FolderPrefs()).data.foldersTab, "the next start opens Custom folders")
+    }
+
     @Test fun aShortDragChangesNothing() {
         page()
         drag("Virtual folders", -width("Custom folders") / 4)
