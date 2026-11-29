@@ -69,6 +69,7 @@ import java.awt.AWTEvent
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.KeyEventDispatcher
+import java.awt.KeyEventPostProcessor
 import java.awt.KeyboardFocusManager
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
@@ -391,15 +392,14 @@ private fun SkyWingDesktopShell(
         hub.endFolderSelection()
     }
 
-    val mouseBack by rememberUpdatedState<() -> Unit>({
-        when {
-            selected == "Folders" && hub.navigateBack(organizer.data) -> Unit
-            selected == "Files" && filesBack.value?.invoke() == true -> Unit
-            selected == SETTINGS && settingsBack.value?.invoke() == true -> Unit
-            selected == "Now Playing" -> go(previous)
-            selected != previous -> go(previous)
-        }
+    // Whether the keyboard is in use, so the focused control shows its ring (M3 item 9).
+    val focusVisible = remember { mutableStateOf(false) }
+    // One back for the mouse back button, Esc and Alt+← (shellBack).
+    val back by rememberUpdatedState<() -> Boolean>({
+        shellBack(selected, previous, { hub.navigateBack(organizer.data) }, filesBack.value, settingsBack.value, selection) { go(previous) }
     })
+    // A back from the keyboard is keyboard use: the card focus lands on shows its ring (spec 5.4).
+    val keyboardBack: () -> Boolean = { back().also { if (it) focusVisible.value = true } }
     // Windows side mouse buttons arrive as AWT button 4/5, including over the native video canvas.
     DisposableEffect(awtWindow) {
         val listener = AWTEventListener { event ->
@@ -407,7 +407,7 @@ private fun SkyWingDesktopShell(
             if (mouse.id == MouseEvent.MOUSE_PRESSED && mouse.button == 4 &&
                 SwingUtilities.getWindowAncestor(mouse.component) === awtWindow
             ) {
-                mouseBack()
+                back()
                 mouse.consume()
             }
         }
@@ -641,6 +641,9 @@ private fun SkyWingDesktopShell(
             } else if (event.keyCode == KeyEvent.VK_F12 && event.isControlDown && event.isShiftDown && !event.isAltDown) {
                 PerfMonitor.toggleOverlay()
                 true
+            } else if (isAltBack(event.keyCode, event.isAltDown, event.isControlDown, event.isShiftDown, event.isMetaDown)) {
+                // Alt+← goes back on every page and on the player, even where a field has the focus (spec 5.10).
+                keyboardBack()
             } else if (
                 event.isControlDown || event.isAltDown || event.isMetaDown ||
                 manager.focusOwner is JTextComponent
@@ -671,8 +674,19 @@ private fun SkyWingDesktopShell(
             handled
         }
         manager.addKeyEventDispatcher(dispatcher)
+        // An Esc that nothing on the page used goes back. This runs after the page: Compose marks the keys it uses
+        // consumed (a search clearing, a menu closing, Folders closing a folder), and it also runs when nothing in the
+        // window has the focus, where the page's own key handlers never hear the key.
+        val leftoverEsc = KeyEventPostProcessor { event ->
+            event.id == KeyEvent.KEY_PRESSED && manager.focusedWindow === awtWindow && !currentClosing &&
+                isLeftoverEscBack(event.keyCode, event.isAltDown, event.isControlDown, event.isShiftDown, event.isMetaDown,
+                    event.isConsumed, currentSection) &&
+                keyboardBack().also { if (it) event.consume() }
+        }
+        manager.addKeyEventPostProcessor(leftoverEsc)
         onDispose {
             manager.removeKeyEventDispatcher(dispatcher)
+            manager.removeKeyEventPostProcessor(leftoverEsc)
             manager.removePropertyChangeListener("focusedWindow", focusListener)
         }
     }
@@ -705,8 +719,6 @@ private fun SkyWingDesktopShell(
     @OptIn(ExperimentalComposeUiApi::class)
     val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
     val adaptive = Adaptive(rememberSettledWidth(windowWidth), inputMode.value)
-    // Whether the keyboard is in use, so the focused control shows its ring (M3 item 9).
-    val focusVisible = remember { mutableStateOf(false) }
 
     @OptIn(ExperimentalComposeUiApi::class)
     val takesDrop: (DragAndDropEvent) -> Boolean = { it.awtTransferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor) }

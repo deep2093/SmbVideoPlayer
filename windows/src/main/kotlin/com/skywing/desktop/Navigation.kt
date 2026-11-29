@@ -46,6 +46,40 @@ internal class Section(val id: String, val label: String, val short: String, val
 internal const val NOW_PLAYING = "Now Playing"
 internal const val SETTINGS = "Settings"
 
+/**
+ * One back for the mouse back button, Esc and Alt+← (spec 5.10, M3 review): the page's own back first (a folder in
+ * Folders, a share in Files, a Settings page; on Videos a selection ends, as it does in Folders), else the page before.
+ * True when something moved.
+ */
+internal fun shellBack(
+    selected: String,
+    previous: String,
+    folders: () -> Boolean,
+    files: (() -> Boolean)?,
+    settings: (() -> Boolean)?,
+    videosSelection: SelectionState,
+    goPrevious: () -> Unit,
+): Boolean = when {
+    selected == "Folders" && folders() -> true
+    selected == "Files" && files?.invoke() == true -> true
+    selected == SETTINGS && settings?.invoke() == true -> true
+    selected == "Videos" && videosSelection.active -> { videosSelection.clear(); true }
+    selected == NOW_PLAYING || selected != previous -> { goPrevious(); true }
+    else -> false
+}
+
+/** Alt+← as AWT reports it, taken before the page sees it: back on every page, the player included. */
+internal fun isAltBack(keyCode: Int, alt: Boolean, ctrl: Boolean, shift: Boolean, meta: Boolean): Boolean =
+    keyCode == java.awt.event.KeyEvent.VK_LEFT && alt && !ctrl && !shift && !meta
+
+/**
+ * A plain Esc that nothing on the page used ([consumed] false: no search was cleared, no menu or folder closed), so it
+ * goes back. Not on the player, where Esc only leaves full screen: a second Esc never leaves the video.
+ */
+internal fun isLeftoverEscBack(
+    keyCode: Int, alt: Boolean, ctrl: Boolean, shift: Boolean, meta: Boolean, consumed: Boolean, section: String,
+): Boolean = keyCode == java.awt.event.KeyEvent.VK_ESCAPE && !alt && !ctrl && !shift && !meta && !consumed && section != NOW_PLAYING
+
 /** What screen readers hear for the Now playing entry; the title is on screen beside it. */
 private const val NOW_PLAYING_NAME = "Now playing"
 

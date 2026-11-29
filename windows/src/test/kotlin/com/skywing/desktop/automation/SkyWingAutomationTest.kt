@@ -128,6 +128,19 @@ class SkyWingAutomationTest {
         assertEquals(registryBefore, registry(LOCAL_FOLDERS_KEY), "the user's registry preferences were not touched")
     }
 
+    /**
+     * Esc goes back on a page with no back of its own, as the mouse back button does (M3 review), also when nothing has
+     * the focus after a click on the rail. Alt+← can't be checked this way: a posted key carries no Alt.
+     */
+    @Test
+    fun escGoesBackFromVideosToHome() = SkyWingTestApp.launch("esc-back").use { app ->
+        app.waitUntil("Home to be selected") { s -> ControlQuery.single(s.nodes, "Home", TAB).selected }
+        app.activate("Videos", TAB)
+        app.waitUntil("Videos to be selected") { s -> ControlQuery.single(s.nodes, "Videos", TAB).selected }
+        WindowShots.postEscape(app.mainWindow())
+        app.waitUntil("Esc to go back to Home") { s -> ControlQuery.single(s.nodes, "Home", TAB).selected }
+    }
+
     /** B13: the Google Images browser (JCEF, about 150 MB) loads only when that tab of Change cover opens. */
     @Test
     fun theGoogleImagesBrowserIsNotLoadedAtStartOrOnOtherPages() = SkyWingTestApp.launch("no-browser").use { app ->

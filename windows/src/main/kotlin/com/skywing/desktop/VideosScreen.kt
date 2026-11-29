@@ -94,7 +94,9 @@ internal fun VideosScreen(
                     if (library.loading) "Loading your library…" else "${shown.size} of ${library.all.size} videos",
                     Modifier.weight(1f),
                 )
-                SkyField(hub.videoQuery, { hub.videoQuery = it }, "Search videos", Modifier.width(260.dp), leading = SkyIcon.Search)
+                // Esc clears what is typed first; in an empty search it goes back (shellBack).
+                SkyField(hub.videoQuery, { hub.videoQuery = it }, "Search videos",
+                    Modifier.width(260.dp).escClears(hub.videoQuery) { hub.videoQuery = "" }, leading = SkyIcon.Search)
             }
             // In a narrow window the actions go under the chips ([HeaderLine]), so Play all is never cut.
             HeaderLine(lead = { SkyChipBar(SOURCE_NAMES, hub.videoSource, { hub.videoSource = it }) }) {
