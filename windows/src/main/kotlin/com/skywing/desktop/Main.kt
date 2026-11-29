@@ -94,6 +94,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.system.exitProcess
 
+/** Continue watching's Remove and Undo, written one after another in the order they were asked for. */
+private val CONTINUE_WRITES = Dispatchers.IO.limitedParallelism(1)
+
 fun main(args: Array<String>) {
     // The hidden benchmark (plan 5.6) runs before the single-instance check, so it never hands its video to a
     // running SkyWing, and it opens no library or settings.
@@ -734,13 +737,14 @@ private fun SkyWingDesktopShell(
         // The whole selection at once: one read and one write of each store, and one revision.
         playbackScope.launch(Dispatchers.IO) { runCatching { records.setWatched(files, watched) } }
     }
-    // Remove from Continue watching: the place is kept for Resume. Written off the screen thread, as above.
+    // Remove from Continue watching: the place is kept for Resume. Written off the screen thread, as above, one write
+    // after another (CONTINUE_WRITES), so a quick Undo never runs before the Remove it undoes.
     val hideFromContinue: (List<File>) -> Unit = { files ->
-        playbackScope.launch(Dispatchers.IO) { runCatching { records.hideFromContinue(files) } }
+        playbackScope.launch(CONTINUE_WRITES) { runCatching { records.hideFromContinue(files) } }
     }
     // Undo on the notice after a Remove: back in the row where they stopped.
     val showInContinue: (List<File>) -> Unit = { files ->
-        playbackScope.launch(Dispatchers.IO) { runCatching { records.showInContinue(files) } }
+        playbackScope.launch(CONTINUE_WRITES) { runCatching { records.showInContinue(files) } }
     }
     val playOne: (File, List<File>) -> Unit = { file, files -> playQueue(file, files, autoNext = false) }
     val playerShown = selected == NOW_PLAYING

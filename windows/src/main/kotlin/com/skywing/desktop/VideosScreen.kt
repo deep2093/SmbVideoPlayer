@@ -112,9 +112,9 @@ internal fun VideosScreen(
             onDelete = onDelete,
         )
     }
-    // Continue watching's selection is its own: it ends when the grid starts selecting, when the search hides the row
-    // and when another source is chosen.
-    LaunchedEffect(selection.active, hub.videoQuery.isBlank(), hub.videoSource) { hub.continuePicks.clear() }
+    // Continue watching's selection is its own: it ends when the grid starts selecting, when the search hides the row,
+    // when another source is chosen and when the row's last video goes.
+    LaunchedEffect(selection.active, hub.videoQuery.isBlank(), hub.videoSource, continueItems.isEmpty()) { hub.continuePicks.clear() }
     // The notice after a Remove from Continue watching, with Undo; it outlives the row.
     var removed by remember { mutableStateOf<List<File>?>(null) }
 

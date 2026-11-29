@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,11 +62,14 @@ internal fun continueRemovedText(count: Int): String =
     if (count == 1) "1 video removed from Continue watching. It keeps where it stopped."
     else "$count videos removed from Continue watching. They keep where they stopped."
 
-/** Ctrl and Shift as they were when a card was last pressed; a click reads them once (Enter has none). */
+/** Ctrl and Shift while a card is pressed; a click reads them once (Enter has none). */
 private class PressKeys {
     var ctrl = false
     var shift = false
 }
+
+/** The row's videos as last composed, to tell which ones a change put back. */
+private class KnownOrder(var order: List<String>)
 
 /**
  * Continue watching on Home and Videos (owner, 2026-11-29): one row of cards, with ‹ › at the right of its heading when
@@ -123,6 +127,20 @@ internal fun ContinueRow(
     val press = remember { PressKeys() }
     var anchor by remember { mutableStateOf<String?>(null) }
     val order = items.map { it.first.path }
+    // The row keeps its place by the first card in view, so a video put back before it (Undo) would come back out of
+    // sight, to the left: the row moves to it. Read here, before the row measures the new list.
+    val known = remember { KnownOrder(order) }
+    if (known.order != order) {
+        val first = known.order.getOrNull(state.firstVisibleItemIndex)?.let(order::indexOf) ?: -1
+        order.withIndex().firstOrNull { (at, path) -> path !in known.order && (first < 0 || at < first) }
+            ?.let { state.requestScrollToItem(it.index) }
+        known.order = order
+    }
+    // Videos that leave the row (Remove in a card's menu) leave the selection too; with none left it ends.
+    LaunchedEffect(order) {
+        val kept = picks.paths.filterTo(HashSet()) { it in order }
+        if (picks.active && kept.size != picks.paths.size) if (kept.isEmpty()) picks.clear() else picks.set(kept)
+    }
     /** A click on a card: Ctrl ticks it, Shift ticks the cards from the last one clicked, and while selecting it ticks. */
     fun click(entry: WindowsMediaEntry, record: WindowsWatchRecord) {
         val ctrl = press.ctrl
@@ -182,7 +200,9 @@ internal fun ContinueRow(
         LazyRow(
             state = state,
             horizontalArrangement = Arrangement.spacedBy(gap),
-            // Ctrl and Shift come with the press, so they hold for a click whichever window has the keyboard.
+            // Ctrl and Shift come with the press, so they hold for a click whichever window has the keyboard. They are
+            // forgotten once the press ends (after the click read them), so a right click, a hold or a drag off the card
+            // leaves nothing for a later Enter.
             modifier = Modifier.pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -190,6 +210,11 @@ internal fun ContinueRow(
                         if (event.type == PointerEventType.Press) {
                             press.ctrl = event.keyboardModifiers.isCtrlPressed
                             press.shift = event.keyboardModifiers.isShiftPressed
+                            do {
+                                val later = awaitPointerEvent(PointerEventPass.Final)
+                            } while (later.changes.any { it.pressed })
+                            press.ctrl = false
+                            press.shift = false
                         }
                     }
                 }

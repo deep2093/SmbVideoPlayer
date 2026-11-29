@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +73,8 @@ internal fun HomeScreen(
     val adaptive = LocalAdaptive.current
     val byPath = library.byPath
     val continueItems = remember(history, byPath) { continueItems(history, byPath) }
+    // With the row gone (its last video removed) its selection ends, so Esc isn't spent on one nobody sees.
+    LaunchedEffect(continueItems.isEmpty()) { if (continueItems.isEmpty()) hub.continuePicks.clear() }
     val artwork = LocalCovers.current?.artwork
     val artworkOn = artwork?.settings?.enabled == true
     val scope = rememberCoroutineScope()

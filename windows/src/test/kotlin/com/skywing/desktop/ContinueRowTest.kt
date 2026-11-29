@@ -25,6 +25,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -277,6 +280,84 @@ class ContinueRowTest {
         assertEquals(true, ticked("Clip 3"))
     }
 
+    /** A row whose videos the test changes, as Remove and Undo do; the menu offers Select. */
+    private fun liveRow(all: List<Pair<WindowsMediaEntry, WindowsWatchRecord>>, width: Dp = 600.dp): (List<Pair<WindowsMediaEntry, WindowsWatchRecord>>) -> Unit {
+        var items by mutableStateOf(all)
+        compose.setContent {
+            Box(Modifier.width(width)) {
+                ContinueRow(
+                    items, cardWidth = 200.dp, onOpen = { entry, _ -> opened += entry.title() },
+                    menu = { _, select -> listOf(MenuAction("Select", SkyIcon.SelectBox, action = select)) },
+                    onRemove = { chosen -> items = items.filterNot { it.first in chosen } },
+                )
+            }
+        }
+        compose.waitForIdle()
+        return { items = it; compose.waitForIdle() }
+    }
+
+    @Test fun aVideoPutBackInFrontComesBackInView() {
+        // Undo puts the first card back; the row kept its place on the card that was first after the Remove.
+        val all = (1..6).map(::item)
+        val set = liveRow(all)
+        set(all.drop(1))
+        set(all)
+
+        compose.onNodeWithText("Clip 1").assertIsDisplayed()
+        earlier.assertIsNotEnabled()
+    }
+
+    @Test fun aVideoPutBackBeforeTheFirstInViewComesBackInView() {
+        val all = (1..8).map(::item)
+        val set = liveRow(all)
+        more.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Clip 3").assertIsDisplayed()
+
+        set(all - all[2])
+        set(all)
+
+        compose.onNodeWithText("Clip 3").assertIsDisplayed()
+    }
+
+    @Test fun aCtrlRightClickLeavesNoCtrlForTheNextEnter() {
+        liveRow((1..4).map(::item), width = 1000.dp)
+        val card = compose.onNodeWithText("Clip 2")
+        card.performKeyInput { keyDown(Key.CtrlLeft) }
+        card.performMouseInput { rightClick(center) }
+        card.performKeyInput { keyUp(Key.CtrlLeft) }
+        compose.waitForIdle()
+        // The menu goes; then Enter on the card opens it, as with no Ctrl.
+        compose.onNode(hasText("Select") and hasAnyAncestor(isPopup())).performKeyInput { pressKey(Key.Escape) }
+        compose.waitForIdle()
+        card.requestFocus()
+        card.performKeyInput { pressKey(Key.Enter) }
+        compose.waitForIdle()
+
+        assertEquals(listOf("Clip 2"), opened)
+        assertEquals(null, ticked("Clip 2"))
+    }
+
+    @Test fun removingTheOnlyPickedCardFromItsMenuEndsSelecting() {
+        liveRow((1..4).map(::item), width = 1000.dp)
+        compose.onNodeWithText("Clip 3").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Select").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+
+        // While selecting a right click ticks; the menu key (here Shift+F10) still opens the card's menu.
+        val card = compose.onNodeWithText("Clip 3")
+        card.requestFocus()
+        card.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F10) } }
+        compose.waitForIdle()
+        compose.onNode(hasText("Remove from Continue watching") and hasAnyAncestor(isPopup())).performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("0 selected").assertDoesNotExist()
+        compose.onNodeWithText(CONTINUE_TITLE).assertIsDisplayed()
+    }
+
     @Test fun theRemovedNoticeCountsTheVideos() {
         assertEquals("3 videos removed from Continue watching. They keep where they stopped.", continueRemovedText(3))
         assertEquals("1 video removed from Continue watching. It keeps where it stopped.", continueRemovedText(1))
@@ -292,7 +373,7 @@ class ContinueRowTest {
      * Home with two videos on this PC, the first half watched; Remove reports into [hidden] and takes the card out of
      * the history, as Main's does, and Undo reports into [back].
      */
-    private fun home(hidden: MutableList<File>, back: MutableList<File> = mutableListOf()) {
+    private fun home(hidden: MutableList<File>, back: MutableList<File> = mutableListOf(), hub: HubState = HubState()) {
         val half = folder.resolve("Half Watched.mkv").toFile()
         val other = folder.resolve("Other Video.mkv").toFile()
         val store = WindowsMediaIndex(folder.resolve("media-index.bin")).apply {
@@ -303,7 +384,7 @@ class ContinueRowTest {
         var history by mutableStateOf(mapOf(half.path.lowercase() to WindowsWatchRecord(half.path, 60.0, 600.0, updated = 1)))
         compose.setContent {
             HomeScreen(
-                library, HubState(), history, { _, _ -> }, { _, _ -> }, {}, {},
+                library, hub, history, { _, _ -> }, { _, _ -> }, {}, {},
                 organizer = organizer,
                 onHideFromContinue = { files ->
                     hidden += files
@@ -330,6 +411,27 @@ class ContinueRowTest {
         compose.onNodeWithText("Undo").performClick()
         compose.waitForIdle()
         assertEquals(listOf("Half Watched.mkv"), back.map { it.name })
+    }
+
+    @Test fun theLastPickedCardLeavingTheRowEndsTheSelection() {
+        // Otherwise the next Esc would go on ending a selection nobody can see.
+        val hub = HubState()
+        home(mutableListOf(), hub = hub)
+        compose.onNodeWithText("9:00 left").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        compose.onNode(hasText("Select") and hasAnyAncestor(isPopup())).performClick()
+        compose.waitForIdle()
+        assertTrue(hub.continuePicks.active)
+
+        val card = compose.onNodeWithText("9:00 left")
+        card.requestFocus()
+        card.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.F10) } }
+        compose.waitForIdle()
+        compose.onNode(hasText("Remove from Continue watching") and hasAnyAncestor(isPopup())).performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(CONTINUE_TITLE).assertDoesNotExist()
+        assertFalse(hub.continuePicks.active)
     }
 
     @Test fun removingOnHomeSaysSoAndUndoPutsItBack() {
