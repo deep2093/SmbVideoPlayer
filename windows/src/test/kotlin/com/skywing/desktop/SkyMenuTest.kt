@@ -1,7 +1,9 @@
 package com.skywing.desktop
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +24,10 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.skywing.desktop.ui.adaptive.Adaptive
 import com.skywing.desktop.ui.adaptive.InputMode
@@ -60,10 +66,15 @@ class SkyMenuTest {
         MenuAction("Delete…", SkyIcon.Delete, shortcut = "Del", dividerBefore = true, danger = true) { ran += "delete" },
     )
 
-    private fun show(input: InputMode = InputMode.Mouse) {
+    /** The menu, at the window's top left, or at its right edge (as a page's View menu is) with [atRightEdge]. */
+    private fun show(input: InputMode = InputMode.Mouse, atRightEdge: Boolean = false) {
         compose.setContent {
             CompositionLocalProvider(LocalAdaptive provides Adaptive(1280.dp, input)) {
-                Box(Modifier.size(900.dp, 700.dp)) { SkyMenu(open, { open = false }, menu) }
+                if (atRightEdge) {
+                    Box(Modifier.fillMaxSize()) { Box(Modifier.align(Alignment.TopEnd)) { SkyMenu(open, { open = false }, menu) } }
+                } else {
+                    Box(Modifier.size(900.dp, 700.dp)) { SkyMenu(open, { open = false }, menu) }
+                }
             }
         }
         compose.waitForIdle()
@@ -97,6 +108,26 @@ class SkyMenuTest {
         assertTrue(abs(child.top - parent.top) < 12f, "the first choice is level with its row")
     }
 
+    // At the window's right edge there is no room beside the menu on the right: the choices open on its left, not over it.
+    @Test fun atTheWindowsRightEdgeTheChoicesOpenOnTheLeft() {
+        show(atRightEdge = true)
+        row("Add to").performMouseInput { moveTo(center) }
+        compose.waitForIdle()
+        row("Folder…").assertIsDisplayed()
+        val parent = row("Add to").fetchSemanticsNode().boundsInWindow
+        val child = row("Folder…").fetchSemanticsNode().boundsInWindow
+        assertTrue(child.right <= parent.left + 2f, "the choices open on the menu's left, not over it: $child vs $parent")
+        assertTrue(abs(child.top - parent.top) < 12f, "the first choice is level with its row")
+    }
+
+    @Test fun choicesThatFitOnNeitherSideKeepToTheWindow() {
+        val place = BesideRow(rowWidth = 200, gap = 4, padTop = 8)
+        val window = IntSize(500, 300)
+        val row = IntRect(150, 280, 350, 312)
+        val at = place.calculatePosition(row, window, LayoutDirection.Ltr, IntSize(250, 100))
+        assertEquals(IntOffset(250, 200), at, "against the right edge, and above the window's bottom")
+    }
+
     @Test fun pointingAtAnotherRowClosesTheChoices() {
         show()
         row("Add to").performMouseInput { moveTo(center) }
@@ -128,6 +159,19 @@ class SkyMenuTest {
         row("Folder…").assertDoesNotExist()
         assertTrue(open, "the menu stays open")
         row("Add to").assertIsFocused()
+    }
+
+    @Test fun downAndUpMoveThroughTheChoices() {
+        show()
+        row("Add to").requestFocus()
+        row("Add to").performKeyInput { pressKey(Key.DirectionRight) }
+        compose.waitForIdle()
+        row("Folder…").performKeyInput { pressKey(Key.DirectionDown) }
+        compose.waitForIdle()
+        row("Virtual folder…").assertIsFocused()
+        row("Virtual folder…").performKeyInput { pressKey(Key.DirectionUp) }
+        compose.waitForIdle()
+        row("Folder…").assertIsFocused()
     }
 
     @Test fun enterChoosesTheFocusedChoice() {

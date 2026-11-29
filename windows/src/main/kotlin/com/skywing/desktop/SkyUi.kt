@@ -77,7 +77,19 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.DpOffset
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shape
@@ -918,27 +930,52 @@ private fun MenuRows(actions: List<MenuAction>, onChoose: (MenuAction) -> Unit, 
             )
             if (open === item) {
                 val inside = remember { FocusRequester() }
-                // Beside the row, the first choice level with it; the menu's own placement flips it to the left
-                // when there is no room on the right.
-                val beside = with(density) { width.toDp() } + 4.dp
-                DropdownMenu(
-                    expanded = true,
+                // Beside the row, the first choice level with it: on the right, or on the left when the window has
+                // no room there (a menu at the window's right edge). The library's menu never flips a side menu, it
+                // pushes it back over its own menu.
+                val beside = remember(width, density) {
+                    with(density) { BesideRow(width, 4.dp.roundToPx(), MENU_PAD_TOP.roundToPx()) }
+                }
+                Popup(
+                    popupPositionProvider = beside,
                     onDismissRequest = { open = null },
-                    offset = DpOffset(beside, -(height + 8.dp)),
                     // Opened by pointing, the choices leave the keyboard and the pointer to the menu, so pointing at
                     // another row still switches; opened with →, they take the keyboard.
                     properties = PopupProperties(focusable = byKey),
-                    modifier = Modifier.background(theme.menu).padding(horizontal = 4.dp)
-                        .onPreviewKeyEvent { event ->
-                            // Esc closes only these choices.
-                            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                                open = null
-                                tookFocus(self)
-                                true
-                            } else false
-                        },
                 ) {
-                    MenuRows(item.children, onChoose, onClose = { open = null; tookFocus(self) }, first = inside)
+                    val focus = LocalFocusManager.current
+                    Surface(
+                        shape = MenuDefaults.shape,
+                        color = MenuDefaults.containerColor,
+                        tonalElevation = MenuDefaults.TonalElevation,
+                        shadowElevation = MenuDefaults.ShadowElevation,
+                    ) {
+                        Column(
+                            Modifier.background(theme.menu).padding(horizontal = 4.dp)
+                                .onPreviewKeyEvent { event ->
+                                    // Esc closes only these choices.
+                                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                                        open = null
+                                        tookFocus(self)
+                                        true
+                                    } else false
+                                }
+                                // ↓ and ↑ move through the choices, as in the menu itself.
+                                .onKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                                    when (event.key) {
+                                        Key.DirectionDown -> { focus.moveFocus(FocusDirection.Next); true }
+                                        Key.DirectionUp -> { focus.moveFocus(FocusDirection.Previous); true }
+                                        else -> false
+                                    }
+                                }
+                                .padding(vertical = MENU_PAD_TOP)
+                                .width(IntrinsicSize.Max)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            MenuRows(item.children, onChoose, onClose = { open = null; tookFocus(self) }, first = inside)
+                        }
+                    }
                 }
                 if (byKey) LaunchedEffect(item) {
                     repeat(FOCUS_TRIES) {
@@ -948,6 +985,27 @@ private fun MenuRows(actions: List<MenuAction>, onChoose: (MenuAction) -> Unit, 
                 }
             }
         }
+    }
+}
+
+/** The space above a menu's first row and below its last (the library menu's own). */
+private val MENU_PAD_TOP = 8.dp
+
+/**
+ * Places a row's choices beside it, [gap] away, with the first choice level with the row ([padTop] is the space above
+ * it): on the right when they fit, else on the left, else against the window's right edge.
+ */
+internal class BesideRow(private val rowWidth: Int, private val gap: Int, private val padTop: Int) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val right = anchorBounds.left + rowWidth + gap
+        val left = anchorBounds.left - gap - popupContentSize.width
+        val x = when {
+            right + popupContentSize.width <= windowSize.width -> right
+            left >= 0 -> left
+            else -> (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        }
+        val y = (anchorBounds.top - padTop).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+        return IntOffset(x, y)
     }
 }
 
