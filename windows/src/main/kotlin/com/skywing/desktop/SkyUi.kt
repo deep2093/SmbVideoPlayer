@@ -84,6 +84,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -856,6 +857,49 @@ internal fun SkyMenuButton(icon: SkyIcon, description: String, actions: List<Men
     Box {
         SkyIconButton(icon, description, { open = true }, enabled = enabled)
         SkyMenu(open, { open = false }, actions)
+    }
+}
+
+/** The accessible name of [OverflowButtons]' ⋮ button. */
+internal const val MORE_ACTIONS = "More actions"
+
+/**
+ * [actions] as buttons in one line, at the end of the space they get. Those that don't fit go, from the last one back,
+ * into a ⋮ menu after the ones shown (owner, 2026-11-29: the selection bars were cut off in a smaller window).
+ * [accent] is the label drawn as the page's main action.
+ */
+@Composable
+internal fun OverflowButtons(actions: List<MenuAction>, modifier: Modifier = Modifier, accent: String? = null, gap: Dp = 8.dp) {
+    @Composable
+    fun button(action: MenuAction, enabled: Boolean, onClick: () -> Unit) =
+        SkyButton(action.label, onClick, enabled = enabled, primary = action.label == accent, icon = action.icon)
+    SubcomposeLayout(modifier) { constraints ->
+        val gapPx = gap.roundToPx()
+        // Copies that are only measured: never placed, disabled (so never focused) and without semantics.
+        val widths = subcompose("measure") {
+            actions.forEach { action -> Box(Modifier.clearAndSetSemantics {}) { button(action, enabled = false) {} } }
+        }.map { it.measure(Constraints()).width }
+        fun span(count: Int) = widths.take(count).sum() + gapPx * (count - 1).coerceAtLeast(0)
+        val more = 40.dp.roundToPx() // SkyIconButton's box
+        val room = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val shown = if (span(actions.size) <= room) actions.size
+        else (actions.size - 1 downTo 1).firstOrNull { span(it) + gapPx + more <= room } ?: 0
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = subcompose("shown") {
+            actions.take(shown).forEach { action -> button(action, action.enabled, action.action) }
+            if (shown < actions.size) Box {
+                var open by remember { mutableStateOf(false) }
+                SkyIconButton(SkyIcon.MoreVert, MORE_ACTIONS, { open = true })
+                SkyMenu(open, { open = false }, actions.drop(shown))
+            }
+        }.map { it.measure(loose) }
+        val total = placeables.sumOf { it.width } + gapPx * (placeables.size - 1).coerceAtLeast(0)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else total.coerceAtLeast(constraints.minWidth)
+        val height = (placeables.maxOfOrNull { it.height } ?: 0).coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) {
+            var x = width - total
+            placeables.forEach { p -> p.placeRelative(x, (height - p.height) / 2); x += p.width + gapPx }
+        }
     }
 }
 

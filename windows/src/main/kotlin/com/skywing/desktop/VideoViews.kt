@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -750,16 +749,16 @@ internal fun FolderSelectionBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SkyIconButton(SkyIcon.Close, "Stop selecting", onClose)
-        Text("$count selected", color = theme.ink, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.weight(1f))
+        Text("$count selected", color = theme.ink, style = MaterialTheme.typography.titleSmall, maxLines = 1)
         val all = total in 1..count
-        SkyButton(if (all) "Unselect all" else "Select all", { if (all) onClose() else onSelectAll() }, primary = false)
-        actions.forEach { action ->
-            SkyButton(action.label, action.action, enabled = action.enabled && count > 0, primary = false, icon = action.icon)
-        }
-        if (confirm != null) {
-            SkyButton(confirm.label, { asking = true }, enabled = confirm.enabled && count > 0, icon = confirm.icon)
-        }
+        // What doesn't fit goes into ⋮, from the last one back (owner, 2026-11-29).
+        OverflowButtons(
+            listOf(MenuAction(if (all) "Unselect all" else "Select all") { if (all) onClose() else onSelectAll() }) +
+                actions.map { it.copy(enabled = it.enabled && count > 0) } +
+                listOfNotNull(confirm?.let { it.copy(enabled = it.enabled && count > 0, action = { asking = true }) }),
+            Modifier.weight(1f),
+            accent = confirm?.label,
+        )
     }
     if (asking && confirm != null) {
         ConfirmDialog(
@@ -793,16 +792,23 @@ internal fun SelectionBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SkyIconButton(SkyIcon.Close, "Stop selecting", { selection.clear() })
-        Text("${selection.paths.size} selected", color = theme.ink, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.weight(1f))
+        Text("${selection.paths.size} selected", color = theme.ink, style = MaterialTheme.typography.titleSmall, maxLines = 1)
         organizer.problem?.let { Text(it, color = theme.accent, style = MaterialTheme.typography.bodySmall) }
-        SkyButton("Select all", { selection.paths = selection.paths + visible.map { it.path } }, primary = false)
-        SkyButton("Play", { chosen.firstOrNull()?.let { onPlay(it.file, chosen.map { c -> c.file }) } }, enabled = chosen.isNotEmpty(), primary = false, icon = SkyIcon.Play)
-        SkyButton("Mark as watched", { onSetWatched(chosen.map { it.file }, true); selection.clear() }, enabled = chosen.isNotEmpty(), primary = false, icon = SkyIcon.Check)
-        SkyButton("Mark as unwatched", { onSetWatched(chosen.map { it.file }, false); selection.clear() }, enabled = chosen.isNotEmpty(), primary = false, icon = SkyIcon.Close)
-        SkyButton("Add to folder", { filing = false }, enabled = selection.paths.isNotEmpty(), icon = SkyIcon.Folder)
-        SkyButton("Add to virtual folder", { filing = true }, enabled = selection.paths.isNotEmpty(), primary = false, icon = SkyIcon.Grid)
-        if (onDelete != null) SkyButton("Delete…", { onDelete(chosen.map { it.file }) }, enabled = chosen.isNotEmpty(), primary = false, icon = SkyIcon.Delete)
+        val some = chosen.isNotEmpty()
+        // What doesn't fit goes into ⋮, from the last one back (owner, 2026-11-29).
+        OverflowButtons(
+            listOfNotNull(
+                MenuAction("Select all") { selection.paths = selection.paths + visible.map { it.path } },
+                MenuAction("Play", SkyIcon.Play, enabled = some) { chosen.firstOrNull()?.let { onPlay(it.file, chosen.map { c -> c.file }) } },
+                MenuAction("Mark as watched", SkyIcon.Check, enabled = some) { onSetWatched(chosen.map { it.file }, true); selection.clear() },
+                MenuAction("Mark as unwatched", SkyIcon.Close, enabled = some) { onSetWatched(chosen.map { it.file }, false); selection.clear() },
+                MenuAction("Add to folder", SkyIcon.Folder, enabled = selection.paths.isNotEmpty()) { filing = false },
+                MenuAction("Add to virtual folder", SkyIcon.Grid, enabled = selection.paths.isNotEmpty()) { filing = true },
+                onDelete?.let { MenuAction("Delete…", SkyIcon.Delete, enabled = some) { it(chosen.map { c -> c.file }) } },
+            ),
+            Modifier.weight(1f),
+            accent = "Add to folder",
+        )
     }
     filing?.let { virtual ->
         FileIntoFolderDialog(organizer, virtual, selection.paths, onDismiss = { filing = null }, onDone = { selection.clear() })

@@ -3,6 +3,7 @@ package com.skywing.desktop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -869,7 +870,8 @@ class GridFocusTest {
     @Test fun theVideosPagesSelectionBarFollowsTheSpecOrder() {
         compose.setContent {
             Page {
-                Box(Modifier.size(1400.dp, 200.dp)) { SelectionBar(SelectionState(), emptyList(), organizer(), { _, _ -> }, { _, _ -> }) }
+                // requiredSize: wide enough for every button (a narrower bar puts the last ones into ⋮).
+                Box(Modifier.requiredSize(1800.dp, 200.dp)) { SelectionBar(SelectionState(), emptyList(), organizer(), { _, _ -> }, { _, _ -> }) }
             }
         }
         val buttons = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes()
