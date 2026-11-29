@@ -35,6 +35,13 @@ internal class PlaybackRecords(
         bump()
     }
 
+    /** Takes [files] out of Continue watching; Resume keeps where they stopped. */
+    fun hideFromContinue(files: Collection<File>) {
+        if (files.isEmpty()) return
+        history.hide(files)
+        bump()
+    }
+
     fun setWatched(file: File, watched: Boolean) = setWatched(listOf(file), watched)
 
     /** Marks [files] watched or not: each store is read and written once, and the revision goes up once. */

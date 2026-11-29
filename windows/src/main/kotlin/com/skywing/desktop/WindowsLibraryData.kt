@@ -292,7 +292,14 @@ internal class WindowsCustomFolderStore(
     }
 }
 
-internal data class WindowsWatchRecord(val path: String, val position: Double, val duration: Double, val updated: Long)
+/** Where a video stopped. A [hidden] one was removed from Continue watching but keeps its place for Resume. */
+internal data class WindowsWatchRecord(
+    val path: String,
+    val position: Double,
+    val duration: Double,
+    val updated: Long,
+    val hidden: Boolean = false,
+)
 
 internal class WindowsPlaybackHistoryStore(
     path: Path = libraryFile("history.json"),
@@ -334,6 +341,17 @@ internal class WindowsPlaybackHistoryStore(
         if (records.any(::gone)) write(records.filterNot(::gone))
     }
 
+    /**
+     * Takes [files] out of Continue watching and keeps where they stopped (owner, 2026-11-29, as on Android). Playing
+     * one again writes a new record, which shows again.
+     */
+    fun hide(files: Collection<File>): Unit = synchronized(lock) {
+        val records = shown(all() ?: return)
+        val paths = files.map { ShareHosts.canonical(it.absolutePath) }
+        fun chosen(record: WindowsWatchRecord) = !record.hidden && paths.any { record.path.equals(it, ignoreCase = true) }
+        if (records.any(::chosen)) write(records.map { if (chosen(it)) it.copy(hidden = true) else it })
+    }
+
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {
         if (all() == null) return
         val records = load()
@@ -366,7 +384,10 @@ internal class WindowsPlaybackHistoryStore(
         root.getAsJsonArray("records").mapNotNull { element ->
             runCatching {
                 val record = element.asJsonObject
-                WindowsWatchRecord(record.get("path").asString, record.get("position").asDouble, record.get("duration").asDouble, record.get("updated").asLong)
+                WindowsWatchRecord(
+                    record.get("path").asString, record.get("position").asDouble, record.get("duration").asDouble, record.get("updated").asLong,
+                    hidden = record.get("hidden")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false,
+                )
             }.getOrNull()
         }
     }.getOrDefault(emptyList())
@@ -379,6 +400,8 @@ internal class WindowsPlaybackHistoryStore(
                 addProperty("position", record.position)
                 addProperty("duration", record.duration)
                 addProperty("updated", record.updated)
+                // Only for a removed video: an older SkyWing reads the four fields above and nothing else.
+                if (record.hidden) addProperty("hidden", true)
             })
         }
         file.write(JsonObject().apply {
