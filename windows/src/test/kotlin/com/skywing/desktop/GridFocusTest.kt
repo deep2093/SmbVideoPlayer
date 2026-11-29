@@ -58,6 +58,12 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
+ * Where the clips of these tests are: a folder that isn't there, so a card's picture fails at once. (A network path made
+ * each card wait up to 45 s for an address nobody answers, and kept the picture maker busy for the tests after these.)
+ */
+private val NO_FOLDER = File(System.getProperty("java.io.tmpdir"), "skywing-grid-test-no-folder")
+
+/**
  * Spec 5.4, 5.5 and 5.10: focus comes back to the card the person left (scrolling only when it is out of view), typing a
  * name jumps to it, the arrows move between cards, the grid is one Tab stop, and the photo moves only between the grid
  * and an actor page.
@@ -497,7 +503,7 @@ class GridFocusTest {
     private fun narrowActorPage(ids: List<String>): List<ActorRef> {
         val f = folders()
         val actors = ids.map { id ->
-            val clip = WindowsMediaEntry("\\\\192.0.2.10\\videos\\$id clip.mkv", "s", "PC", "Videos", 1, 1)
+            val clip = WindowsMediaEntry(File(NO_FOLDER, "$id clip.mkv").path, "s", "PC", "Videos", 1, 1)
             ActorRef(id, id.uppercase(), "vset:1:$id", "set:1|$id", listOf(clip))
         }
         var shown by mutableStateOf(ids.first())
@@ -660,7 +666,7 @@ class GridFocusTest {
         compose.waitForIdle()
     }
 
-    private fun clip(name: String, modified: Long) = WindowsMediaEntry("\\\\192.0.2.10\\videos\\$name.mkv", "s", "PC", "Videos", 1, modified)
+    private fun clip(name: String, modified: Long) = WindowsMediaEntry(File(NO_FOLDER, "$name.mkv").path, "s", "PC", "Videos", 1, modified)
 
     @Test fun aFocusedCardThatLeavesTheGridLateLeavesTheFocusOnACardInView() {
         // However late the focused card goes (here its video leaves the actor a second later), the focus comes back.
