@@ -91,8 +91,10 @@ class SkyWingAutomationTest {
             File(library, "Movies/clip.mp4").writeBytes(ByteArray(0))
             root.node(LOCAL_FOLDERS_NODE).apply { putInt("count", 1); put("folder.0", library.absolutePath) }
         }.use { app ->
-            // M3: SkyWing opens on Home; Add is on the Folders page.
+            // M3: SkyWing opens on Home; Add is on the Folders page. Folders opens on Virtual folders the first time
+            // (owner, 2026-11-29), and this is the Custom folders picker.
             app.activate("Folders", TAB)
+            app.activate("Custom folders", TAB)
             app.activate("Add", BUTTON)
             app.activate("Add drive folders", LABEL)
             // The menu item (focusable) and the dialog title (not focusable) share a label while the menu fades out.
