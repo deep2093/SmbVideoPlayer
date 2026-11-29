@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -357,6 +358,24 @@ internal fun SkyIconButton(
     }
 }
 
+/**
+ * A card's title on one line, cut with "…" when it doesn't fit. Only a cut title gets a tooltip with the whole name
+ * (M3 review), so a name that fits shows nothing extra. The tooltip wraps the title, not the card: the card keeps its
+ * own name and focus.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun CardTitle(text: String, color: Color, style: TextStyle, modifier: Modifier = Modifier) {
+    var cut by remember(text) { mutableStateOf(false) }
+    val title: @Composable () -> Unit = {
+        Text(
+            text, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier,
+            onTextLayout = { cut = it.hasVisualOverflow },
+        )
+    }
+    if (cut) TooltipArea(tooltip = { SkyTooltip(text) }, delayMillis = 600) { title() } else title()
+}
+
 /** A tooltip: layer 3, radius 8, Caption text. */
 @Composable
 internal fun SkyTooltip(text: String) {
@@ -618,9 +637,8 @@ internal fun FolderCard(
     // Screen readers hear the name, then ", new videos" (the title's own text is replaced, as on a tab).
     val named = if (dot) modifier.accessibleName("$title, new videos") else modifier
     CardFrame(named, selected, null, listMode, aspect, onClick, onLongClick, picture) {
-        Text(
-            title, color = theme.ink, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            fontFamily = if (actor) SerifNames else null,
+        CardTitle(
+            title, theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFamily = if (actor) SerifNames else null),
             modifier = if (dot) Modifier.clearAndSetSemantics {} else Modifier,
         )
         Text(detail, color = theme.muted, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -700,7 +718,7 @@ internal fun VideoCard(
         badges.length?.takeIf { it > 0 }?.let { "Length " + formatClock(it) },
     ).joinToString(", ").ifEmpty { null }
     CardFrame(modifier, selected, watched, listMode, aspect, onClick, onLongClick, picture) {
-        Text(entry.title(), color = theme.ink, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        CardTitle(entry.title(), theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium))
         Text(
             detail ?: listOf(formatSize(entry.size), entry.sourceName).filter { it.isNotBlank() }.joinToString("  ·  "),
             color = theme.muted, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
