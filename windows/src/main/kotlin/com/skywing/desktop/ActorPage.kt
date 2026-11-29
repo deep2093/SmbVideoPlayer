@@ -114,11 +114,13 @@ internal sealed interface ResumeChoice {
 
 /**
  * The video of [videos] most recently left half watched ([resumePosition]'s rule, the latest `updated` wins), else the
- * newest by `modified`. History of other videos is not looked at.
+ * newest by `modified`. History of other videos is not looked at, and a video removed from Continue watching
+ * ([WindowsWatchRecord.hidden]) is not offered here either (owner, 2026-11-29).
  */
 internal fun pickResume(videos: List<WindowsMediaEntry>, history: Map<String, WindowsWatchRecord>): ResumeChoice {
     val half = videos.mapNotNull { video ->
-        resumePosition(history, video)?.let { at -> Triple(video, at, history.getValue(video.path.lowercase(Locale.ROOT))) }
+        val record = history[video.path.lowercase(Locale.ROOT)]?.takeUnless { it.hidden } ?: return@mapNotNull null
+        resumePosition(history, video)?.let { at -> Triple(video, at, record) }
     }.maxByOrNull { it.third.updated }
     return when {
         half != null -> ResumeChoice.Resume(half.first, half.second, half.third.duration - half.second)

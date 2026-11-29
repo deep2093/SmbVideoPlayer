@@ -35,6 +35,21 @@ class ActorPageTest {
         assertEquals(ResumeChoice.Resume(mine, 50.0, 450.0), choice)
     }
 
+    @Test fun resumeSkipsVideosRemovedFromContinueWatching() {
+        // Owner, 2026-11-29: a video removed from the Continue watching row leaves the actor page's card too.
+        val older = video("C:\\Clips\\Older.mp4")
+        val removed = video("C:\\Clips\\Removed.mp4")
+        val choice = pickResume(listOf(older, removed), history(record(older, 100.0, 1000.0, 10), record(removed, 400.0, 1000.0, 20).copy(hidden = true)))
+        assertEquals(ResumeChoice.Resume(older, 100.0, 900.0), choice)
+    }
+
+    @Test fun withOnlyRemovedVideosHalfWatchedTheCardStartsWithTheNewest() {
+        val removed = video("C:\\Clips\\Removed.mp4", modified = 10)
+        val newest = video("C:\\Clips\\Newest.mp4", modified = 30)
+        val choice = pickResume(listOf(removed, newest), history(record(removed, 400.0, 1000.0, 20).copy(hidden = true)))
+        assertEquals(ResumeChoice.Newest(newest), choice)
+    }
+
     @Test fun noHistoryGivesNewest() {
         val old = video("C:\\Clips\\Old.mp4", modified = 10)
         val new = video("C:\\Clips\\New.mp4", modified = 30)
