@@ -22,7 +22,7 @@ project files above were read directly instead.
 ## 1. The job and who does it
 
 - **Who:** the owner and the household. A laptop with an RTX 5070 Ti at a desk or on a sofa (mouse, keyboard, a 240 Hz
-  screen); two handhelds, the MSI Claw 8 and the OneXPlayer 3 (touch now, a controller from M5, about 1280 × 800 dp at
+  screen); a handheld, the OneXPlayer 3 (touch now, a controller from M5, about 1280 × 800 dp at
   150 % or 200 %); sometimes a large external monitor.
 - **What they have:** local folders and network drives with thousands of videos (the M1 test library has 5,000).
 - **What they come to do:** pick something and start it in a few seconds; carry on with what they were watching; find a
@@ -446,7 +446,7 @@ decided as recommended below.
 | 8. Player overlay | Unit tests: the clock hides at 2000 ms; hover holds the bars only in Mouse mode; a video click hides them at once | Claw: tap full screen and touch nothing, the bars hide after 2 s; a tap on the video hides them. Laptop: a mouse resting on a bar keeps it; a click on the video hides it |
 | Everything | Runner `numbers`: before and after | Playback, full screen in and out, Alt-Tab, close (checks runner `fullscreen` and `stress`) |
 
-Hand tests run on the laptop (RTX 5070 Ti), the MSI Claw 8 and the OneXPlayer 3 (Intel Arc B390).
+Hand tests run on the laptop (RTX 5070 Ti) and the OneXPlayer 3 (Intel Arc B390). The MSI Claw 8 left the test machines on 27 November 2026; results recorded on the Claw stay as history.
 
 The built M3 was reviewed against this brief with the Intent methods (owner's request, 25 November):
 `evaluation-m3-new-look.md` (heuristics and anti-patterns), `accessibility-m3-new-look.md` (WCAG 2.2) and

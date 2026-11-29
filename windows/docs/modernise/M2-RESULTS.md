@@ -231,6 +231,8 @@ Every check below needs CI's installer from the M2 pull request. It is the first
 
 *Dropped 25 November (owner):* no OneXPlayer 3 runs in M2 or later. The Claw list above stands in for both handhelds.
 
+*Changed 27 November 2026 (owner):* Handheld runs are on the OneXPlayer 3 (Intel Arc B390): the MSI Claw 8 left the test machines on 27 November 2026; results recorded on the Claw stay as history.
+
 1. Items 1 to 4 of the Claw list, with OneXConsole's limits in place of MSI's.
 2. The report's `GPU plan:` line names the Arc B390, and its `Preferred motion GPU:` line names that GPU's OpenCL device.
 3. The screen-size comparison by eye matters most here: its 4K drops in M0 came from the start.

@@ -29,6 +29,8 @@ The handhelds also have built-in game controllers and usually **no physical keyb
 
 *Changed 25 November (owner):* no test runs on the OneXPlayer 3 in M2 or any later milestone. The owner judges the two handhelds very close, so a pass on the MSI Claw 8 stands for both. Wherever this plan asks for a test on the OneXPlayer 3 or on both handhelds, run it on the Claw only. SkyWing must still run on the OneXPlayer 3.
 
+*Changed 27 November 2026 (owner):* Handheld runs are on the OneXPlayer 3 (Intel Arc B390): the MSI Claw 8 left the test machines on 27 November 2026; results recorded on the Claw stay as history.
+
 **Beyond my machines:** the app must run on most Windows x64 PCs: NVIDIA, AMD and Intel, dedicated or integrated, old or new, with or without OpenCL. Section 5.8 is the compatibility matrix. A missing feature on some GPU must switch that feature off with a plain reason, never crash or block playback.
 
 ---
@@ -381,7 +383,7 @@ The profile shows the full-resolution motion search is about 70% of the analysis
    - The playback report adds "Smoothing size: 1920 × 1080 (screen 1920 × 1200)".
    - Off by default. The owner compares it by eye on the Claw at 4K Fast and Balanced. If it looks the same, it becomes on by default. Measure process CPU and battery drain with the handheld runner; the M0 rows are the "before".
    - Tests: the fit size for 4K, 1080p and portrait video on 1920 × 1200, 2560 × 1600, 3840 × 2160, 1366 × 768 and 3440 × 1440 screens; a native test that a 4K source on a 1920 × 1200 screen is smoothed at 1920 × 1080 with exact frame times.
-5. **Efficiency floor (owner runs, no code):** on the Claw, 1080p Fast on battery with MSI's limit at 20 W and then 15 W, in Windows Best performance. Then repeat the lowest limit that kept 0 drops in Windows Balanced. M0 measured 14.2 W of battery drain at 30 W and Best performance. ~~Then do the same on the OneXPlayer 3.~~ *Dropped 25 November (owner): the Claw stands in for both handhelds.*
+5. **Efficiency floor (owner runs, no code):** on the Claw, 1080p Fast on battery with MSI's limit at 20 W and then 15 W, in Windows Best performance. Then repeat the lowest limit that kept 0 drops in Windows Balanced. M0 measured 14.2 W of battery drain at 30 W and Best performance. ~~Then do the same on the OneXPlayer 3.~~ *Dropped 25 November (owner): the Claw stands in for both handhelds.* *27 November 2026:* Handheld runs are on the OneXPlayer 3 (Intel Arc B390): the MSI Claw 8 left the test machines on 27 November 2026; results recorded on the Claw stay as history.
    - Use the handheld runner one run at a time: move the old `…-1080p-fast-battery` folder out of `results`, and the runner redoes only that run (about 7 minutes).
    - Keep the screen brightness the same for every run, because the runner's `Battery:` line is the whole device's draw. The runner records the Windows power mode but not MSI's limit, so name each run's folder after its limit.
    - Record the rows in M0-RESULTS section 4.
@@ -1064,7 +1066,7 @@ Do these after P7, in this order. The first three come first because I'd notice 
 
 For each phase:
 - **What changed:** 3–6 plain bullets.
-- **What to test on which machine:** laptop / Claw (no OneXPlayer 3 runs; the Claw stands in for both handhelds).
+- **What to test on which machine:** laptop / OneXPlayer 3 (Intel Arc B390). The MSI Claw 8 left the test machines on 27 November 2026; results recorded on the Claw stay as history.
 - **Numbers:** frame time p95, start time, memory, playback drops (before → after).
 - **Commit IDs.**
 - **Anything you couldn't do, and why.**
