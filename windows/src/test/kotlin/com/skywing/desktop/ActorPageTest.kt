@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -169,14 +170,25 @@ class ActorPageTest {
         assertFalse(own.onActorPage)
     }
 
-    @Test fun theRailFoldsOnlyOnAnActorPageOfTheHeaderLayout() {
+    @Test fun theListIs320WideFrom1200() {
+        assertEquals(260.dp, actorListWidth(1199.dp))
+        assertEquals(320.dp, actorListWidth(1200.dp))
+    }
+
+    @Test fun studioCardsShareTheRow() {
+        assertEquals(260.dp, studioCardWidth(500.dp), "never narrower than 260 dp")
+        assertEquals(342.dp, studioCardWidth(700.dp), "two cards and the 16 dp gap fill the row")
+        assertEquals(400.dp, studioCardWidth(1200.dp), "never wider than 400 dp")
+    }
+
+    @Test fun theRailFoldsOnAnActorPageInEitherLayout() {
         val actor = HubState().apply { tab = 1; setId = "virtual"; setGroup = "owen pike" }
         val header = ViewsData(actorLayout = ActorLayout.HEADER)
         assertEquals(RailShape(wide = false, pin = true), railShape(wideRail = true, folders = true, actor, header))
         val kept = header.copy(keepMenuOpen = true)
         assertEquals(RailShape(wide = true, pin = true), railShape(wideRail = true, folders = true, actor, kept))
         val studio = header.copy(actorLayout = ActorLayout.STUDIO)
-        assertEquals(RailShape(wide = true, pin = false), railShape(wideRail = true, folders = true, actor, studio))
+        assertEquals(RailShape(wide = false, pin = true), railShape(wideRail = true, folders = true, actor, studio))
         assertEquals(RailShape(wide = true, pin = false), railShape(wideRail = true, folders = false, actor, header))
         assertEquals(RailShape(wide = false, pin = false), railShape(wideRail = false, folders = true, actor, header))
         // The actor page is on the other tab: an ordinary page, so the rail stays wide and shows no pin.

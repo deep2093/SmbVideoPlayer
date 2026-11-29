@@ -70,6 +70,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -298,7 +299,9 @@ internal fun actorMarks(videos: List<WindowsMediaEntry>, marks: LibraryMarks, no
 }
 
 private val LIST_FROM = 900.dp
-private val LIST_WIDTH = 260.dp
+
+/** The actor list's width: 260 dp, and 320 dp from a 1200 dp page, so longer names fit (M3 review). */
+internal fun actorListWidth(pageWidth: Dp): Dp = if (pageWidth >= 1200.dp) 320.dp else 260.dp
 private val HEADER_OPEN = 184.dp
 private val HEADER_SLIM = 60.dp
 
@@ -329,6 +332,8 @@ internal fun ActorPage(
     add: MenuAction? = null,
     focusKey: String? = null,
     entering: Boolean = true,
+    /** The folder the actors are in: the actor list's title. Empty leaves the title line empty (it keeps its height). */
+    folderName: String = "",
 ) {
     val hub = f.hub
     val page = actor.pageKey
@@ -378,8 +383,9 @@ internal fun ActorPage(
     BoxWithConstraints(Modifier.fillMaxSize().searchKey(searchFocus)) {
         val showList = maxWidth >= LIST_FROM
         val showCards = maxWidth >= LIST_FROM
+        val listWidth = actorListWidth(maxWidth)
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (showList) ActorList(alphabetical, actor, shown, onOpenActor, menuOf, comeback, Modifier.width(LIST_WIDTH).fillMaxHeight())
+            if (showList) ActorList(alphabetical, actor, shown, folderName, onOpenActor, menuOf, comeback, Modifier.width(listWidth).fillMaxHeight())
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val (previous, next) = if (showList) null to null else neighbours(alphabetical, actor.identity)
                 comeback.goneIf { key ->
@@ -576,6 +582,8 @@ private fun ActorList(
     actors: List<ActorRef>,
     current: ActorRef,
     currentPlay: List<WindowsMediaEntry>,
+    /** The list's title: the folder the actors are in. */
+    title: String,
     onOpenActor: (String) -> Unit,
     menuOf: (ActorRef, Boolean, List<WindowsMediaEntry>) -> List<MenuAction>,
     comeback: FocusComeback,
@@ -594,7 +602,10 @@ private fun ActorList(
     OneTabStop(modifier) {
         Column(Modifier.fillMaxSize().skyPanel().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Actors", color = theme.ink, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(
+                    title, color = theme.ink, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 SkyIconButton(SkyIcon.Search, "Search actors", {
                     if (searching) query = ""
                     searching = !searching

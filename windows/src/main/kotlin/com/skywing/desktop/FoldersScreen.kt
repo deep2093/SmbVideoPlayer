@@ -836,6 +836,7 @@ private fun OwnPage(f: Folders) {
             }
             ActorPage(
                 actor, refs, f,
+                folderName = folder.name,
                 onOpenActor = { identity -> f.go { ownGroup = identity } },
                 onBack = { f.hub.focusTile = actorFocusKey(actor.identity); f.go { ownGroup = null } },
                 menuOf = { ref, here, playList ->
@@ -1132,6 +1133,7 @@ private fun SetPage(f: Folders) {
             }
             ActorPage(
                 actor, refs, f,
+                folderName = set.name,
                 onOpenActor = { identity -> f.go { setGroup = identity } },
                 onBack = { f.hub.focusTile = actorFocusKey(actor.identity); f.go { setGroup = null } },
                 menuOf = { ref, here, playList ->

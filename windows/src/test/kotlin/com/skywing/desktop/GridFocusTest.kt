@@ -538,7 +538,7 @@ class GridFocusTest {
     }
 
     /** The real Folders screen of a Virtual folder of four videos, two by Ada Moss and two by Bea Lund ([open]: else its list). */
-    private fun showVirtualFolder(open: Boolean = true) {
+    private fun showVirtualFolder(open: Boolean = true, width: androidx.compose.ui.unit.Dp = 800.dp) {
         val library = folder.resolve("Library").toFile().apply { mkdirs() }
         FolderOrganizerStore(folder.resolve("folders.bin")).save(
             OrganizerData(sets = listOf(VirtualSet(id = "test-set", name = "Mix", folders = listOf(library.absolutePath)))),
@@ -551,11 +551,21 @@ class GridFocusTest {
         val hub = HubState().apply { tab = 1; if (open) setId = "test-set" }
         compose.setContent {
             Page {
-                Box(Modifier.size(800.dp, 650.dp)) {
+                Box(Modifier.size(width, 650.dp)) {
                     FoldersScreen(model, organizer, hub, emptyMap(), { _, _ -> }, {}, { _, _, _, _ -> }, {}, { _, _ -> })
                 }
             }
         }
+    }
+
+    @Test fun theActorListIsTitledByItsFolder() {
+        // M3 review: "Actors" over the list said nothing the page didn't; the folder's name says whose actors they are.
+        showVirtualFolder(width = 1000.dp)
+        click("Ada Moss")
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Search actors").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(compose.onAllNodesWithText("Mix").fetchSemanticsNodes().isNotEmpty(), "the list is titled by its folder")
+        assertEquals(0, compose.onAllNodesWithText("Actors").fetchSemanticsNodes().size)
     }
 
     @Test fun anActorOpenedAgainAsSoonAsItsCardHasTheFocusAfterEscTakesTheFocusToo() {

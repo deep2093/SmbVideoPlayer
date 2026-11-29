@@ -196,12 +196,12 @@ internal fun NavRail(
 internal data class RailShape(val wide: Boolean, val pin: Boolean)
 
 /**
- * An actor page in the Header layout folds the wide rail to its icons, unless Keep menu open is on, and shows the pin
- * (spec 5.3). [folders] is true while the Folders page is shown.
+ * An actor page, in either layout (Header or Studio, M3 review), folds the wide rail to its icons, unless Keep menu open
+ * is on, and shows the pin (spec 5.3). [folders] is true while the Folders page is shown.
  */
 internal fun railShape(wideRail: Boolean, folders: Boolean, hub: HubState, views: ViewsData): RailShape {
-    val actorHeader = folders && hub.onActorPage && views.actorLayout == ActorLayout.HEADER
-    return RailShape(wide = wideRail && !(actorHeader && !views.keepMenuOpen), pin = wideRail && actorHeader)
+    val actorPage = folders && hub.onActorPage
+    return RailShape(wide = wideRail && !(actorPage && !views.keepMenuOpen), pin = wideRail && actorPage)
 }
 
 /**
