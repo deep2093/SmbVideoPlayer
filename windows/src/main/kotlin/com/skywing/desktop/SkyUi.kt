@@ -471,70 +471,88 @@ internal fun PageTitle(title: String, subtitle: String? = null, modifier: Modifi
 }
 
 /**
- * A page header's line (M3 design brief 5.6: Compact always fits, from the 640 dp minimum window): [lead], then the
- * [trail] actions at the end. When the line can't hold [lead] at [leadMin] (or, with no [leadMin], at its own width)
- * and every action at its own width, the actions go under [lead] instead, at the end, wrapping onto further lines if
- * they must. No action is ever squeezed.
+ * A button of a [ToolbarLine] that moves into its ⋮ when the line is short of room: an icon button when [iconOnly]
+ * (its label is its name), a button with its label otherwise, and a button that opens a menu when the action has
+ * children (in the ⋮ they open beside it).
+ */
+internal data class BarButton(val action: MenuAction, val iconOnly: Boolean = false)
+
+/**
+ * A page's bar on one line (owner, 2026-11-30, canvas board 3): [lead] (the title, or the chips) on the left, then
+ * the [optional] buttons, the [pinned] ones (Search, View), the ⋮ and [primary] (Play all) at the end. [pinned], the
+ * ⋮ and [primary] always show; the optional buttons show while the line still has [leadMin] (or [lead]'s own width)
+ * for [lead], and the rest go, from the first one on, to the top of the ⋮, before [more]. Nothing wraps or squeezes:
+ * when even the pinned buttons need the room, [lead] is cut instead.
  */
 @Composable
-internal fun HeaderLine(
+internal fun ToolbarLine(
     modifier: Modifier = Modifier,
     leadMin: Dp? = null,
     gap: Dp = 8.dp,
     lead: @Composable RowScope.() -> Unit,
-    trail: @Composable () -> Unit,
+    optional: List<BarButton> = emptyList(),
+    more: List<MenuAction> = emptyList(),
+    moreLabel: String = MORE_ACTIONS,
+    primary: (@Composable () -> Unit)? = null,
+    pinned: @Composable () -> Unit = {},
 ) {
-    Layout(
-        contents = listOf(
-            { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) { lead() } },
-            trail,
-        ),
-        modifier = modifier.fillMaxWidth(),
-    ) { (leadParts, trailParts), constraints ->
-        val gapPx = gap.roundToPx()
-        val lineGap = 8.dp.roundToPx()
-        val actions = trailParts.map { it.measure(Constraints(maxWidth = constraints.maxWidth)) }
-        // A part with no width (a closed menu's anchor) takes no room and no gap.
-        fun widthOf(parts: List<Placeable>): Int {
-            val seen = parts.filter { it.width > 0 }
-            return seen.sumOf { it.width } + gapPx * (seen.size - 1).coerceAtLeast(0)
+    @Composable
+    fun button(b: BarButton, enabled: Boolean, onClick: () -> Unit) {
+        val icon = b.action.icon
+        when {
+            b.action.children.isNotEmpty() -> Box {
+                var open by remember { mutableStateOf(false) }
+                SkyButton(b.action.label, { if (enabled) open = true }, primary = false, icon = icon, enabled = enabled)
+                SkyMenu(open, { open = false }, b.action.children)
+            }
+            b.iconOnly && icon != null -> SkyIconButton(icon, b.action.label, onClick, enabled = enabled)
+            else -> SkyButton(b.action.label, onClick, primary = false, icon = icon, enabled = enabled)
         }
-        val actionsWidth = widthOf(actions)
-        val leadPart = leadParts.single()
+    }
+    SubcomposeLayout(modifier.fillMaxWidth()) { constraints ->
+        val gapPx = gap.roundToPx()
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE / 2
+        val loose = Constraints(maxWidth = width)
+        // A part with no width (a closed menu's anchor) takes no room and no gap.
+        fun span(parts: List<Placeable>): Int = parts.filter { it.width > 0 }.let { seen -> seen.sumOf { it.width } + gapPx * seen.size }
+        val pinnedParts = subcompose("pinned", pinned).map { it.measure(loose) }
+        val primaryParts = if (primary != null) subcompose("primary", primary).map { it.measure(loose) } else emptyList()
+        // Copies that are only measured: never placed, disabled (so never focused) and without semantics.
+        val widths = subcompose("measure") {
+            optional.forEach { b -> Box(Modifier.clearAndSetSemantics {}) { button(b, enabled = false) {} } }
+        }.map { it.measure(Constraints()).width }
+        val leadPart = subcompose("lead") {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) { lead() }
+        }.single()
         val leadNeed = leadMin?.roundToPx() ?: leadPart.maxIntrinsicWidth(constraints.maxHeight)
-        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else leadNeed + gapPx + actionsWidth
-        val oneLine = actionsWidth == 0 || leadNeed + gapPx + actionsWidth <= width
-        val leadPlaced = leadPart.measure(Constraints(maxWidth = if (oneLine && actionsWidth > 0) width - gapPx - actionsWidth else width))
-
-        if (oneLine) {
-            val height = maxOf(constraints.minHeight, leadPlaced.height, actions.maxOfOrNull { it.height } ?: 0)
-            layout(width, height) {
-                leadPlaced.placeRelative(0, (height - leadPlaced.height) / 2)
-                var x = width - actionsWidth
-                actions.forEach { p ->
-                    p.placeRelative(x, (height - p.height) / 2)
-                    if (p.width > 0) x += p.width + gapPx
-                }
+        val room = width - leadNeed - span(pinnedParts) - span(primaryParts)
+        val moreWidth = 40.dp.roundToPx() + gapPx // SkyIconButton's box
+        fun need(shown: Int): Int =
+            widths.takeLast(shown).sumOf { it + gapPx } + if (shown < optional.size || more.isNotEmpty()) moreWidth else 0
+        val shown = (optional.size downTo 0).firstOrNull { need(it) <= room } ?: 0
+        val dropped = optional.take(optional.size - shown).map { it.action }
+        val menu = dropped + more.mapIndexed { index, action -> if (index == 0 && dropped.isNotEmpty()) action.copy(dividerBefore = true) else action }
+        val shownParts = subcompose("shown") {
+            optional.takeLast(shown).forEach { b -> button(b, b.action.enabled, b.action.action) }
+        }.map { it.measure(loose) }
+        val moreParts = if (menu.isEmpty()) emptyList() else subcompose("more") {
+            Box {
+                var open by remember { mutableStateOf(false) }
+                SkyIconButton(SkyIcon.MoreVert, moreLabel, { open = true })
+                SkyMenu(open, { open = false }, menu)
             }
-        } else {
-            val lines = mutableListOf(mutableListOf<Placeable>())
-            actions.forEach { p ->
-                val line = lines.last()
-                if (p.width > 0 && line.any { it.width > 0 } && widthOf(line) + gapPx + p.width > width) lines += mutableListOf(p) else line += p
-            }
-            val lineHeights = lines.map { line -> line.maxOfOrNull { it.height } ?: 0 }
-            val height = maxOf(constraints.minHeight, leadPlaced.height + lineHeights.sumOf { it + lineGap })
-            layout(width, height) {
-                leadPlaced.placeRelative(0, 0)
-                var y = leadPlaced.height + lineGap
-                lines.forEachIndexed { index, line ->
-                    var x = width - widthOf(line)
-                    line.forEach { p ->
-                        p.placeRelative(x, y + (lineHeights[index] - p.height) / 2)
-                        if (p.width > 0) x += p.width + gapPx
-                    }
-                    y += lineHeights[index] + lineGap
-                }
+        }.map { it.measure(loose) }
+        val bar = shownParts + pinnedParts + moreParts + primaryParts
+        val barWidth = (span(bar) - gapPx).coerceAtLeast(0)
+        val leadPlaced = leadPart.measure(Constraints(maxWidth = (width - barWidth - if (barWidth > 0) gapPx else 0).coerceAtLeast(0)))
+        val height = maxOf(constraints.minHeight, leadPlaced.height, bar.maxOfOrNull { it.height } ?: 0)
+        val lineWidth = if (constraints.hasBoundedWidth) width else leadPlaced.width + gapPx + barWidth
+        layout(lineWidth, height) {
+            leadPlaced.placeRelative(0, (height - leadPlaced.height) / 2)
+            var x = lineWidth - barWidth
+            bar.forEach { p ->
+                p.placeRelative(x, (height - p.height) / 2)
+                if (p.width > 0) x += p.width + gapPx
             }
         }
     }

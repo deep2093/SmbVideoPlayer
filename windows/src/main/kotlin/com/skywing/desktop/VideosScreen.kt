@@ -31,6 +31,12 @@ import kotlinx.coroutines.withContext
 private val SORT_NAMES = listOf("Name", "Recently added", "File size")
 private val SOURCE_NAMES = listOf("All", "This PC", "Network")
 
+/** "Sort by ›" in the Videos page's ⋮ (canvas board 3): the sorts, with a dot on the one in use. */
+internal fun videoSortMenu(sort: Int, onSort: (Int) -> Unit): MenuAction = MenuAction(
+    "Sort by", SkyIcon.Sort, hint = SORT_NAMES[sort.coerceIn(0, SORT_NAMES.lastIndex)],
+    children = SORT_NAMES.mapIndexed { index, name -> MenuAction(name, chosen = index == sort) { onSort(index) } },
+)
+
 /** Whether [entry] belongs under the source chip [source] ([SOURCE_NAMES]); every row on the page uses it (B39). */
 private fun inSource(entry: WindowsMediaEntry, source: Int): Boolean = when (source) {
     1 -> entry.sourceType == "PC"
@@ -100,9 +106,9 @@ internal fun VideosScreen(
         )
     }
 
-    // Ctrl+F anywhere on the page goes to its search (not while selecting, when the search isn't shown).
-    val searchFocus = remember { FocusRequester() }
-    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Ctrl+F anywhere on the page opens its search (not while selecting, when the search isn't shown).
+    val search = remember { SearchBox() }
+    Column(Modifier.fillMaxSize().searchKey(search), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (selection.active) {
             SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched, onDelete = onDelete)
         } else {
@@ -112,20 +118,21 @@ internal fun VideosScreen(
                     if (library.loading) "Loading your library…" else "${shown.size} of ${library.all.size} videos",
                     Modifier.weight(1f),
                 )
-                // Esc clears what is typed first; in an empty search it goes back (shellBack).
-                SkyField(hub.videoQuery, { hub.videoQuery = it }, "Search videos",
-                    Modifier.width(260.dp).focusRequester(searchFocus).escClears(hub.videoQuery) { hub.videoQuery = "" }, leading = SkyIcon.Search)
+                // Esc clears what is typed and closes the box; Esc again goes back (shellBack).
+                SearchButton(search, hub.videoQuery, { hub.videoQuery = it }, "Search videos", width = 260.dp)
             }
-            // In a narrow window the actions go under the chips ([HeaderLine]), so Play all is never cut.
-            HeaderLine(lead = { SkyChipBar(SOURCE_NAMES, hub.videoSource, { hub.videoSource = it }) }) {
-                SkyButton("Sort: " + SORT_NAMES[hub.videoSort.coerceIn(0, SORT_NAMES.lastIndex)], {
-                    hub.videoSort = (hub.videoSort + 1) % SORT_NAMES.size
-                }, primary = false, icon = SkyIcon.Sort)
+            // One line (canvas board 3): Select moves into the ⋮ when the line is short of room; Sort is in the ⋮.
+            ToolbarLine(
+                lead = { SkyChipBar(SOURCE_NAMES, hub.videoSource, { hub.videoSource = it }) },
+                optional = listOf(BarButton(MenuAction("Select", SkyIcon.SelectBox, enabled = shown.isNotEmpty()) { selection.active = true })),
+                more = listOf(videoSortMenu(hub.videoSort) { hub.videoSort = it }),
+                primary = {
+                    SkyButton("Play all", {
+                        if (shown.isNotEmpty()) onPlayAll(shown.map { e -> e.file })
+                    }, enabled = shown.isNotEmpty(), icon = SkyIcon.Play)
+                },
+            ) {
                 ViewButton(VIDEOS_PAGE, actors = false, videos = true)
-                SkyButton("Select", { selection.active = true }, primary = false, icon = SkyIcon.Check, enabled = shown.isNotEmpty())
-                SkyButton("Play all", {
-                    if (shown.isNotEmpty()) onPlayAll(shown.map { e -> e.file })
-                }, enabled = shown.isNotEmpty(), icon = SkyIcon.Play)
             }
         }
         // With This PC chosen and nothing found on it, the page says so and offers the way to add a folder (B39).

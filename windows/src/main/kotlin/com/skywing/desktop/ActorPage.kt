@@ -386,7 +386,7 @@ internal fun ActorPage(
         }
     }
     val resumeLabel = (resume as? ResumeChoice.Resume)?.let { "Resume · " + timeLeftText(it.left) } ?: "Play newest"
-    val searchFocus = remember { FocusRequester() }
+    val search = remember { SearchBox() }
     // Where focus goes when the page opens with no card to take it.
     val backFocus = remember { FocusRequester() }
     // The focused control can go: its card leaves the grid (another actor, a video gone), the › turns off at the last
@@ -396,7 +396,7 @@ internal fun ActorPage(
     val grid = hub.grid(page)
     val studio = LocalLibraryViews.current.data.actorLayout == ActorLayout.STUDIO
 
-    BoxWithConstraints(Modifier.fillMaxSize().searchKey(searchFocus)) {
+    BoxWithConstraints(Modifier.fillMaxSize().searchKey(search)) {
         val showList = maxWidth >= LIST_FROM
         val showCards = maxWidth >= LIST_FROM
         val listWidth = actorListWidth(maxWidth)
@@ -459,7 +459,7 @@ internal fun ActorPage(
                 if (hub.folderPage == page) {
                     Box(Modifier.onFocusChanged { comeback.focus(SelectionBarFocus, it.hasFocus) }) { VideoSelectionBar(f, page, shown) }
                 } else {
-                    SortBar(hub, page, searchFocus, add)
+                    SortBar(hub, page, search, add)
                 }
                 TileGrid(
                     f.videoTiles(shown, page) { info.badges(it) }, grid, f.organizer, page, f.history, f.onPlay, Modifier.weight(1f),
@@ -576,21 +576,25 @@ internal fun LazyMenuButton(description: String, items: () -> List<MenuAction>) 
 
 /** The bar that stays above the grid: Newest / A–Z / Longest, Hide watched, the page's search, View and [add]. */
 @Composable
-private fun SortBar(hub: HubState, page: String, searchFocus: FocusRequester, add: MenuAction?) {
+private fun SortBar(hub: HubState, page: String, search: SearchBox, add: MenuAction?) {
     val theme = LocalSkyTheme.current
-    // One Tab stop (spec 5.10): Tab goes on to the grid; the arrows move along the bar.
+    // One Tab stop (spec 5.10): Tab goes on to the grid; the arrows move along the bar. One line (canvas board 3):
+    // when it is short of room, [add] moves into a ⋮.
     OneTabStop {
-        HeaderLine(Modifier.heightIn(min = 48.dp), gap = 12.dp, lead = {
-            SkyChipBar(SORTS.map { it.second }, SORTS.indexOfFirst { it.first == hub.actorSort }, { hub.actorSort = SORTS[it].first })
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SkySwitch(hub.hideWatched, { hub.hideWatched = it }, "Hide watched")
-                Text("Hide watched", color = theme.ink, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
-            }
-        }, trail = {
-            FolderSearchField(hub, "Search here", Modifier.width(220.dp).focusRequester(searchFocus))
+        ToolbarLine(
+            Modifier.heightIn(min = 48.dp), gap = 12.dp,
+            lead = {
+                SkyChipBar(SORTS.map { it.second }, SORTS.indexOfFirst { it.first == hub.actorSort }, { hub.actorSort = SORTS[it].first })
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SkySwitch(hub.hideWatched, { hub.hideWatched = it }, "Hide watched")
+                    Text("Hide watched", color = theme.ink, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+                }
+            },
+            optional = listOfNotNull(add?.let { BarButton(it) }),
+        ) {
+            FolderSearchField(hub, search, "Search here")
             ViewButton(page, actors = false, videos = true)
-            if (add != null) SkyButton(add.label, add.action, primary = false, icon = add.icon)
-        })
+        }
     }
 }
 

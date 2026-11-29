@@ -59,6 +59,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.util.Locale
@@ -556,12 +557,12 @@ internal fun Modifier.backKeys(goBack: () -> Boolean, onKeyboardBack: () -> Unit
 }
 
 /**
- * The search of a Folders page or an actor page ([HubState.query]). Every search under the Folders back keys uses it, so
- * Esc clears what is typed before a second Esc goes back ([escClears]).
+ * The search of a Folders page or an actor page ([HubState.query]): a button that opens the [box] ([SearchButton]).
+ * Esc clears what is typed and closes it before a second Esc goes back.
  */
 @Composable
-internal fun FolderSearchField(hub: HubState, placeholder: String, modifier: Modifier = Modifier) {
-    SkyField(hub.query, { hub.query = it }, placeholder, modifier.escClears(hub.query) { hub.query = "" }, leading = SkyIcon.Search)
+internal fun FolderSearchField(hub: HubState, box: SearchBox, placeholder: String, width: Dp = SEARCH_BOX_WIDTH) {
+    SearchButton(box, hub.query, { hub.query = it }, placeholder, width)
 }
 
 /** Esc in a search field with [text] clears it and keeps the focus there; in an empty one Esc goes on to [backKeys]. */
@@ -714,8 +715,9 @@ internal fun VideoGridView(
 }
 
 /**
- * The line at the top of an opened folder: back arrow, name, how many videos, and its actions. In a narrow window the
- * actions go under the name ([HeaderLine]).
+ * The line at the top of an opened folder: back arrow, name, how many videos, and its bar ([ToolbarLine]): the
+ * [optional] buttons, the [pinned] ones (Search, View), the "Folder options" ⋮ with [more], and [primary] (Play all).
+ * It stays on one line: the buttons that don't fit go into the ⋮.
  */
 @Composable
 internal fun FolderHeader(
@@ -725,12 +727,19 @@ internal fun FolderHeader(
     modifier: Modifier = Modifier,
     /** Gives the focus to Back, where it goes when the page has no card to take it. */
     backFocus: FocusRequester? = null,
-    actions: @Composable () -> Unit = {},
+    optional: List<BarButton> = emptyList(),
+    more: List<MenuAction> = emptyList(),
+    primary: (@Composable () -> Unit)? = null,
+    pinned: @Composable () -> Unit = {},
 ) {
-    HeaderLine(modifier.heightIn(min = 56.dp), leadMin = 200.dp, gap = 10.dp, lead = {
-        SkyIconButton(SkyIcon.Back, "Back", onBack, if (backFocus != null) Modifier.focusRequester(backFocus) else Modifier)
-        PageTitle(title, subtitle, Modifier.weight(1f))
-    }, trail = actions)
+    ToolbarLine(
+        modifier.heightIn(min = 56.dp), leadMin = 200.dp, gap = 10.dp,
+        lead = {
+            SkyIconButton(SkyIcon.Back, "Back", onBack, if (backFocus != null) Modifier.focusRequester(backFocus) else Modifier)
+            PageTitle(title, subtitle, Modifier.weight(1f))
+        },
+        optional = optional, more = more, moreLabel = "Folder options", primary = primary, pinned = pinned,
+    )
 }
 
 /**

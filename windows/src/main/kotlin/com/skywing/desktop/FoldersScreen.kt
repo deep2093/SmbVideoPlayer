@@ -476,7 +476,7 @@ internal fun FoldersScreen(
     // Esc and Alt+← go back as the mouse back button does (spec 5.10); a search with text takes Esc first.
     val backKeys = Modifier.backKeys({ hub.navigateBack(organizer.data) }, onKeyboardBack)
     // Ctrl+F goes to the list's search; an open folder page has its own (this preview would run before its).
-    val listSearch = remember { FocusRequester() }
+    val listSearch = remember { SearchBox() }
     Column(Modifier.fillMaxSize().then(backKeys).then(if (inside) Modifier else Modifier.searchKey(listSearch)),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!inside) {
@@ -491,7 +491,7 @@ internal fun FoldersScreen(
                     },
                     Modifier.weight(1f),
                 )
-                FolderSearchField(hub, "Search " + prefs.tabName(hub.tab).lowercase(), Modifier.width(300.dp).focusRequester(listSearch))
+                FolderSearchField(hub, listSearch, "Search " + prefs.tabName(hub.tab).lowercase(), width = 300.dp)
             }
             FolderTabsRow(f)
         }
@@ -664,6 +664,13 @@ private fun sortActions(f: Folders): List<MenuAction> = listOf(
     ),
 )
 
+/** Select on a folder page's bar: it is the last button to move into the ⋮ when the bar is short of room. */
+private fun selectButton(enabled: Boolean, start: () -> Unit) =
+    BarButton(MenuAction("Select", SkyIcon.SelectBox, enabled = enabled, action = start))
+
+/** These items as a new group of a ⋮, after the page's own items. */
+private fun List<MenuAction>.asGroup(): List<MenuAction> = mapIndexed { index, action -> if (index == 0) action.copy(dividerBefore = true) else action }
+
 /** The row under the tabs on a list page: the page's buttons on the right, or the selection bar while selecting. */
 @Composable
 private fun ListToolbar(content: @Composable () -> Unit) {
@@ -830,17 +837,19 @@ private fun MatchPage(f: Folders) {
     val page = "match:" + folder.id
     val all = f.members?.match?.get(folder.id).orEmpty()
     val videos = all.filter { f.matches(it.file.name) }
-    val searchFocus = remember { FocusRequester() }
-    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val search = remember { SearchBox() }
+    Column(Modifier.fillMaxSize().searchKey(search), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (f.hub.folderPage == page) {
             VideoSelectionBar(f, page, videos)
         } else {
-            FolderHeader(folder.name, plural(all.size, "video"), { f.go { matchId = null } }) {
-                SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = videos.isNotEmpty())
-                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp).focusRequester(searchFocus))
+            FolderHeader(
+                folder.name, plural(all.size, "video"), { f.go { matchId = null } },
+                optional = listOf(selectButton(videos.isNotEmpty()) { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }),
+                more = layoutActions(f),
+                primary = { SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play) },
+            ) {
+                FolderSearchField(f.hub, search, "Search here")
                 ViewButton(page, actors = false, videos = true)
-                SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
-                SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)
             }
         }
         TileGrid(
@@ -947,7 +956,7 @@ private fun OwnPage(f: Folders) {
             )
             return@ActorSwitch
         }
-        val searchFocus = remember { FocusRequester() }
+        val search = remember { SearchBox() }
         // A focused card that leaves (taken out, a name group gone) gives the focus to a card in view, else to Back.
         val comeback = remember { FocusComeback() }
         val backFocus = remember { FocusRequester() }
@@ -997,7 +1006,7 @@ private fun OwnPage(f: Folders) {
             (keys.filter { it.startsWith("dir:") }.flatMap { dirVideos[it.removePrefix("dir:")].orEmpty() } + f.byPaths(pathsOf(keys)))
                 .distinctBy { it.path.lowercase(Locale.ROOT) }
 
-        Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().searchKey(search), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (f.hub.folderPage == page) {
                 val keys = f.hub.folderKeys
                 val selectable = tiles.filter { (it as? FolderTile)?.onSelect != null || it is VideoTile }.map { if (it is VideoTile) "file:" + it.entry.path else it.key }
@@ -1020,29 +1029,39 @@ private fun OwnPage(f: Folders) {
             } else {
                 val folderCount = children.size + folder.folders.size + (if (folder.grouped) groups.size else 0)
                 val subtitle = "${plural(folderCount, "folder")} · ${plural(everything.size, "video")}"
-                FolderHeader(folder.name, subtitle, { f.go { ownId = folder.parentId; ownGroup = null } }, backFocus = backFocus) {
-                    SkyIconButton(SkyIcon.Edit, "Rename ${folder.name}", {
-                        f.dialogs.naming = NameSpec("Rename folder", folder.name, "Only the name in this app changes.", "Rename") { f.organizer.renameOwn(folder.id, it) }
-                    })
-                    SkyIconButton(SkyIcon.Add, "New folder inside ${folder.name}", {
-                        f.dialogs.naming = NameSpec(
-                            "New folder inside ${folder.name}", "",
-                            "Give it any name, then choose the folders and videos it shows. Nothing on your disk changes.", "Create",
-                        ) { name -> f.organizer.createOwn(name, parentId = folder.id)?.let { id -> f.data.own.firstOrNull { it.id == id }?.let(f::chooseOwn) } }
-                    })
-                    SkyButton("Add or remove files/folders", { f.chooseOwn(folder) }, primary = false, icon = SkyIcon.Edit)
-                    if (singles.isNotEmpty()) {
-                        SkyIconButton(
-                            if (folder.grouped) SkyIcon.Queue else SkyIcon.Grid,
+                // Canvas board 3: Rename, New folder inside and Select stay on the bar while they fit; Add or remove and
+                // Group are always at the top of the ⋮, then Sort by › and Show as list.
+                FolderHeader(
+                    folder.name, subtitle, { f.go { ownId = folder.parentId; ownGroup = null } }, backFocus = backFocus,
+                    optional = listOf(
+                        BarButton(
+                            MenuAction("Rename ${folder.name}", SkyIcon.Edit) {
+                                f.dialogs.naming = NameSpec("Rename folder", folder.name, "Only the name in this app changes.", "Rename") { f.organizer.renameOwn(folder.id, it) }
+                            },
+                            iconOnly = true,
+                        ),
+                        BarButton(
+                            MenuAction("New folder inside ${folder.name}", SkyIcon.Add) {
+                                f.dialogs.naming = NameSpec(
+                                    "New folder inside ${folder.name}", "",
+                                    "Give it any name, then choose the folders and videos it shows. Nothing on your disk changes.", "Create",
+                                ) { name -> f.organizer.createOwn(name, parentId = folder.id)?.let { id -> f.data.own.firstOrNull { it.id == id }?.let(f::chooseOwn) } }
+                            },
+                            iconOnly = true,
+                        ),
+                        selectButton(tiles.isNotEmpty()) { f.hub.folderPage = page; f.hub.folderKeys = emptySet() },
+                    ),
+                    more = listOfNotNull(
+                        MenuAction("Add or remove files/folders…", SkyIcon.FolderAdd) { f.chooseOwn(folder) },
+                        if (singles.isEmpty()) null else MenuAction(
                             if (folder.grouped) "Show single videos one by one" else "Group single videos into folders by name",
-                            { f.organizer.setOwnGrouped(folder.id, !folder.grouped) },
-                        )
-                    }
-                    SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = tiles.isNotEmpty())
-                    FolderSearchField(f.hub, "Search here", Modifier.width(200.dp).focusRequester(searchFocus))
+                            if (folder.grouped) SkyIcon.Queue else SkyIcon.Grid,
+                        ) { f.organizer.setOwnGrouped(folder.id, !folder.grouped) },
+                    ) + ((if (folder.grouped) sortActions(f) else emptyList()) + layoutActions(f)).asGroup(),
+                    primary = { SkyButton("Play all", { f.play(everything) }, enabled = everything.isNotEmpty(), icon = SkyIcon.Play) },
+                ) {
+                    FolderSearchField(f.hub, search, "Search here")
                     ViewButton(page, actors = tiles.any { it is FolderTile }, videos = tiles.any { it is VideoTile })
-                    SkyMenuButton(SkyIcon.MoreVert, "Folder options", (if (folder.grouped) sortActions(f) else emptyList()) + layoutActions(f))
-                    SkyButton("Play all", { f.play(everything) }, enabled = everything.isNotEmpty(), icon = SkyIcon.Play)
                 }
             }
             if (folder.isEmpty && children.isEmpty()) {
@@ -1260,7 +1279,7 @@ private fun SetPage(f: Folders) {
             )
             return@ActorSwitch
         }
-        val searchFocus = remember { FocusRequester() }
+        val search = remember { SearchBox() }
         // A focused card that leaves (hidden, renamed, gone in a scan) gives the focus to a card in view, else to Back.
         val comeback = remember { FocusComeback() }
         val backFocus = remember { FocusRequester() }
@@ -1292,7 +1311,7 @@ private fun SetPage(f: Folders) {
             f.videoTiles(directSingles.filter { f.matches(it.file.name) }, page),
         )
 
-        Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().searchKey(search), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (f.hub.folderPage == page) {
                 val keys = f.hub.folderKeys
                 val allKeys = tiles.mapNotNull { tile ->
@@ -1330,33 +1349,41 @@ private fun SetPage(f: Folders) {
                 )
             } else {
                 val subtitle = "${plural(children.size + directFolders.size + (groups?.size ?: 0), "folder")} · ${plural(videos.size, "video")}"
-                FolderHeader(set.name, subtitle, { f.go { setId = set.parentId; setGroup = null } }, backFocus = backFocus) {
-                    SkyIconButton(SkyIcon.Edit, "Rename ${set.name}", {
-                        f.dialogs.naming = NameSpec("Rename virtual folder", set.name, "Only the name in this app changes.", "Rename") { f.organizer.renameSet(set.id, it) }
-                    })
-                    // The ways to add, in one menu (M3 review).
-                    MenuTextButton(
-                        "Add", SkyIcon.Add,
-                        listOf(
-                            MenuAction("Folders to sort by name…", SkyIcon.Folder) { f.chooseSet(set) },
-                            MenuAction("A folder as it is…", SkyIcon.Computer, hint = "PC or network") { f.chooseDirectSet(set) },
-                            MenuAction("New folder inside…", SkyIcon.Add) {
-                                f.dialogs.naming = NameSpec(
-                                    "New folder inside ${set.name}", "",
-                                    "Give it any name, then choose the folders and videos it reads. Nothing on your disk changes.", "Create",
-                                ) { name -> f.organizer.createSet(name, parentId = set.id)?.let { id -> f.data.sets.firstOrNull { it.id == id }?.let(f::chooseSet) } }
+                FolderHeader(
+                    set.name, subtitle, { f.go { setId = set.parentId; setGroup = null } }, backFocus = backFocus,
+                    optional = listOfNotNull(
+                        BarButton(
+                            MenuAction("Rename ${set.name}", SkyIcon.Edit) {
+                                f.dialogs.naming = NameSpec("Rename virtual folder", set.name, "Only the name in this app changes.", "Rename") { f.organizer.renameSet(set.id, it) }
                             },
+                            iconOnly = true,
                         ),
-                        primary = false,
-                    )
-                    if (set.hidden.isNotEmpty()) {
-                        SkyButton("Show hidden actors (${set.hidden.size})", { f.organizer.restoreSubfolders(set.id) }, primary = false, icon = SkyIcon.Refresh)
-                    }
-                    SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = tiles.isNotEmpty())
-                    FolderSearchField(f.hub, "Search here", Modifier.width(200.dp).focusRequester(searchFocus))
+                        // The ways to add, in one menu (M3 review); in the ⋮ they open beside "Add".
+                        BarButton(
+                            MenuAction(
+                                "Add", SkyIcon.Add,
+                                children = listOf(
+                                    MenuAction("Folders to sort by name…", SkyIcon.Folder) { f.chooseSet(set) },
+                                    MenuAction("A folder as it is…", SkyIcon.Computer, hint = "PC or network") { f.chooseDirectSet(set) },
+                                    MenuAction("New folder inside…", SkyIcon.Add) {
+                                        f.dialogs.naming = NameSpec(
+                                            "New folder inside ${set.name}", "",
+                                            "Give it any name, then choose the folders and videos it reads. Nothing on your disk changes.", "Create",
+                                        ) { name -> f.organizer.createSet(name, parentId = set.id)?.let { id -> f.data.sets.firstOrNull { it.id == id }?.let(f::chooseSet) } }
+                                    },
+                                ),
+                            ),
+                        ),
+                        if (set.hidden.isEmpty()) null else BarButton(
+                            MenuAction("Show hidden actors (${set.hidden.size})", SkyIcon.Refresh) { f.organizer.restoreSubfolders(set.id) },
+                        ),
+                        selectButton(tiles.isNotEmpty()) { f.hub.folderPage = page; f.hub.folderKeys = emptySet() },
+                    ),
+                    more = sortActions(f) + layoutActions(f),
+                    primary = { SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play) },
+                ) {
+                    FolderSearchField(f.hub, search, "Search here")
                     ViewButton(page, actors = tiles.any { it is FolderTile }, videos = tiles.any { it is VideoTile })
-                    SkyMenuButton(SkyIcon.MoreVert, "Folder options", sortActions(f) + layoutActions(f))
-                    SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)
                 }
                 if (set.folders.isNotEmpty()) {
                     ReadsFromRow(set.folders, onRemove = { path ->
@@ -1450,8 +1477,8 @@ private fun PhysicalFolderPage(f: Folders, path: String, onBack: () -> Unit, onO
         if (subs.isNotEmpty() && videos.isNotEmpty()) add(LabelTile("label:videos", "Videos"))
         addAll(f.videoTiles(videos, page))
     }
-    val searchFocus = remember { FocusRequester() }
-    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val search = remember { SearchBox() }
+    Column(Modifier.fillMaxSize().searchKey(search), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (f.hub.folderPage == page) {
             val keys = f.hub.folderKeys
             val selectable = tiles.mapNotNull { if (it is VideoTile) "file:" + it.entry.path else (it as? FolderTile)?.key }
@@ -1471,12 +1498,14 @@ private fun PhysicalFolderPage(f: Folders, path: String, onBack: () -> Unit, onO
         } else {
             val name = File(path).name.ifBlank { path }
             val subtitle = "${plural(content?.first?.size ?: 0, "folder")} · ${plural(everything.size, "video")}"
-            FolderHeader(name, subtitle, onBack) {
-                SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = tiles.isNotEmpty())
-                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp).focusRequester(searchFocus))
+            FolderHeader(
+                name, subtitle, onBack,
+                optional = listOf(selectButton(tiles.isNotEmpty()) { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }),
+                more = layoutActions(f),
+                primary = { SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play) },
+            ) {
+                FolderSearchField(f.hub, search, "Search here")
                 ViewButton(page, actors = tiles.any { it is FolderTile }, videos = tiles.any { it is VideoTile })
-                SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
-                SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)
             }
         }
         TileGrid(

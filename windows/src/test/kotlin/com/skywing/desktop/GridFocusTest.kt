@@ -29,6 +29,9 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -363,7 +366,10 @@ class GridFocusTest {
         }
     }
 
-    @Test fun escInASearchWithTextClearsItAndStaysThere() {
+    /** A page's search while its box is closed (canvas board 3): the button that opens it. */
+    private fun searchButton() = compose.onNode(hasText("Search here") and hasClickAction() and hasSetTextAction().not())
+
+    @Test fun escInASearchWithTextClearsAndClosesItAndTheButtonKeepsTheFocus() {
         val f = folders()
         f.hub.query = "ab"
         var backs = 0
@@ -372,15 +378,15 @@ class GridFocusTest {
         focused().performKeyInput { pressKey(Key.Escape) }
         compose.waitForIdle()
         assertEquals("", f.hub.query)
-        compose.onNodeWithContentDescription("Search here").assertIsFocused()
+        searchButton().assertIsFocused()
         assertEquals(0, backs)
     }
 
-    @Test fun escInAnEmptySearchGoesBack() {
+    @Test fun escOnAClosedSearchGoesBack() {
         val f = folders()
         var backs = 0
         actorPageWithBackKeys(f) { backs++; true }
-        compose.onNodeWithContentDescription("Search here").requestFocus()
+        searchButton().requestFocus()
         focused().performKeyInput { pressKey(Key.Escape) }
         compose.waitForIdle()
         assertEquals(1, backs)
@@ -670,16 +676,16 @@ class GridFocusTest {
     }
 
     @Test fun focusThatMovedOnPurposeStaysWhenACardLeaves() {
-        // The search field has the focus (as when typing filters the cards): a card that goes takes nothing with it.
+        // The search has the focus (as when typing filters the cards): a card that goes takes nothing with it.
         val one = clip("ada one", 1)
         val two = clip("ada two", 2)
         var videos by mutableStateOf(listOf(one, two))
         changingActorPage { videos }
-        compose.onNodeWithContentDescription("Search here").requestFocus()
+        searchButton().requestFocus()
         compose.waitForIdle()
         videos = listOf(one)
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Search here").assertIsFocused()
+        searchButton().assertIsFocused()
     }
 
     @Test fun escInAGridPagesSearchClearsItFirstThenGoesBack() {
@@ -694,7 +700,7 @@ class GridFocusTest {
         focused().performKeyInput { pressKey(Key.Escape) }
         compose.waitForIdle()
         assertEquals("" to id, hub.query to hub.ownId)
-        compose.onNodeWithContentDescription("Search here").assertIsFocused()
+        searchButton().assertIsFocused()
         focused().performKeyInput { pressKey(Key.Escape) }
         compose.waitForIdle()
         assertNull(hub.ownId)
