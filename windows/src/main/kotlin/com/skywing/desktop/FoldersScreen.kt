@@ -655,10 +655,14 @@ private fun layoutActions(f: Folders): List<MenuAction> {
     )
 }
 
-private fun sortActions(f: Folders): List<MenuAction> = ACTOR_SORTS.map { (sort, label) ->
-    val mark = if (f.prefs.sort == sort) (if (f.prefs.descending) "  ↓" else "  ↑") else ""
-    MenuAction(label + mark, SkyIcon.Sort) { f.organizer.selectSort(sort) }
-}
+/** One "Sort by ›" with the sorts and the order beside it (canvas boards 1 and 3). */
+private fun sortActions(f: Folders): List<MenuAction> = listOf(
+    sortMenu(
+        f.prefs.sort, f.prefs.descending,
+        onSort = { sort -> f.organizer.updatePrefs { it.copy(sort = sort) } },
+        onOrder = { descending -> f.organizer.updatePrefs { it.copy(descending = descending) } },
+    ),
+)
 
 /** The row under the tabs on a list page: the page's buttons on the right, or the selection bar while selecting. */
 @Composable

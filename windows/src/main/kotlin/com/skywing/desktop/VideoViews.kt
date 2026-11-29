@@ -210,7 +210,7 @@ internal class FocusComeback {
 private data class CardFocus(val key: String)
 
 /** How many frames a card that is coming into view is waited for before focus is given up. */
-private const val FOCUS_TRIES = 5
+internal const val FOCUS_TRIES = 5
 
 /**
  * Whether [requester]'s card took the keyboard focus. requestFocus says false when the card can't take it yet (a new

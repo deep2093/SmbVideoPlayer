@@ -8,8 +8,6 @@ internal data class VideoMenuState(
     val resumeAt: Double?,
     val watched: Boolean,
     val artworkOn: Boolean,
-    /** "Automatic" or "Chosen": where the picture comes from (step 2 names the exact source). */
-    val pictureHint: String,
 )
 
 /** What each item of the video menu does. */
@@ -28,27 +26,51 @@ internal class VideoMenuActions(
     val delete: (() -> Unit)? = null,
 )
 
-/** The menu of a video card, made for a PC: dividers, keys on the right, and Resume first when it is half watched. */
+/**
+ * The menu of a video card, made for a PC (canvas board 1): play, watched, Add to › / picture / rename, then File
+ * Explorer / Details / Select, and Delete last in the danger colour. Resume comes first when it is half watched.
+ */
 internal fun videoMenu(state: VideoMenuState, actions: VideoMenuActions): List<MenuAction> = listOfNotNull(
     MenuAction(
         state.resumeAt?.let { "Resume (${formatClock(it)})" } ?: "Play", SkyIcon.Play,
         shortcut = "Enter", action = actions.play,
     ),
-    MenuAction("Play from start", SkyIcon.Play, action = actions.playFromStart),
+    MenuAction("Play from start", SkyIcon.Replay, action = actions.playFromStart),
     if (state.watched) {
-        MenuAction("Mark as unwatched", SkyIcon.Check, dividerBefore = true) { actions.setWatched(false) }
+        MenuAction("Mark as unwatched", SkyIcon.VisibilityOff, dividerBefore = true) { actions.setWatched(false) }
     } else {
-        MenuAction("Mark as watched", SkyIcon.Check, dividerBefore = true) { actions.setWatched(true) }
+        MenuAction("Mark as watched", SkyIcon.Visibility, dividerBefore = true) { actions.setWatched(true) }
     },
-    if (state.artworkOn) MenuAction("Change picture…", SkyIcon.Image, hint = state.pictureHint, dividerBefore = true, action = actions.changePicture) else null,
-    MenuAction("Add to folder…", SkyIcon.Folder, dividerBefore = !state.artworkOn, action = actions.addToFolder),
-    MenuAction("Add to virtual folder…", SkyIcon.Grid, action = actions.addToVirtual),
+    MenuAction(
+        "Add to", SkyIcon.FolderAdd, dividerBefore = true,
+        children = listOf(
+            MenuAction("Folder…", SkyIcon.Folder, action = actions.addToFolder),
+            MenuAction("Virtual folder…", SkyIcon.Grid, action = actions.addToVirtual),
+        ),
+    ),
+    if (state.artworkOn) MenuAction("Change picture…", SkyIcon.Image, action = actions.changePicture) else null,
     MenuAction("Rename file…", SkyIcon.Edit, shortcut = "F2", action = actions.rename),
     MenuAction("Show in File Explorer", SkyIcon.Folder, dividerBefore = true, action = actions.showInExplorer),
     MenuAction("Details", SkyIcon.Info, shortcut = "Alt+Enter", action = actions.details),
-    MenuAction("Select", SkyIcon.Check, action = actions.select),
-    actions.delete?.let { MenuAction("Delete…", SkyIcon.Delete, shortcut = "Del", dividerBefore = true, action = it) },
+    MenuAction("Select", SkyIcon.SelectBox, action = actions.select),
+    actions.delete?.let { MenuAction("Delete…", SkyIcon.Delete, shortcut = "Del", dividerBefore = true, danger = true, action = it) },
 )
+
+/**
+ * "Sort by ›" in a page's ⋮ (canvas boards 1 and 3): the sorts of an actor list, then the order, each with a dot on
+ * the one in use. Choosing the sort in use again keeps its order.
+ */
+internal fun sortMenu(sort: String, descending: Boolean, onSort: (String) -> Unit, onOrder: (Boolean) -> Unit): MenuAction =
+    MenuAction(
+        "Sort by", SkyIcon.Sort, hint = ACTOR_SORTS.firstOrNull { it.first == sort }?.second,
+        children = listOf(MenuAction("Sort by", heading = true)) +
+            ACTOR_SORTS.map { (key, label) -> MenuAction(label, chosen = key == sort) { onSort(key) } } +
+            listOf(
+                MenuAction("Order", heading = true, dividerBefore = true),
+                MenuAction("Ascending", chosen = !descending) { onOrder(false) },
+                MenuAction("Descending", chosen = descending) { onOrder(true) },
+            ),
+    )
 
 /**
  * The menu of an actor card, the name in the actor list and the actor page: the same dividers and keys as the video menu.
@@ -58,7 +80,7 @@ internal fun videoMenu(state: VideoMenuState, actions: VideoMenuActions): List<M
 internal fun actorMenu(state: ActorMenuState, actions: ActorMenuActions): List<MenuAction> = listOfNotNull(
     if (state.onActorPage) null else MenuAction("Open", SkyIcon.Folder, shortcut = "Enter", action = actions.open),
     MenuAction("Play all", SkyIcon.Play, enabled = state.canPlay, action = actions.playAll),
-    MenuAction("Shuffle", SkyIcon.Queue, enabled = state.canPlay, action = actions.shuffle),
+    MenuAction("Shuffle", SkyIcon.Shuffle, enabled = state.canPlay, action = actions.shuffle),
     if (state.artworkOn) MenuAction("Change photo…", SkyIcon.Image, dividerBefore = true, action = actions.changePhoto) else null,
     if (state.canRename) MenuAction("Rename…", SkyIcon.Edit, shortcut = "F2", dividerBefore = !state.artworkOn, action = actions.rename) else null,
     when (state.folders.size) {
@@ -72,10 +94,10 @@ internal fun actorMenu(state: ActorMenuState, actions: ActorMenuActions): List<M
         )
     },
     MenuAction("Details", SkyIcon.Info, shortcut = "Alt+Enter", action = actions.details),
-    MenuAction("Select", SkyIcon.Check, action = actions.select),
+    MenuAction("Select", SkyIcon.SelectBox, action = actions.select),
     MenuAction(
         if (state.removal == ActorRemoval.HIDE) "Hide from ${state.folderName}" else "Take out of ${state.folderName}…",
-        SkyIcon.Close, dividerBefore = true, action = actions.remove,
+        SkyIcon.VisibilityOff, dividerBefore = true, action = actions.remove,
     ),
 )
 
@@ -147,7 +169,6 @@ internal fun libraryVideoMenu(
             resumeAt = at,
             watched = marks.isWatched(entry),
             artworkOn = artworkOn,
-            pictureHint = if (artwork?.row(com.skywing.desktop.artwork.ArtworkKeys.video(entry.path)) == null) "Automatic" else "Chosen",
         ),
         VideoMenuActions(
             play = { val files = queue.map { it.file }

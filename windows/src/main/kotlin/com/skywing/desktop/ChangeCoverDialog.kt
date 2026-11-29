@@ -205,6 +205,13 @@ private object RemotePictures {
     }
 }
 
+/** Where the picture of an item comes from, for the Change cover window: [row] is its saved choice, if any. */
+internal fun pictureSourceText(row: com.skywing.desktop.artwork.ArtworkOverride?): String = when {
+    row?.imageName == null -> "Showing the automatic picture"
+    row.manual -> "Showing a picture you chose"
+    else -> "Showing a portrait found online"
+}
+
 /**
  * Change cover, as on Android: tabbed sources (auto frame, folder collage, photo collage, StashDB, Google Images, a
  * picture from this PC, reset), and a position step that shows both card shapes before anything is saved. It opens as
@@ -344,6 +351,11 @@ internal fun ChangeCoverDialog(target: CoverTarget, onDismiss: () -> Unit) {
             ) {
                 Text("Change cover", color = theme.ink, style = MaterialTheme.typography.titleLarge)
                 Text(target.title, color = theme.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Where the picture comes from (it used to sit in the card menu; canvas board 1).
+                Text(
+                    pictureSourceText(remember(target.key, art.revision) { art.row(target.key) }),
+                    color = theme.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                )
                 val image = pending
                 val purpose = choosingVideos
                 if (purpose != null) {

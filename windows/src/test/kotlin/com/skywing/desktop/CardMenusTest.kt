@@ -14,40 +14,71 @@ class CardMenusTest {
 
     private fun menu(state: VideoMenuState, actions: VideoMenuActions = noActions) = videoMenu(state, actions)
 
-    private val half = VideoMenuState(resumeAt = 754.0, watched = false, artworkOn = true, pictureHint = "Automatic")
+    private val half = VideoMenuState(resumeAt = 754.0, watched = false, artworkOn = true)
 
     @Test fun videoMenuHalfWatched() {
         val items = menu(half)
+        // Canvas board 1 (owner, 2026-11-30): play, watched, Add to › / picture / rename, explorer / details / select.
         assertEquals(
             listOf(
-                "Resume (12:34)", "Play from start", "Mark as watched", "Change picture…", "Add to folder…",
-                "Add to virtual folder…", "Rename file…", "Show in File Explorer", "Details", "Select",
+                "Resume (12:34)", "Play from start", "Mark as watched", "Add to", "Change picture…", "Rename file…",
+                "Show in File Explorer", "Details", "Select",
             ),
             items.map { it.label },
         )
         assertEquals(
-            listOf("Mark as watched", "Change picture…", "Show in File Explorer"),
+            listOf("Mark as watched", "Add to", "Show in File Explorer"),
             items.filter { it.dividerBefore }.map { it.label },
         )
         assertEquals("Enter", items.first().shortcut)
         assertEquals("F2", items.first { it.label == "Rename file…" }.shortcut)
         assertEquals("Alt+Enter", items.first { it.label == "Details" }.shortcut)
+        assertEquals(listOf("Folder…", "Virtual folder…"), items.first { it.label == "Add to" }.children.map { it.label })
+    }
+
+    @Test fun eachVideoItemHasItsOwnIcon() {
+        val items = menu(half)
+        fun icon(label: String) = items.first { it.label == label }.icon
+        assertEquals(SkyIcon.Replay, icon("Play from start"))
+        assertEquals(SkyIcon.Visibility, icon("Mark as watched"))
+        assertEquals(SkyIcon.FolderAdd, icon("Add to"))
+        assertEquals(SkyIcon.SelectBox, icon("Select"))
+        assertEquals(SkyIcon.VisibilityOff, menu(half.copy(watched = true)).first { it.label == "Mark as unwatched" }.icon)
     }
 
     @Test fun videoMenuWatchedArtworkOff() {
-        val items = menu(VideoMenuState(resumeAt = null, watched = true, artworkOn = false, pictureHint = "Automatic"))
+        val items = menu(VideoMenuState(resumeAt = null, watched = true, artworkOn = false))
         assertEquals("Play", items[0].label)
         assertEquals("Mark as unwatched", items[2].label)
         assertTrue(items.none { it.label == "Change picture…" })
         assertEquals(
-            listOf("Mark as unwatched", "Add to folder…", "Show in File Explorer"),
+            listOf("Mark as unwatched", "Add to", "Show in File Explorer"),
             items.filter { it.dividerBefore }.map { it.label },
         )
     }
 
-    @Test fun changePictureShowsItsSource() {
-        assertEquals("Automatic", menu(half).first { it.label == "Change picture…" }.hint)
-        assertEquals("Chosen", menu(half.copy(pictureHint = "Chosen")).first { it.label == "Change picture…" }.hint)
+    @Test fun changePictureNamesNoSourceInTheMenu() {
+        // Where the picture comes from moved into the Change picture window (canvas board 1).
+        assertEquals(null, menu(half).first { it.label == "Change picture…" }.hint)
+    }
+
+    @Test fun addToOpensFolderOrVirtualFolder() {
+        val ran = mutableListOf<String>()
+        val actions = VideoMenuActions({}, {}, {}, {}, { ran += "folder" }, { ran += "virtual" }, {}, {}, {}, {})
+        menu(half, actions).first { it.label == "Add to" }.children.forEach { it.action() }
+        assertEquals(listOf("folder", "virtual"), ran)
+    }
+
+    @Test fun thePictureWindowSaysWhereThePictureComesFrom() {
+        assertEquals("Showing the automatic picture", pictureSourceText(null))
+        assertEquals(
+            "Showing a picture you chose",
+            pictureSourceText(com.skywing.desktop.artwork.ArtworkOverride("k", com.skywing.desktop.artwork.ArtworkMode.CUSTOM, manual = true, imageName = "a.jpg")),
+        )
+        assertEquals(
+            "Showing a portrait found online",
+            pictureSourceText(com.skywing.desktop.artwork.ArtworkOverride("k", com.skywing.desktop.artwork.ArtworkMode.PORTRAIT, manual = false, imageName = "a.jpg")),
+        )
     }
 
     @Test fun menuItemsRunTheirActions() {
@@ -137,6 +168,8 @@ class CardMenusTest {
         assertEquals("Delete…", last.label)
         assertEquals("Del", last.shortcut)
         assertTrue(last.dividerBefore)
+        assertTrue(last.danger, "Delete is drawn in the danger colour")
+        assertTrue(items.dropLast(1).none { it.danger })
         shortcutAction(items, "Del")!!.action()
         assertTrue(deleted)
         assertTrue(menu(half).none { it.label == "Delete…" }, "no Delete where the page can't delete")
@@ -213,6 +246,26 @@ class CardMenusTest {
         assertEquals("Enter", items.first { it.label == "Open" }.shortcut)
         assertEquals("F2", items.first { it.label == "Rename…" }.shortcut)
         assertEquals("Alt+Enter", items.first { it.label == "Details" }.shortcut)
+        assertEquals(SkyIcon.Shuffle, items.first { it.label == "Shuffle" }.icon)
+        assertEquals(SkyIcon.SelectBox, items.first { it.label == "Select" }.icon)
+        assertEquals(SkyIcon.VisibilityOff, items.last().icon)
+    }
+
+    @Test fun theSortMenuHasTheSortsAndTheOrder() {
+        val ran = mutableListOf<String>()
+        val sort = sortMenu("COUNT", descending = true, onSort = { ran += it }, onOrder = { ran += "descending=$it" })
+        assertEquals("Sort by", sort.label)
+        assertEquals("Number of videos", sort.hint)
+        assertEquals(
+            listOf("Sort by", "Name", "Number of videos", "Latest by date", "Total size", "Order", "Ascending", "Descending"),
+            sort.children.map { it.label },
+        )
+        assertEquals(listOf("Sort by", "Order"), sort.children.filter { it.heading }.map { it.label })
+        assertEquals(listOf("Number of videos", "Descending"), sort.children.filter { it.chosen == true }.map { it.label })
+        assertTrue(sort.children.first { it.label == "Order" }.dividerBefore)
+        sort.children.first { it.label == "Name" }.action()
+        sort.children.first { it.label == "Ascending" }.action()
+        assertEquals(listOf("NAME", "descending=false"), ran)
     }
 
     @Test fun actorMenuArtworkOff() {
