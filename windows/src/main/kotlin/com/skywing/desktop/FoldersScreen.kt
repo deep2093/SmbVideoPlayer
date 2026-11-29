@@ -459,7 +459,10 @@ internal fun FoldersScreen(
 
     // Esc and Alt+← go back as the mouse back button does (spec 5.10); a search with text takes Esc first.
     val backKeys = Modifier.backKeys({ hub.navigateBack(organizer.data) }, onKeyboardBack)
-    Column(Modifier.fillMaxSize().then(backKeys), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Ctrl+F goes to the list's search; an open folder page has its own (this preview would run before its).
+    val listSearch = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize().then(backKeys).then(if (inside) Modifier else Modifier.searchKey(listSearch)),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!inside) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 PageTitle(
@@ -472,7 +475,7 @@ internal fun FoldersScreen(
                     },
                     Modifier.weight(1f),
                 )
-                FolderSearchField(hub, "Search " + prefs.tabName(hub.tab).lowercase(), Modifier.width(300.dp))
+                FolderSearchField(hub, "Search " + prefs.tabName(hub.tab).lowercase(), Modifier.width(300.dp).focusRequester(listSearch))
             }
             FolderTabsRow(f)
         }
@@ -734,13 +737,14 @@ private fun MatchPage(f: Folders) {
     val page = "match:" + folder.id
     val all = f.members?.match?.get(folder.id).orEmpty()
     val videos = all.filter { f.matches(it.file.name) }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val searchFocus = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (f.hub.folderPage == page) {
             VideoSelectionBar(f, page, videos)
         } else {
             FolderHeader(folder.name, plural(all.size, "video"), { f.go { matchId = null } }) {
                 SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = videos.isNotEmpty())
-                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp))
+                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp).focusRequester(searchFocus))
                 ViewButton(page, actors = false, videos = true)
                 SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
                 SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)
@@ -1322,7 +1326,8 @@ private fun PhysicalFolderPage(f: Folders, path: String, onBack: () -> Unit, onO
         if (subs.isNotEmpty() && videos.isNotEmpty()) add(LabelTile("label:videos", "Videos"))
         addAll(f.videoTiles(videos, page))
     }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val searchFocus = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (f.hub.folderPage == page) {
             val keys = f.hub.folderKeys
             val selectable = tiles.mapNotNull { if (it is VideoTile) "file:" + it.entry.path else (it as? FolderTile)?.key }
@@ -1344,7 +1349,7 @@ private fun PhysicalFolderPage(f: Folders, path: String, onBack: () -> Unit, onO
             val subtitle = "${plural(content?.first?.size ?: 0, "folder")} · ${plural(everything.size, "video")}"
             FolderHeader(name, subtitle, onBack) {
                 SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = tiles.isNotEmpty())
-                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp))
+                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp).focusRequester(searchFocus))
                 ViewButton(page, actors = true, videos = true)
                 SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
                 SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)

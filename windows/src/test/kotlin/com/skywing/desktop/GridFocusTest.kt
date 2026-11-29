@@ -216,6 +216,69 @@ class GridFocusTest {
         compose.onNodeWithText("Folder 000").assertIsFocused()
     }
 
+    private fun videos(count: Int) = (0 until count).map { clip("Video %02d".format(it), 1_000L + it) }
+
+    /** [content] between two buttons, so Tab has somewhere to go on either side. */
+    private fun betweenButtons(content: @Composable () -> Unit) {
+        compose.setContent {
+            Page {
+                Column(Modifier.size(900.dp, 700.dp)) {
+                    SkyButton("Before", {})
+                    Box(Modifier.weight(1f)) { content() }
+                    SkyButton("After", {})
+                }
+            }
+        }
+    }
+
+    @Test fun theVideosGridIsOneTabStop() {
+        val entries = videos(6)
+        val organizer = organizer()
+        betweenButtons { VideoGridView(entries, remember { LazyGridState() }, organizer, SelectionState(), emptyMap(), { _, _ -> }) }
+        compose.onNodeWithText("Before").requestFocus()
+        focused().performKeyInput { pressKey(Key.Tab) }
+        assertEquals("Video 00", focusedText(), "Tab goes into the grid on a card")
+        focused().performKeyInput { pressKey(Key.DirectionRight) }
+        assertEquals("Video 01", focusedText(), "the arrows move between cards")
+        focused().performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithText("After").assertIsFocused()
+    }
+
+    @Test fun theHomeGridIsOneTabStop() {
+        val model = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin"))).apply { all = videos(6) }
+        betweenButtons { HomeScreen(model, HubState(), emptyMap(), { _, _ -> }, { _, _ -> }, {}, {}) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Video 05").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Video 05").requestFocus()
+        focused().performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithText("After").assertIsFocused()
+    }
+
+    private fun pressCtrlF() = focused().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.F) } }
+
+    @Test fun ctrlFOnVideosFocusesItsSearch() {
+        val model = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin"))).apply { all = videos(4) }
+        val organizer = organizer()
+        compose.setContent {
+            Page {
+                Box(Modifier.size(1000.dp, 700.dp)) {
+                    VideosScreen(model, organizer, HubState(), SelectionState(), emptyMap(), { _, _ -> }, {}, { _, _ -> }, {}, {})
+                }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Video 02").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Video 02").requestFocus()
+        pressCtrlF()
+        compose.onNodeWithText("Search videos").assertIsFocused()
+    }
+
+    @Test fun ctrlFOnTheFoldersListFocusesItsSearch() {
+        showVirtualFolder(open = false)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Mix").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Mix").requestFocus()
+        pressCtrlF()
+        compose.onNodeWithText("Search virtual folders").assertIsFocused()
+    }
+
     @Test fun aBarIsOneTabStopAndItsArrowsMoveAlongIt() {
         compose.setContent {
             Column {
@@ -474,8 +537,8 @@ class GridFocusTest {
         compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick)
     }
 
-    /** The real Folders screen of a Virtual folder of four videos, two by Ada Moss and two by Bea Lund. */
-    private fun showVirtualFolder() {
+    /** The real Folders screen of a Virtual folder of four videos, two by Ada Moss and two by Bea Lund ([open]: else its list). */
+    private fun showVirtualFolder(open: Boolean = true) {
         val library = folder.resolve("Library").toFile().apply { mkdirs() }
         FolderOrganizerStore(folder.resolve("folders.bin")).save(
             OrganizerData(sets = listOf(VirtualSet(id = "test-set", name = "Mix", folders = listOf(library.absolutePath)))),
@@ -485,7 +548,7 @@ class GridFocusTest {
         model.all = listOf("Ada Moss - one.mp4", "Bea Lund - one.mp4", "Ada Moss - two.mkv", "Bea Lund - two.mkv").mapIndexed { i, name ->
             WindowsMediaEntry(File(library, name).absolutePath, "local", "PC", "Library", 1, 1_000L + i)
         }
-        val hub = HubState().apply { tab = 1; setId = "test-set" }
+        val hub = HubState().apply { tab = 1; if (open) setId = "test-set" }
         compose.setContent {
             Page {
                 Box(Modifier.size(800.dp, 650.dp)) {

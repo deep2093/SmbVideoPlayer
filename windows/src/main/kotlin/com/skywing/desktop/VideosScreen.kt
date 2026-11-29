@@ -18,6 +18,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +86,9 @@ internal fun VideosScreen(
         }.take(14)
     }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Ctrl+F anywhere on the page goes to its search (not while selecting, when the search isn't shown).
+    val searchFocus = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (selection.active) {
             SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched)
         } else {
@@ -96,7 +100,7 @@ internal fun VideosScreen(
                 )
                 // Esc clears what is typed first; in an empty search it goes back (shellBack).
                 SkyField(hub.videoQuery, { hub.videoQuery = it }, "Search videos",
-                    Modifier.width(260.dp).escClears(hub.videoQuery) { hub.videoQuery = "" }, leading = SkyIcon.Search)
+                    Modifier.width(260.dp).focusRequester(searchFocus).escClears(hub.videoQuery) { hub.videoQuery = "" }, leading = SkyIcon.Search)
             }
             // In a narrow window the actions go under the chips ([HeaderLine]), so Play all is never cut.
             HeaderLine(lead = { SkyChipBar(SOURCE_NAMES, hub.videoSource, { hub.videoSource = it }) }) {

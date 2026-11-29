@@ -653,13 +653,17 @@ internal fun VideoGridView(
             }
         }
     }
+    // One Tab stop, as the folder grids (spec 5.10): Tab leaves the grid at once and the arrows move between cards.
+    val exits = remember { TabExits() }
+    val focusManager = LocalFocusManager.current
     Box(
         modifier.fillMaxSize().ctrlWheel { views.step(VIDEOS_PAGE, it) }.viewKeys(VIDEOS_PAGE).boxSelect(state) { inside, additive, started ->
             if (started) boxBase = if (additive) selection.paths else emptySet()
             val byKey = shown.associateBy { it.path.lowercase() }
             selection.set(boxBase + inside.mapNotNull { byKey[it.toString()]?.path })
-        },
+        }.oneTabStop(exits, focusManager),
     ) {
+        TabExit(exits.before) { exits.open < 0 }
         LazyVerticalGrid(
             columns = cells(view, prefs.columns, LocalAdaptive.current),
             state = state,
@@ -699,6 +703,7 @@ internal fun VideoGridView(
             }
         }
         GridScrollbar(state, Modifier.align(Alignment.CenterEnd))
+        TabExit(exits.after) { exits.open > 0 }
     }
 }
 

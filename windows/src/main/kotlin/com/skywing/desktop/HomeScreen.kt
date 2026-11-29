@@ -77,7 +77,8 @@ internal fun HomeScreen(
                 // Continue watching cards are at least 260 dp, so the time left and the title stay readable.
                 val continueWidth = maxOf(260.dp, column)
                 KeepFirstItemAcrossColumns(hub.grid(HOME_PAGE))
-                LazyVerticalGrid(
+                // The whole page is one Tab stop (spec 5.10): the arrows move between its cards and See all.
+                OneTabStop(Modifier.fillMaxSize()) { LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     state = hub.grid(HOME_PAGE),
                     horizontalArrangement = Arrangement.spacedBy(gap),
@@ -109,7 +110,7 @@ internal fun HomeScreen(
                     items(shown, key = { "recent:" + it.path.lowercase() }) { entry ->
                         VideoCard(entry = entry, onClick = { onPlay(entry.file, recent.map { it.file }) })
                     }
-                }
+                } }
             }
         }
     }
