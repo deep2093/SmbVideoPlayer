@@ -200,7 +200,11 @@ internal fun ReviewSuggestionsWindow(
     var searching by remember { mutableStateOf(false) }
     val trusted = remember(art.settings.customEndpoint) { EndpointPolicy.hostOf(art.settings.customEndpoint) }
     val people = if (key == null) emptyList() else art.suggestions(key).take(NUMBER_KEYS.size)
+    // Skip with one folder waiting would only show it again.
+    val canSkip = queue.size > 1
     val place by produceState<ReviewPlace?>(null, key, organizer.data, library.all) {
+        // The folder before's place goes at once, not when this one's is found.
+        value = null
         value = key?.let { k -> withContext(Dispatchers.Default) { reviewPlace(k, organizer.data, library.all) } }
     }
 
@@ -214,8 +218,14 @@ internal fun ReviewSuggestionsWindow(
                     PortraitLookup.Outcome.Applied -> { message = null; session.finished(k) }
                     // Nothing was saved (no connection, the key): the folder stays, to try again.
                     is PortraitLookup.Outcome.Failed -> message = outcome.failure.message
-                    // The photo couldn't be read; the folder is set aside with the picture it has.
-                    else -> { message = "That photo couldn't be used, so the folder keeps its picture."; session.finished(k) }
+                    // The photo couldn't be read or saved. A folder the lookup set aside has left the queue and counts
+                    // as done; one still waiting (the save failed) stays, to try again.
+                    else -> if (art.reviewQueue().any { it.key == k }) {
+                        message = "That photo couldn't be saved. Try again, or pick another person."
+                    } else {
+                        message = "That photo couldn't be used, so the folder keeps its picture."
+                        session.finished(k)
+                    }
                 }
             } finally {
                 busy = false
@@ -223,9 +233,10 @@ internal fun ReviewSuggestionsWindow(
         }
     }
 
-    // The window takes the keyboard when it opens, so 1-9, S and Esc work at once.
+    // The window takes the keyboard when it opens, and again when Search again closes, so 1-9, S and Esc work at once.
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(searching) {
+        if (searching) return@LaunchedEffect
         repeat(FOCUS_TRIES) {
             if (tookFocus(focus)) return@LaunchedEffect
             withFrameNanos {}
@@ -241,7 +252,7 @@ internal fun ReviewSuggestionsWindow(
                     if (event.type != KeyEventType.KeyDown || !plain || searching) return@onPreviewKeyEvent false
                     when (val action = reviewKeyAction(event.key, people.size)) {
                         is ReviewKey.Use -> { choose(people[action.index]); true }
-                        ReviewKey.Skip -> { key?.let(session::skip); key != null }
+                        ReviewKey.Skip -> { if (canSkip) key?.let(session::skip); key != null }
                         ReviewKey.Close -> { onDismiss(); true }
                         null -> false
                     }
@@ -369,7 +380,7 @@ internal fun ReviewSuggestionsWindow(
                     color = theme.muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                 )
-                if (key != null) SkyButton("Skip", { session.skip(key) }, primary = false, enabled = !busy)
+                if (key != null) SkyButton("Skip", { session.skip(key) }, primary = false, enabled = !busy && canSkip)
                 SkyButton("Close", onDismiss, primary = false)
             }
         }
@@ -385,6 +396,7 @@ internal fun ReviewSuggestionsWindow(
                         message = when (val outcome = portraits.searchAgain(key, name)) {
                             PortraitLookup.Outcome.Suggested -> null
                             is PortraitLookup.Outcome.Failed -> outcome.failure.message
+                            PortraitLookup.Outcome.Skipped -> "Portrait lookup is off for this kind of folder, or you chose its picture."
                             else -> "Nothing found for $name."
                         }
                     } finally {

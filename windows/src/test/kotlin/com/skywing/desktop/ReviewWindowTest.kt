@@ -3,6 +3,9 @@ package com.skywing.desktop
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -127,12 +130,12 @@ class ReviewWindowTest {
     private val folderB = File(root.toFile(), "Folder B")
     private var closed = 0
 
-    /** The window with two drive folders waiting (A before B), or with [nothing] waiting. */
-    private fun open(nothing: Boolean = false): ArtworkRepository {
+    /** The window with [waiting] drive folders waiting (A, then B). */
+    private fun open(waiting: Int = 2): ArtworkRepository {
         val art = ArtworkRepository(root, ArtworkPreferences(node))
-        if (!nothing) runBlocking {
-            art.saveSuggestions(ArtworkKeys.originalFolder(folderA.path), listOf(person("Actor one"), person("Actor two")))
-            art.saveSuggestions(ArtworkKeys.originalFolder(folderB.path), listOf(person("Actor three")))
+        runBlocking {
+            if (waiting >= 1) art.saveSuggestions(ArtworkKeys.originalFolder(folderA.path), listOf(person("Actor one"), person("Actor two")))
+            if (waiting >= 2) art.saveSuggestions(ArtworkKeys.originalFolder(folderB.path), listOf(person("Actor three")))
         }
         val library = LibraryModel(WindowsMediaIndex(root.resolve("media-index.bin"))).apply {
             all = listOf(video(folderA, "Video 1.mkv"), video(folderA, "Video 2.mkv"), video(folderB, "Video 3.mkv"))
@@ -191,8 +194,15 @@ class ReviewWindowTest {
         assertTrue(art.suggestions(ArtworkKeys.originalFolder(folderA.path)).isEmpty())
     }
 
+    @Test fun withOneFolderWaitingThereIsNothingToSkipTo() {
+        open(waiting = 1)
+        waitFor("Files and drives › ${folderA.path}")
+
+        compose.onNode(hasText("Skip") and hasClickAction()).assertIsNotEnabled()
+    }
+
     @Test fun withNothingLeftItSaysSo() {
-        open(nothing = true)
+        open(waiting = 0)
 
         compose.onNodeWithText("No suggestions left. New ones come with the next portrait lookup.").assertExists()
         compose.onAllNodesWithText("Use this").assertCountEquals(0)

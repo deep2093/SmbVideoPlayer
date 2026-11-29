@@ -168,6 +168,8 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
         if (query.isEmpty()) return Outcome.NoMatch
         val settings = repo.settings
         if (!settings.portraitLookupWanted(ArtworkKeys.scopeOf(key))) return Outcome.Skipped
+        // A picture chosen by hand is never replaced (saveSuggestions would keep nothing).
+        if (repo.row(key)?.manual == true) return Outcome.Skipped
         val apiKey = repo.keys.get() ?: return Outcome.Failed(ProviderFailure.NO_KEY)
         val found = try {
             StashDb.search(query, apiKey, settings.customEndpoint.ifBlank { null })
