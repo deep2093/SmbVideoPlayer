@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -70,15 +71,19 @@ internal fun ContinueRow(
 ) {
     val scope = rememberCoroutineScope()
     val animate = LocalAnimationEffects.current
+    // Each card and gap is rounded to whole pixels, so a card that fits can end a few pixels past the edge.
+    val slack = with(LocalDensity.current) { 4.dp.roundToPx() }
     fun move(forward: Boolean) {
         val info = state.layoutInfo
         val visible = info.visibleItemsInfo
         if (visible.isEmpty()) return
+        val start = info.viewportStartOffset - slack
+        val end = info.viewportEndOffset + slack
         // The cards wholly in view. Forward, the first card cut off at the right edge (or the next one) starts the page;
         // back, the page before the first whole card. A card part-scrolled off at the left never counts as a page.
-        val whole = visible.filter { it.offset >= info.viewportStartOffset && it.offset + it.size <= info.viewportEndOffset }
+        val whole = visible.filter { it.offset >= start && it.offset + it.size <= end }
         val target = if (forward) {
-            visible.firstOrNull { it.offset + it.size > info.viewportEndOffset }?.index ?: (visible.last().index + 1)
+            visible.firstOrNull { it.offset + it.size > end }?.index ?: (visible.last().index + 1)
         } else {
             (whole.firstOrNull() ?: visible.first()).index - whole.size.coerceAtLeast(1)
         }.coerceIn(0, (items.size - 1).coerceAtLeast(0))

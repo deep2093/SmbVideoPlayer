@@ -103,6 +103,19 @@ class ContinueRowTest {
         assertTrue(abs(place("Clip 4").x - start) < 1f, "the cut-off card comes first: ${place("Clip 4").x} vs $start")
     }
 
+    @Test fun aCardThatEndsAFewPixelsPastTheEdgeCountsAsShown() {
+        // The layout pictures: Home's fourth card ended at the row's edge, rounding put it 1-3 px past, and › moved by
+        // three cards. Three cards (3 × 200 + 2 × 12 = 624 dp) in a row 3 px narrower must still be a page of three.
+        val width = with(compose.density) { (624.dp.toPx() - 3f).toDp() }
+        row(8, width = width)
+        val start = place("Clip 1").x
+
+        more.performClick()
+        compose.waitForIdle()
+
+        assertTrue(abs(place("Clip 4").x - start) < 1f, "the fourth card is now first: ${place("Clip 4").x} vs $start")
+    }
+
     @Test fun earlierGoesBack() {
         row(8)
         val start = place("Clip 1").x
