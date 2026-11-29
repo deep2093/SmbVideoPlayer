@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -164,6 +165,9 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
         )
     }
 }
+
+/** How far left of its column the idle video surface is placed, so the window clips it (it keeps its HWND). */
+internal val PARKED_VIDEO_OFFSET = (-4096).dp
 
 @Composable
 internal fun SkyWingWindowContent(
@@ -788,9 +792,11 @@ private fun SkyWingDesktopShell(
                     }
                     // Keep the AWT Canvas HWND alive across navigation. Removing SwingPanel
                     // destroys the native window while libmpv still renders into it.
-                    // A one-dp placeholder preserves the component's lifecycle in other pages.
+                    // On other pages it stays, 1 × 1 dp, left of the window where the window clips it (a strip under
+                    // the page drew a black line, M3 review); the same Canvas and HWND, so nothing is torn down.
                     SwingPanel(
-                        modifier = if (fullscreen || playerShown) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().height(1.dp),
+                        modifier = if (fullscreen || playerShown) Modifier.fillMaxWidth().weight(1f)
+                            else Modifier.width(1.dp).height(1.dp).offset(x = PARKED_VIDEO_OFFSET),
                         factory = {
                             Canvas().apply {
                                 background = java.awt.Color.BLACK
