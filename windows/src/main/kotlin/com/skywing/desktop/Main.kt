@@ -727,6 +727,10 @@ private fun SkyWingDesktopShell(
         // The whole selection at once: one read and one write of each store, and one revision.
         playbackScope.launch(Dispatchers.IO) { runCatching { records.setWatched(files, watched) } }
     }
+    // Remove from Continue watching: the place is kept for Resume. Written off the screen thread, as above.
+    val hideFromContinue: (List<File>) -> Unit = { files ->
+        playbackScope.launch(Dispatchers.IO) { runCatching { records.hideFromContinue(files) } }
+    }
     val playOne: (File, List<File>) -> Unit = { file, files -> playQueue(file, files, autoNext = false) }
     val playerShown = selected == NOW_PLAYING
     val nowPlaying = currentFile?.let { NowPlaying(it.nameWithoutExtension, paused, if (duration > 0) (playbackTime / duration).toFloat() else 0f) }
@@ -773,7 +777,10 @@ private fun SkyWingDesktopShell(
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             CompositionLocalProvider(LocalCovers provides covers, LocalSearchTargets provides searchTargets) { when (selected) {
                                 "Home" -> HomeScreen(library, hub, history, playOne, { file, position -> openVideo(file, listOf(file), position) },
-                                    { go("Videos") }) { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } }
+                                    { go("Videos") }, { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
+                                    organizer = organizer, marks = marks, onSetWatched = setWatched, onRename = { renameTarget = it },
+                                    onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
+                                    onHideFromContinue = hideFromContinue)
                                 "Folders" -> FoldersScreen(library, organizer, hub, history,
                                     playOne,
                                     { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } },
@@ -787,7 +794,7 @@ private fun SkyWingDesktopShell(
                                 "Videos" -> VideosScreen(library, organizer, hub, selection, history, playOne, { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } }, { file, position -> openVideo(file, listOf(file), position) }, { renameTarget = it },
                                     onAddFolder = { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
                                     onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
-                                    onSetWatched = setWatched, marks = marks)
+                                    onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue)
                                 "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
                                     onPendingTaken = { pendingFolder = null }) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
