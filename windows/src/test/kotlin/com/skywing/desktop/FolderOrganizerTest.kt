@@ -30,6 +30,18 @@ class FolderOrganizerTest {
         assertEquals(listOf("Leo Marsh Movie"), WindowsVirtualNames.of("Leo Marsh movie part 2.mp4", GroupingSwitches(firstTwoWords = false)))
     }
 
+    /** Android's dash and comma sets: an en dash, an em dash, a minus sign, a wide comma and an ideographic comma. */
+    @Test fun otherDashesAndCommasCountLikeTheirPlainOnes() {
+        assertEquals(listOf("Jane Roe", "Mary Major"), WindowsVirtualNames.of("Jane Roe, Mary Major– Night Out - Studio- 23.07.22.mp4"))
+        assertEquals(listOf("Mary Major"), WindowsVirtualNames.of("Mary Major — Scene.mp4"))
+        assertEquals(listOf("Mary Major"), WindowsVirtualNames.of("Mary Major−Scene.mp4"))
+        assertEquals(listOf("Jane Roe", "Mary Major"), WindowsVirtualNames.of("Jane Roe，Mary Major - Scene.mp4"))
+        assertEquals(listOf("Jane Roe", "Mary Major"), WindowsVirtualNames.of("Jane Roe、Mary Major.mp4"))
+        // The switches still decide: with the dash rule off, the long dash stays inside the name.
+        assertEquals(listOf("Mary Major — Scene"), WindowsVirtualNames.of("Mary Major — Scene.mp4", GroupingSwitches(stopAtHyphen = false, firstTwoWords = false)))
+        assertEquals(listOf("Jane Roe， Mary Major"), WindowsVirtualNames.of("Jane Roe， Mary Major - Scene.mp4", GroupingSwitches(splitAtCommas = false)))
+    }
+
     @Test fun membersIncludeFolderContentsAndSingleFiles() {
         val shown = FolderLogic.members(listOf("c:\\videos\\films"), listOf("C:\\Videos\\Other\\Peter - holiday.mp4"), library)
         assertEquals(4, shown.size)

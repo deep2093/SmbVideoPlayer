@@ -216,6 +216,12 @@ internal class WindowsMediaIndex(private val testIndexPath: Path? = null) {
 }
 
 internal object WindowsVirtualNames {
+    /** What counts as a dash, as on Android: "-", the hyphens and dashes U+2010-2015, minus, small and wide hyphen-minus. */
+    internal val DASHES: Set<Char> = setOf('-', '‐', '‑', '‒', '–', '—', '―', '−', '﹘', '﹣', '－')
+
+    /** What counts as a comma, as on Android: ",", the wide comma and the ideographic comma. */
+    internal val COMMAS: Set<Char> = setOf(',', '，', '、')
+
     private val leadingTag = Regex("^\\s*(\\[[^\\]]*\\]|\\([^)]*\\))")
     private val spaces = Regex("\\s+")
     private val trailingNumber = Regex("\\s+(?:part\\s*)?\\d+$", RegexOption.IGNORE_CASE)
@@ -231,11 +237,11 @@ internal object WindowsVirtualNames {
             val tag = leadingTag.find(text) ?: break
             text = text.substring(tag.range.last + 1).trimStart()
         }
-        val hyphen = text.indexOf('-')
+        val hyphen = text.indexOfFirst { it in DASHES }
         val cutAtHyphen = rules.stopAtHyphen && hyphen >= 0
         val head = if (cutAtHyphen) text.substring(0, hyphen) else text
-        val splitAtComma = rules.splitAtCommas && ',' in head
-        var names = (if (splitAtComma) head.split(',') else listOf(head))
+        val splitAtComma = rules.splitAtCommas && head.any { it in COMMAS }
+        var names = (if (splitAtComma) head.split(*COMMAS.toCharArray()) else listOf(head))
             .map(::clean).filter(String::isNotBlank)
         if (rules.firstTwoWords && !cutAtHyphen && !splitAtComma) {
             names = names.map { it.split(' ').filter(String::isNotBlank).take(2).joinToString(" ") }
@@ -247,7 +253,10 @@ internal object WindowsVirtualNames {
     private fun clean(part: String): String = part.trim().trimStart { !it.isLetterOrDigit() }
         .replace(spaces, " ")
         .replace(trailingNumber, "")
-        .trim(' ', '-', '_', '.', ',', ';', ':')
+        .trim { it in TRIMMED }
+
+    /** Trimmed from both ends of a name: spaces, "_", ".", ";", ":", and every dash and comma. */
+    private val TRIMMED: Set<Char> = setOf(' ', '_', '.', ';', ':') + DASHES + COMMAS
 }
 
 internal data class WindowsCustomFolder(val name: String, val paths: List<String>)
