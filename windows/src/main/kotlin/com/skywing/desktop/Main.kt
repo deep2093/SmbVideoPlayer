@@ -760,7 +760,10 @@ private fun SkyWingDesktopShell(
                         fullscreen -> Modifier.weight(1f).fillMaxHeight()
                         playerShown -> Modifier.weight(1f).fillMaxHeight().padding(12.dp)
                         else -> Modifier.weight(1f).fillMaxHeight()
-                            .padding(start = adaptive.pagePadding, end = adaptive.pagePadding, top = 16.dp, bottom = 12.dp)
+                            .padding(
+                                start = pageStartPadding(adaptive.pagePadding, actorPage = selected == "Folders" && hub.onActorPage),
+                                end = adaptive.pagePadding, top = 16.dp, bottom = 12.dp,
+                            )
                     },
                 ) {
                     if (!fullscreen && adaptive.navigation == NavigationShape.TopTabs) {

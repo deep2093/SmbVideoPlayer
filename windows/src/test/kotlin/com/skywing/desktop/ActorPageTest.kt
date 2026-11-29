@@ -175,10 +175,24 @@ class ActorPageTest {
         assertEquals(320.dp, actorListWidth(1200.dp))
     }
 
-    /** The owner found the 33 dp photos too small even maximised (2026-11-29): they grow with the list. */
+    /** The owner found the photos too small even maximised (2026-11-29, twice): 72 dp, and 60 dp in the narrower list. */
     @Test fun theListPhotosGrowWithTheList() {
-        assertEquals(48.dp, actorListPhotoWidth(260.dp))
-        assertEquals(56.dp, actorListPhotoWidth(320.dp))
+        assertEquals(60.dp, actorListPhotoWidth(260.dp))
+        assertEquals(72.dp, actorListPhotoWidth(320.dp))
+    }
+
+    /** The page's usual 32 dp margin looked like a gap before the framed list (owner, 2026-11-29): 16 dp there. */
+    @Test fun anActorPageStartsCloserToTheRail() {
+        assertEquals(16.dp, pageStartPadding(32.dp, actorPage = true))
+        assertEquals(16.dp, pageStartPadding(24.dp, actorPage = true))
+        assertEquals(16.dp, pageStartPadding(16.dp, actorPage = true))
+        assertEquals(32.dp, pageStartPadding(32.dp, actorPage = false))
+    }
+
+    @Test fun withoutTheListTheActorPageKeepsItsUsualMargin() {
+        assertEquals(16.dp, actorPageInset(32.dp, showList = false), "16 + 16 = the usual 32 dp")
+        assertEquals(8.dp, actorPageInset(24.dp, showList = false))
+        assertEquals(0.dp, actorPageInset(32.dp, showList = true), "the list starts 16 dp from the rail")
     }
 
     @Test fun studioCardsShareTheRow() {

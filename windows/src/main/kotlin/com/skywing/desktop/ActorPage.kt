@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import com.skywing.desktop.ui.theme.SerifNames
 import com.skywing.desktop.ui.theme.SkyMotion
 import com.skywing.desktop.ui.theme.SkyRadius
@@ -303,8 +304,18 @@ private val LIST_FROM = 900.dp
 /** The actor list's width: 260 dp, and 320 dp from a 1200 dp page, so longer names fit (M3 review). */
 internal fun actorListWidth(pageWidth: Dp): Dp = if (pageWidth >= 1200.dp) 320.dp else 260.dp
 
-/** The width of a photo (3:4) in the actor list: 56 dp in the 320 dp list, 48 dp below (owner: 33 dp was too small). */
-internal fun actorListPhotoWidth(listWidth: Dp): Dp = if (listWidth >= 320.dp) 56.dp else 48.dp
+/** The width of a photo (3:4) in the actor list: 72 dp in the 320 dp list, 60 dp below (owner, 2026-11-29). */
+internal fun actorListPhotoWidth(listWidth: Dp): Dp = if (listWidth >= 320.dp) 72.dp else 60.dp
+
+/** An actor page's start margin: its framed list comes 16 dp after the rail, not the usual 32 (owner, 2026-11-29). */
+private val ACTOR_PAGE_START = 16.dp
+
+/** The page's start margin, by the page: [ACTOR_PAGE_START] on an actor page, else the usual [pagePadding]. */
+internal fun pageStartPadding(pagePadding: Dp, actorPage: Boolean): Dp = if (actorPage) ACTOR_PAGE_START else pagePadding
+
+/** What an actor page without its list adds at its start, so its header keeps the page's usual margin. */
+internal fun actorPageInset(pagePadding: Dp, showList: Boolean): Dp =
+    if (showList) 0.dp else (pagePadding - ACTOR_PAGE_START).coerceAtLeast(0.dp)
 private val HEADER_OPEN = 184.dp
 private val HEADER_SLIM = 60.dp
 
@@ -387,7 +398,8 @@ internal fun ActorPage(
         val showList = maxWidth >= LIST_FROM
         val showCards = maxWidth >= LIST_FROM
         val listWidth = actorListWidth(maxWidth)
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        val inset = actorPageInset(LocalAdaptive.current.pagePadding, showList)
+        Row(Modifier.fillMaxSize().padding(start = inset), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             if (showList) {
                 ActorList(
                     alphabetical, actor, shown, folderName, onOpenActor, menuOf, comeback, actorListPhotoWidth(listWidth),
