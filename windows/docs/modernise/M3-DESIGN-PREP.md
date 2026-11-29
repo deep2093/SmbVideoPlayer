@@ -339,7 +339,7 @@ What M3 adds, component by component:
 
 | Surface | Empty | Loading | Trouble | Long or many |
 |---|---|---|---|---|
-| Home | First run: `SkyEmptyState`, "Add a folder to see your videos here", Add folder button. A row with nothing in it is hidden. | One row of `SkySkeleton` cards (no shimmer with animations off) | A network folder offline: its cards stay, with a "Can't reach drive" chip | Titles on one line with an ellipsis; the full title is in the tooltip and the accessible name |
+| Home | First run: `SkyEmptyState`, "Add a folder to see your videos here", Add folder button. A row with nothing in it is hidden. | One row of `SkySkeleton` cards (no shimmer with animations off) | A network folder offline: its cards stay, with a "Can't reach drive" chip | Titles on one line with an ellipsis; the full title is in the accessible name. A cut title slides sideways while the pointer rests on its card or the card has the keyboard focus; with Animation effects off it shows in a tooltip instead (next build, 2026-11-29) |
 | Folders, Videos | "No folders yet" or "No videos match" with one button | Skeleton cards, keeping the page's own scroll position | As Home | 5,000+ items: lazy grids only, pictures at the size shown (M1) |
 | Settings | Search with no result: "No settings match '…'" | Live values (screen, GPU) show "Checking…" | A value that can't be read says so, never a guess (M2 rule) | Rows wrap their subtitle; controls never shrink under 40 dp |
 | Window | First start | | Monitor gone: rule 3 | 4K at 100 % up to 1600 × 1000 dp |

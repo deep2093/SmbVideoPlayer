@@ -109,6 +109,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.heightIn
+import com.skywing.desktop.ui.adaptive.InputMode
 import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import com.skywing.desktop.ui.theme.SkyMotion
 import com.skywing.desktop.ui.theme.SkyRadius
@@ -364,11 +365,11 @@ internal fun SkyIconButton(
 internal val LocalAnimationEffects = staticCompositionLocalOf { SkyMotion.animations }
 
 /**
- * A card's title on one line, cut with "…" when it doesn't fit. While the card is [active] (the pointer rests on it, or it
- * has the focus with the keyboard in use) a cut title slides sideways so the whole name passes by, three times at most, starting after
- * 600 ms (owner, 2026-11-29). It goes back when the card stops being active. With Windows' Animation effects off nothing
- * moves: a cut title gets a tooltip with the whole name instead (M3 review), wrapping the title, not the card, so the
- * card keeps its own name and focus. A title that fits never moves and gets no tooltip.
+ * A card's title on one line, cut with "…" when it doesn't fit. Once the card has been [active] for 600 ms (the pointer
+ * rests on it, or it has the focus with the keyboard in use) a cut title slides sideways so the whole name passes by,
+ * three times at most (owner, 2026-11-29). It goes back, with its "…", when the card stops being active. With Windows'
+ * Animation effects off nothing moves: a cut title gets a tooltip with the whole name instead (M3 review), wrapping the
+ * title, not the card, so the card keeps its own name and focus. A title that fits never moves and gets no tooltip.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -376,12 +377,23 @@ internal fun CardTitle(text: String, color: Color, style: TextStyle, active: Boo
     val animate = LocalAnimationEffects.current
     var cut by remember(text) { mutableStateOf(false) }
     val slide = cut && active && animate
+    // The slide is attached only after 600 ms: a sliding title is laid out in full and loses its "…", so a pointer passing
+    // over a row of cards would make the "…" blink.
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(slide) {
+        waited = false
+        if (slide) {
+            delay(600)
+            waited = true
+        }
+    }
+    val moving = slide && waited
     val title: @Composable () -> Unit = {
         Text(
             text, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = if (slide) modifier.basicMarquee(initialDelayMillis = 600) else modifier,
+            modifier = if (moving) modifier.basicMarquee(initialDelayMillis = 0) else modifier,
             // A sliding title is laid out in full, so only a still one says whether it is cut.
-            onTextLayout = { if (!slide) cut = it.hasVisualOverflow },
+            onTextLayout = { if (!moving) cut = it.hasVisualOverflow },
         )
     }
     if (cut && !animate) TooltipArea(tooltip = { SkyTooltip(text) }, delayMillis = 600) { title() } else title()
@@ -742,7 +754,7 @@ internal fun VideoCard(
  * picture in list mode. Screen readers get a push button named by the first text, the title (M3 design brief 5.7), with
  * [watched] as its description and, only while cards are being selected, its [selected] state. [text] is told whether
  * the card is active: the pointer rests on it, or it has the focus with the keyboard in use (a cut title then slides,
- * [CardTitle]).
+ * [CardTitle]). A pointer left on the card by a tap doesn't count.
  */
 @Composable
 private fun CardFrame(
@@ -762,7 +774,10 @@ private fun CardFrame(
     val hovered by pointer.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
     // A page puts the focus on a card by itself, so the focus counts only while its ring shows (the keyboard is in use).
-    val active = hovered || focused && LocalFocusVisible.current
+    // Windows turns a tap into mouse input and leaves the hidden pointer where the finger lifted, so the pointer counts
+    // only in mouse mode.
+    val mouse = LocalAdaptive.current.input == InputMode.Mouse
+    val active = hovered && mouse || focused && LocalFocusVisible.current
     val frame = modifier.fillMaxWidth().clip(shape)
         .background(if (selected == true) theme.accent.copy(alpha = 0.22f) else theme.surface)
         .hoverable(pointer)
