@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,7 +21,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -46,19 +56,37 @@ internal fun continueItems(
 internal fun continueTimeLeft(record: WindowsWatchRecord): String =
     if (record.duration > record.position) formatClock(record.duration - record.position) + " left" else formatClock(record.duration)
 
+/** The page's notice after a Remove from Continue watching (canvas board 5); its Undo puts the videos back. */
+internal fun continueRemovedText(count: Int): String =
+    if (count == 1) "1 video removed from Continue watching. It keeps where it stopped."
+    else "$count videos removed from Continue watching. They keep where they stopped."
+
+/** Ctrl and Shift as they were when a card was last pressed; a click reads them once (Enter has none). */
+private class PressKeys {
+    var ctrl = false
+    var shift = false
+}
+
 /**
  * Continue watching on Home and Videos (owner, 2026-11-29): one row of cards, with ‹ › at the right of its heading when
  * the row is wider than the page. Each arrow moves by the cards in view (at once with Windows' Animation effects off);
  * the one at an end is off. A card opens with [onOpen]; its menu (right click, hold, the menu key) is the page's video
- * [menu] and then Remove from Continue watching.
+ * [menu], whose Select starts this row's selection, and then Remove from Continue watching.
+ *
+ * Selecting several (owner, 2026-11-30, canvas board 5): Ctrl+click ticks a card, Shift+click the cards between, and
+ * while selecting a click ticks. The heading becomes the selection bar: ✕, "N selected · in Continue watching", Select
+ * all (every video in the row, also those past the arrows) and Remove from Continue watching. [picks] is the row's
+ * own, never the grid's; the page keeps it so that Esc and the back button stop selecting ([shellBack]).
  */
 @Composable
 internal fun ContinueRow(
     items: List<Pair<WindowsMediaEntry, WindowsWatchRecord>>,
     cardWidth: Dp,
     onOpen: (WindowsMediaEntry, WindowsWatchRecord) -> Unit,
-    menu: (WindowsMediaEntry) -> List<MenuAction>,
-    onRemove: (WindowsMediaEntry) -> Unit,
+    /** The page's video menu for [entry]; its Select item runs [select]. */
+    menu: (entry: WindowsMediaEntry, select: () -> Unit) -> List<MenuAction>,
+    /** Takes these videos out of the row, in the row's order: the menu's Remove or the selection bar's. */
+    onRemove: (List<WindowsMediaEntry>) -> Unit,
     modifier: Modifier = Modifier,
     gap: Dp = 12.dp,
     aspect: Float = CardAspect.SCENE,
@@ -68,7 +96,9 @@ internal fun ContinueRow(
     /** Buttons after the arrows (Home's See all). */
     actions: @Composable () -> Unit = {},
     state: LazyListState = rememberLazyListState(),
+    picks: SelectionState = remember { SelectionState() },
 ) {
+    val theme = LocalSkyTheme.current
     val scope = rememberCoroutineScope()
     val animate = LocalAnimationEffects.current
     // Each card and gap is rounded to whole pixels, so a card that fits can end a few pixels past the edge.
@@ -89,29 +119,103 @@ internal fun ContinueRow(
         }.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         scope.launch { if (animate) state.animateScrollToItem(target) else state.scrollToItem(target) }
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            title(Modifier.weight(1f))
-            if (state.canScrollBackward || state.canScrollForward) {
-                SkyIconButton(SkyIcon.ChevronLeft, "Earlier in Continue watching", { move(false) }, enabled = state.canScrollBackward)
-                SkyIconButton(SkyIcon.ChevronRight, "More in Continue watching", { move(true) }, enabled = state.canScrollForward)
+
+    val press = remember { PressKeys() }
+    var anchor by remember { mutableStateOf<String?>(null) }
+    val order = items.map { it.first.path }
+    /** A click on a card: Ctrl ticks it, Shift ticks the cards from the last one clicked, and while selecting it ticks. */
+    fun click(entry: WindowsMediaEntry, record: WindowsWatchRecord) {
+        val ctrl = press.ctrl
+        val shift = press.shift
+        press.ctrl = false
+        press.shift = false
+        val from = anchor?.let(order::indexOf) ?: -1
+        val at = order.indexOf(entry.path)
+        when {
+            shift && from >= 0 && at >= 0 ->
+                picks.set((if (ctrl) picks.paths else emptySet()) + order.subList(minOf(from, at), maxOf(from, at) + 1))
+            ctrl || shift || picks.active -> {
+                picks.toggle(entry.path)
+                anchor = entry.path
             }
-            actions()
+            else -> {
+                anchor = entry.path
+                onOpen(entry, record)
+            }
         }
-        LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(gap)) {
+    }
+
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (picks.active) {
+            val chosen = items.map { it.first }.filter { it.path in picks.paths }
+            ToolbarLine(
+                Modifier.heightIn(min = 44.dp),
+                lead = {
+                    SkyIconButton(SkyIcon.Close, "Stop selecting", { picks.clear() })
+                    Text(
+                        "${chosen.size} selected", color = theme.ink, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    )
+                    Text(
+                        "in $CONTINUE_TITLE", color = theme.muted, style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                optional = listOf(BarButton(MenuAction("Select all (${items.size})") { picks.set(order.toSet()) })),
+                primary = {
+                    SkyButton(
+                        "Remove from Continue watching", { onRemove(chosen); picks.clear() },
+                        enabled = chosen.isNotEmpty(), icon = SkyIcon.Close,
+                    )
+                },
+            )
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                title(Modifier.weight(1f))
+                if (state.canScrollBackward || state.canScrollForward) {
+                    SkyIconButton(SkyIcon.ChevronLeft, "Earlier in Continue watching", { move(false) }, enabled = state.canScrollBackward)
+                    SkyIconButton(SkyIcon.ChevronRight, "More in Continue watching", { move(true) }, enabled = state.canScrollForward)
+                }
+                actions()
+            }
+        }
+        LazyRow(
+            state = state,
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            // Ctrl and Shift come with the press, so they hold for a click whichever window has the keyboard.
+            modifier = Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Press) {
+                            press.ctrl = event.keyboardModifiers.isCtrlPressed
+                            press.shift = event.keyboardModifiers.isShiftPressed
+                        }
+                    }
+                }
+            },
+        ) {
             items(items, key = { "continue:" + it.first.path.lowercase() }) { (entry, record) ->
                 var open by remember { mutableStateOf(false) }
                 val options = {
-                    menu(entry) + MenuAction("Remove from Continue watching", SkyIcon.Close, dividerBefore = true) { onRemove(entry) }
+                    menu(entry) { picks.begin(entry.path); anchor = entry.path } +
+                        MenuAction("Remove from Continue watching", SkyIcon.Close, dividerBefore = true) { onRemove(listOf(entry)) }
                 }
                 Box {
                     VideoCard(
                         entry = entry,
                         progress = if (record.duration > 0) (record.position / record.duration).toFloat().coerceIn(0f, 1f) else null,
+                        selected = if (picks.active) entry.path in picks.paths else null,
                         detail = detail(record),
                         aspect = aspect,
-                        onClick = { onOpen(entry, record) },
-                        onLongClick = { open = true },
+                        onClick = { click(entry, record) },
+                        // Hold or right click: the card's options, or ticking while selecting (as on the grid).
+                        onLongClick = {
+                            if (picks.active) {
+                                picks.toggle(entry.path)
+                                anchor = entry.path
+                            } else open = true
+                        },
                         modifier = Modifier.width(cardWidth).cardKeys(options) { open = true },
                     )
                     SkyMenu(open, { open = false }, if (open) options() else emptyList())

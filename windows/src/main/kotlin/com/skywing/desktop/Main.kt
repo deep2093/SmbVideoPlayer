@@ -399,6 +399,7 @@ private fun SkyWingDesktopShell(
         } else previous = selected
         selected = section
         selection.clear()
+        hub.continuePicks.clear()
         hub.endFolderSelection()
     }
 
@@ -406,7 +407,7 @@ private fun SkyWingDesktopShell(
     val focusVisible = remember { mutableStateOf(false) }
     // One back for the mouse back button, Esc and Alt+← (shellBack).
     val back by rememberUpdatedState<() -> Boolean>({
-        shellBack(selected, previous, { hub.navigateBack(organizer.data) }, filesBack.value, settingsBack.value, selection) { go(previous) }
+        shellBack(selected, previous, { hub.navigateBack(organizer.data) }, filesBack.value, settingsBack.value, selection, hub.continuePicks) { go(previous) }
     })
     // A back from the keyboard is keyboard use: the card focus lands on shows its ring (spec 5.4).
     val keyboardBack: () -> Boolean = { back().also { if (it) focusVisible.value = true } }
@@ -448,6 +449,7 @@ private fun SkyWingDesktopShell(
         if (selected != "Now Playing") previous = selected
         selected = "Now Playing"
         selection.clear()
+        hub.continuePicks.clear()
         currentFile = file
         playbackScope.launch(Dispatchers.IO) { runCatching { records.started(file) } }
         reportedFailure = null
@@ -736,6 +738,10 @@ private fun SkyWingDesktopShell(
     val hideFromContinue: (List<File>) -> Unit = { files ->
         playbackScope.launch(Dispatchers.IO) { runCatching { records.hideFromContinue(files) } }
     }
+    // Undo on the notice after a Remove: back in the row where they stopped.
+    val showInContinue: (List<File>) -> Unit = { files ->
+        playbackScope.launch(Dispatchers.IO) { runCatching { records.showInContinue(files) } }
+    }
     val playOne: (File, List<File>) -> Unit = { file, files -> playQueue(file, files, autoNext = false) }
     val playerShown = selected == NOW_PLAYING
     val nowPlaying = currentFile?.let { NowPlaying(it.nameWithoutExtension, paused, if (duration > 0) (playbackTime / duration).toFloat() else 0f) }
@@ -785,7 +791,7 @@ private fun SkyWingDesktopShell(
                                     { go("Videos") }, { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
                                     organizer = organizer, marks = marks, onSetWatched = setWatched, onRename = { renameTarget = it },
                                     onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
-                                    onHideFromContinue = hideFromContinue, onDelete = askDelete)
+                                    onHideFromContinue = hideFromContinue, onShowInContinue = showInContinue, onDelete = askDelete)
                                 "Folders" -> FoldersScreen(library, organizer, hub, history,
                                     playOne,
                                     { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } },
@@ -799,7 +805,8 @@ private fun SkyWingDesktopShell(
                                 "Videos" -> VideosScreen(library, organizer, hub, selection, history, playOne, { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } }, { file, position -> openVideo(file, listOf(file), position) }, { renameTarget = it },
                                     onAddFolder = { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
                                     onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
-                                    onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue, onDelete = askDelete)
+                                    onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue,
+                                    onShowInContinue = showInContinue, onDelete = askDelete)
                                 "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
                                     onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,

@@ -124,6 +124,9 @@ internal class HubState {
     var videoSource by mutableStateOf(0)
     var videoSort by mutableStateOf(0)
 
+    /** The videos ticked in Continue watching on Home or Videos: its own, never the grid's (canvas board 5). */
+    val continuePicks = SelectionState()
+
     private val states = HashMap<String, LazyGridState>()
     private val results = HashMap<String, Any?>()
 

@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,6 +64,8 @@ internal fun HomeScreen(
     onResumeQueue: (file: File, position: Double, queue: List<File>, autoNext: Boolean) -> Unit = { file, position, _, _ -> onResume(file, position) },
     /** Takes videos out of Continue watching; they keep their place for Resume. */
     onHideFromContinue: (List<File>) -> Unit = {},
+    /** Undo on the notice after a Remove: the videos are back in Continue watching. */
+    onShowInContinue: (List<File>) -> Unit = {},
     /** Asks to delete real videos (Main shows the warning); null leaves Delete out. */
     onDelete: ((List<File>) -> Unit)? = null,
 ) {
@@ -75,23 +78,27 @@ internal fun HomeScreen(
     var info by remember { mutableStateOf<Pair<String, String>?>(null) }
     var cover by remember { mutableStateOf<CoverTarget?>(null) }
     var filing by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    val videoMenu: (WindowsMediaEntry, List<WindowsMediaEntry>) -> List<MenuAction> = { entry, queue ->
+    // Home's grid has no selection; Continue watching's cards get the row's own Select.
+    val videoMenu: (WindowsMediaEntry, List<WindowsMediaEntry>, (() -> Unit)?) -> List<MenuAction> = { entry, queue, select ->
         if (organizer == null) emptyList() else libraryVideoMenu(
             entry, queue, history, marks, artwork, artworkOn, onPlay, onResumeQueue, onSetWatched, onRename,
             changePicture = { cover = videoCoverTarget(entry) },
             addToFolder = { filing = false to entry.path },
             addToVirtual = { filing = true to entry.path },
             details = { scope.launch { info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
-            select = null,
+            select = select,
             onDelete = onDelete,
         )
     }
+    // The notice after a Remove from Continue watching, with Undo (canvas board 5); it outlives the row.
+    var removed by remember { mutableStateOf<List<File>?>(null) }
     val recent = remember(library.all) { library.all.sortedByDescending { it.modified } }
     val newThisWeek = remember(recent) {
         val since = System.currentTimeMillis() - WEEK_MS
         recent.count { it.modified >= since }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PageTitle("Home", library.notice ?: if (library.loading) "Loading your library…" else null)
         when {
@@ -118,11 +125,16 @@ internal fun HomeScreen(
                             ContinueRow(
                                 continueItems, cardWidth = continueWidth,
                                 onOpen = { entry, record -> onResume(entry.file, record.position) },
-                                menu = { entry -> videoMenu(entry, queue) },
-                                onRemove = { entry -> onHideFromContinue(listOf(entry.file)) },
+                                menu = { entry, select -> videoMenu(entry, queue, select) },
+                                onRemove = { chosen ->
+                                    val files = chosen.map { it.file }
+                                    onHideFromContinue(files)
+                                    removed = files
+                                },
                                 gap = gap,
                                 title = { modifier -> HomeSectionTitle(CONTINUE_TITLE, modifier) },
                                 actions = { SkyButton("See all", onSeeAll, subtle = true) },
+                                picks = hub.continuePicks,
                             )
                         }
                     }
@@ -132,7 +144,7 @@ internal fun HomeScreen(
                     val shown = recent.take(columns * 2)
                     items(shown, key = { "recent:" + it.path.lowercase() }) { entry ->
                         var open by remember { mutableStateOf(false) }
-                        val options = { videoMenu(entry, recent) }
+                        val options = { videoMenu(entry, recent, null) }
                         Box {
                             VideoCard(
                                 entry = entry, onClick = { onPlay(entry.file, recent.map { it.file }) },
@@ -145,6 +157,17 @@ internal fun HomeScreen(
                 } }
             }
         }
+    }
+    removed?.let { files ->
+        key(files) {
+            UndoNotice(
+                continueRemovedText(files.size),
+                onUndo = { onShowInContinue(files); removed = null },
+                onGone = { if (removed === files) removed = null },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
+            )
+        }
+    }
     }
     info?.let { (title, text) -> InfoDialog(title, text) { info = null } }
     cover?.let { target -> ChangeCoverDialog(target) { cover = null } }

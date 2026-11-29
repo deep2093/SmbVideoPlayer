@@ -4,15 +4,19 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
@@ -64,6 +68,8 @@ internal fun VideosScreen(
     marks: LibraryMarks = LibraryMarks(),
     /** Takes videos out of Continue watching; they keep their place for Resume. */
     onHideFromContinue: (List<File>) -> Unit = {},
+    /** Undo on the notice after a Remove: the videos are back in Continue watching. */
+    onShowInContinue: (List<File>) -> Unit = {},
     /** Asks to delete real videos (Main shows the warning); null leaves Delete out. */
     onDelete: ((List<File>) -> Unit)? = null,
 ) {
@@ -93,21 +99,28 @@ internal fun VideosScreen(
     var cover by remember { mutableStateOf<CoverTarget?>(null) }
     var filing by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     val continueItems = remember(history, byPath, hub.videoSource) { continueItems(history, byPath) { inSource(it, hub.videoSource) } }
-    // The same menu on the grid's cards and on Continue watching's.
-    val videoMenu: (WindowsMediaEntry) -> List<MenuAction> = { entry ->
+    // The same menu on the grid's cards and on Continue watching's; its Select starts the selection of the card's own
+    // place (the grid's, or the row's: canvas board 5).
+    val videoMenu: (WindowsMediaEntry, () -> Unit) -> List<MenuAction> = { entry, select ->
         libraryVideoMenu(
             entry, shown, history, marks, artwork, artworkOn, onPlay, onResumeQueue, onSetWatched, onRename,
             changePicture = { cover = videoCoverTarget(entry) },
             addToFolder = { filing = false to entry.path },
             addToVirtual = { filing = true to entry.path },
             details = { scope.launch { info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
-            select = { selection.toggle(entry.path) },
+            select = select,
             onDelete = onDelete,
         )
     }
+    // Continue watching's selection is its own: it ends when the grid starts selecting, when the search hides the row
+    // and when another source is chosen.
+    LaunchedEffect(selection.active, hub.videoQuery.isBlank(), hub.videoSource) { hub.continuePicks.clear() }
+    // The notice after a Remove from Continue watching, with Undo; it outlives the row.
+    var removed by remember { mutableStateOf<List<File>?>(null) }
 
     // Ctrl+F anywhere on the page opens its search (not while selecting, when the search isn't shown).
     val search = remember { SearchBox() }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().searchKey(search), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (selection.active) {
             SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched, onDelete = onDelete)
@@ -150,10 +163,15 @@ internal fun VideosScreen(
                             continueItems, cardWidth = maxOf(260.dp, column),
                             onOpen = { entry, record -> onResume(entry.file, record.position) },
                             menu = videoMenu,
-                            onRemove = { entry -> onHideFromContinue(listOf(entry.file)) },
+                            onRemove = { chosen ->
+                                val files = chosen.map { it.file }
+                                onHideFromContinue(files)
+                                removed = files
+                            },
                             gap = adaptive.gridGap,
                             aspect = views.of(VIDEOS_PAGE).videoAspect,
                             detail = { record -> formatClock(record.position) + " of " + formatClock(record.duration) },
+                            picks = hub.continuePicks,
                         )
                     }
                 }
@@ -175,12 +193,23 @@ internal fun VideosScreen(
                 else -> "No videos yet. Add folders or a network share in Files."
             },
             emptyAction = if (thisPcEmpty) MenuAction("Add folder", SkyIcon.Add) { onAddFolder() } else null,
-            menu = videoMenu,
+            menu = { entry -> videoMenu(entry) { selection.toggle(entry.path) } },
             onOpen = { entry ->
                 val at = resumePosition(history, entry)
                 if (at != null) onResumeQueue(entry.file, at, shown.map { it.file }, false) else onPlay(entry.file, shown.map { it.file })
             },
         )
+    }
+    removed?.let { files ->
+        key(files) {
+            UndoNotice(
+                continueRemovedText(files.size),
+                onUndo = { onShowInContinue(files); removed = null },
+                onGone = { if (removed === files) removed = null },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
+            )
+        }
+    }
     }
     info?.let { (title, text) -> InfoDialog(title, text) { info = null } }
     cover?.let { target -> ChangeCoverDialog(target) { cover = null } }

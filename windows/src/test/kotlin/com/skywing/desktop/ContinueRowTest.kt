@@ -3,15 +3,26 @@ package com.skywing.desktop
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.unit.Dp
@@ -24,17 +35,21 @@ import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
  * Continue watching on Home and Videos (owner, 2026-11-29): one row of cards with ‹ › at the right of its heading, each
- * moving by the cards in view, and a menu on each card that ends with Remove from Continue watching.
+ * moving by the cards in view, and a menu on each card that ends with Remove from Continue watching. Several cards can
+ * be selected and removed at once, with Undo on the page (owner, 2026-11-30, canvas board 5).
  */
 @OptIn(ExperimentalTestApi::class)
 class ContinueRowTest {
     @get:Rule val compose = createComposeRule()
 
-    private val removed = mutableListOf<String>()
+    /** Each Remove: the titles it took out, in the row's order. */
+    private val removed = mutableListOf<List<String>>()
+    private val opened = mutableListOf<String>()
 
     private fun item(n: Int): Pair<WindowsMediaEntry, WindowsWatchRecord> {
         val path = File(System.getProperty("java.io.tmpdir"), "Clip $n.mp4").path
@@ -42,13 +57,17 @@ class ContinueRowTest {
     }
 
     /** [count] cards 200 dp wide (12 dp apart) in a row [width] wide: 600 dp shows two whole cards. */
-    private fun row(count: Int, width: Dp = 600.dp) {
+    private fun row(
+        count: Int,
+        width: Dp = 600.dp,
+        menu: (WindowsMediaEntry, () -> Unit) -> List<MenuAction> = { _, _ -> emptyList() },
+    ) {
         val items = (1..count).map(::item)
         compose.setContent {
             Box(Modifier.width(width)) {
                 ContinueRow(
-                    items, cardWidth = 200.dp, onOpen = { _, _ -> }, menu = { emptyList() },
-                    onRemove = { removed += it.title() },
+                    items, cardWidth = 200.dp, onOpen = { entry, _ -> opened += entry.title() }, menu = menu,
+                    onRemove = { chosen -> removed.add(chosen.map { it.title() }) },
                 )
             }
         }
@@ -87,7 +106,7 @@ class ContinueRowTest {
         val state = androidx.compose.foundation.lazy.LazyListState()
         compose.setContent {
             Box(Modifier.width(600.dp)) {
-                ContinueRow(items, cardWidth = 200.dp, onOpen = { _, _ -> }, menu = { emptyList() }, onRemove = {}, state = state)
+                ContinueRow(items, cardWidth = 200.dp, onOpen = { _, _ -> }, menu = { _, _ -> emptyList() }, onRemove = {}, state = state)
             }
         }
         compose.waitForIdle()
@@ -154,7 +173,113 @@ class ContinueRowTest {
         compose.onNodeWithText("Remove from Continue watching").performClick()
         compose.waitForIdle()
 
-        assertEquals(listOf("Clip 2"), removed)
+        assertEquals(listOf(listOf("Clip 2")), removed)
+    }
+
+    // Select several and remove them at once (owner, 2026-11-30, canvas board 5).
+
+    private fun modifiedClick(title: String, key: Key) {
+        val card = compose.onNodeWithText(title)
+        card.performKeyInput { keyDown(key) }
+        card.performMouseInput { click(center) }
+        card.performKeyInput { keyUp(key) }
+        compose.waitForIdle()
+    }
+
+    private fun ctrlClick(title: String) = modifiedClick(title, Key.CtrlLeft)
+    private fun shiftClick(title: String) = modifiedClick(title, Key.ShiftLeft)
+
+    /** The card's tick for screen readers: null while nothing is being selected. */
+    private fun ticked(title: String) = compose.onNodeWithText(title).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected)
+
+    @Test fun ctrlClickSelectsACardWithoutOpeningIt() {
+        row(4, width = 1000.dp)
+        ctrlClick("Clip 2")
+
+        assertEquals(emptyList(), opened)
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        compose.onNodeWithText("in Continue watching").assertIsDisplayed()
+        assertEquals(true, ticked("Clip 2"))
+        assertEquals(false, ticked("Clip 1"))
+    }
+
+    @Test fun shiftClickSelectsTheCardsBetween() {
+        row(5, width = 1200.dp)
+        ctrlClick("Clip 1")
+        shiftClick("Clip 4")
+
+        compose.onNodeWithText("4 selected").assertIsDisplayed()
+        assertEquals(listOf(true, true, true, true, false), (1..5).map { ticked("Clip $it") })
+    }
+
+    @Test fun aClickWhileSelectingTicksTheCardInsteadOfOpeningIt() {
+        row(4, width = 1000.dp)
+        ctrlClick("Clip 1")
+        compose.onNodeWithText("Clip 3").performClick()
+        compose.waitForIdle()
+
+        assertEquals(emptyList(), opened)
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+    }
+
+    @Test fun selectAllTakesEveryVideoInTheRowAlsoThosePastTheArrows() {
+        row(8, width = 1000.dp)
+        ctrlClick("Clip 1")
+        compose.onNodeWithText("Select all (8)").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("8 selected").assertIsDisplayed()
+    }
+
+    @Test fun aNarrowRowKeepsRemoveAndPutsSelectAllInTheMenu() {
+        row(8, width = 560.dp)
+        ctrlClick("Clip 1")
+
+        compose.onNodeWithText("Remove from Continue watching").assertIsDisplayed()
+        compose.onNodeWithText(MORE_ACTIONS).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Select all (8)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("8 selected").assertIsDisplayed()
+    }
+
+    @Test fun removeGivesTheChosenVideosInTheRowsOrderAndEndsSelecting() {
+        row(4, width = 1000.dp)
+        ctrlClick("Clip 3")
+        ctrlClick("Clip 1")
+        compose.onNodeWithText("Remove from Continue watching").performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf(listOf("Clip 1", "Clip 3")), removed)
+        compose.onNodeWithText(CONTINUE_TITLE).assertIsDisplayed()
+        assertEquals(null, ticked("Clip 2"), "no card shows a tick once selecting ends")
+    }
+
+    @Test fun stopSelectingEndsItWithoutRemovingAnything() {
+        row(4, width = 1000.dp)
+        ctrlClick("Clip 2")
+        compose.onNodeWithText("Stop selecting").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(CONTINUE_TITLE).assertIsDisplayed()
+        assertEquals(emptyList(), removed)
+        assertEquals(null, ticked("Clip 2"))
+    }
+
+    @Test fun theCardMenusSelectStartsTheRowsSelection() {
+        row(4, width = 1000.dp, menu = { _, select -> listOf(MenuAction("Select", SkyIcon.SelectBox, action = select)) })
+        compose.onNodeWithText("Clip 3").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Select").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        assertEquals(true, ticked("Clip 3"))
+    }
+
+    @Test fun theRemovedNoticeCountsTheVideos() {
+        assertEquals("3 videos removed from Continue watching. They keep where they stopped.", continueRemovedText(3))
+        assertEquals("1 video removed from Continue watching. It keeps where it stopped.", continueRemovedText(1))
     }
 
     private val folder = Files.createTempDirectory("skywing-continue-row")
@@ -163,8 +288,11 @@ class ContinueRowTest {
         folder.toFile().deleteRecursively()
     }
 
-    /** Home with two videos on this PC, the first half watched; Remove reports into [hidden]. */
-    private fun home(hidden: MutableList<File>) {
+    /**
+     * Home with two videos on this PC, the first half watched; Remove reports into [hidden] and takes the card out of
+     * the history, as Main's does, and Undo reports into [back].
+     */
+    private fun home(hidden: MutableList<File>, back: MutableList<File> = mutableListOf()) {
         val half = folder.resolve("Half Watched.mkv").toFile()
         val other = folder.resolve("Other Video.mkv").toFile()
         val store = WindowsMediaIndex(folder.resolve("media-index.bin")).apply {
@@ -172,14 +300,89 @@ class ContinueRowTest {
         }
         val library = LibraryModel(store).also { runBlocking { it.reload() } }
         val organizer = Organizer(FolderOrganizerStore(folder.resolve("folders.bin")))
-        val history = mapOf(half.path.lowercase() to WindowsWatchRecord(half.path, 60.0, 600.0, updated = 1))
+        var history by mutableStateOf(mapOf(half.path.lowercase() to WindowsWatchRecord(half.path, 60.0, 600.0, updated = 1)))
         compose.setContent {
             HomeScreen(
                 library, HubState(), history, { _, _ -> }, { _, _ -> }, {}, {},
-                organizer = organizer, onHideFromContinue = { hidden += it },
+                organizer = organizer,
+                onHideFromContinue = { files ->
+                    hidden += files
+                    history = history.mapValues { (_, r) -> if (files.any { it.path.equals(r.path, ignoreCase = true) }) r.copy(hidden = true) else r }
+                },
+                onShowInContinue = { back += it },
             )
         }
         compose.waitForIdle()
+    }
+
+    // The canvas plan's review point 4: the last card leaving takes the row with it, and Undo is still there.
+    @Test fun theNoticeStaysWhenTheLastCardLeavesTheRow() {
+        val back = mutableListOf<File>()
+        home(mutableListOf(), back)
+
+        compose.onNodeWithText("9:00 left").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove from Continue watching").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(CONTINUE_TITLE).assertDoesNotExist()
+        compose.onNodeWithText(continueRemovedText(1)).assertIsDisplayed()
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Half Watched.mkv"), back.map { it.name })
+    }
+
+    @Test fun removingOnHomeSaysSoAndUndoPutsItBack() {
+        val hidden = mutableListOf<File>()
+        val back = mutableListOf<File>()
+        home(hidden, back)
+
+        compose.onNodeWithText("9:00 left").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove from Continue watching").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(continueRemovedText(1)).assertIsDisplayed()
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("Half Watched.mkv"), back.map { it.name })
+    }
+
+    @Test fun selectInAHomeContinueCardsMenuStartsTheRowsSelection() {
+        home(mutableListOf())
+
+        compose.onNodeWithText("9:00 left").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Select").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        compose.onNodeWithText("in Continue watching").assertIsDisplayed()
+    }
+
+    @Test fun selectingInContinueWatchingOnVideosLeavesTheGridAlone() {
+        val half = folder.resolve("Video 1.mkv").toFile()
+        val other = folder.resolve("Video 2.mkv").toFile()
+        val store = WindowsMediaIndex(folder.resolve("media-index.bin")).apply {
+            replaceSource("PC", "PC", "This PC", listOf(half, other).map { FoundVideo(it, 1, 2) })
+        }
+        val library = LibraryModel(store).also { runBlocking { it.reload() } }
+        val organizer = Organizer(FolderOrganizerStore(folder.resolve("folders.bin")))
+        val history = mapOf(half.path.lowercase() to WindowsWatchRecord(half.path, 60.0, 600.0, updated = 1))
+        val grid = SelectionState()
+        compose.setContent {
+            VideosScreen(library, organizer, HubState(), grid, history, { _, _ -> }, { }, { _, _ -> }, {}, onAddFolder = {})
+        }
+        compose.waitForIdle()
+
+        // The Continue watching card is the one that says how far it got; the page's bar has a Select of its own.
+        compose.onNodeWithText("1:00 of 10:00").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        compose.onNode(hasText("Select") and hasAnyAncestor(isPopup())).performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("in Continue watching").assertIsDisplayed()
+        assertFalse(grid.active, "the grid below is not selecting")
     }
 
     @Test fun homeCardsHaveTheVideoMenuAndContinueWatchingsRemove() {
