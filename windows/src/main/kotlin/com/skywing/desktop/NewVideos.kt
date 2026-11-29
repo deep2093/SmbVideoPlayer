@@ -76,6 +76,13 @@ internal class NewVideoStore(
         if (key in marks.firstSeen) write(NewMarks(marks.firstSeen - key, marks.opened))
     }
 
+    /** Drops the new marks of [paths] (deleted videos), with one read and at most one write. */
+    fun forget(paths: Collection<String>): Unit = synchronized(lock) {
+        val marks = all() ?: return
+        val keys = paths.mapTo(HashSet(), ::markKey)
+        if (keys.any { it in marks.firstSeen }) write(NewMarks(marks.firstSeen - keys, marks.opened))
+    }
+
     fun openedActor(key: String): Unit = synchronized(lock) {
         val marks = all() ?: return
         write(NewMarks(marks.firstSeen, marks.opened + (key to now())))

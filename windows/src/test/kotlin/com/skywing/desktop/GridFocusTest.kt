@@ -1,8 +1,10 @@
 package com.skywing.desktop
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -12,6 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -214,6 +219,90 @@ class GridFocusTest {
 
         focused().performKeyInput { pressKey(Key.Tab) }
         compose.onNodeWithText("Folder 000").assertIsFocused()
+    }
+
+    private fun videos(count: Int) = (0 until count).map { clip("Video %02d".format(it), 1_000L + it) }
+
+    /** [content] between two buttons, so Tab has somewhere to go on either side. */
+    private fun betweenButtons(content: @Composable () -> Unit) {
+        compose.setContent {
+            Page {
+                Column(Modifier.size(900.dp, 700.dp)) {
+                    SkyButton("Before", {})
+                    Box(Modifier.weight(1f)) { content() }
+                    SkyButton("After", {})
+                }
+            }
+        }
+    }
+
+    @Test fun theVideosGridIsOneTabStop() {
+        val entries = videos(6)
+        val organizer = organizer()
+        betweenButtons { VideoGridView(entries, remember { LazyGridState() }, organizer, SelectionState(), emptyMap(), { _, _ -> }) }
+        compose.onNodeWithText("Before").requestFocus()
+        focused().performKeyInput { pressKey(Key.Tab) }
+        assertEquals("Video 00", focusedText(), "Tab goes into the grid on a card")
+        focused().performKeyInput { pressKey(Key.DirectionRight) }
+        assertEquals("Video 01", focusedText(), "the arrows move between cards")
+        focused().performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithText("After").assertIsFocused()
+    }
+
+    @Test fun theHomeGridIsOneTabStop() {
+        val model = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin"))).apply { all = videos(6) }
+        betweenButtons { HomeScreen(model, HubState(), emptyMap(), { _, _ -> }, { _, _ -> }, {}, {}) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Video 05").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Video 05").requestFocus()
+        focused().performKeyInput { pressKey(Key.Tab) }
+        compose.onNodeWithText("After").assertIsFocused()
+    }
+
+    private fun pressCtrlF() = focused().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.F) } }
+
+    /** A Ctrl+F nothing used (no control of the page had the focus) goes to the search of the page on screen. */
+    @Test fun aCtrlFNothingUsedGoesToTheSearchOfThePageOnScreen() {
+        val model = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin"))).apply { all = videos(4) }
+        val organizer = organizer()
+        val targets = SearchTargets()
+        compose.setContent {
+            Page {
+                CompositionLocalProvider(LocalSearchTargets provides targets) {
+                    Box(Modifier.size(1000.dp, 700.dp)) {
+                        VideosScreen(model, organizer, HubState(), SelectionState(), emptyMap(), { _, _ -> }, {}, { _, _ -> }, {}, {})
+                    }
+                }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Video 02").fetchSemanticsNodes().isNotEmpty() }
+        var took = false
+        compose.runOnIdle { took = targets.focusNewest() }
+        assertTrue(took, "the page's search took the focus")
+        compose.onNodeWithText("Search videos").assertIsFocused()
+    }
+
+    @Test fun ctrlFOnVideosFocusesItsSearch() {
+        val model = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin"))).apply { all = videos(4) }
+        val organizer = organizer()
+        compose.setContent {
+            Page {
+                Box(Modifier.size(1000.dp, 700.dp)) {
+                    VideosScreen(model, organizer, HubState(), SelectionState(), emptyMap(), { _, _ -> }, {}, { _, _ -> }, {}, {})
+                }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Video 02").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Video 02").requestFocus()
+        pressCtrlF()
+        compose.onNodeWithText("Search videos").assertIsFocused()
+    }
+
+    @Test fun ctrlFOnTheFoldersListFocusesItsSearch() {
+        showVirtualFolder(open = false)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Mix").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Mix").requestFocus()
+        pressCtrlF()
+        compose.onNodeWithText("Search virtual folders").assertIsFocused()
     }
 
     @Test fun aBarIsOneTabStopAndItsArrowsMoveAlongIt() {
@@ -434,6 +523,24 @@ class GridFocusTest {
         compose.onNodeWithText("Next actor").assertIsFocused()
     }
 
+    @Test fun aFocusRequestACardRefusesIsNotCountedAsDone() {
+        // requestFocus says false when a card can't take the focus yet (a new actor's first card on a slow PC). The grid
+        // must then try again on the next frame; counting it as done left the focus nowhere, or on the old card (CI flakes).
+        val refuses = FocusRequester()
+        val takes = FocusRequester()
+        compose.setContent {
+            Column {
+                Box(Modifier.size(10.dp).focusRequester(refuses).focusProperties { canFocus = false }.focusable())
+                Box(Modifier.size(10.dp).focusRequester(takes).focusable())
+            }
+        }
+        compose.runOnIdle {
+            assertFalse(tookFocus(refuses), "a card that can't take the focus")
+            assertFalse(tookFocus(FocusRequester()), "a requester with no card")
+            assertTrue(tookFocus(takes), "a card that can")
+        }
+    }
+
     @Test fun clickingNextActorWhileAVideoCardHasTheFocusLeavesItOnTheNewFirstCard() {
         // As the screen test and a mouse do it: the card keeps the focus while › is clicked, and goes with the grid.
         val actors = narrowActorPage(listOf("ada", "bea"))
@@ -474,8 +581,8 @@ class GridFocusTest {
         compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick)
     }
 
-    /** The real Folders screen of a Virtual folder of four videos, two by Ada Moss and two by Bea Lund. */
-    private fun showVirtualFolder() {
+    /** The real Folders screen of a Virtual folder of four videos, two by Ada Moss and two by Bea Lund ([open]: else its list). */
+    private fun showVirtualFolder(open: Boolean = true, width: androidx.compose.ui.unit.Dp = 800.dp) {
         val library = folder.resolve("Library").toFile().apply { mkdirs() }
         FolderOrganizerStore(folder.resolve("folders.bin")).save(
             OrganizerData(sets = listOf(VirtualSet(id = "test-set", name = "Mix", folders = listOf(library.absolutePath)))),
@@ -485,14 +592,24 @@ class GridFocusTest {
         model.all = listOf("Ada Moss - one.mp4", "Bea Lund - one.mp4", "Ada Moss - two.mkv", "Bea Lund - two.mkv").mapIndexed { i, name ->
             WindowsMediaEntry(File(library, name).absolutePath, "local", "PC", "Library", 1, 1_000L + i)
         }
-        val hub = HubState().apply { tab = 1; setId = "test-set" }
+        val hub = HubState().apply { tab = 1; if (open) setId = "test-set" }
         compose.setContent {
             Page {
-                Box(Modifier.size(800.dp, 650.dp)) {
+                Box(Modifier.size(width, 650.dp)) {
                     FoldersScreen(model, organizer, hub, emptyMap(), { _, _ -> }, {}, { _, _, _, _ -> }, {}, { _, _ -> })
                 }
             }
         }
+    }
+
+    @Test fun theActorListIsTitledByItsFolder() {
+        // M3 review: "Actors" over the list said nothing the page didn't; the folder's name says whose actors they are.
+        showVirtualFolder(width = 1000.dp)
+        click("Ada Moss")
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Search actors").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(compose.onAllNodesWithText("Mix").fetchSemanticsNodes().isNotEmpty(), "the list is titled by its folder")
+        assertEquals(0, compose.onAllNodesWithText("Actors").fetchSemanticsNodes().size)
     }
 
     @Test fun anActorOpenedAgainAsSoonAsItsCardHasTheFocusAfterEscTakesTheFocusToo() {
@@ -775,7 +892,8 @@ class GridFocusTest {
     @Test fun theVideosPagesSelectionBarFollowsTheSpecOrder() {
         compose.setContent {
             Page {
-                Box(Modifier.size(1400.dp, 200.dp)) { SelectionBar(SelectionState(), emptyList(), organizer(), { _, _ -> }, { _, _ -> }) }
+                // requiredSize: wide enough for every button (a narrower bar puts the last ones into ⋮).
+                Box(Modifier.requiredSize(1800.dp, 200.dp)) { SelectionBar(SelectionState(), emptyList(), organizer(), { _, _ -> }, { _, _ -> }) }
             }
         }
         val buttons = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes()

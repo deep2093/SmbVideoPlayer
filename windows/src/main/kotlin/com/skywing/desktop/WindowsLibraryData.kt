@@ -216,6 +216,12 @@ internal class WindowsMediaIndex(private val testIndexPath: Path? = null) {
 }
 
 internal object WindowsVirtualNames {
+    /** What counts as a dash, as on Android: "-", the hyphens and dashes U+2010-2015, minus, small and wide hyphen-minus. */
+    internal val DASHES: Set<Char> = setOf('-', '‐', '‑', '‒', '–', '—', '―', '−', '﹘', '﹣', '－')
+
+    /** What counts as a comma, as on Android: ",", the wide comma and the ideographic comma. */
+    internal val COMMAS: Set<Char> = setOf(',', '，', '、')
+
     private val leadingTag = Regex("^\\s*(\\[[^\\]]*\\]|\\([^)]*\\))")
     private val spaces = Regex("\\s+")
     private val trailingNumber = Regex("\\s+(?:part\\s*)?\\d+$", RegexOption.IGNORE_CASE)
@@ -231,11 +237,11 @@ internal object WindowsVirtualNames {
             val tag = leadingTag.find(text) ?: break
             text = text.substring(tag.range.last + 1).trimStart()
         }
-        val hyphen = text.indexOf('-')
+        val hyphen = text.indexOfFirst { it in DASHES }
         val cutAtHyphen = rules.stopAtHyphen && hyphen >= 0
         val head = if (cutAtHyphen) text.substring(0, hyphen) else text
-        val splitAtComma = rules.splitAtCommas && ',' in head
-        var names = (if (splitAtComma) head.split(',') else listOf(head))
+        val splitAtComma = rules.splitAtCommas && head.any { it in COMMAS }
+        var names = (if (splitAtComma) head.split(*COMMAS.toCharArray()) else listOf(head))
             .map(::clean).filter(String::isNotBlank)
         if (rules.firstTwoWords && !cutAtHyphen && !splitAtComma) {
             names = names.map { it.split(' ').filter(String::isNotBlank).take(2).joinToString(" ") }
@@ -247,7 +253,10 @@ internal object WindowsVirtualNames {
     private fun clean(part: String): String = part.trim().trimStart { !it.isLetterOrDigit() }
         .replace(spaces, " ")
         .replace(trailingNumber, "")
-        .trim(' ', '-', '_', '.', ',', ';', ':')
+        .trim { it in TRIMMED }
+
+    /** Trimmed from both ends of a name: spaces, "_", ".", ";", ":", and every dash and comma. */
+    private val TRIMMED: Set<Char> = setOf(' ', '_', '.', ';', ':') + DASHES + COMMAS
 }
 
 internal data class WindowsCustomFolder(val name: String, val paths: List<String>)
@@ -283,7 +292,14 @@ internal class WindowsCustomFolderStore(
     }
 }
 
-internal data class WindowsWatchRecord(val path: String, val position: Double, val duration: Double, val updated: Long)
+/** Where a video stopped. A [hidden] one was removed from Continue watching but keeps its place for Resume. */
+internal data class WindowsWatchRecord(
+    val path: String,
+    val position: Double,
+    val duration: Double,
+    val updated: Long,
+    val hidden: Boolean = false,
+)
 
 internal class WindowsPlaybackHistoryStore(
     path: Path = libraryFile("history.json"),
@@ -325,6 +341,17 @@ internal class WindowsPlaybackHistoryStore(
         if (records.any(::gone)) write(records.filterNot(::gone))
     }
 
+    /**
+     * Takes [files] out of Continue watching and keeps where they stopped (owner, 2026-11-29, as on Android). Playing
+     * one again writes a new record, which shows again.
+     */
+    fun hide(files: Collection<File>): Unit = synchronized(lock) {
+        val records = shown(all() ?: return)
+        val paths = files.map { ShareHosts.canonical(it.absolutePath) }
+        fun chosen(record: WindowsWatchRecord) = !record.hidden && paths.any { record.path.equals(it, ignoreCase = true) }
+        if (records.any(::chosen)) write(records.map { if (chosen(it)) it.copy(hidden = true) else it })
+    }
+
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {
         if (all() == null) return
         val records = load()
@@ -357,7 +384,10 @@ internal class WindowsPlaybackHistoryStore(
         root.getAsJsonArray("records").mapNotNull { element ->
             runCatching {
                 val record = element.asJsonObject
-                WindowsWatchRecord(record.get("path").asString, record.get("position").asDouble, record.get("duration").asDouble, record.get("updated").asLong)
+                WindowsWatchRecord(
+                    record.get("path").asString, record.get("position").asDouble, record.get("duration").asDouble, record.get("updated").asLong,
+                    hidden = record.get("hidden")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false,
+                )
             }.getOrNull()
         }
     }.getOrDefault(emptyList())
@@ -370,6 +400,8 @@ internal class WindowsPlaybackHistoryStore(
                 addProperty("position", record.position)
                 addProperty("duration", record.duration)
                 addProperty("updated", record.updated)
+                // Only for a removed video: an older SkyWing reads the four fields above and nothing else.
+                if (record.hidden) addProperty("hidden", true)
             })
         }
         file.write(JsonObject().apply {

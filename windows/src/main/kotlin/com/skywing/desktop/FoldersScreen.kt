@@ -13,11 +13,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -28,6 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import com.skywing.desktop.artwork.ArtworkKeys
 import com.skywing.desktop.artwork.ArtworkRepository
@@ -116,6 +127,8 @@ internal class Folders(
     val artworkOn: Boolean,
     val views: LibraryViews,
     val onOpenedActor: (String) -> Unit = {},
+    /** Asks to delete real videos (Main shows the warning); null leaves Delete out. */
+    val onDelete: ((List<File>) -> Unit)? = null,
 ) {
     val data: OrganizerData get() = organizer.data
     val prefs: FolderPrefs get() = organizer.data.prefs
@@ -156,6 +169,7 @@ internal class Folders(
         addToVirtual = { dialogs.filing = true to listOf(entry.path) },
         details = { scope.launch { dialogs.info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
         select = { hub.toggleFolder(page, "file:" + entry.path) },
+        onDelete = onDelete,
     )
 
     /** The video cards of [list]; [badges] adds the length, the watched tick and New (the actor page). */
@@ -190,7 +204,7 @@ internal class Folders(
         MenuAction("Mark as unwatched", SkyIcon.Close) { onSetWatched(videos().map { it.file }, false); hub.endFolderSelection() },
         MenuAction("Add to folder", SkyIcon.Folder) { dialogs.filing = false to videos().map { it.path } },
         MenuAction("Add to virtual folder", SkyIcon.Grid) { dialogs.filing = true to videos().map { it.path } },
-    )
+    ) + listOfNotNull(onDelete?.let { ask -> MenuAction("Delete…", SkyIcon.Delete) { ask(videos().map { it.file }) } })
 
     /** What Rename says on an actor, instead of "folder". */
     private val actorRenameHint = "Only the name in SkyWing changes. Giving it the name of another actor joins the two. Your files keep their names."
@@ -385,9 +399,9 @@ internal class Folders(
     fun chooseDirectSet(set: VirtualSet) {
         dialogs.picker = PickerSpec(
             "Add directly to ${set.name}",
-            "Choose SMB folders or single videos to show on this folder's main page. Existing name-based subfolders stay as they are.",
+            "Choose folders on this PC or a network drive, or single videos, to show as they are on this folder's main page. The subfolders made from names stay as they are.",
             withFiles = true, folders = set.directFolders, files = set.directFiles, subfolderChoice = false,
-            roots = roots.filter { it.startsWith("\\\\") },
+            roots = roots,
         ) { dirs, files, _ -> organizer.setDirectSetMembers(set.id, dirs, files) }
     }
 
@@ -417,6 +431,8 @@ internal fun FoldersScreen(
     onOpenedActor: (String) -> Unit = {},
     /** Esc or Alt+← went back: the keyboard is in use, so the card focus lands on shows its ring (spec 5.4). */
     onKeyboardBack: () -> Unit = {},
+    /** Asks to delete real videos; null leaves Delete out of the menus. */
+    onDelete: ((List<File>) -> Unit)? = null,
 ) {
     val prefs = organizer.data.prefs
     val tabs = prefs.tabs
@@ -442,7 +458,7 @@ internal fun FoldersScreen(
     val artwork = LocalCovers.current?.artwork
     val f = Folders(
         library, organizer, hub, history, onPlay, onPlayAll, onResume, onRename, onSetWatched, marks, scope, artwork,
-        roots, dialogs, members, artwork?.settings?.enabled == true, LocalLibraryViews.current, onOpenedActor,
+        roots, dialogs, members, artwork?.settings?.enabled == true, LocalLibraryViews.current, onOpenedActor, onDelete,
     )
 
     val inside = when (hub.tab) {
@@ -459,7 +475,10 @@ internal fun FoldersScreen(
 
     // Esc and Alt+← go back as the mouse back button does (spec 5.10); a search with text takes Esc first.
     val backKeys = Modifier.backKeys({ hub.navigateBack(organizer.data) }, onKeyboardBack)
-    Column(Modifier.fillMaxSize().then(backKeys), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Ctrl+F goes to the list's search; an open folder page has its own (this preview would run before its).
+    val listSearch = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize().then(backKeys).then(if (inside) Modifier else Modifier.searchKey(listSearch)),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!inside) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 PageTitle(
@@ -472,7 +491,7 @@ internal fun FoldersScreen(
                     },
                     Modifier.weight(1f),
                 )
-                FolderSearchField(hub, "Search " + prefs.tabName(hub.tab).lowercase(), Modifier.width(300.dp))
+                FolderSearchField(hub, "Search " + prefs.tabName(hub.tab).lowercase(), Modifier.width(300.dp).focusRequester(listSearch))
             }
             FolderTabsRow(f)
         }
@@ -505,33 +524,70 @@ internal fun FoldersScreen(
 @Composable
 private fun FolderTabsRow(f: Folders) {
     val prefs = f.prefs
+    val order = prefs.tabs
     var menuFor by remember { mutableStateOf<Int?>(null) }
-    Row(Modifier.skyPanel(RoundedCornerShape(50)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        prefs.tabs.forEach { tab ->
-            Box {
+    // Dragging a tab onto the other swaps them (owner, 2026-11-29): the tab dragged, how far, and where each tab sits.
+    var dragging by remember { mutableStateOf<Int?>(null) }
+    var offset by remember { mutableStateOf(0f) }
+    val places = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    fun move(tab: Int, to: Int) = f.organizer.updatePrefs { it.copy(tabs = FolderTabs.moved(it.tabs, tab, to)) }
+    fun menu(tab: Int): List<MenuAction> {
+        val at = order.indexOf(tab)
+        return listOfNotNull(
+            MenuAction("Rename", SkyIcon.Edit) {
+                f.dialogs.naming = NameSpec(
+                    "Rename tab", prefs.tabName(tab),
+                    "Shown on the tab. Leave it as \"${FolderTabs.DEFAULTS[tab]}\" to keep the usual name.", "Rename",
+                ) { name -> f.organizer.updatePrefs { it.copy(tabNames = it.tabNames + (tab to name)) } }
+            },
+            if (at > 0) MenuAction("Move left", SkyIcon.ChevronLeft) { move(tab, at - 1) } else null,
+            if (at < order.lastIndex) MenuAction("Move right", SkyIcon.ChevronRight) { move(tab, at + 1) } else null,
+            MenuAction("Hide this tab", SkyIcon.Close, enabled = order.size > 1) {
+                f.organizer.updatePrefs { it.copy(tabs = it.tabs - tab) }
+            },
+        ) + FolderTabs.ALL.filterNot { it in order }.map { hidden ->
+            MenuAction("Show ${prefs.tabName(hidden)}", SkyIcon.Add) { f.organizer.updatePrefs { it.copy(tabs = it.tabs + hidden) } }
+        }
+    }
+    val gap = with(LocalDensity.current) { TAB_GAP.toPx() }
+    val animate = LocalAnimationEffects.current
+    Row(Modifier.skyPanel(RoundedCornerShape(50)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(TAB_GAP)) {
+        order.forEach { tab -> key(tab) {
+            val held = dragging
+            val dragged = held == tab
+            // The other tabs make room while the tab is dragged (owner, 2026-11-29); at the drop they are in place at once.
+            val slide by animateFloatAsState(
+                if (held == null) 0f else tabShift(order, places, held, offset, tab, gap),
+                if (animate && held != null) tween(150) else snap(),
+                label = "tab slide",
+            )
+            Box(
+                Modifier
+                    .onGloballyPositioned { if (dragging == null) places[tab] = it.positionInParent().x to it.size.width.toFloat() }
+                    .zIndex(if (dragged) 1f else 0f)
+                    .graphicsLayer { translationX = if (dragged) offset else slide }
+                    .pointerInput(order) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragging = tab; offset = 0f },
+                            onDragEnd = {
+                                val to = tabDropIndex(order, places, tab, offset)
+                                dragging = null
+                                offset = 0f
+                                if (to != order.indexOf(tab)) move(tab, to)
+                            },
+                            onDragCancel = { dragging = null; offset = 0f },
+                        ) { change, dx -> change.consume(); offset += dx }
+                    }
+                    .cardKeys({ menu(tab) }) { menuFor = tab },
+            ) {
                 SkyChip(
                     prefs.tabName(tab), f.hub.tab == tab,
                     onClick = { if (f.hub.tab != tab) { f.hub.tab = tab; f.hub.query = "" } },
                     onLongClick = { menuFor = tab },
                 )
-                SkyMenu(
-                    menuFor == tab, { menuFor = null },
-                    listOf(
-                        MenuAction("Rename", SkyIcon.Edit) {
-                            f.dialogs.naming = NameSpec(
-                                "Rename tab", prefs.tabName(tab),
-                                "Shown on the tab. Leave it as \"${FolderTabs.DEFAULTS[tab]}\" to keep the usual name.", "Rename",
-                            ) { name -> f.organizer.updatePrefs { it.copy(tabNames = it.tabNames + (tab to name)) } }
-                        },
-                        MenuAction("Hide this tab", SkyIcon.Close, enabled = prefs.tabs.size > 1) {
-                            f.organizer.updatePrefs { it.copy(tabs = it.tabs - tab) }
-                        },
-                    ) + FolderTabs.ALL.filterNot { it in prefs.tabs }.map { hidden ->
-                        MenuAction("Show ${prefs.tabName(hidden)}", SkyIcon.Add) { f.organizer.updatePrefs { it.copy(tabs = it.tabs + hidden) } }
-                    },
-                )
+                SkyMenu(menuFor == tab, { menuFor = null }, if (menuFor == tab) menu(tab) else emptyList())
             }
-        }
+        } }
         SkyIconButton(SkyIcon.Edit, "Rename ${prefs.tabName(f.hub.tab)} section", {
             val tab = f.hub.tab
             f.dialogs.naming = NameSpec(
@@ -539,6 +595,42 @@ private fun FolderTabsRow(f: Folders) {
                 "The usual name is ${FolderTabs.DEFAULTS[tab]}. Folders inside keep their own names.", "Rename",
             ) { name -> f.organizer.updatePrefs { it.copy(tabNames = it.tabNames + (tab to name)) } }
         }, box = 36.dp, glyph = 17.dp)
+    }
+}
+
+/** The space between the Folders tabs. */
+private val TAB_GAP = 2.dp
+
+/**
+ * How far [other] slides while [tab] is dragged [offset] px from its place: once the dragged tab would land past it
+ * ([tabDropIndex]), it moves over by the dragged tab's width and the [gap], making room. The dragged tab itself: 0.
+ */
+internal fun tabShift(order: List<Int>, places: Map<Int, Pair<Float, Float>>, tab: Int, offset: Float, other: Int, gap: Float): Float {
+    if (other == tab) return 0f
+    val width = places[tab]?.second ?: return 0f
+    val from = order.indexOf(tab)
+    val to = tabDropIndex(order, places, tab, offset)
+    val at = order.indexOf(other)
+    return when {
+        to > from && at in (from + 1)..to -> -(width + gap)
+        to < from && at in to until from -> width + gap
+        else -> 0f
+    }
+}
+
+/**
+ * Where [tab] lands in [order] when it is let go [offset] px from its place: once its edge passes the middle of a
+ * neighbour, it takes that neighbour's side. [places] holds each tab's left edge and width in the row.
+ */
+internal fun tabDropIndex(order: List<Int>, places: Map<Int, Pair<Float, Float>>, tab: Int, offset: Float): Int {
+    val (x, width) = places[tab] ?: return order.indexOf(tab)
+    val left = x + offset
+    val right = left + width
+    return order.count { other ->
+        if (other == tab) return@count false
+        val (ox, ow) = places[other] ?: return@count order.indexOf(other) < order.indexOf(tab)
+        val middle = ox + ow / 2
+        if (ox < x) left >= middle else right > middle
     }
 }
 
@@ -734,13 +826,14 @@ private fun MatchPage(f: Folders) {
     val page = "match:" + folder.id
     val all = f.members?.match?.get(folder.id).orEmpty()
     val videos = all.filter { f.matches(it.file.name) }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val searchFocus = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (f.hub.folderPage == page) {
             VideoSelectionBar(f, page, videos)
         } else {
             FolderHeader(folder.name, plural(all.size, "video"), { f.go { matchId = null } }) {
                 SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = videos.isNotEmpty())
-                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp))
+                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp).focusRequester(searchFocus))
                 ViewButton(page, actors = false, videos = true)
                 SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
                 SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)
@@ -832,6 +925,7 @@ private fun OwnPage(f: Folders) {
             }
             ActorPage(
                 actor, refs, f,
+                folderName = folder.name,
                 onOpenActor = { identity -> f.go { ownGroup = identity } },
                 onBack = { f.hub.focusTile = actorFocusKey(actor.identity); f.go { ownGroup = null } },
                 menuOf = { ref, here, playList ->
@@ -1034,7 +1128,19 @@ private fun VirtualList(f: Folders) {
             )
         } else {
             ListToolbar {
-                SkyButton("New virtual folder", { newSet() }, icon = SkyIcon.Add)
+                MenuTextButton(
+                    "Add", SkyIcon.Add,
+                    listOf(
+                        MenuAction("New virtual folder", SkyIcon.Folder) { newSet() },
+                        MenuAction("Add drive folders", SkyIcon.Computer) {
+                            f.dialogs.picker = PickerSpec(
+                                "Add drive folders",
+                                "Tick the folders to make virtual folders from. Each one becomes a virtual folder that sorts its videos into subfolders by the names in the file names.",
+                                withFiles = false, folders = emptyList(), files = emptyList(), subfolderChoice = false,
+                            ) { dirs, _, _ -> f.organizer.addDriveFoldersAsSets(dirs) }
+                        },
+                    ),
+                )
                 SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = sets.isNotEmpty())
                 ViewButton(page, actors = true, videos = false)
                 SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
@@ -1128,6 +1234,7 @@ private fun SetPage(f: Folders) {
             }
             ActorPage(
                 actor, refs, f,
+                folderName = set.name,
                 onOpenActor = { identity -> f.go { setGroup = identity } },
                 onBack = { f.hub.focusTile = actorFocusKey(actor.identity); f.go { setGroup = null } },
                 menuOf = { ref, here, playList ->
@@ -1223,14 +1330,21 @@ private fun SetPage(f: Folders) {
                     SkyIconButton(SkyIcon.Edit, "Rename ${set.name}", {
                         f.dialogs.naming = NameSpec("Rename virtual folder", set.name, "Only the name in this app changes.", "Rename") { f.organizer.renameSet(set.id, it) }
                     })
-                    SkyIconButton(SkyIcon.Add, "New folder inside ${set.name}", {
-                        f.dialogs.naming = NameSpec(
-                            "New folder inside ${set.name}", "",
-                            "Give it any name, then choose the folders and videos it reads. Nothing on your disk changes.", "Create",
-                        ) { name -> f.organizer.createSet(name, parentId = set.id)?.let { id -> f.data.sets.firstOrNull { it.id == id }?.let(f::chooseSet) } }
-                    })
-                    SkyButton("Add or remove files/folders", { f.chooseSet(set) }, primary = false, icon = SkyIcon.Edit)
-                    SkyButton("Add SMB directly", { f.chooseDirectSet(set) }, primary = false, icon = SkyIcon.Add)
+                    // The ways to add, in one menu (M3 review).
+                    MenuTextButton(
+                        "Add", SkyIcon.Add,
+                        listOf(
+                            MenuAction("Folders to sort by name…", SkyIcon.Folder) { f.chooseSet(set) },
+                            MenuAction("A folder as it is…", SkyIcon.Computer, hint = "PC or network") { f.chooseDirectSet(set) },
+                            MenuAction("New folder inside…", SkyIcon.Add) {
+                                f.dialogs.naming = NameSpec(
+                                    "New folder inside ${set.name}", "",
+                                    "Give it any name, then choose the folders and videos it reads. Nothing on your disk changes.", "Create",
+                                ) { name -> f.organizer.createSet(name, parentId = set.id)?.let { id -> f.data.sets.firstOrNull { it.id == id }?.let(f::chooseSet) } }
+                            },
+                        ),
+                        primary = false,
+                    )
                     if (set.hidden.isNotEmpty()) {
                         SkyButton("Show hidden actors (${set.hidden.size})", { f.organizer.restoreSubfolders(set.id) }, primary = false, icon = SkyIcon.Refresh)
                     }
@@ -1239,6 +1353,16 @@ private fun SetPage(f: Folders) {
                     ViewButton(page, actors = true, videos = true)
                     SkyMenuButton(SkyIcon.MoreVert, "Folder options", sortActions(f) + layoutActions(f))
                     SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)
+                }
+                if (set.folders.isNotEmpty()) {
+                    ReadsFromRow(set.folders, onRemove = { path ->
+                        val before = set.folders
+                        f.organizer.removeSetFolder(set.id, path)
+                        // Nothing on the disk changed; Undo puts the folder back.
+                        f.dialogs.undo = UndoSpec("Stopped reading ${folderLeaf(path)}.") {
+                            f.data.sets.firstOrNull { it.id == set.id }?.let { now -> f.organizer.setSetMembers(set.id, before, now.files) }
+                        }
+                    }, onChange = { f.chooseSet(set) })
                 }
             }
             when {
@@ -1322,7 +1446,8 @@ private fun PhysicalFolderPage(f: Folders, path: String, onBack: () -> Unit, onO
         if (subs.isNotEmpty() && videos.isNotEmpty()) add(LabelTile("label:videos", "Videos"))
         addAll(f.videoTiles(videos, page))
     }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val searchFocus = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (f.hub.folderPage == page) {
             val keys = f.hub.folderKeys
             val selectable = tiles.mapNotNull { if (it is VideoTile) "file:" + it.entry.path else (it as? FolderTile)?.key }
@@ -1344,7 +1469,7 @@ private fun PhysicalFolderPage(f: Folders, path: String, onBack: () -> Unit, onO
             val subtitle = "${plural(content?.first?.size ?: 0, "folder")} · ${plural(everything.size, "video")}"
             FolderHeader(name, subtitle, onBack) {
                 SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = tiles.isNotEmpty())
-                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp))
+                FolderSearchField(f.hub, "Search here", Modifier.width(220.dp).focusRequester(searchFocus))
                 ViewButton(page, actors = true, videos = true)
                 SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
                 SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)

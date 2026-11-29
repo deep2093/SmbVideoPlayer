@@ -4,11 +4,13 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +56,10 @@ internal fun VideosScreen(
     onResumeQueue: (file: File, position: Double, queue: List<File>, autoNext: Boolean) -> Unit = { file, position, _, _ -> onResume(file, position) },
     onSetWatched: (List<File>, Boolean) -> Unit = { _, _ -> },
     marks: LibraryMarks = LibraryMarks(),
+    /** Takes videos out of Continue watching; they keep their place for Resume. */
+    onHideFromContinue: (List<File>) -> Unit = {},
+    /** Asks to delete real videos (Main shows the warning); null leaves Delete out. */
+    onDelete: ((List<File>) -> Unit)? = null,
 ) {
     val views = LocalLibraryViews.current
     // Starts with the last list shown, so the grid keeps its place when coming back from a video.
@@ -78,15 +86,25 @@ internal fun VideosScreen(
     var info by remember { mutableStateOf<Pair<String, String>?>(null) }
     var cover by remember { mutableStateOf<CoverTarget?>(null) }
     var filing by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    val continueItems = remember(history, byPath, hub.videoSource) {
-        history.values.sortedByDescending { it.updated }.mapNotNull { record ->
-            byPath[record.path.lowercase()]?.takeIf { inSource(it, hub.videoSource) }?.let { it to record }
-        }.take(14)
+    val continueItems = remember(history, byPath, hub.videoSource) { continueItems(history, byPath) { inSource(it, hub.videoSource) } }
+    // The same menu on the grid's cards and on Continue watching's.
+    val videoMenu: (WindowsMediaEntry) -> List<MenuAction> = { entry ->
+        libraryVideoMenu(
+            entry, shown, history, marks, artwork, artworkOn, onPlay, onResumeQueue, onSetWatched, onRename,
+            changePicture = { cover = videoCoverTarget(entry) },
+            addToFolder = { filing = false to entry.path },
+            addToVirtual = { filing = true to entry.path },
+            details = { scope.launch { info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
+            select = { selection.toggle(entry.path) },
+            onDelete = onDelete,
+        )
     }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Ctrl+F anywhere on the page goes to its search (not while selecting, when the search isn't shown).
+    val searchFocus = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (selection.active) {
-            SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched)
+            SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched, onDelete = onDelete)
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PageTitle(
@@ -94,7 +112,9 @@ internal fun VideosScreen(
                     if (library.loading) "Loading your library…" else "${shown.size} of ${library.all.size} videos",
                     Modifier.weight(1f),
                 )
-                SkyField(hub.videoQuery, { hub.videoQuery = it }, "Search videos", Modifier.width(260.dp), leading = SkyIcon.Search)
+                // Esc clears what is typed first; in an empty search it goes back (shellBack).
+                SkyField(hub.videoQuery, { hub.videoQuery = it }, "Search videos",
+                    Modifier.width(260.dp).focusRequester(searchFocus).escClears(hub.videoQuery) { hub.videoQuery = "" }, leading = SkyIcon.Search)
             }
             // In a narrow window the actions go under the chips ([HeaderLine]), so Play all is never cut.
             HeaderLine(lead = { SkyChipBar(SOURCE_NAMES, hub.videoSource, { hub.videoSource = it }) }) {
@@ -113,16 +133,22 @@ internal fun VideosScreen(
         // Continue watching sits at the top of the same grid, so the whole page scrolls top to bottom.
         val header: LazyGridScope.() -> Unit = {
             if (continueItems.isNotEmpty() && hub.videoQuery.isBlank() && !selection.active) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "continue-label") { SectionLabel("Continue watching") }
-                items(continueItems, key = { "continue:" + it.first.path.lowercase() }) { (entry, record) ->
-                    VideoCard(
-                        entry = entry,
-                        progress = (record.position / record.duration).toFloat().coerceIn(0f, 1f),
-                        detail = formatClock(record.position) + " of " + formatClock(record.duration),
-                        listMode = views.of(VIDEOS_PAGE).list,
-                        aspect = views.of(VIDEOS_PAGE).videoAspect,
-                        onClick = { onResume(entry.file, record.position) },
-                    )
+                // One row with arrows (owner, 2026-11-29), not a block of the grid's lines.
+                item(span = { GridItemSpan(maxLineSpan) }, key = "continue-row") {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val adaptive = LocalAdaptive.current
+                        val columns = adaptive.gridColumns(maxWidth)
+                        val column = (maxWidth - adaptive.gridGap * (columns - 1)) / columns
+                        ContinueRow(
+                            continueItems, cardWidth = maxOf(260.dp, column),
+                            onOpen = { entry, record -> onResume(entry.file, record.position) },
+                            menu = videoMenu,
+                            onRemove = { entry -> onHideFromContinue(listOf(entry.file)) },
+                            gap = adaptive.gridGap,
+                            aspect = views.of(VIDEOS_PAGE).videoAspect,
+                            detail = { record -> formatClock(record.position) + " of " + formatClock(record.duration) },
+                        )
+                    }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }, key = "all-label") { SectionLabel("All videos") }
             }
@@ -142,16 +168,7 @@ internal fun VideosScreen(
                 else -> "No videos yet. Add folders or a network share in Files."
             },
             emptyAction = if (thisPcEmpty) MenuAction("Add folder", SkyIcon.Add) { onAddFolder() } else null,
-            menu = { entry ->
-                libraryVideoMenu(
-                    entry, shown, history, marks, artwork, artworkOn, onPlay, onResumeQueue, onSetWatched, onRename,
-                    changePicture = { cover = videoCoverTarget(entry) },
-                    addToFolder = { filing = false to entry.path },
-                    addToVirtual = { filing = true to entry.path },
-                    details = { scope.launch { info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
-                    select = { selection.toggle(entry.path) },
-                )
-            },
+            menu = videoMenu,
             onOpen = { entry ->
                 val at = resumePosition(history, entry)
                 if (at != null) onResumeQueue(entry.file, at, shown.map { it.file }, false) else onPlay(entry.file, shown.map { it.file })

@@ -138,6 +138,13 @@ internal object FolderTabs {
 
     /** All tabs in display order: shown ones first in their order, then hidden ones. */
     fun arranged(shown: List<Int>): List<Int> = shown + ALL.filterNot { it in shown }
+
+    /** The shown [order] with [tab] moved to place [to] (kept within the row); a tab not shown changes nothing. */
+    fun moved(order: List<Int>, tab: Int, to: Int): List<Int> {
+        if (tab !in order) return order
+        val rest = order - tab
+        return rest.toMutableList().apply { add(to.coerceIn(0, rest.size), tab) }
+    }
 }
 
 internal fun FolderPrefs.tabName(tab: Int): String = tabNames[tab]?.takeIf { it.isNotBlank() } ?: FolderTabs.DEFAULTS.getOrElse(tab) { "Folders" }
@@ -588,6 +595,33 @@ internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> 
     fun addToSet(id: String, files: Collection<String>) {
         val set = data.sets.firstOrNull { it.id == id } ?: return
         setSetMembers(id, set.folders, set.files + files)
+    }
+
+    /**
+     * Makes one top-level Virtual folder per drive folder, named after it (with a number when a top-level Virtual folder
+     * has that name), reading that folder. A folder a top-level Virtual folder already reads on its own is skipped.
+     */
+    fun addDriveFoldersAsSets(paths: Collection<String>) {
+        edit { d ->
+            val sets = ArrayList(d.sets)
+            paths.sortedBy { it.lowercase() }.forEach { path ->
+                val top = sets.filter { it.parentId == null }
+                if (top.none { it.folders.size == 1 && it.folders[0].equals(path, ignoreCase = true) }) {
+                    val leaf = path.trimEnd('\\').substringAfterLast('\\').ifBlank { path }
+                    var name = leaf
+                    var suffix = 2
+                    while (top.any { it.name.equals(name, ignoreCase = true) }) name = "$leaf (${suffix++})"
+                    sets += VirtualSet(newId(), name, folders = listOf(path))
+                }
+            }
+            d.copy(sets = sets)
+        }
+    }
+
+    /** Stops the Virtual folder reading [path] (any case); its single videos and what its main page shows stay. */
+    fun removeSetFolder(id: String, path: String) {
+        val set = data.sets.firstOrNull { it.id == id } ?: return
+        setSetMembers(id, set.folders.filterNot { it.equals(path, ignoreCase = true) }, set.files)
     }
 
     fun setDirectSetMembers(id: String, folders: Collection<String>, files: Collection<String>) {

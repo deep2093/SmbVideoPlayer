@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -213,6 +212,12 @@ private data class CardFocus(val key: String)
 /** How many frames a card that is coming into view is waited for before focus is given up. */
 private const val FOCUS_TRIES = 5
 
+/**
+ * Whether [requester]'s card took the keyboard focus. requestFocus says false when the card can't take it yet (a new
+ * actor's first card, on a slow PC), and throws when no card has the requester: then the grid tries again next frame.
+ */
+internal fun tookFocus(requester: FocusRequester): Boolean = runCatching { requester.requestFocus() }.getOrDefault(false)
+
 /** Where an arrow key moves the focus (spec 5.10: arrows move between cards); null for other keys and with a modifier held. */
 private fun arrowDirection(event: KeyEvent): FocusDirection? {
     if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isAltPressed || event.isShiftPressed || event.isMetaPressed) return null
@@ -353,7 +358,7 @@ internal fun TileGrid(
         if (scrollNeeded(index, state.layoutInfo.visibleItemsInfo.map { it.index })) state.scrollToItem(index)
         repeat(FOCUS_TRIES) {
             val requester = current.getOrNull(index)?.let { requesters[it.key] }
-            if (requester != null && runCatching { requester.requestFocus() }.isSuccess) return
+            if (requester != null && tookFocus(requester)) return
             withFrameNanos {}
         }
     }
@@ -364,7 +369,7 @@ internal fun TileGrid(
             val cards = info.visibleItemsInfo.filter { item -> current.getOrNull(item.index).let { it != null && it !is LabelTile } }
             val card = (cards.firstOrNull { it.offset.y >= info.viewportStartOffset } ?: cards.firstOrNull())?.let { current[it.index] }
             val requester = if (card != null) requesters[card.key] else noCardFocus.takeIf { current.none { it !is LabelTile } }
-            if (requester != null && runCatching { requester.requestFocus() }.isSuccess) return
+            if (requester != null && tookFocus(requester)) return
             withFrameNanos {}
         }
     }
@@ -524,11 +529,12 @@ internal const val MENU_KEY = "Menu"
 /** The Windows menu key (VK_APPS) as AWT reports it. Compose's own Key.Menu is a placeholder no desktop key event carries. */
 private val WINDOWS_MENU_KEY = Key(java.awt.event.KeyEvent.VK_CONTEXT_MENU)
 
-/** The menu shortcut a key on a focused card stands for ("F2", "Alt+Enter", or [MENU_KEY]), or null. */
+/** The menu shortcut a key on a focused card stands for ("F2", "Alt+Enter", "Del", or [MENU_KEY]), or null. */
 internal fun cardKeyShortcut(key: Key, alt: Boolean, shift: Boolean): String? = when {
     key == WINDOWS_MENU_KEY || (key == Key.F10 && shift) -> MENU_KEY
     key == Key.F2 && !alt && !shift -> "F2"
     (key == Key.Enter || key == Key.NumPadEnter) && alt -> "Alt+Enter"
+    key == Key.Delete && !alt && !shift -> "Del"
     else -> null
 }
 
@@ -653,13 +659,17 @@ internal fun VideoGridView(
             }
         }
     }
+    // One Tab stop, as the folder grids (spec 5.10): Tab leaves the grid at once and the arrows move between cards.
+    val exits = remember { TabExits() }
+    val focusManager = LocalFocusManager.current
     Box(
         modifier.fillMaxSize().ctrlWheel { views.step(VIDEOS_PAGE, it) }.viewKeys(VIDEOS_PAGE).boxSelect(state) { inside, additive, started ->
             if (started) boxBase = if (additive) selection.paths else emptySet()
             val byKey = shown.associateBy { it.path.lowercase() }
             selection.set(boxBase + inside.mapNotNull { byKey[it.toString()]?.path })
-        },
+        }.oneTabStop(exits, focusManager),
     ) {
+        TabExit(exits.before) { exits.open < 0 }
         LazyVerticalGrid(
             columns = cells(view, prefs.columns, LocalAdaptive.current),
             state = state,
@@ -699,6 +709,7 @@ internal fun VideoGridView(
             }
         }
         GridScrollbar(state, Modifier.align(Alignment.CenterEnd))
+        TabExit(exits.after) { exits.open > 0 }
     }
 }
 
@@ -744,16 +755,16 @@ internal fun FolderSelectionBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SkyIconButton(SkyIcon.Close, "Stop selecting", onClose)
-        Text("$count selected", color = theme.ink, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.weight(1f))
+        Text("$count selected", color = theme.ink, style = MaterialTheme.typography.titleSmall, maxLines = 1)
         val all = total in 1..count
-        SkyButton(if (all) "Unselect all" else "Select all", { if (all) onClose() else onSelectAll() }, primary = false)
-        actions.forEach { action ->
-            SkyButton(action.label, action.action, enabled = action.enabled && count > 0, primary = false, icon = action.icon)
-        }
-        if (confirm != null) {
-            SkyButton(confirm.label, { asking = true }, enabled = confirm.enabled && count > 0, icon = confirm.icon)
-        }
+        // What doesn't fit goes into ⋮, from the last one back (owner, 2026-11-29).
+        OverflowButtons(
+            listOf(MenuAction(if (all) "Unselect all" else "Select all") { if (all) onClose() else onSelectAll() }) +
+                actions.map { it.copy(enabled = it.enabled && count > 0) } +
+                listOfNotNull(confirm?.let { it.copy(enabled = it.enabled && count > 0, action = { asking = true }) }),
+            Modifier.weight(1f),
+            accent = confirm?.label,
+        )
     }
     if (asking && confirm != null) {
         ConfirmDialog(
@@ -775,6 +786,8 @@ internal fun SelectionBar(
     onPlay: (File, List<File>) -> Unit,
     onSetWatched: (List<File>, Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /** Asks to delete the ticked videos (Main shows the warning); null leaves Delete out. */
+    onDelete: ((List<File>) -> Unit)? = null,
 ) {
     val theme = LocalSkyTheme.current
     val chosen = visible.filter { it.path in selection.paths }
@@ -785,15 +798,23 @@ internal fun SelectionBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SkyIconButton(SkyIcon.Close, "Stop selecting", { selection.clear() })
-        Text("${selection.paths.size} selected", color = theme.ink, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.weight(1f))
+        Text("${selection.paths.size} selected", color = theme.ink, style = MaterialTheme.typography.titleSmall, maxLines = 1)
         organizer.problem?.let { Text(it, color = theme.accent, style = MaterialTheme.typography.bodySmall) }
-        SkyButton("Select all", { selection.paths = selection.paths + visible.map { it.path } }, primary = false)
-        SkyButton("Play", { chosen.firstOrNull()?.let { onPlay(it.file, chosen.map { c -> c.file }) } }, enabled = chosen.isNotEmpty(), primary = false, icon = SkyIcon.Play)
-        SkyButton("Mark as watched", { onSetWatched(chosen.map { it.file }, true); selection.clear() }, enabled = chosen.isNotEmpty(), primary = false, icon = SkyIcon.Check)
-        SkyButton("Mark as unwatched", { onSetWatched(chosen.map { it.file }, false); selection.clear() }, enabled = chosen.isNotEmpty(), primary = false, icon = SkyIcon.Close)
-        SkyButton("Add to folder", { filing = false }, enabled = selection.paths.isNotEmpty(), icon = SkyIcon.Folder)
-        SkyButton("Add to virtual folder", { filing = true }, enabled = selection.paths.isNotEmpty(), primary = false, icon = SkyIcon.Grid)
+        val some = chosen.isNotEmpty()
+        // What doesn't fit goes into ⋮, from the last one back (owner, 2026-11-29).
+        OverflowButtons(
+            listOfNotNull(
+                MenuAction("Select all") { selection.paths = selection.paths + visible.map { it.path } },
+                MenuAction("Play", SkyIcon.Play, enabled = some) { chosen.firstOrNull()?.let { onPlay(it.file, chosen.map { c -> c.file }) } },
+                MenuAction("Mark as watched", SkyIcon.Check, enabled = some) { onSetWatched(chosen.map { it.file }, true); selection.clear() },
+                MenuAction("Mark as unwatched", SkyIcon.Close, enabled = some) { onSetWatched(chosen.map { it.file }, false); selection.clear() },
+                MenuAction("Add to folder", SkyIcon.Folder, enabled = selection.paths.isNotEmpty()) { filing = false },
+                MenuAction("Add to virtual folder", SkyIcon.Grid, enabled = selection.paths.isNotEmpty()) { filing = true },
+                onDelete?.let { MenuAction("Delete…", SkyIcon.Delete, enabled = some) { it(chosen.map { c -> c.file }) } },
+            ),
+            Modifier.weight(1f),
+            accent = "Add to folder",
+        )
     }
     filing?.let { virtual ->
         FileIntoFolderDialog(organizer, virtual, selection.paths, onDismiss = { filing = null }, onDone = { selection.clear() })

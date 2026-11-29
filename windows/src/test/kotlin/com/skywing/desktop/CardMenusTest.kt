@@ -124,6 +124,36 @@ class CardMenusTest {
         assertNull(cardKeyShortcut(Key.F10, alt = false, shift = false))
     }
 
+    @Test fun theDeleteKeyIsDel() {
+        assertEquals("Del", cardKeyShortcut(Key.Delete, alt = false, shift = false))
+        assertNull(cardKeyShortcut(Key.Delete, alt = true, shift = false))
+        assertNull(cardKeyShortcut(Key.Delete, alt = false, shift = true))
+    }
+
+    @Test fun deleteComesLastWhenThePageCanDelete() {
+        var deleted = false
+        val items = menu(half, VideoMenuActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, delete = { deleted = true }))
+        val last = items.last()
+        assertEquals("Delete…", last.label)
+        assertEquals("Del", last.shortcut)
+        assertTrue(last.dividerBefore)
+        shortcutAction(items, "Del")!!.action()
+        assertTrue(deleted)
+        assertTrue(menu(half).none { it.label == "Delete…" }, "no Delete where the page can't delete")
+    }
+
+    @Test fun theLibraryMenuDeletesItsVideo() {
+        val entry = WindowsMediaEntry("C:/clips/a.mkv", "s", "PC", "Clips", 1, 1)
+        val asked = mutableListOf<List<File>>()
+        val items = libraryVideoMenu(
+            entry, listOf(entry), emptyMap(), LibraryMarks(), null, false,
+            { _, _ -> }, { _, _, _, _ -> }, { _, _ -> }, {}, {}, {}, {}, {}, {},
+            onDelete = { asked += it },
+        )
+        items.last().action()
+        assertEquals(listOf(listOf(entry.file)), asked)
+    }
+
     @Test fun shiftClickReplacesTheTicks() {
         assertEquals(
             setOf("b", "c", "d"),

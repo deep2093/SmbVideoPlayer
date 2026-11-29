@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -179,12 +182,37 @@ internal fun lettersWanted(actors: Int, visible: Int): Boolean = visible > 0 && 
 internal fun isSearchKey(key: Key, ctrl: Boolean, alt: Boolean, shift: Boolean): Boolean = key == Key.F && ctrl && !alt && !shift
 
 /**
- * Ctrl+F anywhere in the page (focus on a card, a button or the box itself) focuses its search box, where [focus] is set.
- * It does nothing, and the key goes on, while the box is not shown (the page is selecting).
+ * The search boxes of the pages on screen, in the order they came. A Ctrl+F that nothing used (no control of the page
+ * had the focus, as after a mouse click on the navigation) goes to the newest, through the window's key processor.
  */
-internal fun Modifier.searchKey(focus: FocusRequester): Modifier = onPreviewKeyEvent { event ->
-    event.type == KeyEventType.KeyDown && isSearchKey(event.key, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed) &&
-        runCatching { focus.requestFocus() }.isSuccess
+internal class SearchTargets {
+    private val boxes = ArrayList<FocusRequester>()
+
+    fun add(box: FocusRequester) { boxes += box }
+
+    fun remove(box: FocusRequester) { boxes.remove(box) }
+
+    /** Focuses the newest page's search box; false when there is none or it isn't shown (the page is selecting). */
+    fun focusNewest(): Boolean = boxes.lastOrNull()?.let { runCatching { it.requestFocus() }.isSuccess } ?: false
+}
+
+internal val LocalSearchTargets = staticCompositionLocalOf { SearchTargets() }
+
+/**
+ * Ctrl+F anywhere in the page (focus on a card, a button or the box itself) focuses its search box, where [focus] is set.
+ * It does nothing, and the key goes on, while the box is not shown (the page is selecting). The box is also listed in
+ * [LocalSearchTargets] while the page is shown, for a Ctrl+F the page itself doesn't hear.
+ */
+internal fun Modifier.searchKey(focus: FocusRequester): Modifier = composed {
+    val targets = LocalSearchTargets.current
+    DisposableEffect(targets, focus) {
+        targets.add(focus)
+        onDispose { targets.remove(focus) }
+    }
+    onPreviewKeyEvent { event ->
+        event.type == KeyEventType.KeyDown && isSearchKey(event.key, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed) &&
+            runCatching { focus.requestFocus() }.isSuccess
+    }
 }
 
 /**

@@ -94,6 +94,40 @@ class PlaybackRecordsTest {
         assertTrue(records.newVideos.snapshot().isNew(key("New.mkv"), clock))
     }
 
+    /** Remove from Continue watching keeps the place (owner, 2026-11-29, as on Android). */
+    @Test fun removingFromContinueWatchingKeepsThePlace() {
+        val records = records()
+        records.save(video("Clip.mkv"), 300.0, 1000.0)
+        val before = records.revision.value
+
+        records.hideFromContinue(listOf(video("Clip.mkv")))
+
+        val kept = records.history.load().single()
+        assertTrue(kept.hidden, "it leaves the row")
+        assertEquals(300.0, kept.position, "Resume still knows where it stopped")
+        assertTrue(records.revision.value > before)
+    }
+
+    @Test fun playingARemovedVideoAgainPutsItBackInContinueWatching() {
+        val records = records()
+        records.save(video("Clip.mkv"), 300.0, 1000.0)
+        records.hideFromContinue(listOf(video("Clip.mkv")))
+
+        records.save(video("Clip.mkv"), 320.0, 1000.0)
+
+        assertFalse(records.history.load().single().hidden)
+    }
+
+    @Test fun aRemovedVideoStaysRemovedWhenRenamed() {
+        val records = records()
+        records.save(video("Old.mkv"), 300.0, 1000.0)
+        records.hideFromContinue(listOf(video("Old.mkv")))
+
+        records.rename(ShareHosts.canonical(video("Old.mkv").absolutePath), ShareHosts.canonical(video("New.mkv").absolutePath))
+
+        assertTrue(records.history.load().single().hidden)
+    }
+
     @Test fun everyWriteRaisesTheRevision() {
         val records = records()
         val before = records.revision.value

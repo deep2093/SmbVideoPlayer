@@ -17,8 +17,11 @@ import androidx.compose.ui.unit.dp
 import com.skywing.desktop.ui.adaptive.Adaptive
 import com.skywing.desktop.ui.adaptive.InputMode
 import com.skywing.desktop.ui.adaptive.LocalAdaptive
+import java.awt.event.KeyEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import org.junit.Rule
 
 /** M3 item 4 (M3 design brief 5.2): the rail and the top tabs are one tab group with one selected entry. */
@@ -62,5 +65,85 @@ class NavigationTest {
         compose.onNodeWithText("Now playing").assert(tab).assertIsNotSelected()
         compose.onNodeWithText("Files and drives").assert(tab).assertIsNotSelected().performClick()
         assertEquals("Files", picked)
+    }
+
+    // One back for the mouse back button, Esc and Alt+← on every page (M3 review).
+    private var wentBack = 0
+    private fun back(
+        selected: String, previous: String = "Home", folders: () -> Boolean = { false }, files: (() -> Boolean)? = null,
+        settings: (() -> Boolean)? = null, selection: SelectionState = SelectionState(),
+    ) = shellBack(selected, previous, folders, files, settings, selection) { wentBack++ }
+
+    @Test fun backEndsAVideosSelectionFirst() {
+        val selection = SelectionState().apply { begin("C:/clips/a.mkv") }
+        assertTrue(back("Videos", selection = selection))
+        assertFalse(selection.active)
+        assertEquals(0, wentBack)
+    }
+
+    @Test fun backOnAPageWithNothingOfItsOwnGoesToThePreviousPage() {
+        assertTrue(back("Home", previous = "Videos"))
+        assertEquals(1, wentBack)
+    }
+
+    @Test fun backOnFoldersTriesTheFolderFirst() {
+        assertTrue(back("Folders", folders = { true }))
+        assertEquals(0, wentBack)
+        assertTrue(back("Folders", folders = { false }))
+        assertEquals(1, wentBack)
+    }
+
+    @Test fun backOnSettingsAsksSettingsFirst() {
+        assertTrue(back(SETTINGS, settings = { true }))
+        assertTrue(back("Files", files = { true }))
+        assertEquals(0, wentBack)
+    }
+
+    @Test fun backWithNoPreviousPageDoesNothing() {
+        assertFalse(back("Home", previous = "Home"))
+        assertEquals(0, wentBack)
+    }
+
+    @Test fun altLeftIsBackAndOtherLeftsAreNot() {
+        assertTrue(isAltBack(KeyEvent.VK_LEFT, alt = true, ctrl = false, shift = false, meta = false))
+        assertFalse(isAltBack(KeyEvent.VK_LEFT, alt = false, ctrl = false, shift = false, meta = false), "plain ← seeks or moves")
+        assertFalse(isAltBack(KeyEvent.VK_LEFT, alt = true, ctrl = true, shift = false, meta = false))
+        assertFalse(isAltBack(KeyEvent.VK_RIGHT, alt = true, ctrl = false, shift = false, meta = false))
+    }
+
+    @Test fun anEscNothingUsedIsBackExceptOnThePlayer() {
+        fun esc(section: String, consumed: Boolean = false, ctrl: Boolean = false) =
+            isLeftoverEscBack(KeyEvent.VK_ESCAPE, alt = false, ctrl = ctrl, shift = false, meta = false, consumed = consumed, section = section)
+        assertTrue(esc("Videos"))
+        assertFalse(esc("Videos", consumed = true), "a search cleared or a folder closed: that was the Esc")
+        assertFalse(esc(NOW_PLAYING), "on the player Esc only leaves full screen")
+        assertFalse(esc("Videos", ctrl = true))
+    }
+
+    @Test fun aCtrlFNothingUsedGoesToTheSearchExceptOnThePlayer() {
+        fun ctrlF(section: String, consumed: Boolean = false, ctrl: Boolean = true, shift: Boolean = false) =
+            isLeftoverSearchKey(KeyEvent.VK_F, alt = false, ctrl = ctrl, shift = shift, meta = false, consumed = consumed, section = section)
+        assertTrue(ctrlF("Videos"))
+        assertFalse(ctrlF("Videos", consumed = true), "the page's own Ctrl+F already took it")
+        assertFalse(ctrlF(NOW_PLAYING), "the player has no search")
+        assertFalse(ctrlF("Videos", shift = true))
+        assertFalse(ctrlF("Videos", ctrl = false), "a plain F")
+    }
+
+    @Test fun aHeldKeyIsARepeatUntilItIsLetGo() {
+        val keys = HeldKeys()
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        assertFalse(keys.repeat, "the first press")
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        assertTrue(keys.repeat, "Windows repeating the held key")
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_LEFT)
+        assertFalse(keys.repeat, "another key is a press of its own")
+        keys.track(KeyEvent.KEY_RELEASED, KeyEvent.VK_ESCAPE)
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        assertFalse(keys.repeat, "pressed again after it was let go")
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        keys.reset()
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        assertFalse(keys.repeat, "after the window lost the focus, when the release may never come")
     }
 }

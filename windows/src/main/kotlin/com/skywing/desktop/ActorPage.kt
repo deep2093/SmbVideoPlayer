@@ -70,9 +70,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import com.skywing.desktop.ui.theme.SerifNames
 import com.skywing.desktop.ui.theme.SkyMotion
 import com.skywing.desktop.ui.theme.SkyRadius
@@ -112,11 +114,13 @@ internal sealed interface ResumeChoice {
 
 /**
  * The video of [videos] most recently left half watched ([resumePosition]'s rule, the latest `updated` wins), else the
- * newest by `modified`. History of other videos is not looked at.
+ * newest by `modified`. History of other videos is not looked at, and a video removed from Continue watching
+ * ([WindowsWatchRecord.hidden]) is not offered here either (owner, 2026-11-29).
  */
 internal fun pickResume(videos: List<WindowsMediaEntry>, history: Map<String, WindowsWatchRecord>): ResumeChoice {
     val half = videos.mapNotNull { video ->
-        resumePosition(history, video)?.let { at -> Triple(video, at, history.getValue(video.path.lowercase(Locale.ROOT))) }
+        val record = history[video.path.lowercase(Locale.ROOT)]?.takeUnless { it.hidden } ?: return@mapNotNull null
+        resumePosition(history, video)?.let { at -> Triple(video, at, record) }
     }.maxByOrNull { it.third.updated }
     return when {
         half != null -> ResumeChoice.Resume(half.first, half.second, half.third.duration - half.second)
@@ -298,7 +302,22 @@ internal fun actorMarks(videos: List<WindowsMediaEntry>, marks: LibraryMarks, no
 }
 
 private val LIST_FROM = 900.dp
-private val LIST_WIDTH = 260.dp
+
+/** The actor list's width: 260 dp, and 320 dp from a 1200 dp page, so longer names fit (M3 review). */
+internal fun actorListWidth(pageWidth: Dp): Dp = if (pageWidth >= 1200.dp) 320.dp else 260.dp
+
+/** The width of a photo (3:4) in the actor list: 72 dp in the 320 dp list, 60 dp below (owner, 2026-11-29). */
+internal fun actorListPhotoWidth(listWidth: Dp): Dp = if (listWidth >= 320.dp) 72.dp else 60.dp
+
+/** An actor page's start margin: its framed list comes 16 dp after the rail, not the usual 32 (owner, 2026-11-29). */
+private val ACTOR_PAGE_START = 16.dp
+
+/** The page's start margin, by the page: [ACTOR_PAGE_START] on an actor page, else the usual [pagePadding]. */
+internal fun pageStartPadding(pagePadding: Dp, actorPage: Boolean): Dp = if (actorPage) ACTOR_PAGE_START else pagePadding
+
+/** What an actor page without its list adds at its start, so its header keeps the page's usual margin. */
+internal fun actorPageInset(pagePadding: Dp, showList: Boolean): Dp =
+    if (showList) 0.dp else (pagePadding - ACTOR_PAGE_START).coerceAtLeast(0.dp)
 private val HEADER_OPEN = 184.dp
 private val HEADER_SLIM = 60.dp
 
@@ -329,6 +348,8 @@ internal fun ActorPage(
     add: MenuAction? = null,
     focusKey: String? = null,
     entering: Boolean = true,
+    /** The folder the actors are in: the actor list's title. Empty leaves the title line empty (it keeps its height). */
+    folderName: String = "",
 ) {
     val hub = f.hub
     val page = actor.pageKey
@@ -378,8 +399,15 @@ internal fun ActorPage(
     BoxWithConstraints(Modifier.fillMaxSize().searchKey(searchFocus)) {
         val showList = maxWidth >= LIST_FROM
         val showCards = maxWidth >= LIST_FROM
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (showList) ActorList(alphabetical, actor, shown, onOpenActor, menuOf, comeback, Modifier.width(LIST_WIDTH).fillMaxHeight())
+        val listWidth = actorListWidth(maxWidth)
+        val inset = actorPageInset(LocalAdaptive.current.pagePadding, showList)
+        Row(Modifier.fillMaxSize().padding(start = inset), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (showList) {
+                ActorList(
+                    alphabetical, actor, shown, folderName, onOpenActor, menuOf, comeback, actorListPhotoWidth(listWidth),
+                    Modifier.width(listWidth).fillMaxHeight(),
+                )
+            }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val (previous, next) = if (showList) null to null else neighbours(alphabetical, actor.identity)
                 comeback.goneIf { key ->
@@ -576,9 +604,13 @@ private fun ActorList(
     actors: List<ActorRef>,
     current: ActorRef,
     currentPlay: List<WindowsMediaEntry>,
+    /** The list's title: the folder the actors are in. */
+    title: String,
     onOpenActor: (String) -> Unit,
     menuOf: (ActorRef, Boolean, List<WindowsMediaEntry>) -> List<MenuAction>,
     comeback: FocusComeback,
+    /** The width of each row's photo ([actorListPhotoWidth]). */
+    photoWidth: Dp,
     modifier: Modifier,
 ) {
     val theme = LocalSkyTheme.current
@@ -594,7 +626,10 @@ private fun ActorList(
     OneTabStop(modifier) {
         Column(Modifier.fillMaxSize().skyPanel().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Actors", color = theme.ink, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(
+                    title, color = theme.ink, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 SkyIconButton(SkyIcon.Search, "Search actors", {
                     if (searching) query = ""
                     searching = !searching
@@ -632,7 +667,7 @@ private fun ActorList(
                     items(shown, key = { it.identity }) { ref ->
                         val here = ref.identity == current.identity
                         val focus = Modifier.onFocusChanged { comeback.focus(ActorRowFocus(ref.identity), it.hasFocus) }
-                        ActorRow(ref, here, { onOpenActor(ref.identity) }, focus) { menuOf(ref, here, if (here) currentPlay else ref.videos) }
+                        ActorRow(ref, here, photoWidth, { onOpenActor(ref.identity) }, focus) { menuOf(ref, here, if (here) currentPlay else ref.videos) }
                     }
                 }
                 ListScrollbar(state, Modifier.align(Alignment.CenterEnd))
@@ -643,7 +678,7 @@ private fun ActorList(
 
 /** One row of the actor list: a small photo (or the initials), the name and the video count. */
 @Composable
-private fun ActorRow(ref: ActorRef, here: Boolean, onOpen: () -> Unit, focus: Modifier, menu: () -> List<MenuAction>) {
+private fun ActorRow(ref: ActorRef, here: Boolean, photoWidth: Dp, onOpen: () -> Unit, focus: Modifier, menu: () -> List<MenuAction>) {
     val theme = LocalSkyTheme.current
     var open by remember { mutableStateOf(false) }
     Box {
@@ -657,7 +692,7 @@ private fun ActorRow(ref: ActorRef, here: Boolean, onOpen: () -> Unit, focus: Mo
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.width(33.dp).aspectRatio(3f / 4f).clip(RoundedCornerShape(6.dp))) {
+            Box(Modifier.width(photoWidth).aspectRatio(3f / 4f).clip(RoundedCornerShape(6.dp))) {
                 ActorPicture(ref.photoKey, actorInitials(ref.title), tall = true, listMode = true)
             }
             Column(Modifier.weight(1f)) {

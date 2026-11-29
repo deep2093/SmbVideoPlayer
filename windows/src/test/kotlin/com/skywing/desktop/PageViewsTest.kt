@@ -57,6 +57,28 @@ class PageViewsTest {
     }
 
     @Test
+    fun foldersOpensOnVirtualFoldersTheFirstTime() {
+        // Owner, 2026-11-29: Folders starts on Virtual folders, then on the tab used last.
+        assertEquals(1, views().data.foldersTab)
+    }
+
+    @Test
+    fun theFoldersTabUsedLastIsKept() {
+        val path = file()
+        views(path = path).apply { setFoldersTab(0); flush() }
+        assertEquals(0, views(path = path).data.foldersTab)
+    }
+
+    @Test
+    fun aViewsFileWithoutTheTabOrWithAWrongOneOpensVirtualFolders() {
+        val path = file()
+        Files.writeString(path, """{"version":1,"last":{"size":188},"pages":{}}""")
+        assertEquals(1, views(path = path).data.foldersTab, "a file from before has no tab")
+        Files.writeString(path, """{"version":1,"last":{"size":188},"pages":{},"foldersTab":7}""")
+        assertEquals(1, views(path = path).data.foldersTab, "a tab that doesn't exist")
+    }
+
+    @Test
     fun seedFromOldPrefs() {
         val seed = FolderPrefs(listMode = true, folderCardSize = 150, videoCardSize = 255, tallPages = setOf("custom", VIDEOS_PAGE))
         val data = LibraryViewStore(file()).load(seed)

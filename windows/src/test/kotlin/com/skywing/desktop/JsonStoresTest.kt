@@ -44,6 +44,27 @@ class JsonStoresTest {
         assertFalse(Files.exists(folder.resolve("history.json.tmp")), "the temporary file is moved into place")
     }
 
+    /** An older SkyWing reads the same four fields, so "hidden" is only written for a removed video. */
+    @Test fun hiddenIsWrittenOnlyForAVideoRemovedFromContinueWatching() {
+        val video = folder.resolve("Clip.mkv").toFile()
+        history().saveProgress(video, 120.0, 1_000.0)
+        assertFalse(recordsInFile()[0].asJsonObject.has("hidden"))
+
+        history().hide(listOf(video))
+
+        assertTrue(recordsInFile()[0].asJsonObject.get("hidden").asBoolean)
+        assertEquals(120.0, recordsInFile()[0].asJsonObject.get("position").asDouble)
+    }
+
+    @Test fun aHistoryFileWithoutHiddenReadsAsShown() {
+        Files.writeString(
+            folder.resolve("history.json"),
+            """{"records":[{"path":"Clip.mkv","position":100.0,"duration":1000.0,"updated":5}]}""",
+        )
+
+        assertFalse(history().load().single().hidden)
+    }
+
     @Test fun registryHistoryMovesOnceKeepingEveryRecordThenTheRegistryValuesGo() {
         legacyParent.node(legacyName).apply {
             // The third video was watched to the end, so it isn't shown, but it moves too.

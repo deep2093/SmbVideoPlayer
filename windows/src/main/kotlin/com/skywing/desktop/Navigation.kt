@@ -46,6 +46,72 @@ internal class Section(val id: String, val label: String, val short: String, val
 internal const val NOW_PLAYING = "Now Playing"
 internal const val SETTINGS = "Settings"
 
+/**
+ * One back for the mouse back button, Esc and Alt+← (spec 5.10, M3 review): the page's own back first (a folder in
+ * Folders, a share in Files, a Settings page; on Videos a selection ends, as it does in Folders), else the page before.
+ * True when something moved.
+ */
+internal fun shellBack(
+    selected: String,
+    previous: String,
+    folders: () -> Boolean,
+    files: (() -> Boolean)?,
+    settings: (() -> Boolean)?,
+    videosSelection: SelectionState,
+    goPrevious: () -> Unit,
+): Boolean = when {
+    selected == "Folders" && folders() -> true
+    selected == "Files" && files?.invoke() == true -> true
+    selected == SETTINGS && settings?.invoke() == true -> true
+    selected == "Videos" && videosSelection.active -> { videosSelection.clear(); true }
+    selected == NOW_PLAYING || selected != previous -> { goPrevious(); true }
+    else -> false
+}
+
+/** Alt+← as AWT reports it, taken before the page sees it: back on every page, the player included. */
+internal fun isAltBack(keyCode: Int, alt: Boolean, ctrl: Boolean, shift: Boolean, meta: Boolean): Boolean =
+    keyCode == java.awt.event.KeyEvent.VK_LEFT && alt && !ctrl && !shift && !meta
+
+/**
+ * A plain Esc that nothing on the page used ([consumed] false: no search was cleared, no menu or folder closed), so it
+ * goes back. Not on the player, where Esc only leaves full screen: a second Esc never leaves the video.
+ */
+internal fun isLeftoverEscBack(
+    keyCode: Int, alt: Boolean, ctrl: Boolean, shift: Boolean, meta: Boolean, consumed: Boolean, section: String,
+): Boolean = keyCode == java.awt.event.KeyEvent.VK_ESCAPE && !alt && !ctrl && !shift && !meta && !consumed && section != NOW_PLAYING
+
+/**
+ * A Ctrl+F that nothing on the page used goes to the page's search box ([SearchTargets]): this is how Ctrl+F reaches a
+ * page where no control has the focus yet, as after a mouse click on the navigation. Not on the player, which has none.
+ */
+internal fun isLeftoverSearchKey(
+    keyCode: Int, alt: Boolean, ctrl: Boolean, shift: Boolean, meta: Boolean, consumed: Boolean, section: String,
+): Boolean = keyCode == java.awt.event.KeyEvent.VK_F && ctrl && !alt && !shift && !meta && !consumed && section != NOW_PLAYING
+
+/**
+ * Which key presses are Windows repeating a held key. Back acts once per press: back swaps two pages, so a held Esc or
+ * Alt+← would flip between them. [track] every key event before anything acts on it; [repeat] then says whether the
+ * press just tracked is a repeat. [reset] when the window loses the focus, as the release may never come.
+ */
+internal class HeldKeys {
+    private val down = HashSet<Int>()
+
+    var repeat = false
+        private set
+
+    fun track(id: Int, keyCode: Int) {
+        when (id) {
+            java.awt.event.KeyEvent.KEY_PRESSED -> repeat = !down.add(keyCode)
+            java.awt.event.KeyEvent.KEY_RELEASED -> down.remove(keyCode)
+        }
+    }
+
+    fun reset() {
+        down.clear()
+        repeat = false
+    }
+}
+
 /** What screen readers hear for the Now playing entry; the title is on screen beside it. */
 private const val NOW_PLAYING_NAME = "Now playing"
 
@@ -162,12 +228,12 @@ internal fun NavRail(
 internal data class RailShape(val wide: Boolean, val pin: Boolean)
 
 /**
- * An actor page in the Header layout folds the wide rail to its icons, unless Keep menu open is on, and shows the pin
- * (spec 5.3). [folders] is true while the Folders page is shown.
+ * An actor page, in either layout (Header or Studio, M3 review), folds the wide rail to its icons, unless Keep menu open
+ * is on, and shows the pin (spec 5.3). [folders] is true while the Folders page is shown.
  */
 internal fun railShape(wideRail: Boolean, folders: Boolean, hub: HubState, views: ViewsData): RailShape {
-    val actorHeader = folders && hub.onActorPage && views.actorLayout == ActorLayout.HEADER
-    return RailShape(wide = wideRail && !(actorHeader && !views.keepMenuOpen), pin = wideRail && actorHeader)
+    val actorPage = folders && hub.onActorPage
+    return RailShape(wide = wideRail && !(actorPage && !views.keepMenuOpen), pin = wideRail && actorPage)
 }
 
 /**

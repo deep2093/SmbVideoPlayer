@@ -30,6 +30,18 @@ class FolderOrganizerTest {
         assertEquals(listOf("Leo Marsh Movie"), WindowsVirtualNames.of("Leo Marsh movie part 2.mp4", GroupingSwitches(firstTwoWords = false)))
     }
 
+    /** Android's dash and comma sets: an en dash, an em dash, a minus sign, a wide comma and an ideographic comma. */
+    @Test fun otherDashesAndCommasCountLikeTheirPlainOnes() {
+        assertEquals(listOf("Jane Roe", "Mary Major"), WindowsVirtualNames.of("Jane Roe, Mary Major– Night Out - Studio- 23.07.22.mp4"))
+        assertEquals(listOf("Mary Major"), WindowsVirtualNames.of("Mary Major — Scene.mp4"))
+        assertEquals(listOf("Mary Major"), WindowsVirtualNames.of("Mary Major−Scene.mp4"))
+        assertEquals(listOf("Jane Roe", "Mary Major"), WindowsVirtualNames.of("Jane Roe，Mary Major - Scene.mp4"))
+        assertEquals(listOf("Jane Roe", "Mary Major"), WindowsVirtualNames.of("Jane Roe、Mary Major.mp4"))
+        // The switches still decide: with the dash rule off, the long dash stays inside the name.
+        assertEquals(listOf("Mary Major — Scene"), WindowsVirtualNames.of("Mary Major — Scene.mp4", GroupingSwitches(stopAtHyphen = false, firstTwoWords = false)))
+        assertEquals(listOf("Jane Roe， Mary Major"), WindowsVirtualNames.of("Jane Roe， Mary Major - Scene.mp4", GroupingSwitches(splitAtCommas = false)))
+    }
+
     @Test fun membersIncludeFolderContentsAndSingleFiles() {
         val shown = FolderLogic.members(listOf("c:\\videos\\films"), listOf("C:\\Videos\\Other\\Peter - holiday.mp4"), library)
         assertEquals(4, shown.size)
@@ -174,6 +186,39 @@ class FolderOrganizerTest {
         assertEquals(104, CardSizes.step(120, -1))
         assertEquals(88, CardSizes.step(88, -1))
         assertEquals(580, CardSizes.step(580, 1))
+    }
+
+    @Test fun driveFoldersBecomeVirtualFolders() {
+        val organizer = Organizer(FolderOrganizerStore(temp.newFolder("skywing-drive-sets").toPath().resolve("folders.bin")))
+        organizer.createSet("Movies")
+        organizer.addDriveFoldersAsSets(listOf("D:\\Library\\Movies", "\\\\nas\\videos\\Clips"))
+        val made = organizer.data.sets.filter { it.folders.isNotEmpty() }.sortedBy { it.name }
+        assertEquals(
+            listOf("Clips" to listOf("\\\\nas\\videos\\Clips"), "Movies (2)" to listOf("D:\\Library\\Movies")),
+            made.map { it.name to it.folders },
+            "one virtual folder per folder, named after it, with a number when the name is taken",
+        )
+        assertTrue(made.all { it.parentId == null })
+        // A folder a virtual folder already reads on its own is not added again (any case).
+        organizer.addDriveFoldersAsSets(listOf("d:\\library\\movies"))
+        assertEquals(3, organizer.data.sets.size)
+    }
+
+    @Test fun aFolderCanBeTakenOutOfAVirtualFolder() {
+        val organizer = Organizer(FolderOrganizerStore(temp.newFolder("skywing-take-out").toPath().resolve("folders.bin")))
+        val id = organizer.createSet("Mix")!!
+        organizer.setSetMembers(id, listOf("D:\\A", "D:\\B"), listOf("D:\\C\\clip.mp4"))
+        organizer.setDirectSetMembers(id, listOf("\\\\nas\\x"), emptyList())
+        organizer.removeSetFolder(id, "d:\\a")
+        val set = organizer.data.sets.first { it.id == id }
+        assertEquals(listOf("D:\\B"), set.folders)
+        assertEquals(listOf("D:\\C\\clip.mp4"), set.files, "single videos stay")
+        assertEquals(listOf("\\\\nas\\x"), set.directFolders, "what the main page shows as it is stays")
+        // The last folder taken out, with nothing else chosen: the virtual folder is empty again.
+        val only = organizer.createSet("One")!!
+        organizer.setSetMembers(only, listOf("D:\\A"), emptyList())
+        organizer.removeSetFolder(only, "D:\\A")
+        assertTrue(organizer.data.sets.first { it.id == only }.isEmpty)
     }
 
     @Test fun otherAddressesAreTriedAndPathsKeepTheMainAddress() {

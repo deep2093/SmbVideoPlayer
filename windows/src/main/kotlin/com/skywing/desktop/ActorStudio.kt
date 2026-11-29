@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -26,6 +27,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skywing.desktop.ui.theme.SerifNames
@@ -37,7 +40,12 @@ import com.skywing.desktop.ui.theme.SkyRadius
  */
 
 private val STUDIO_PHOTO = 132.dp
-private val CARD_WIDTH = 260.dp
+
+/**
+ * A Studio card's width: a third of the row (less two 16 dp gaps), 200 to 400 dp, so the cards shrink with the window
+ * and leave room for the videos (owner, 2026-11-29; they shared the row before, 260 to 400 dp each).
+ */
+internal fun studioCardWidth(rowWidth: Dp): Dp = ((rowWidth - 32.dp) / 3).coerceIn(200.dp, 400.dp)
 
 /**
  * The Studio header. [resume] is what Resume does (the Continue card shows it); [upNext] the video after it in the grid's
@@ -95,18 +103,22 @@ internal fun ActorStudioHeader(
             }
         }
         if (cards && (resume != ResumeChoice.None || upNext != null)) {
-            Row(Modifier.padding(start = 54.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                when (resume) {
-                    is ResumeChoice.Resume -> StudioCard(
-                        "Continue watching", resume.entry, resume.entry.title(), timeLeftText(resume.left),
-                        progress = (resume.position / (resume.position + resume.left)).toFloat(),
-                    ) { SkyButton("Resume", onResume, icon = SkyIcon.Play) }
-                    is ResumeChoice.Newest -> StudioCard("Continue watching", resume.entry, "Start with the newest", null, progress = null) {
-                        SkyIconButton(SkyIcon.Play, "Play newest", onResume)
+            // The cards start at the page's left edge, under Back, each a third of the row.
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val width = studioCardWidth(maxWidth)
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    when (resume) {
+                        is ResumeChoice.Resume -> StudioCard(
+                            width, "Continue watching", resume.entry, resume.entry.title(), timeLeftText(resume.left),
+                            progress = (resume.position / (resume.position + resume.left)).toFloat(),
+                        ) { SkyButton("Resume", onResume, icon = SkyIcon.Play) }
+                        is ResumeChoice.Newest -> StudioCard(width, "Continue watching", resume.entry, "Start with the newest", null, progress = null) {
+                            SkyIconButton(SkyIcon.Play, "Play newest", onResume)
+                        }
+                        ResumeChoice.None -> Unit
                     }
-                    ResumeChoice.None -> Unit
+                    if (upNext != null) StudioCard(width, "Up next", upNext, upNext.title(), null, progress = null, onClick = { onPlayUpNext(upNext) }) {}
                 }
-                if (upNext != null) StudioCard("Up next", upNext, upNext.title(), null, progress = null, onClick = { onPlayUpNext(upNext) }) {}
             }
         }
     }
@@ -115,6 +127,7 @@ internal fun ActorStudioHeader(
 /** One card of the Studio header: a 16:9 picture (with the progress bar and [action] on it), then [title] and [sub]. */
 @Composable
 private fun StudioCard(
+    width: Dp,
     heading: String,
     entry: WindowsMediaEntry,
     title: String,
@@ -125,7 +138,7 @@ private fun StudioCard(
 ) {
     val theme = LocalSkyTheme.current
     val shape = RoundedCornerShape(SkyRadius.card)
-    Column(Modifier.width(CARD_WIDTH), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(heading, color = theme.muted, style = MaterialTheme.typography.labelMedium)
         val frame = Modifier.fillMaxWidth().clip(shape).background(theme.surface)
         Column(if (onClick != null) frame.skyClickable(onClick, role = Role.Button, ringShape = shape) else frame) {

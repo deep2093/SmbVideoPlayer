@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -60,6 +62,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -81,6 +84,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -106,6 +110,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.heightIn
+import com.skywing.desktop.ui.adaptive.InputMode
 import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import com.skywing.desktop.ui.theme.SkyMotion
 import com.skywing.desktop.ui.theme.SkyRadius
@@ -355,6 +360,44 @@ internal fun SkyIconButton(
             SkyIconView(icon, color, size = glyph)
         }
     }
+}
+
+/** Windows' "Animation effects" ([SkyMotion.animations]), as a composition local so a test can choose it. */
+internal val LocalAnimationEffects = staticCompositionLocalOf { SkyMotion.animations }
+
+/**
+ * A card's title on one line, cut with "…" when it doesn't fit. Once the card has been [active] for 600 ms (the pointer
+ * rests on it, or it has the focus with the keyboard in use) a cut title slides sideways so the whole name passes by,
+ * three times at most (owner, 2026-11-29). It goes back, with its "…", when the card stops being active. With Windows'
+ * Animation effects off nothing moves: a cut title gets a tooltip with the whole name instead (M3 review), wrapping the
+ * title, not the card, so the card keeps its own name and focus. A title that fits never moves and gets no tooltip.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun CardTitle(text: String, color: Color, style: TextStyle, active: Boolean, modifier: Modifier = Modifier) {
+    val animate = LocalAnimationEffects.current
+    var cut by remember(text) { mutableStateOf(false) }
+    val slide = cut && active && animate
+    // The slide is attached only after 600 ms: a sliding title is laid out in full and loses its "…", so a pointer passing
+    // over a row of cards would make the "…" blink.
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(slide) {
+        waited = false
+        if (slide) {
+            delay(600)
+            waited = true
+        }
+    }
+    val moving = slide && waited
+    val title: @Composable () -> Unit = {
+        Text(
+            text, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = if (moving) modifier.basicMarquee(initialDelayMillis = 0) else modifier,
+            // A sliding title is laid out in full, so only a still one says whether it is cut.
+            onTextLayout = { if (!moving) cut = it.hasVisualOverflow },
+        )
+    }
+    if (cut && !animate) TooltipArea(tooltip = { SkyTooltip(text) }, delayMillis = 600) { title() } else title()
 }
 
 /** A tooltip: layer 3, radius 8, Caption text. */
@@ -617,11 +660,10 @@ internal fun FolderCard(
     }
     // Screen readers hear the name, then ", new videos" (the title's own text is replaced, as on a tab).
     val named = if (dot) modifier.accessibleName("$title, new videos") else modifier
-    CardFrame(named, selected, null, listMode, aspect, onClick, onLongClick, picture) {
-        Text(
-            title, color = theme.ink, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            fontFamily = if (actor) SerifNames else null,
-            modifier = if (dot) Modifier.clearAndSetSemantics {} else Modifier,
+    CardFrame(named, selected, null, listMode, aspect, onClick, onLongClick, picture) { active ->
+        CardTitle(
+            title, theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFamily = if (actor) SerifNames else null),
+            active, modifier = if (dot) Modifier.clearAndSetSemantics {} else Modifier,
         )
         Text(detail, color = theme.muted, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -699,8 +741,8 @@ internal fun VideoCard(
         if (badges.watched) "Watched" else percent,
         badges.length?.takeIf { it > 0 }?.let { "Length " + formatClock(it) },
     ).joinToString(", ").ifEmpty { null }
-    CardFrame(modifier, selected, watched, listMode, aspect, onClick, onLongClick, picture) {
-        Text(entry.title(), color = theme.ink, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    CardFrame(modifier, selected, watched, listMode, aspect, onClick, onLongClick, picture) { active ->
+        CardTitle(entry.title(), theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium), active)
         Text(
             detail ?: listOf(formatSize(entry.size), entry.sourceName).filter { it.isNotBlank() }.joinToString("  ·  "),
             color = theme.muted, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -711,7 +753,9 @@ internal fun VideoCard(
 /**
  * The frame shared by folder and video cards: a picture of the given [aspect] (16:9, 3:4 or 2:3) over the text, or a row with a small
  * picture in list mode. Screen readers get a push button named by the first text, the title (M3 design brief 5.7), with
- * [watched] as its description and, only while cards are being selected, its [selected] state.
+ * [watched] as its description and, only while cards are being selected, its [selected] state. [text] is told whether
+ * the card is active: the pointer rests on it, or it has the focus with the keyboard in use (a cut title then slides,
+ * [CardTitle]). A pointer left on the card by a tap doesn't count.
  */
 @Composable
 private fun CardFrame(
@@ -723,12 +767,22 @@ private fun CardFrame(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     picture: @Composable (Modifier) -> Unit,
-    text: @Composable () -> Unit,
+    text: @Composable (active: Boolean) -> Unit,
 ) {
     val theme = LocalSkyTheme.current
     val shape = RoundedCornerShape(SkyRadius.card)
+    val pointer = remember { MutableInteractionSource() }
+    val hovered by pointer.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    // A page puts the focus on a card by itself, so the focus counts only while its ring shows (the keyboard is in use).
+    // Windows turns a tap into mouse input and leaves the hidden pointer where the finger lifted, so the pointer counts
+    // only in mouse mode.
+    val mouse = LocalAdaptive.current.input == InputMode.Mouse
+    val active = hovered && mouse || focused && LocalFocusVisible.current
     val frame = modifier.fillMaxWidth().clip(shape)
         .background(if (selected == true) theme.accent.copy(alpha = 0.22f) else theme.surface)
+        .hoverable(pointer)
+        .onFocusChanged { focused = it.hasFocus }
         .skyClickable(onClick, onLongClick, role = Role.Button, ringShape = shape)
         .semantics {
             if (selected != null) this.selected = selected
@@ -737,12 +791,12 @@ private fun CardFrame(
     if (listMode) {
         Row(frame.padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             picture(Modifier.width(if (aspect < 1f) 72.dp else 128.dp).aspectRatio(aspect).clip(RoundedCornerShape(10.dp)))
-            Column(Modifier.weight(1f)) { text() }
+            Column(Modifier.weight(1f)) { text(active) }
         }
     } else {
         Column(frame) {
             picture(Modifier.fillMaxWidth().aspectRatio(aspect))
-            Column(Modifier.padding(start = 10.dp, end = 8.dp, top = 7.dp, bottom = 9.dp)) { text() }
+            Column(Modifier.padding(start = 10.dp, end = 8.dp, top = 7.dp, bottom = 9.dp)) { text(active) }
         }
     }
 }
@@ -803,6 +857,49 @@ internal fun SkyMenuButton(icon: SkyIcon, description: String, actions: List<Men
     Box {
         SkyIconButton(icon, description, { open = true }, enabled = enabled)
         SkyMenu(open, { open = false }, actions)
+    }
+}
+
+/** The accessible name of [OverflowButtons]' ⋮ button. */
+internal const val MORE_ACTIONS = "More actions"
+
+/**
+ * [actions] as buttons in one line, at the end of the space they get. Those that don't fit go, from the last one back,
+ * into a ⋮ menu after the ones shown (owner, 2026-11-29: the selection bars were cut off in a smaller window).
+ * [accent] is the label drawn as the page's main action.
+ */
+@Composable
+internal fun OverflowButtons(actions: List<MenuAction>, modifier: Modifier = Modifier, accent: String? = null, gap: Dp = 8.dp) {
+    @Composable
+    fun button(action: MenuAction, enabled: Boolean, onClick: () -> Unit) =
+        SkyButton(action.label, onClick, enabled = enabled, primary = action.label == accent, icon = action.icon)
+    SubcomposeLayout(modifier) { constraints ->
+        val gapPx = gap.roundToPx()
+        // Copies that are only measured: never placed, disabled (so never focused) and without semantics.
+        val widths = subcompose("measure") {
+            actions.forEach { action -> Box(Modifier.clearAndSetSemantics {}) { button(action, enabled = false) {} } }
+        }.map { it.measure(Constraints()).width }
+        fun span(count: Int) = widths.take(count).sum() + gapPx * (count - 1).coerceAtLeast(0)
+        val more = 40.dp.roundToPx() // SkyIconButton's box
+        val room = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val shown = if (span(actions.size) <= room) actions.size
+        else (actions.size - 1 downTo 1).firstOrNull { span(it) + gapPx + more <= room } ?: 0
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = subcompose("shown") {
+            actions.take(shown).forEach { action -> button(action, action.enabled, action.action) }
+            if (shown < actions.size) Box {
+                var open by remember { mutableStateOf(false) }
+                SkyIconButton(SkyIcon.MoreVert, MORE_ACTIONS, { open = true })
+                SkyMenu(open, { open = false }, actions.drop(shown))
+            }
+        }.map { it.measure(loose) }
+        val total = placeables.sumOf { it.width } + gapPx * (placeables.size - 1).coerceAtLeast(0)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else total.coerceAtLeast(constraints.minWidth)
+        val height = (placeables.maxOfOrNull { it.height } ?: 0).coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) {
+            var x = width - total
+            placeables.forEach { p -> p.placeRelative(x, (height - p.height) / 2); x += p.width + gapPx }
+        }
     }
 }
 
