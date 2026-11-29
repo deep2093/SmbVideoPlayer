@@ -1040,7 +1040,7 @@ private fun OwnPage(f: Folders) {
                     }
                     SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = tiles.isNotEmpty())
                     FolderSearchField(f.hub, "Search here", Modifier.width(200.dp).focusRequester(searchFocus))
-                    ViewButton(page, actors = true, videos = true)
+                    ViewButton(page, actors = tiles.any { it is FolderTile }, videos = tiles.any { it is VideoTile })
                     SkyMenuButton(SkyIcon.MoreVert, "Folder options", (if (folder.grouped) sortActions(f) else emptyList()) + layoutActions(f))
                     SkyButton("Play all", { f.play(everything) }, enabled = everything.isNotEmpty(), icon = SkyIcon.Play)
                 }
@@ -1354,7 +1354,7 @@ private fun SetPage(f: Folders) {
                     }
                     SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = tiles.isNotEmpty())
                     FolderSearchField(f.hub, "Search here", Modifier.width(200.dp).focusRequester(searchFocus))
-                    ViewButton(page, actors = true, videos = true)
+                    ViewButton(page, actors = tiles.any { it is FolderTile }, videos = tiles.any { it is VideoTile })
                     SkyMenuButton(SkyIcon.MoreVert, "Folder options", sortActions(f) + layoutActions(f))
                     SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)
                 }
@@ -1474,7 +1474,7 @@ private fun PhysicalFolderPage(f: Folders, path: String, onBack: () -> Unit, onO
             FolderHeader(name, subtitle, onBack) {
                 SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = tiles.isNotEmpty())
                 FolderSearchField(f.hub, "Search here", Modifier.width(220.dp).focusRequester(searchFocus))
-                ViewButton(page, actors = true, videos = true)
+                ViewButton(page, actors = tiles.any { it is FolderTile }, videos = tiles.any { it is VideoTile })
                 SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
                 SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)
             }

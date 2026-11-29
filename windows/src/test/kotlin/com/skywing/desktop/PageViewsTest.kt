@@ -275,4 +275,54 @@ class PageViewsTest {
         assertEquals(0, viewKeyAction(Key.NumPad0, ctrl = true, inTextField = false))
         assertNull(viewKeyAction(Key.A, ctrl = true, inTextField = false))
     }
+
+    // The View menu (owner, 2026-11-30, canvas board 2): four rows, each with its current choice and its choices beside it.
+
+    private var view = PageView()
+
+    private fun menu(actors: Boolean = true, videos: Boolean = true) =
+        viewMenu(view, actors, videos, change = { view = it(view) }, setSize = { view = view.copy(size = it) })
+
+    @Test
+    fun aPageWithFoldersAndVideosHasFourRows() {
+        val rows = menu()
+        assertEquals(listOf("Folder pictures", "Video pictures", "Size", "Show as"), rows.map { it.label })
+        assertEquals(listOf("Landscape", "Scene", "Medium", "Grid"), rows.map { it.hint })
+        assertTrue(rows.all { it.children.isNotEmpty() })
+    }
+
+    @Test
+    fun aPageOfActorsOnlyHasNoVideoPictures() {
+        assertEquals(listOf("Folder pictures", "Size", "Show as"), menu(videos = false).map { it.label })
+    }
+
+    @Test
+    fun aPageOfVideosOnlyHasNoFolderPictures() {
+        assertEquals(listOf("Video pictures", "Size", "Show as"), menu(actors = false).map { it.label })
+    }
+
+    @Test
+    fun eachRowHasItsChoicesWithADotOnTheOneInUse() {
+        val rows = menu().associateBy { it.label }
+        assertEquals(listOf("Portrait", "Landscape"), rows.getValue("Folder pictures").children.map { it.label })
+        assertEquals(listOf("Scene (16:9)", "Poster (2:3)"), rows.getValue("Video pictures").children.map { it.label })
+        assertEquals(listOf("Small", "Medium", "Large"), rows.getValue("Size").children.map { it.label })
+        assertEquals(listOf("Grid", "List"), rows.getValue("Show as").children.map { it.label })
+        assertEquals(
+            listOf("Landscape", "Scene (16:9)", "Medium", "Grid"),
+            rows.values.map { row -> row.children.single { it.chosen == true }.label },
+        )
+        assertEquals("Ctrl+0", rows.getValue("Size").children.single { it.label == "Medium" }.shortcut)
+    }
+
+    @Test
+    fun choosingAChoiceChangesTheView() {
+        fun choose(row: String, choice: String) = menu().first { it.label == row }.children.first { it.label == choice }.action()
+        choose("Folder pictures", "Portrait")
+        choose("Video pictures", "Poster (2:3)")
+        choose("Size", "Large")
+        choose("Show as", "List")
+        assertEquals(PageView(actorPortrait = true, videoPoster = true, size = CardSizes.LARGE, list = true), view)
+        assertEquals(listOf("Portrait", "Poster", "Large", "List"), menu().map { it.hint })
+    }
 }
