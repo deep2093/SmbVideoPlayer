@@ -653,9 +653,6 @@ private fun SkyWingDesktopShell(
                 // Escape must work even when a text field or a slider owns focus.
                 currentFullscreenChange(false)
                 true
-            } else if (event.keyCode == KeyEvent.VK_ESCAPE && currentSection == SETTINGS && settingsBack.value?.invoke() == true) {
-                // Esc leaves a Settings page for the list when the list is hidden (M3 design brief 5.6).
-                true
             } else if (event.keyCode == KeyEvent.VK_F12 && event.isControlDown && event.isShiftDown && !event.isAltDown) {
                 PerfMonitor.toggleOverlay()
                 true

@@ -210,6 +210,34 @@ class SkyWingAutomationTest {
         }
     }
 
+    /**
+     * Esc with a dialog open on a Settings page in one pane closes only the dialog, and the next Esc goes back to the list
+     * (layout check, 2026-11-30: the first Esc left the page and took the dialog with it, Review suggestions included).
+     */
+    @Test
+    fun escWithADialogOpenOnANarrowSettingsPageClosesOnlyTheDialog() = SkyWingTestApp.launch("esc-dialog-settings").use { app ->
+        app.waitUntil("Home to be selected") { s -> ControlQuery.single(s.nodes, "Home", TAB).selected }
+        WindowShots.setContentSizeDp(app.mainWindow(), 680, 720)
+        app.openSettingsPage("Library")
+        // The button may be below the fold: Tab to it (the focus scrolls it into view) and press Enter. A click on the
+        // page's title first brings SkyWing to the front, so the keys reach it.
+        RealInput.click(app.find("Library", "label"))
+        var tabs = 0
+        while (app.withScreen { s -> s.nodes.none { ControlQuery.matches(it, "Reset view settings", BUTTON) && "focused" in it.states } }) {
+            check(++tabs <= 40) { "Tab never reached Reset view settings" }
+            RealInput.press(KeyEvent.VK_TAB)
+            Thread.sleep(150)
+        }
+        RealInput.press(KeyEvent.VK_ENTER)
+        app.waitUntil("the dialog to open") { s -> s.nodes.any { it.label == "Reset view settings?" } }
+        RealInput.press(KeyEvent.VK_ESCAPE)
+        app.waitUntil("Esc to close the dialog") { s -> s.nodes.none { it.label == "Reset view settings?" } }
+        Thread.sleep(800)
+        assertFalse(app.isAbsent("Back to Settings", BUTTON), "Esc closed the dialog and stayed on Library")
+        RealInput.press(KeyEvent.VK_ESCAPE)
+        app.waitUntil("the next Esc to go back to the list") { s -> s.nodes.none { ControlQuery.matches(it, "Back to Settings", BUTTON) } }
+    }
+
     /** B13: the Google Images browser (JCEF, about 150 MB) loads only when that tab of Change cover opens. */
     @Test
     fun theGoogleImagesBrowserIsNotLoadedAtStartOrOnOtherPages() = SkyWingTestApp.launch("no-browser").use { app ->
