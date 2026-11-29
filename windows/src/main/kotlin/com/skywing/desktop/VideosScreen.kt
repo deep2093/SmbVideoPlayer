@@ -58,6 +58,8 @@ internal fun VideosScreen(
     marks: LibraryMarks = LibraryMarks(),
     /** Takes videos out of Continue watching; they keep their place for Resume. */
     onHideFromContinue: (List<File>) -> Unit = {},
+    /** Asks to delete real videos (Main shows the warning); null leaves Delete out. */
+    onDelete: ((List<File>) -> Unit)? = null,
 ) {
     val views = LocalLibraryViews.current
     // Starts with the last list shown, so the grid keeps its place when coming back from a video.
@@ -94,6 +96,7 @@ internal fun VideosScreen(
             addToVirtual = { filing = true to entry.path },
             details = { scope.launch { info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
             select = { selection.toggle(entry.path) },
+            onDelete = onDelete,
         )
     }
 
@@ -101,7 +104,7 @@ internal fun VideosScreen(
     val searchFocus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (selection.active) {
-            SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched)
+            SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched, onDelete = onDelete)
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PageTitle(

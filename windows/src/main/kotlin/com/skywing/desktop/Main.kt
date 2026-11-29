@@ -339,6 +339,10 @@ private fun SkyWingDesktopShell(
     val artwork = remember { ArtworkRepository() }
     val videoRenamer = remember(library, organizer, artwork, records) { VideoRenameService(library, organizer, artwork, records) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
+    // Delete… on the library pages: one dialog for all of them (Files and drives asks on its own page).
+    val videoDeleter = remember(library, records) { VideoDeleteService(library, records) }
+    var deleteTargets by remember { mutableStateOf<List<File>?>(null) }
+    val askDelete: (List<File>) -> Unit = { files -> if (files.isNotEmpty()) deleteTargets = files }
     // A folder chosen by Home's or Videos' Add folder, added on Files and drives once that page shows (M3 review).
     var pendingFolder by remember { mutableStateOf<String?>(null) }
     // Always check for library changes at startup; the optional periodic scan runs while the app is open.
@@ -780,7 +784,7 @@ private fun SkyWingDesktopShell(
                                     { go("Videos") }, { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
                                     organizer = organizer, marks = marks, onSetWatched = setWatched, onRename = { renameTarget = it },
                                     onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
-                                    onHideFromContinue = hideFromContinue)
+                                    onHideFromContinue = hideFromContinue, onDelete = askDelete)
                                 "Folders" -> FoldersScreen(library, organizer, hub, history,
                                     playOne,
                                     { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } },
@@ -790,13 +794,13 @@ private fun SkyWingDesktopShell(
                                     // new.json is written as it is called, so never on the screen thread.
                                     onOpenedActor = { key -> playbackScope.launch(Dispatchers.IO) { runCatching { records.openedActor(key) } } },
                                     // A back by Esc or Alt+← is keyboard use: the card focus lands on shows its ring (spec 5.4).
-                                    onKeyboardBack = { focusVisible.value = true })
+                                    onKeyboardBack = { focusVisible.value = true }, onDelete = askDelete)
                                 "Videos" -> VideosScreen(library, organizer, hub, selection, history, playOne, { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } }, { file, position -> openVideo(file, listOf(file), position) }, { renameTarget = it },
                                     onAddFolder = { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
                                     onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
-                                    onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue)
+                                    onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue, onDelete = askDelete)
                                 "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
-                                    onPendingTaken = { pendingFolder = null }) { filesBack.value = it }
+                                    onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
                                     smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow) { go("Files") }
                             } }
@@ -876,6 +880,16 @@ private fun SkyWingDesktopShell(
         if (smoothingMenu) SmoothingDialog(smoothingMode, smoothingStatus, ::selectSmoothing) { smoothingMenu = false }
         renameTarget?.let { file ->
             RenameVideoDialog(file, videoRenamer::rename) { renameTarget = null; historyRevision++ }
+        }
+        deleteTargets?.let { targets ->
+            DeleteDialog(targets, { files ->
+                videoDeleter.delete(files)
+                // Ticked videos that are gone leave the selections (the count would still have them).
+                val ticked = withoutDeleted(selection.paths, files)
+                if (ticked.size != selection.paths.size) selection.set(ticked)
+                val keys = withoutDeleted(hub.folderKeys, files, prefix = "file:")
+                if (keys.size != hub.folderKeys.size) { if (keys.isEmpty()) hub.endFolderSelection() else hub.folderKeys = keys }
+            }) { deleteTargets = null; historyRevision++ }
         }
     }
     PerfFrameProbe()

@@ -524,11 +524,12 @@ internal const val MENU_KEY = "Menu"
 /** The Windows menu key (VK_APPS) as AWT reports it. Compose's own Key.Menu is a placeholder no desktop key event carries. */
 private val WINDOWS_MENU_KEY = Key(java.awt.event.KeyEvent.VK_CONTEXT_MENU)
 
-/** The menu shortcut a key on a focused card stands for ("F2", "Alt+Enter", or [MENU_KEY]), or null. */
+/** The menu shortcut a key on a focused card stands for ("F2", "Alt+Enter", "Del", or [MENU_KEY]), or null. */
 internal fun cardKeyShortcut(key: Key, alt: Boolean, shift: Boolean): String? = when {
     key == WINDOWS_MENU_KEY || (key == Key.F10 && shift) -> MENU_KEY
     key == Key.F2 && !alt && !shift -> "F2"
     (key == Key.Enter || key == Key.NumPadEnter) && alt -> "Alt+Enter"
+    key == Key.Delete && !alt && !shift -> "Del"
     else -> null
 }
 
@@ -780,6 +781,8 @@ internal fun SelectionBar(
     onPlay: (File, List<File>) -> Unit,
     onSetWatched: (List<File>, Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /** Asks to delete the ticked videos (Main shows the warning); null leaves Delete out. */
+    onDelete: ((List<File>) -> Unit)? = null,
 ) {
     val theme = LocalSkyTheme.current
     val chosen = visible.filter { it.path in selection.paths }
@@ -799,6 +802,7 @@ internal fun SelectionBar(
         SkyButton("Mark as unwatched", { onSetWatched(chosen.map { it.file }, false); selection.clear() }, enabled = chosen.isNotEmpty(), primary = false, icon = SkyIcon.Close)
         SkyButton("Add to folder", { filing = false }, enabled = selection.paths.isNotEmpty(), icon = SkyIcon.Folder)
         SkyButton("Add to virtual folder", { filing = true }, enabled = selection.paths.isNotEmpty(), primary = false, icon = SkyIcon.Grid)
+        if (onDelete != null) SkyButton("Delete…", { onDelete(chosen.map { it.file }) }, enabled = chosen.isNotEmpty(), primary = false, icon = SkyIcon.Delete)
     }
     filing?.let { virtual ->
         FileIntoFolderDialog(organizer, virtual, selection.paths, onDismiss = { filing = null }, onDone = { selection.clear() })

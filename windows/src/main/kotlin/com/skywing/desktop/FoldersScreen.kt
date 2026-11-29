@@ -116,6 +116,8 @@ internal class Folders(
     val artworkOn: Boolean,
     val views: LibraryViews,
     val onOpenedActor: (String) -> Unit = {},
+    /** Asks to delete real videos (Main shows the warning); null leaves Delete out. */
+    val onDelete: ((List<File>) -> Unit)? = null,
 ) {
     val data: OrganizerData get() = organizer.data
     val prefs: FolderPrefs get() = organizer.data.prefs
@@ -156,6 +158,7 @@ internal class Folders(
         addToVirtual = { dialogs.filing = true to listOf(entry.path) },
         details = { scope.launch { dialogs.info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
         select = { hub.toggleFolder(page, "file:" + entry.path) },
+        onDelete = onDelete,
     )
 
     /** The video cards of [list]; [badges] adds the length, the watched tick and New (the actor page). */
@@ -190,7 +193,7 @@ internal class Folders(
         MenuAction("Mark as unwatched", SkyIcon.Close) { onSetWatched(videos().map { it.file }, false); hub.endFolderSelection() },
         MenuAction("Add to folder", SkyIcon.Folder) { dialogs.filing = false to videos().map { it.path } },
         MenuAction("Add to virtual folder", SkyIcon.Grid) { dialogs.filing = true to videos().map { it.path } },
-    )
+    ) + listOfNotNull(onDelete?.let { ask -> MenuAction("Delete…", SkyIcon.Delete) { ask(videos().map { it.file }) } })
 
     /** What Rename says on an actor, instead of "folder". */
     private val actorRenameHint = "Only the name in SkyWing changes. Giving it the name of another actor joins the two. Your files keep their names."
@@ -417,6 +420,8 @@ internal fun FoldersScreen(
     onOpenedActor: (String) -> Unit = {},
     /** Esc or Alt+← went back: the keyboard is in use, so the card focus lands on shows its ring (spec 5.4). */
     onKeyboardBack: () -> Unit = {},
+    /** Asks to delete real videos; null leaves Delete out of the menus. */
+    onDelete: ((List<File>) -> Unit)? = null,
 ) {
     val prefs = organizer.data.prefs
     val tabs = prefs.tabs
@@ -442,7 +447,7 @@ internal fun FoldersScreen(
     val artwork = LocalCovers.current?.artwork
     val f = Folders(
         library, organizer, hub, history, onPlay, onPlayAll, onResume, onRename, onSetWatched, marks, scope, artwork,
-        roots, dialogs, members, artwork?.settings?.enabled == true, LocalLibraryViews.current, onOpenedActor,
+        roots, dialogs, members, artwork?.settings?.enabled == true, LocalLibraryViews.current, onOpenedActor, onDelete,
     )
 
     val inside = when (hub.tab) {

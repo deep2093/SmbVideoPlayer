@@ -63,6 +63,8 @@ internal fun HomeScreen(
     onResumeQueue: (file: File, position: Double, queue: List<File>, autoNext: Boolean) -> Unit = { file, position, _, _ -> onResume(file, position) },
     /** Takes videos out of Continue watching; they keep their place for Resume. */
     onHideFromContinue: (List<File>) -> Unit = {},
+    /** Asks to delete real videos (Main shows the warning); null leaves Delete out. */
+    onDelete: ((List<File>) -> Unit)? = null,
 ) {
     val adaptive = LocalAdaptive.current
     val byPath = library.byPath
@@ -81,6 +83,7 @@ internal fun HomeScreen(
             addToVirtual = { filing = true to entry.path },
             details = { scope.launch { info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
             select = null,
+            onDelete = onDelete,
         )
     }
     val recent = remember(library.all) { library.all.sortedByDescending { it.modified } }

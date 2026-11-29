@@ -42,6 +42,15 @@ internal class PlaybackRecords(
         bump()
     }
 
+    /** Forgets everything about [files] (deleted videos): where they stopped, the watched marks and the new marks. */
+    fun forget(files: Collection<File>) {
+        if (files.isEmpty()) return
+        history.forget(files)
+        watched.unmark(files)
+        newVideos.forget(files.map { it.absolutePath })
+        bump()
+    }
+
     fun setWatched(file: File, watched: Boolean) = setWatched(listOf(file), watched)
 
     /** Marks [files] watched or not: each store is read and written once, and the revision goes up once. */

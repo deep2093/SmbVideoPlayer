@@ -30,6 +30,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -47,6 +50,8 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun FilesScreen(library: LibraryModel, onPlay: (File, List<File>) -> Unit, onRename: (File) -> Unit,
     pendingFolder: String? = null, onPendingTaken: () -> Unit = {}, folderStore: LocalFolderStore? = null,
+    /** Deletes real folders and videos (the page asks first); null leaves Delete out. */
+    delete: (suspend (List<File>) -> Unit)? = null,
     registerBack: (((() -> Boolean)?) -> Unit) = {}) {
     // Always opens on This PC, where a pending folder is added (it only comes from another page).
     var section by remember { mutableStateOf(0) }
@@ -56,8 +61,8 @@ internal fun FilesScreen(library: LibraryModel, onPlay: (File, List<File>) -> Un
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         PageTitle("Files and drives", "Add the places your videos are kept")
         SkyChipBar(listOf("This PC", "Network shares"), section, { section = it })
-        if (section == 0) LocalSources(library, store, pendingFolder, onPendingTaken)
-        else NetworkSources(library, onPlay, onRename, registerBack)
+        if (section == 0) LocalSources(library, store, pendingFolder, onPendingTaken, delete)
+        else NetworkSources(library, onPlay, onRename, registerBack, delete)
     }
 }
 
@@ -77,11 +82,49 @@ private fun StatusLine(text: String) {
     Text(text, color = theme.muted, style = MaterialTheme.typography.bodySmall)
 }
 
+/** The menu of a folder on this PC in Files and drives. A whole drive has no Delete. */
+internal fun localFolderMenu(folder: String, onRemove: () -> Unit, onDelete: (() -> Unit)?): List<MenuAction> = listOfNotNull(
+    MenuAction("Show in File Explorer", SkyIcon.Folder) { showInExplorer(File(folder), select = false) },
+    MenuAction("Remove from SkyWing", SkyIcon.Close, action = onRemove),
+    if (onDelete == null || isWholeDrive(File(folder))) null
+    else MenuAction("Delete folder…", SkyIcon.Delete, dividerBefore = true, action = onDelete),
+)
+
+/** The menu of a folder or a video in a network share's list. */
+internal fun shareEntryMenu(directory: Boolean, onOpen: () -> Unit, onRename: () -> Unit, onDelete: (() -> Unit)?): List<MenuAction> = listOfNotNull(
+    if (directory) MenuAction("Open", SkyIcon.Folder, shortcut = "Enter", action = onOpen)
+    else MenuAction("Play", SkyIcon.Play, shortcut = "Enter", action = onOpen),
+    if (directory) null else MenuAction("Rename file…", SkyIcon.Edit, shortcut = "F2", action = onRename),
+    onDelete?.let { MenuAction(if (directory) "Delete folder…" else "Delete…", SkyIcon.Delete, shortcut = "Del", dividerBefore = true, action = it) },
+)
+
+/** Calls [action] when the right button is let go over it, as a card opens its menu. */
+private fun Modifier.onRightClick(action: () -> Unit): Modifier = pointerInput(action) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.type != PointerEventType.Press || !event.buttons.isSecondaryPressed) continue
+            while (true) {
+                val next = awaitPointerEvent()
+                if (next.type == PointerEventType.Release || !next.buttons.isSecondaryPressed) break
+            }
+            action()
+        }
+    }
+}
+
+/** A row of Files and drives; with a [menu], a ⋮ button ([menuName]) and a right click open it. */
 @Composable
-private fun SourceRow(icon: SkyIcon, title: String, detail: String? = null, trailing: @Composable () -> Unit = {}) {
+private fun SourceRow(
+    icon: SkyIcon, title: String, detail: String? = null,
+    menu: List<MenuAction> = emptyList(), menuName: String = "",
+    trailing: @Composable () -> Unit = {},
+) {
     val theme = LocalSkyTheme.current
+    var open by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().then(if (menu.isEmpty()) Modifier else Modifier.onRightClick { open = true })
+            .skyPanel(RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -91,11 +134,16 @@ private fun SourceRow(icon: SkyIcon, title: String, detail: String? = null, trai
             if (detail != null) Text(detail, color = theme.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing()
+        if (menu.isNotEmpty()) Box {
+            SkyIconButton(SkyIcon.MoreVert, menuName, { open = true })
+            SkyMenu(open, { open = false }, menu)
+        }
     }
 }
 
 @Composable
-private fun LocalSources(library: LibraryModel, store: LocalFolderStore, pendingFolder: String?, onPendingTaken: () -> Unit) {
+private fun LocalSources(library: LibraryModel, store: LocalFolderStore, pendingFolder: String?, onPendingTaken: () -> Unit,
+    delete: (suspend (List<File>) -> Unit)?) {
     val scope = rememberCoroutineScope()
     // Null until the saved folders are read, off the screen thread (B8).
     var saved by remember { mutableStateOf<List<String>?>(null) }
@@ -107,6 +155,8 @@ private fun LocalSources(library: LibraryModel, store: LocalFolderStore, pending
     val folders = saved.orEmpty()
     var message by remember { mutableStateOf("Choose folders on this PC. SkyWing only scans the folders you add.") }
     var scanning by remember { mutableStateOf(false) }
+    // The added folder Delete folder… asks about.
+    var deleting by remember { mutableStateOf<String?>(null) }
 
     fun scan(paths: List<String>) {
         if (scanning) return
@@ -159,33 +209,48 @@ private fun LocalSources(library: LibraryModel, store: LocalFolderStore, pending
             EmptyNote("No folders added yet.")
         }
         folders.forEach { folder ->
-            SourceRow(SkyIcon.Computer, File(folder).name.ifBlank { folder }, folder) {
-                SkyIconButton(SkyIcon.Delete, "Remove folder", {
-                    try {
-                        val left = store.remove(folder)
-                        saved = left
-                        if (left.isEmpty()) {
-                            scope.launch {
-                                withContext(Dispatchers.IO) { library.store.replaceSource("PC", "PC", "This PC", emptyList()) }
-                                library.changed()
-                            }
-                            message = "No folders selected."
-                        } else scan(left)
-                    } catch (error: Exception) {
-                        message = error.message ?: "Could not remove folder"
-                    }
-                }, enabled = !scanning)
+            val name = File(folder).name.ifBlank { folder }
+            fun remove() {
+                if (scanning) return
+                try {
+                    val left = store.remove(folder)
+                    saved = left
+                    if (left.isEmpty()) {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { library.store.replaceSource("PC", "PC", "This PC", emptyList()) }
+                            library.changed()
+                        }
+                        message = "No folders selected."
+                    } else scan(left)
+                } catch (error: Exception) {
+                    message = error.message ?: "Could not remove folder"
+                }
+            }
+            // While a scan runs, nothing is taken away (the scan would put it back).
+            val menu = localFolderMenu(folder, ::remove, delete?.let { { if (!scanning) deleting = folder } })
+            SourceRow(SkyIcon.Computer, name, folder, menu, "Options for $name") {
+                // Only SkyWing's list changes: a cross, not the bin of Delete folder….
+                SkyIconButton(SkyIcon.Close, "Remove folder", ::remove, enabled = !scanning)
             }
         }
     }
     ColumnScrollbar(scroll, Modifier.align(Alignment.CenterEnd))
+    }
+    val doomed = deleting
+    if (doomed != null && delete != null) {
+        DeleteDialog(listOf(File(doomed)), { files ->
+            delete(files)
+            // The folder is gone with its videos (the delete took them out of the library): it leaves the list too.
+            saved = store.remove(doomed)
+            message = "Deleted ${File(doomed).name.ifBlank { doomed }}."
+        }) { deleting = null }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> Unit, onRename: (File) -> Unit,
-    registerBack: (((() -> Boolean)?) -> Unit)) {
+    registerBack: (((() -> Boolean)?) -> Unit), delete: (suspend (List<File>) -> Unit)?) {
     val browser = remember { WindowsShareBrowser() }
     val profileStore = remember { WindowsShareProfileStore() }
     val scope = rememberCoroutineScope()
@@ -201,6 +266,8 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
     var indexedCount by remember { mutableStateOf<Int?>(null) }
     // The share as the library keeps it (main address), even when it was opened through another address.
     var mainRoot by remember { mutableStateOf<String?>(null) }
+    // The folder or video Delete asks about; the list reads the folder again once it is gone (library.revision).
+    var deleting by remember { mutableStateOf<File?>(null) }
 
     fun load(share: Path, folder: Path) {
         if (loading) return
@@ -360,21 +427,27 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
             Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(Modifier.fillMaxSize().padding(end = 14.dp), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(listing.entries, key = { it.file.absolutePath }) { entry ->
-                    Row(
-                        Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(14.dp))
-                            .skyClickable({
-                                if (loading) return@skyClickable
-                                if (entry.directory) load(share, entry.file.toPath())
-                                else onPlay(entry.file, listing.entries.filter { !it.directory }.map { it.file })
-                            })
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        val theme = LocalSkyTheme.current
-                        SkyIconView(if (entry.directory) SkyIcon.Folder else SkyIcon.Play, theme.accent)
-                        Text(entry.file.name, color = theme.ink, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (!entry.directory) SkyIconButton(SkyIcon.Edit, "Rename video", { onRename(entry.file) }, enabled = !loading)
+                    fun open() {
+                        if (loading) return
+                        if (entry.directory) load(share, entry.file.toPath())
+                        else onPlay(entry.file, listing.entries.filter { !it.directory }.map { it.file })
+                    }
+                    var menuOpen by remember { mutableStateOf(false) }
+                    val options = { shareEntryMenu(entry.directory, ::open, { onRename(entry.file) }, delete?.let { { deleting = entry.file } }) }
+                    Box {
+                        Row(
+                            Modifier.fillMaxWidth().cardKeys(options) { menuOpen = true }.skyPanel(RoundedCornerShape(14.dp))
+                                .skyClickable(::open, onLongClick = { if (!loading) menuOpen = true })
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            val theme = LocalSkyTheme.current
+                            SkyIconView(if (entry.directory) SkyIcon.Folder else SkyIcon.Play, theme.accent)
+                            Text(entry.file.name, color = theme.ink, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!entry.directory) SkyIconButton(SkyIcon.Edit, "Rename video", { onRename(entry.file) }, enabled = !loading)
+                        }
+                        SkyMenu(menuOpen, { menuOpen = false }, if (menuOpen) options() else emptyList())
                     }
                 }
             }
@@ -382,4 +455,6 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
             }
         }
     }
+    val doomed = deleting
+    if (doomed != null && delete != null) DeleteDialog(listOf(doomed), delete) { deleting = null }
 }

@@ -24,6 +24,8 @@ internal class VideoMenuActions(
     val showInExplorer: () -> Unit,
     val details: () -> Unit,
     val select: () -> Unit,
+    /** Delete… (Del): null where the page can't delete, and the item is left out. */
+    val delete: (() -> Unit)? = null,
 )
 
 /** The menu of a video card, made for a PC: dividers, keys on the right, and Resume first when it is half watched. */
@@ -45,6 +47,7 @@ internal fun videoMenu(state: VideoMenuState, actions: VideoMenuActions): List<M
     MenuAction("Show in File Explorer", SkyIcon.Folder, dividerBefore = true, action = actions.showInExplorer),
     MenuAction("Details", SkyIcon.Info, shortcut = "Alt+Enter", action = actions.details),
     MenuAction("Select", SkyIcon.Check, action = actions.select),
+    actions.delete?.let { MenuAction("Delete…", SkyIcon.Delete, shortcut = "Del", dividerBefore = true, action = it) },
 )
 
 /**
@@ -134,6 +137,8 @@ internal fun libraryVideoMenu(
     addToVirtual: () -> Unit,
     details: () -> Unit,
     select: (() -> Unit)?,
+    /** Asks to delete the video (the page shows the warning first); null leaves Delete out. */
+    onDelete: ((List<File>) -> Unit)? = null,
 ): List<MenuAction> {
     // Nothing is mapped over the queue until an item is chosen: a page builds this menu only when it opens.
     val at = resumePosition(history, entry)
@@ -156,6 +161,7 @@ internal fun libraryVideoMenu(
             showInExplorer = { showInExplorer(entry.file, select = true) },
             details = details,
             select = select ?: {},
+            delete = onDelete?.let { ask -> { ask(listOf(entry.file)) } },
         ),
     ).filter { select != null || it.label != "Select" }
 }
