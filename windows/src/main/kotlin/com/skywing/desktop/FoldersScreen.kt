@@ -1061,7 +1061,7 @@ private fun OwnPage(f: Folders) {
                     primary = { SkyButton("Play all", { f.play(everything) }, enabled = everything.isNotEmpty(), icon = SkyIcon.Play) },
                 ) {
                     FolderSearchField(f.hub, search, "Search here")
-                    ViewButton(page, actors = tiles.any { it is FolderTile }, videos = tiles.any { it is VideoTile })
+                    FolderViewButton(page, folders = children.isNotEmpty() || folder.folders.isNotEmpty() || (folder.grouped && actors.isNotEmpty()), videos = !folder.grouped && singles.isNotEmpty())
                 }
             }
             if (folder.isEmpty && children.isEmpty()) {
@@ -1383,7 +1383,7 @@ private fun SetPage(f: Folders) {
                     primary = { SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play) },
                 ) {
                     FolderSearchField(f.hub, search, "Search here")
-                    ViewButton(page, actors = tiles.any { it is FolderTile }, videos = tiles.any { it is VideoTile })
+                    FolderViewButton(page, folders = children.isNotEmpty() || directFolders.isNotEmpty() || actors.isNotEmpty(), videos = directSingles.isNotEmpty())
                 }
                 if (set.folders.isNotEmpty()) {
                     ReadsFromRow(set.folders, onRemove = { path ->
@@ -1505,7 +1505,7 @@ private fun PhysicalFolderPage(f: Folders, path: String, onBack: () -> Unit, onO
                 primary = { SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play) },
             ) {
                 FolderSearchField(f.hub, search, "Search here")
-                ViewButton(page, actors = tiles.any { it is FolderTile }, videos = tiles.any { it is VideoTile })
+                FolderViewButton(page, folders = content?.first.orEmpty().isNotEmpty(), videos = content?.second.orEmpty().isNotEmpty())
             }
         }
         TileGrid(
@@ -1546,3 +1546,11 @@ private fun FolderDialogsHost(f: Folders) {
         )
     }
 }
+
+/**
+ * A folder page's View button: its picture rows follow what the page holds, whatever its search shows (a search that
+ * hides every folder keeps Folder pictures); a page with nothing in it yet offers both.
+ */
+@Composable
+private fun FolderViewButton(page: String, folders: Boolean, videos: Boolean) =
+    ViewButton(page, actors = folders || !videos, videos = videos || !folders)
