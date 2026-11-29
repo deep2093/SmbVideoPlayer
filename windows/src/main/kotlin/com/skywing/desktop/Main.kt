@@ -370,7 +370,8 @@ private fun SkyWingDesktopShell(
         }
         if (switched > 0) library.changed()
     }
-    val hub = remember { HubState() }
+    // Folders opens on the tab used last (Virtual folders the first time).
+    val hub = rememberHub(libraryViews)
     val selection = remember { SelectionState() }
     val filesBack = remember { mutableStateOf<(() -> Boolean)?>(null) }
     // What Back does inside Settings (one pane: back to the list); Settings chosen again does the same (B1).

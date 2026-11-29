@@ -2,9 +2,12 @@ package com.skywing.desktop
 
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -48,11 +51,14 @@ internal data class ViewsData(
     val pages: Map<String, PageView> = emptyMap(),
     val actorLayout: ActorLayout = ActorLayout.HEADER,
     val keepMenuOpen: Boolean = false,
+    /** The Folders tab used last (0 Custom, 1 Virtual); Folders opens on it, on Virtual folders the first time. */
+    val foldersTab: Int = 1,
 )
 
 /**
  * The views kept on this PC in views.json as
- * `{"version":1,"last":{...},"pages":{"<page>":{...}},"actorLayout":"HEADER","keepMenuOpen":false}`.
+ * `{"version":1,"last":{...},"pages":{"<page>":{...}},"actorLayout":"HEADER","keepMenuOpen":false,"foldersTab":1}`.
+ * An older SkyWing reads the file as before and skips `foldersTab`.
  * With no file yet, [load] starts from the old organizer settings. A file that can't be read, has another version or
  * has the wrong shape gives the defaults and is never written over for the rest of the session. A null [path] keeps
  * nothing on disk.
@@ -97,6 +103,7 @@ internal class LibraryViewStore(path: Path? = libraryFile("views.json")) {
             pages = pages.entrySet().associate { (page, record) -> page to view(record.takeIf { it.isJsonObject }?.asJsonObject ?: return null) },
             actorLayout = root.get("actorLayout")?.asString?.let { name -> ActorLayout.entries.firstOrNull { it.name == name } } ?: ActorLayout.HEADER,
             keepMenuOpen = root.get("keepMenuOpen")?.asBoolean ?: false,
+            foldersTab = runCatching { root.get("foldersTab")?.asInt }.getOrNull()?.takeIf { it in FolderTabs.ALL } ?: 1,
         )
     }.getOrNull()
 
@@ -120,6 +127,7 @@ internal class LibraryViewStore(path: Path? = libraryFile("views.json")) {
         add("pages", JsonObject().apply { data.pages.forEach { (page, v) -> add(page, json(v)) } })
         addProperty("actorLayout", data.actorLayout.name)
         addProperty("keepMenuOpen", data.keepMenuOpen)
+        addProperty("foldersTab", data.foldersTab)
     }
 }
 
@@ -181,6 +189,11 @@ internal class LibraryViews(private val store: LibraryViewStore, seed: FolderPre
 
     fun setKeepMenuOpen(keep: Boolean) = commit(data.copy(keepMenuOpen = keep))
 
+    /** Keeps the Folders tab now shown, so the next start opens on it. */
+    fun setFoldersTab(tab: Int) {
+        if (tab in FolderTabs.ALL && tab != data.foldersTab) commit(data.copy(foldersTab = tab))
+    }
+
     fun reset() = commit(ViewsData())
 
     /** Waits until every change so far is saved (for tests). */
@@ -211,6 +224,17 @@ internal class LibraryViews(private val store: LibraryViewStore, seed: FolderPre
 
 /** These prefs with the column count back on Auto, so a chosen card size shows. */
 internal fun FolderPrefs.autoColumns(): FolderPrefs = if (columns == 0) this else copy(columns = 0)
+
+/**
+ * Where the user is in Folders, starting on the tab used last ([ViewsData.foldersTab], Virtual folders the first time;
+ * owner, 2026-11-29). Each tab change is kept in [views] for the next start.
+ */
+@Composable
+internal fun rememberHub(views: LibraryViews): HubState {
+    val hub = remember(views) { HubState().apply { tab = views.data.foldersTab } }
+    LaunchedEffect(hub) { snapshotFlow { hub.tab }.collect { views.setFoldersTab(it) } }
+    return hub
+}
 
 /** The views of the app. With none provided (a bare test) they are kept in memory only. */
 internal val LocalLibraryViews = staticCompositionLocalOf { LibraryViews(LibraryViewStore(null), FolderPrefs()) }
