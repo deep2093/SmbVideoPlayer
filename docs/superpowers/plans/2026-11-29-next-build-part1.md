@@ -16,7 +16,7 @@ automation in `windows/src/test/kotlin/com/skywing/desktop/automation/`.
 **Spec:** the owner's items in work_state `next-build` (listed under "Items" below, with the owner's decisions) and
 `windows/docs/modernise/evaluation-m3-new-look.md` (Major "Keyboard users…", Minor "Home's Add folder…", "One place
 has three names", "A long card title…", Cosmetic "A thin black line…"). Android name rule:
-`E:\Projects\Skywing Player\android-reference\SkyWing-Android-reference.md` lines 412-438.
+the Android app reference kept beside the repo (its section on the name rule).
 
 ## Items (the spec, from the owner)
 
@@ -233,7 +233,7 @@ assertEquals(listOf("Mary Major Scene"), WindowsVirtualNames.of("Mary Major \u20
 **Files:**
 - Modify (only if needed for pictures): `windows/src/test/kotlin/com/skywing/desktop/automation/M3Runner.kt` `pagesOf` — add a seeded virtual folder's page and one actor page (Header and Studio) to the pictured pages, reusing `ActorAutomationTest`'s seeding.
 
-- [ ] **Step 1**: Copy `m1-media` and `m3-images` from `E:\Projects\Skywing Player\m3-work\windows\build` into this worktree's `windows\build` (runner inputs; git-ignored).
+- [ ] **Step 1**: Copy `m1-media` and `m3-images` from the M3 worktree's `windows\build` into this worktree's `windows\build` (runner inputs; git-ignored).
 - [ ] **Step 2**: Run the runner's `pages` check on this branch (as `M3-RUNNER.md` says) and look at every changed page at 1440 × 900, 1280 × 800, 1024 × 720, 680 × 720 dp and maximised: edges line up, nothing wraps or is cut, the actor list is 320 dp when maximised, Studio's cards start at the grid's edge, the Virtual folder toolbar fits, no black line at the bottom. List what was looked at in the report.
 - [ ] **Step 3**: `verify.ps1 -Mode full -AllowDesktopFocus` — Expected: PASS (0 failed, 0 skipped).
 - [ ] **Step 4**: One independent whole-branch review (most capable model), fix Critical/Important findings test-first, rerun the affected tests, then report to the owner in simple words with the manual checks left: the OneXPlayer 3 sizes, playback, full screen, Alt-Tab, closing.
