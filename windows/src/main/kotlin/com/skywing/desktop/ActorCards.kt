@@ -18,6 +18,7 @@ import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -212,6 +213,10 @@ internal fun Modifier.searchKey(box: SearchBox): Modifier = composed {
     onPreviewKeyEvent { event ->
         event.type == KeyEventType.KeyDown && isSearchKey(event.key, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed) &&
             box.open()
+    }.onKeyEvent { event ->
+        // An Esc nothing on the page used clears and closes an open search first; the next one goes back.
+        event.type == KeyEventType.KeyDown && event.key == Key.Escape &&
+            !event.isCtrlPressed && !event.isAltPressed && !event.isShiftPressed && box.closeBox()
     }
 }
 

@@ -7,6 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
@@ -43,9 +47,12 @@ class SearchBoxTest {
     private fun show(animations: Boolean = true) {
         compose.setContent {
             CompositionLocalProvider(LocalAnimationEffects provides animations, LocalSearchTargets provides targets) {
-                Column(Modifier.searchKey(box)) {
-                    SkyButton("Other", {})
-                    SearchButton(box, text, { text = it }, "Search here")
+                // The outer Esc stands for the app's own back (shellBack), which gets what the page leaves.
+                Column(Modifier.onKeyEvent { e -> (e.type == KeyEventType.KeyDown && e.key == Key.Escape).also { if (it) backs++ } }) {
+                    Column(Modifier.searchKey(box)) {
+                        SkyButton("Other", {})
+                        SearchButton(box, text, { text = it }, "Search here")
+                    }
                 }
             }
         }
@@ -59,6 +66,28 @@ class SearchBoxTest {
     private fun fieldWidth(): Float = with(compose.density) { field().fetchSemanticsNode().size.width.toDp().value }
 
     private fun other() = compose.onNodeWithText("Other")
+
+    private var backs = 0
+
+    @Test fun escElsewhereOnThePageClearsAndClosesTheBoxFirstThenGoesBack() {
+        show()
+        button().performClick()
+        compose.waitForIdle()
+        field().performTextInput("clip")
+        other().requestFocus()
+        compose.waitForIdle()
+
+        other().performKeyInput { pressKey(Key.Escape) }
+        compose.waitForIdle()
+        assertEquals("", text)
+        field().assertDoesNotExist()
+        assertEquals(0, backs)
+        other().assertIsFocused()
+
+        other().performKeyInput { pressKey(Key.Escape) }
+        compose.waitForIdle()
+        assertEquals(1, backs)
+    }
 
     @Test fun theSearchStartsAsAButton() {
         show()

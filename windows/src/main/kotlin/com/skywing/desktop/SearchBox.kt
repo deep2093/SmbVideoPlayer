@@ -51,6 +51,12 @@ internal class SearchBox {
     internal var focusBox by mutableStateOf(false)
     internal var focusButton by mutableStateOf(false)
 
+    /**
+     * Set by [SearchButton]: clears and closes the box when it is open or has text, and says whether it did. [searchKey]
+     * calls it for an Esc the page didn't use, so Esc from anywhere on the page clears the search before it goes back.
+     */
+    internal var closeBox: () -> Boolean = { false }
+
     internal val box = FocusRequester()
     internal val button = FocusRequester()
 
@@ -87,9 +93,22 @@ internal fun SearchButton(
 ) {
     val animate = LocalAnimationEffects.current
     val current by rememberUpdatedState(text)
+    val textChanged by rememberUpdatedState(onText)
     DisposableEffect(box) {
         box.shown = true
-        onDispose { box.shown = false }
+        // The keyboard stays where it is (the grid keeps its place); only the box's own Esc moves it to the button.
+        box.closeBox = {
+            (box.open || current.isNotEmpty()).also { closing ->
+                if (closing) {
+                    if (current.isNotEmpty()) textChanged("")
+                    box.open = false
+                }
+            }
+        }
+        onDispose {
+            box.shown = false
+            box.closeBox = { false }
+        }
     }
     val expanded = box.open || text.isNotEmpty()
     val shownWidth by animateDpAsState(
