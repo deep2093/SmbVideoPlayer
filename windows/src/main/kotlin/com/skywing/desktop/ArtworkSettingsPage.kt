@@ -5,15 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,16 +20,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.skywing.desktop.artwork.ArtworkMode
-import com.skywing.desktop.artwork.ArtworkRepository
 import com.skywing.desktop.artwork.ArtworkSettings
 import com.skywing.desktop.artwork.ArtworkScope
 import com.skywing.desktop.artwork.EndpointPolicy
 import com.skywing.desktop.artwork.PortraitLookup
 import com.skywing.desktop.artwork.PortraitSelection
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -229,68 +220,7 @@ internal fun ArtworkPage(library: LibraryModel, organizer: Organizer, portraits:
             }
         }
     }
-    if (reviewing) ReviewSuggestionsDialog(art, portraits, organizer) { reviewing = false }
-}
-
-/** A readable name for a cover key, for Review suggestions. */
-private fun keyLabel(key: String, organizer: Organizer): String {
-    val rest = key.substringAfter(':')
-    return when (key.substringBefore(':')) {
-        "virtual" -> FolderLogic.groupTitle(rest)
-        "match" -> organizer.data.match.firstOrNull { it.id == rest }?.name ?: rest
-        "original" -> File(rest).name.ifEmpty { rest }
-        else -> rest
-    }
-}
-
-/** One folder at a time: pick one of the portraits found for it, or skip it. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ReviewSuggestionsDialog(art: ArtworkRepository, portraits: PortraitLookup, organizer: Organizer, onDismiss: () -> Unit) {
-    val theme = LocalSkyTheme.current
-    val scope = rememberCoroutineScope()
-    val queue = remember(art.revision) { art.reviewQueue() }
-    val row = queue.firstOrNull()
-    var busy by remember { mutableStateOf(false) }
-    val trusted = remember(art.settings.customEndpoint) { EndpointPolicy.hostOf(art.settings.customEndpoint) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = theme.menu,
-        titleContentColor = theme.ink,
-        textContentColor = theme.ink,
-        title = { Text(if (row == null) "No suggestions left" else keyLabel(row.key, organizer) + " (${queue.size} waiting)") },
-        text = {
-            if (row != null) {
-                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Pick the right person, or skip this folder.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        art.suggestions(row.key).forEach { candidate ->
-                            Column(
-                                Modifier.width(120.dp).clip(RoundedCornerShape(12.dp)).skyClickable({
-                                    busy = true
-                                    scope.launch {
-                                        try {
-                                            portraits.apply(row.key, candidate)
-                                        } finally {
-                                            busy = false
-                                        }
-                                    }
-                                }, enabled = !busy).padding(4.dp),
-                            ) {
-                                RemoteThumb(candidate.previewUrl, trusted, Modifier.fillMaxWidth().aspectRatio(3f / 4f))
-                                Text(candidate.name, color = theme.ink, style = MaterialTheme.typography.bodySmall, maxLines = 2)
-                                candidate.disambiguation?.let { Text(it, color = theme.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (row != null) SkyButton("Skip", { scope.launch { art.skipSuggestions(row.key) } }, enabled = !busy, primary = false)
-        },
-        dismissButton = { SkyButton("Close", onDismiss, primary = false) },
-    )
+    if (reviewing) ReviewSuggestionsWindow(art, portraits, organizer, library) { reviewing = false }
 }
 
 /**
