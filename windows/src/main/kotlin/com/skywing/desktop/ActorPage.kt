@@ -302,6 +302,9 @@ private val LIST_FROM = 900.dp
 
 /** The actor list's width: 260 dp, and 320 dp from a 1200 dp page, so longer names fit (M3 review). */
 internal fun actorListWidth(pageWidth: Dp): Dp = if (pageWidth >= 1200.dp) 320.dp else 260.dp
+
+/** The width of a photo (3:4) in the actor list: 56 dp in the 320 dp list, 48 dp below (owner: 33 dp was too small). */
+internal fun actorListPhotoWidth(listWidth: Dp): Dp = if (listWidth >= 320.dp) 56.dp else 48.dp
 private val HEADER_OPEN = 184.dp
 private val HEADER_SLIM = 60.dp
 
@@ -385,7 +388,12 @@ internal fun ActorPage(
         val showCards = maxWidth >= LIST_FROM
         val listWidth = actorListWidth(maxWidth)
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (showList) ActorList(alphabetical, actor, shown, folderName, onOpenActor, menuOf, comeback, Modifier.width(listWidth).fillMaxHeight())
+            if (showList) {
+                ActorList(
+                    alphabetical, actor, shown, folderName, onOpenActor, menuOf, comeback, actorListPhotoWidth(listWidth),
+                    Modifier.width(listWidth).fillMaxHeight(),
+                )
+            }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val (previous, next) = if (showList) null to null else neighbours(alphabetical, actor.identity)
                 comeback.goneIf { key ->
@@ -587,6 +595,8 @@ private fun ActorList(
     onOpenActor: (String) -> Unit,
     menuOf: (ActorRef, Boolean, List<WindowsMediaEntry>) -> List<MenuAction>,
     comeback: FocusComeback,
+    /** The width of each row's photo ([actorListPhotoWidth]). */
+    photoWidth: Dp,
     modifier: Modifier,
 ) {
     val theme = LocalSkyTheme.current
@@ -643,7 +653,7 @@ private fun ActorList(
                     items(shown, key = { it.identity }) { ref ->
                         val here = ref.identity == current.identity
                         val focus = Modifier.onFocusChanged { comeback.focus(ActorRowFocus(ref.identity), it.hasFocus) }
-                        ActorRow(ref, here, { onOpenActor(ref.identity) }, focus) { menuOf(ref, here, if (here) currentPlay else ref.videos) }
+                        ActorRow(ref, here, photoWidth, { onOpenActor(ref.identity) }, focus) { menuOf(ref, here, if (here) currentPlay else ref.videos) }
                     }
                 }
                 ListScrollbar(state, Modifier.align(Alignment.CenterEnd))
@@ -654,7 +664,7 @@ private fun ActorList(
 
 /** One row of the actor list: a small photo (or the initials), the name and the video count. */
 @Composable
-private fun ActorRow(ref: ActorRef, here: Boolean, onOpen: () -> Unit, focus: Modifier, menu: () -> List<MenuAction>) {
+private fun ActorRow(ref: ActorRef, here: Boolean, photoWidth: Dp, onOpen: () -> Unit, focus: Modifier, menu: () -> List<MenuAction>) {
     val theme = LocalSkyTheme.current
     var open by remember { mutableStateOf(false) }
     Box {
@@ -668,7 +678,7 @@ private fun ActorRow(ref: ActorRef, here: Boolean, onOpen: () -> Unit, focus: Mo
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.width(33.dp).aspectRatio(3f / 4f).clip(RoundedCornerShape(6.dp))) {
+            Box(Modifier.width(photoWidth).aspectRatio(3f / 4f).clip(RoundedCornerShape(6.dp))) {
                 ActorPicture(ref.photoKey, actorInitials(ref.title), tall = true, listMode = true)
             }
             Column(Modifier.weight(1f)) {

@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -358,22 +360,31 @@ internal fun SkyIconButton(
     }
 }
 
+/** Windows' "Animation effects" ([SkyMotion.animations]), as a composition local so a test can choose it. */
+internal val LocalAnimationEffects = staticCompositionLocalOf { SkyMotion.animations }
+
 /**
- * A card's title on one line, cut with "…" when it doesn't fit. Only a cut title gets a tooltip with the whole name
- * (M3 review), so a name that fits shows nothing extra. The tooltip wraps the title, not the card: the card keeps its
- * own name and focus.
+ * A card's title on one line, cut with "…" when it doesn't fit. While the card is [active] (the pointer rests on it, or it
+ * has the focus with the keyboard in use) a cut title slides sideways so the whole name passes by, three times at most, starting after
+ * 600 ms (owner, 2026-11-29). It goes back when the card stops being active. With Windows' Animation effects off nothing
+ * moves: a cut title gets a tooltip with the whole name instead (M3 review), wrapping the title, not the card, so the
+ * card keeps its own name and focus. A title that fits never moves and gets no tooltip.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun CardTitle(text: String, color: Color, style: TextStyle, modifier: Modifier = Modifier) {
+internal fun CardTitle(text: String, color: Color, style: TextStyle, active: Boolean, modifier: Modifier = Modifier) {
+    val animate = LocalAnimationEffects.current
     var cut by remember(text) { mutableStateOf(false) }
+    val slide = cut && active && animate
     val title: @Composable () -> Unit = {
         Text(
-            text, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier,
-            onTextLayout = { cut = it.hasVisualOverflow },
+            text, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = if (slide) modifier.basicMarquee(initialDelayMillis = 600) else modifier,
+            // A sliding title is laid out in full, so only a still one says whether it is cut.
+            onTextLayout = { if (!slide) cut = it.hasVisualOverflow },
         )
     }
-    if (cut) TooltipArea(tooltip = { SkyTooltip(text) }, delayMillis = 600) { title() } else title()
+    if (cut && !animate) TooltipArea(tooltip = { SkyTooltip(text) }, delayMillis = 600) { title() } else title()
 }
 
 /** A tooltip: layer 3, radius 8, Caption text. */
@@ -636,10 +647,10 @@ internal fun FolderCard(
     }
     // Screen readers hear the name, then ", new videos" (the title's own text is replaced, as on a tab).
     val named = if (dot) modifier.accessibleName("$title, new videos") else modifier
-    CardFrame(named, selected, null, listMode, aspect, onClick, onLongClick, picture) {
+    CardFrame(named, selected, null, listMode, aspect, onClick, onLongClick, picture) { active ->
         CardTitle(
             title, theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFamily = if (actor) SerifNames else null),
-            modifier = if (dot) Modifier.clearAndSetSemantics {} else Modifier,
+            active, modifier = if (dot) Modifier.clearAndSetSemantics {} else Modifier,
         )
         Text(detail, color = theme.muted, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -717,8 +728,8 @@ internal fun VideoCard(
         if (badges.watched) "Watched" else percent,
         badges.length?.takeIf { it > 0 }?.let { "Length " + formatClock(it) },
     ).joinToString(", ").ifEmpty { null }
-    CardFrame(modifier, selected, watched, listMode, aspect, onClick, onLongClick, picture) {
-        CardTitle(entry.title(), theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium))
+    CardFrame(modifier, selected, watched, listMode, aspect, onClick, onLongClick, picture) { active ->
+        CardTitle(entry.title(), theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium), active)
         Text(
             detail ?: listOf(formatSize(entry.size), entry.sourceName).filter { it.isNotBlank() }.joinToString("  ·  "),
             color = theme.muted, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -729,7 +740,9 @@ internal fun VideoCard(
 /**
  * The frame shared by folder and video cards: a picture of the given [aspect] (16:9, 3:4 or 2:3) over the text, or a row with a small
  * picture in list mode. Screen readers get a push button named by the first text, the title (M3 design brief 5.7), with
- * [watched] as its description and, only while cards are being selected, its [selected] state.
+ * [watched] as its description and, only while cards are being selected, its [selected] state. [text] is told whether
+ * the card is active: the pointer rests on it, or it has the focus with the keyboard in use (a cut title then slides,
+ * [CardTitle]).
  */
 @Composable
 private fun CardFrame(
@@ -741,12 +754,19 @@ private fun CardFrame(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     picture: @Composable (Modifier) -> Unit,
-    text: @Composable () -> Unit,
+    text: @Composable (active: Boolean) -> Unit,
 ) {
     val theme = LocalSkyTheme.current
     val shape = RoundedCornerShape(SkyRadius.card)
+    val pointer = remember { MutableInteractionSource() }
+    val hovered by pointer.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    // A page puts the focus on a card by itself, so the focus counts only while its ring shows (the keyboard is in use).
+    val active = hovered || focused && LocalFocusVisible.current
     val frame = modifier.fillMaxWidth().clip(shape)
         .background(if (selected == true) theme.accent.copy(alpha = 0.22f) else theme.surface)
+        .hoverable(pointer)
+        .onFocusChanged { focused = it.hasFocus }
         .skyClickable(onClick, onLongClick, role = Role.Button, ringShape = shape)
         .semantics {
             if (selected != null) this.selected = selected
@@ -755,12 +775,12 @@ private fun CardFrame(
     if (listMode) {
         Row(frame.padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             picture(Modifier.width(if (aspect < 1f) 72.dp else 128.dp).aspectRatio(aspect).clip(RoundedCornerShape(10.dp)))
-            Column(Modifier.weight(1f)) { text() }
+            Column(Modifier.weight(1f)) { text(active) }
         }
     } else {
         Column(frame) {
             picture(Modifier.fillMaxWidth().aspectRatio(aspect))
-            Column(Modifier.padding(start = 10.dp, end = 8.dp, top = 7.dp, bottom = 9.dp)) { text() }
+            Column(Modifier.padding(start = 10.dp, end = 8.dp, top = 7.dp, bottom = 9.dp)) { text(active) }
         }
     }
 }

@@ -175,6 +175,12 @@ class ActorPageTest {
         assertEquals(320.dp, actorListWidth(1200.dp))
     }
 
+    /** The owner found the 33 dp photos too small even maximised (2026-11-29): they grow with the list. */
+    @Test fun theListPhotosGrowWithTheList() {
+        assertEquals(48.dp, actorListPhotoWidth(260.dp))
+        assertEquals(56.dp, actorListPhotoWidth(320.dp))
+    }
+
     @Test fun studioCardsShareTheRow() {
         assertEquals(260.dp, studioCardWidth(500.dp), "never narrower than 260 dp")
         assertEquals(342.dp, studioCardWidth(700.dp), "two cards and the 16 dp gap fill the row")
