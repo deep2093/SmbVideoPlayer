@@ -17,7 +17,11 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -545,14 +549,23 @@ private fun FolderTabsRow(f: Folders) {
             MenuAction("Show ${prefs.tabName(hidden)}", SkyIcon.Add) { f.organizer.updatePrefs { it.copy(tabs = it.tabs + hidden) } }
         }
     }
-    Row(Modifier.skyPanel(RoundedCornerShape(50)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    val gap = with(LocalDensity.current) { TAB_GAP.toPx() }
+    val animate = LocalAnimationEffects.current
+    Row(Modifier.skyPanel(RoundedCornerShape(50)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(TAB_GAP)) {
         order.forEach { tab -> key(tab) {
-            val dragged = dragging == tab
+            val held = dragging
+            val dragged = held == tab
+            // The other tabs make room while the tab is dragged (owner, 2026-11-29); at the drop they are in place at once.
+            val slide by animateFloatAsState(
+                if (held == null) 0f else tabShift(order, places, held, offset, tab, gap),
+                if (animate && held != null) tween(150) else snap(),
+                label = "tab slide",
+            )
             Box(
                 Modifier
                     .onGloballyPositioned { if (dragging == null) places[tab] = it.positionInParent().x to it.size.width.toFloat() }
                     .zIndex(if (dragged) 1f else 0f)
-                    .graphicsLayer { translationX = if (dragged) offset else 0f }
+                    .graphicsLayer { translationX = if (dragged) offset else slide }
                     .pointerInput(order) {
                         detectHorizontalDragGestures(
                             onDragStart = { dragging = tab; offset = 0f },
@@ -582,6 +595,26 @@ private fun FolderTabsRow(f: Folders) {
                 "The usual name is ${FolderTabs.DEFAULTS[tab]}. Folders inside keep their own names.", "Rename",
             ) { name -> f.organizer.updatePrefs { it.copy(tabNames = it.tabNames + (tab to name)) } }
         }, box = 36.dp, glyph = 17.dp)
+    }
+}
+
+/** The space between the Folders tabs. */
+private val TAB_GAP = 2.dp
+
+/**
+ * How far [other] slides while [tab] is dragged [offset] px from its place: once the dragged tab would land past it
+ * ([tabDropIndex]), it moves over by the dragged tab's width and the [gap], making room. The dragged tab itself: 0.
+ */
+internal fun tabShift(order: List<Int>, places: Map<Int, Pair<Float, Float>>, tab: Int, offset: Float, other: Int, gap: Float): Float {
+    if (other == tab) return 0f
+    val width = places[tab]?.second ?: return 0f
+    val from = order.indexOf(tab)
+    val to = tabDropIndex(order, places, tab, offset)
+    val at = order.indexOf(other)
+    return when {
+        to > from && at in (from + 1)..to -> -(width + gap)
+        to < from && at in to until from -> width + gap
+        else -> 0f
     }
 }
 
