@@ -188,6 +188,39 @@ class FolderOrganizerTest {
         assertEquals(580, CardSizes.step(580, 1))
     }
 
+    @Test fun driveFoldersBecomeVirtualFolders() {
+        val organizer = Organizer(FolderOrganizerStore(temp.newFolder("skywing-drive-sets").toPath().resolve("folders.bin")))
+        organizer.createSet("Movies")
+        organizer.addDriveFoldersAsSets(listOf("D:\\Library\\Movies", "\\\\nas\\videos\\Clips"))
+        val made = organizer.data.sets.filter { it.folders.isNotEmpty() }.sortedBy { it.name }
+        assertEquals(
+            listOf("Clips" to listOf("\\\\nas\\videos\\Clips"), "Movies (2)" to listOf("D:\\Library\\Movies")),
+            made.map { it.name to it.folders },
+            "one virtual folder per folder, named after it, with a number when the name is taken",
+        )
+        assertTrue(made.all { it.parentId == null })
+        // A folder a virtual folder already reads on its own is not added again (any case).
+        organizer.addDriveFoldersAsSets(listOf("d:\\library\\movies"))
+        assertEquals(3, organizer.data.sets.size)
+    }
+
+    @Test fun aFolderCanBeTakenOutOfAVirtualFolder() {
+        val organizer = Organizer(FolderOrganizerStore(temp.newFolder("skywing-take-out").toPath().resolve("folders.bin")))
+        val id = organizer.createSet("Mix")!!
+        organizer.setSetMembers(id, listOf("D:\\A", "D:\\B"), listOf("D:\\C\\clip.mp4"))
+        organizer.setDirectSetMembers(id, listOf("\\\\nas\\x"), emptyList())
+        organizer.removeSetFolder(id, "d:\\a")
+        val set = organizer.data.sets.first { it.id == id }
+        assertEquals(listOf("D:\\B"), set.folders)
+        assertEquals(listOf("D:\\C\\clip.mp4"), set.files, "single videos stay")
+        assertEquals(listOf("\\\\nas\\x"), set.directFolders, "what the main page shows as it is stays")
+        // The last folder taken out, with nothing else chosen: the virtual folder is empty again.
+        val only = organizer.createSet("One")!!
+        organizer.setSetMembers(only, listOf("D:\\A"), emptyList())
+        organizer.removeSetFolder(only, "D:\\A")
+        assertTrue(organizer.data.sets.first { it.id == only }.isEmpty)
+    }
+
     @Test fun otherAddressesAreTriedAndPathsKeepTheMainAddress() {
         assertEquals(listOf("192.168.71.249", "nas"), ShareHosts.parse("192.168.71.249, \\\\nas\\videos ; 192.168.71.249"))
         assertEquals(listOf("b", "a", "c"), ShareHosts.order("a", listOf("b", "c"), "B"))

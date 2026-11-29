@@ -385,9 +385,9 @@ internal class Folders(
     fun chooseDirectSet(set: VirtualSet) {
         dialogs.picker = PickerSpec(
             "Add directly to ${set.name}",
-            "Choose SMB folders or single videos to show on this folder's main page. Existing name-based subfolders stay as they are.",
+            "Choose folders on this PC or a network drive, or single videos, to show as they are on this folder's main page. The subfolders made from names stay as they are.",
             withFiles = true, folders = set.directFolders, files = set.directFiles, subfolderChoice = false,
-            roots = roots.filter { it.startsWith("\\\\") },
+            roots = roots,
         ) { dirs, files, _ -> organizer.setDirectSetMembers(set.id, dirs, files) }
     }
 
@@ -1039,7 +1039,19 @@ private fun VirtualList(f: Folders) {
             )
         } else {
             ListToolbar {
-                SkyButton("New virtual folder", { newSet() }, icon = SkyIcon.Add)
+                MenuTextButton(
+                    "Add", SkyIcon.Add,
+                    listOf(
+                        MenuAction("New virtual folder", SkyIcon.Folder) { newSet() },
+                        MenuAction("Add drive folders", SkyIcon.Computer) {
+                            f.dialogs.picker = PickerSpec(
+                                "Add drive folders",
+                                "Tick the folders to make virtual folders from. Each one becomes a virtual folder that sorts its videos into subfolders by the names in the file names.",
+                                withFiles = false, folders = emptyList(), files = emptyList(), subfolderChoice = false,
+                            ) { dirs, _, _ -> f.organizer.addDriveFoldersAsSets(dirs) }
+                        },
+                    ),
+                )
                 SkyButton("Select", { f.hub.folderPage = page; f.hub.folderKeys = emptySet() }, primary = false, icon = SkyIcon.Check, enabled = sets.isNotEmpty())
                 ViewButton(page, actors = true, videos = false)
                 SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
@@ -1229,14 +1241,21 @@ private fun SetPage(f: Folders) {
                     SkyIconButton(SkyIcon.Edit, "Rename ${set.name}", {
                         f.dialogs.naming = NameSpec("Rename virtual folder", set.name, "Only the name in this app changes.", "Rename") { f.organizer.renameSet(set.id, it) }
                     })
-                    SkyIconButton(SkyIcon.Add, "New folder inside ${set.name}", {
-                        f.dialogs.naming = NameSpec(
-                            "New folder inside ${set.name}", "",
-                            "Give it any name, then choose the folders and videos it reads. Nothing on your disk changes.", "Create",
-                        ) { name -> f.organizer.createSet(name, parentId = set.id)?.let { id -> f.data.sets.firstOrNull { it.id == id }?.let(f::chooseSet) } }
-                    })
-                    SkyButton("Add or remove files/folders", { f.chooseSet(set) }, primary = false, icon = SkyIcon.Edit)
-                    SkyButton("Add SMB directly", { f.chooseDirectSet(set) }, primary = false, icon = SkyIcon.Add)
+                    // The ways to add, in one menu (M3 review).
+                    MenuTextButton(
+                        "Add", SkyIcon.Add,
+                        listOf(
+                            MenuAction("Folders to sort by name…", SkyIcon.Folder) { f.chooseSet(set) },
+                            MenuAction("A folder as it is…", SkyIcon.Computer, hint = "PC or network") { f.chooseDirectSet(set) },
+                            MenuAction("New folder inside…", SkyIcon.Add) {
+                                f.dialogs.naming = NameSpec(
+                                    "New folder inside ${set.name}", "",
+                                    "Give it any name, then choose the folders and videos it reads. Nothing on your disk changes.", "Create",
+                                ) { name -> f.organizer.createSet(name, parentId = set.id)?.let { id -> f.data.sets.firstOrNull { it.id == id }?.let(f::chooseSet) } }
+                            },
+                        ),
+                        primary = false,
+                    )
                     if (set.hidden.isNotEmpty()) {
                         SkyButton("Show hidden actors (${set.hidden.size})", { f.organizer.restoreSubfolders(set.id) }, primary = false, icon = SkyIcon.Refresh)
                     }
@@ -1245,6 +1264,16 @@ private fun SetPage(f: Folders) {
                     ViewButton(page, actors = true, videos = true)
                     SkyMenuButton(SkyIcon.MoreVert, "Folder options", sortActions(f) + layoutActions(f))
                     SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play)
+                }
+                if (set.folders.isNotEmpty()) {
+                    ReadsFromRow(set.folders, onRemove = { path ->
+                        val before = set.folders
+                        f.organizer.removeSetFolder(set.id, path)
+                        // Nothing on the disk changed; Undo puts the folder back.
+                        f.dialogs.undo = UndoSpec("Stopped reading ${folderLeaf(path)}.") {
+                            f.data.sets.firstOrNull { it.id == set.id }?.let { now -> f.organizer.setSetMembers(set.id, before, now.files) }
+                        }
+                    }, onChange = { f.chooseSet(set) })
                 }
             }
             when {

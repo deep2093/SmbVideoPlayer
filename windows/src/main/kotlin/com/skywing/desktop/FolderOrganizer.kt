@@ -590,6 +590,33 @@ internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> 
         setSetMembers(id, set.folders, set.files + files)
     }
 
+    /**
+     * Makes one top-level Virtual folder per drive folder, named after it (with a number when a top-level Virtual folder
+     * has that name), reading that folder. A folder a top-level Virtual folder already reads on its own is skipped.
+     */
+    fun addDriveFoldersAsSets(paths: Collection<String>) {
+        edit { d ->
+            val sets = ArrayList(d.sets)
+            paths.sortedBy { it.lowercase() }.forEach { path ->
+                val top = sets.filter { it.parentId == null }
+                if (top.none { it.folders.size == 1 && it.folders[0].equals(path, ignoreCase = true) }) {
+                    val leaf = path.trimEnd('\\').substringAfterLast('\\').ifBlank { path }
+                    var name = leaf
+                    var suffix = 2
+                    while (top.any { it.name.equals(name, ignoreCase = true) }) name = "$leaf (${suffix++})"
+                    sets += VirtualSet(newId(), name, folders = listOf(path))
+                }
+            }
+            d.copy(sets = sets)
+        }
+    }
+
+    /** Stops the Virtual folder reading [path] (any case); its single videos and what its main page shows stay. */
+    fun removeSetFolder(id: String, path: String) {
+        val set = data.sets.firstOrNull { it.id == id } ?: return
+        setSetMembers(id, set.folders.filterNot { it.equals(path, ignoreCase = true) }, set.files)
+    }
+
     fun setDirectSetMembers(id: String, folders: Collection<String>, files: Collection<String>) {
         val (dirs, singles) = cleanMembers(folders, files)
         edit { d -> d.copy(sets = d.sets.map { if (it.id == id) it.copy(directFolders = dirs, directFiles = singles) else it }) }
