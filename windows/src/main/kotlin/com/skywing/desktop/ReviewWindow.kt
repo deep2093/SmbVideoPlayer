@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -157,6 +158,12 @@ internal sealed interface ReviewKey {
     data object Close : ReviewKey
 }
 
+/**
+ * A person card without its photo, at its tallest: 8 dp padding twice, two 8 dp gaps, the name and note on two lines
+ * each with the source (92 dp), and Use this at touch height (44 dp).
+ */
+private val PERSON_CARD_REST = 168.dp
+
 private val NUMBER_KEYS = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
 private val NUMPAD_KEYS = listOf(Key.NumPad1, Key.NumPad2, Key.NumPad3, Key.NumPad4, Key.NumPad5, Key.NumPad6, Key.NumPad7, Key.NumPad8, Key.NumPad9)
 
@@ -306,8 +313,11 @@ internal fun ReviewSuggestionsWindow(
                         primary = false, enabled = shown?.folder != null,
                     )
                 }
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(30.dp)) {
-                    Column(Modifier.width(470.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                // The frames take up to 40 % of the width, so a narrow window keeps room for the people.
+                val framesWidth = minOf(470.dp, maxWidth * 0.4f)
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(30.dp)) {
+                    Column(Modifier.width(framesWidth).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("From this folder's videos", color = theme.ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         val frames = framesOf(shown?.videos.orEmpty())
                         if (frames.isEmpty()) {
@@ -332,10 +342,15 @@ internal fun ReviewSuggestionsWindow(
                             Text("Who is this?", color = theme.ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text("Nothing changes until you choose.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
                         }
-                        LazyVerticalGrid(GridCells.Adaptive(180.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                        // The first row of people fits whole, Use this included: the photo takes the height that is
+                        // left, and the card is as wide as a 3:4 photo of that height (never narrower than 140 dp).
+                        val photoHeight = (maxHeight - PERSON_CARD_REST).coerceAtLeast(96.dp)
+                        val cardWidth = maxOf(photoHeight * 0.75f + 16.dp, 140.dp).coerceAtMost(maxWidth)
+                        LazyVerticalGrid(GridCells.FixedSize(cardWidth), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             itemsIndexed(people, key = { _, c -> c.providerId + ":" + c.performerId }) { index, candidate ->
                                 Column(Modifier.skyPanel(RoundedCornerShape(12.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(RoundedCornerShape(8.dp))) {
+                                    Box(Modifier.fillMaxWidth().height(photoHeight).clip(RoundedCornerShape(8.dp))) {
                                         RemoteThumb(candidate.previewUrl, trusted, Modifier.fillMaxSize())
                                         Text(
                                             "${index + 1}", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
@@ -344,7 +359,7 @@ internal fun ReviewSuggestionsWindow(
                                         )
                                     }
                                     Column(Modifier.padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(candidate.name, color = theme.ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                        Text(candidate.name, color = theme.ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         candidate.disambiguation?.takeIf { it.isNotBlank() }?.let {
                                             Text(it, color = theme.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         }
@@ -354,7 +369,9 @@ internal fun ReviewSuggestionsWindow(
                                 }
                             }
                         }
+                        }
                     }
+                }
                 }
             }
             message?.let { Text(it, color = theme.accent, style = MaterialTheme.typography.bodySmall) }
@@ -376,7 +393,8 @@ internal fun ReviewSuggestionsWindow(
                     SkyButton("Search again…", { searching = true }, primary = false, enabled = !busy)
                 }
                 Text(
-                    if (key != null) "1–9 use that person  ·  S skip  ·  Esc close" else "Esc close",
+                    // No-break spaces inside each key's words, so a narrow window wraps the line only between keys.
+                    if (key != null) "1–9 use that person  ·  S skip  ·  Esc close" else "Esc close",
                     color = theme.muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                 )

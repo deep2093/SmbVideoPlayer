@@ -1,10 +1,13 @@
 package com.skywing.desktop
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -130,8 +133,8 @@ class ReviewWindowTest {
     private val folderB = File(root.toFile(), "Folder B")
     private var closed = 0
 
-    /** The window with [waiting] drive folders waiting (A, then B). */
-    private fun open(waiting: Int = 2): ArtworkRepository {
+    /** The window's content with [waiting] drive folders waiting (A, then B). */
+    private fun seeded(waiting: Int): Pair<ArtworkRepository, @Composable () -> Unit> {
         val art = ArtworkRepository(root, ArtworkPreferences(node))
         runBlocking {
             if (waiting >= 1) art.saveSuggestions(ArtworkKeys.originalFolder(folderA.path), listOf(person("Actor one"), person("Actor two")))
@@ -141,9 +144,35 @@ class ReviewWindowTest {
             all = listOf(video(folderA, "Video 1.mkv"), video(folderA, "Video 2.mkv"), video(folderB, "Video 3.mkv"))
         }
         val organizer = Organizer(FolderOrganizerStore(root.resolve("folders.bin")))
-        compose.setContent { ReviewSuggestionsWindow(art, PortraitLookup(art), organizer, library) { closed++ } }
+        return art to { ReviewSuggestionsWindow(art, PortraitLookup(art), organizer, library) { closed++ } }
+    }
+
+    /** The window with [waiting] drive folders waiting (A, then B). */
+    private fun open(waiting: Int = 2): ArtworkRepository {
+        val (art, content) = seeded(waiting)
+        compose.setContent(content)
         compose.waitForIdle()
         return art
+    }
+
+    // The layout check (2026-11-30): in a 680 dp window the people had no room beside the frames, and at 1024 × 720
+    // their Use this buttons were cut off at the bottom of the list.
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun atEverySizeThePeopleShowWholeWithTheirButtons() {
+        for ((w, h) in listOf(680 to 720, 1024 to 720, 1280 to 800, 1440 to 900)) {
+            val (_, content) = seeded(1)
+            runDesktopComposeUiTest(w, h) {
+                setContent(content)
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Use this").fetchSemanticsNodes().isNotEmpty() }
+                val list = onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInWindow
+                val buttons = onAllNodesWithText("Use this").fetchSemanticsNodes().map { it.boundsInWindow }
+                assertEquals(2, buttons.size, "at $w × $h")
+                buttons.forEach { b ->
+                    assertTrue(b.bottom <= list.bottom + 0.5f, "at $w × $h the button is inside the list: $b, list $list")
+                    assertTrue(b.width >= 100f, "at $w × $h the card is wide enough to read: ${b.width}")
+                }
+            }
+        }
     }
 
     private fun waitFor(text: String) =
