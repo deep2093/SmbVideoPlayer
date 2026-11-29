@@ -80,6 +80,38 @@ internal fun isLeftoverEscBack(
     keyCode: Int, alt: Boolean, ctrl: Boolean, shift: Boolean, meta: Boolean, consumed: Boolean, section: String,
 ): Boolean = keyCode == java.awt.event.KeyEvent.VK_ESCAPE && !alt && !ctrl && !shift && !meta && !consumed && section != NOW_PLAYING
 
+/**
+ * A Ctrl+F that nothing on the page used goes to the page's search box ([SearchTargets]): this is how Ctrl+F reaches a
+ * page where no control has the focus yet, as after a mouse click on the navigation. Not on the player, which has none.
+ */
+internal fun isLeftoverSearchKey(
+    keyCode: Int, alt: Boolean, ctrl: Boolean, shift: Boolean, meta: Boolean, consumed: Boolean, section: String,
+): Boolean = keyCode == java.awt.event.KeyEvent.VK_F && ctrl && !alt && !shift && !meta && !consumed && section != NOW_PLAYING
+
+/**
+ * Which key presses are Windows repeating a held key. Back acts once per press: back swaps two pages, so a held Esc or
+ * Alt+← would flip between them. [track] every key event before anything acts on it; [repeat] then says whether the
+ * press just tracked is a repeat. [reset] when the window loses the focus, as the release may never come.
+ */
+internal class HeldKeys {
+    private val down = HashSet<Int>()
+
+    var repeat = false
+        private set
+
+    fun track(id: Int, keyCode: Int) {
+        when (id) {
+            java.awt.event.KeyEvent.KEY_PRESSED -> repeat = !down.add(keyCode)
+            java.awt.event.KeyEvent.KEY_RELEASED -> down.remove(keyCode)
+        }
+    }
+
+    fun reset() {
+        down.clear()
+        repeat = false
+    }
+}
+
 /** What screen readers hear for the Now playing entry; the title is on screen beside it. */
 private const val NOW_PLAYING_NAME = "Now playing"
 

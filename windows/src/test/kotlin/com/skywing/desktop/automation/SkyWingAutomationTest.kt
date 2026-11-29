@@ -3,7 +3,9 @@ package com.skywing.desktop.automation
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
+import java.awt.event.KeyEvent
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -141,6 +143,61 @@ class SkyWingAutomationTest {
         app.waitUntil("Esc to go back to Home") { s -> ControlQuery.single(s.nodes, "Home", TAB).selected }
     }
 
+    /** A held Esc goes back once: Windows repeats a held key, and back swaps two pages, so repeats must not flip them. */
+    @Test
+    fun holdingEscGoesBackOnce() = SkyWingTestApp.launch("esc-held").use { app ->
+        app.waitUntil("Home to be selected") { s -> ControlQuery.single(s.nodes, "Home", TAB).selected }
+        app.activate("Videos", TAB)
+        app.waitUntil("Videos to be selected") { s -> ControlQuery.single(s.nodes, "Videos", TAB).selected }
+        // Four presses: on a build that goes back on each, the two pages swap four times and it ends on Videos.
+        Win32.postKeyHeld(app.mainWindow(), KeyEvent.VK_ESCAPE, SCAN_ESCAPE, repeats = 3, gapMs = 250)
+        Thread.sleep(1_000)
+        assertTrue(app.find("Home", TAB).selected, "a held Esc went back to Home once and stayed there")
+    }
+
+    /** Ctrl+F reaches the page's search after a mouse click on the navigation, where nothing in the page has the focus. */
+    @Test
+    fun ctrlFAfterAMouseClickOnTheNavigationGoesToTheSearch() = SkyWingTestApp.launch("ctrl-f").use { app ->
+        app.waitUntil("Home to be selected") { s -> ControlQuery.single(s.nodes, "Home", TAB).selected }
+        RealInput.click(app.find("Videos", TAB))
+        app.waitUntil("Videos to be selected") { s -> ControlQuery.single(s.nodes, "Videos", TAB).selected }
+        RealInput.press(KeyEvent.VK_CONTROL, KeyEvent.VK_F)
+        app.waitUntil("the search box to have the focus") { s ->
+            s.nodes.any { it.roleName == "text" && it.description == "Search videos" && "focused" in it.states }
+        }
+    }
+
+    /**
+     * Review focus 1: Esc with a menu open closes only the menu, also after the video was clicked with the mouse (which
+     * may leave AWT's focus on the video's Canvas), and never also goes back a page.
+     */
+    @Test
+    fun escWithAMenuOpenClosesOnlyTheMenuAfterTheVideoWasClicked() {
+        val media = Files.createTempDirectory("skywing-e2e-esc-menu-").toFile()
+        try {
+            val clip = TestMedia.encode(media, TestMedia.MP4_H264.copy(seconds = 30))
+            SkyWingTestApp.launch("esc-menu", args = listOf(clip.absolutePath)).use { app ->
+                val player = PlayerControls(app)
+                player.waitAdvancing("the video")
+                // A real click on the picture, a little above the middle (the controls are at the top and the bottom).
+                val content = WindowShots.client(app.mainWindow())
+                RealInput.clickAt((content.left + content.right) / 2, content.top + (content.bottom - content.top) * 2 / 5)
+                player.press("Back to the library")
+                app.waitUntil("the library to show") { s -> s.nodes.none { ControlQuery.matches(it, "Seek", PlayerControls.LABEL) } }
+                app.activate("Videos", TAB)
+                app.waitUntil("Videos to be selected") { s -> ControlQuery.single(s.nodes, "Videos", TAB).selected }
+                app.activate("View", BUTTON)
+                app.waitUntil("the View menu to open") { s -> s.nodes.any { it.label == "Medium" } }
+                RealInput.press(KeyEvent.VK_ESCAPE)
+                app.waitUntil("Esc to close the View menu") { s -> s.nodes.none { it.label == "Medium" } }
+                Thread.sleep(800)
+                assertTrue(app.find("Videos", TAB).selected, "Esc closed the menu and stayed on Videos")
+            }
+        } finally {
+            media.deleteRecursively()
+        }
+    }
+
     /** B13: the Google Images browser (JCEF, about 150 MB) loads only when that tab of Change cover opens. */
     @Test
     fun theGoogleImagesBrowserIsNotLoadedAtStartOrOnOtherPages() = SkyWingTestApp.launch("no-browser").use { app ->
@@ -182,6 +239,7 @@ class SkyWingAutomationTest {
         const val BUTTON = "push button"
         const val CHECK_BOX = "check box"
         const val LABEL = "label"
+        const val SCAN_ESCAPE = 0x01
         val BROWSER_DLLS = setOf("jcef.dll", "libcef.dll", "chrome_elf.dll")
 
         const val PLAYBACK_NODE = "com/skywing/desktop/playback"

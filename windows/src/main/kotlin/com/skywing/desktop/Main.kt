@@ -256,6 +256,7 @@ private fun SkyWingDesktopShell(
     var historyRevision by remember { mutableStateOf(0) }
     val playbackScope = rememberCoroutineScope()
     var videoCanvas by remember { mutableStateOf<Canvas?>(null) }
+    val searchTargets = remember { SearchTargets() }
     var seekTarget by remember { mutableStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var playbackTime by remember { mutableStateOf(0.0) }
@@ -628,9 +629,12 @@ private fun SkyWingDesktopShell(
     DisposableEffect(awtWindow, embedded) {
         val manager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
         var fullscreenKeyDown = false
-        val focusListener = java.beans.PropertyChangeListener { fullscreenKeyDown = false }
+        // Back acts once per press of Esc or Alt+←, not on the presses Windows repeats while the key is held.
+        val heldKeys = HeldKeys()
+        val focusListener = java.beans.PropertyChangeListener { fullscreenKeyDown = false; heldKeys.reset() }
         manager.addPropertyChangeListener("focusedWindow", focusListener)
         val dispatcher = KeyEventDispatcher { event ->
+            heldKeys.track(event.id, event.keyCode)
             if (event.id == KeyEvent.KEY_PRESSED && manager.focusedWindow === awtWindow) currentShowPlayerChrome()
             if (event.keyCode == KeyEvent.VK_F && event.id == KeyEvent.KEY_RELEASED) fullscreenKeyDown = false
             val handled = if (event.id != KeyEvent.KEY_PRESSED || manager.focusedWindow !== awtWindow || currentClosing) {
@@ -647,7 +651,7 @@ private fun SkyWingDesktopShell(
                 true
             } else if (isAltBack(event.keyCode, event.isAltDown, event.isControlDown, event.isShiftDown, event.isMetaDown)) {
                 // Alt+← goes back on every page and on the player, even where a field has the focus (spec 5.10).
-                keyboardBack()
+                !heldKeys.repeat && keyboardBack()
             } else if (
                 event.isControlDown || event.isAltDown || event.isMetaDown ||
                 manager.focusOwner is JTextComponent
@@ -678,19 +682,27 @@ private fun SkyWingDesktopShell(
             handled
         }
         manager.addKeyEventDispatcher(dispatcher)
-        // An Esc that nothing on the page used goes back. This runs after the page: Compose marks the keys it uses
-        // consumed (a search clearing, a menu closing, Folders closing a folder), and it also runs when nothing in the
-        // window has the focus, where the page's own key handlers never hear the key.
-        val leftoverEsc = KeyEventPostProcessor { event ->
-            event.id == KeyEvent.KEY_PRESSED && manager.focusedWindow === awtWindow && !currentClosing &&
-                isLeftoverEscBack(event.keyCode, event.isAltDown, event.isControlDown, event.isShiftDown, event.isMetaDown,
-                    event.isConsumed, currentSection) &&
-                keyboardBack().also { if (it) event.consume() }
+        // A key that nothing on the page used: Esc goes back, Ctrl+F goes to the page's search. This runs after the
+        // page: Compose marks the keys it uses consumed (a search clearing, a menu closing, Folders closing a folder, a
+        // page's own Ctrl+F), and it also runs when nothing in the window has the focus, where the page's own key
+        // handlers never hear the key. A held key acts once.
+        val leftovers = KeyEventPostProcessor { event ->
+            if (event.id != KeyEvent.KEY_PRESSED || manager.focusedWindow !== awtWindow || currentClosing || heldKeys.repeat) {
+                return@KeyEventPostProcessor false
+            }
+            val alt = event.isAltDown
+            val ctrl = event.isControlDown
+            val shift = event.isShiftDown
+            val meta = event.isMetaDown
+            val used = isLeftoverEscBack(event.keyCode, alt, ctrl, shift, meta, event.isConsumed, currentSection) && keyboardBack() ||
+                isLeftoverSearchKey(event.keyCode, alt, ctrl, shift, meta, event.isConsumed, currentSection) && searchTargets.focusNewest()
+            if (used) event.consume()
+            used
         }
-        manager.addKeyEventPostProcessor(leftoverEsc)
+        manager.addKeyEventPostProcessor(leftovers)
         onDispose {
             manager.removeKeyEventDispatcher(dispatcher)
-            manager.removeKeyEventPostProcessor(leftoverEsc)
+            manager.removeKeyEventPostProcessor(leftovers)
             manager.removePropertyChangeListener("focusedWindow", focusListener)
         }
     }
@@ -756,7 +768,7 @@ private fun SkyWingDesktopShell(
                     }
                     if (!fullscreen && !playerShown) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            CompositionLocalProvider(LocalCovers provides covers) { when (selected) {
+                            CompositionLocalProvider(LocalCovers provides covers, LocalSearchTargets provides searchTargets) { when (selected) {
                                 "Home" -> HomeScreen(library, hub, history, playOne, { file, position -> openVideo(file, listOf(file), position) },
                                     { go("Videos") }) { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } }
                                 "Folders" -> FoldersScreen(library, organizer, hub, history,
@@ -800,7 +812,10 @@ private fun SkyWingDesktopShell(
                         factory = {
                             Canvas().apply {
                                 background = java.awt.Color.BLACK
-                                isFocusable = true
+                                // Never the keyboard focus: the player's keys go through the window's key dispatcher,
+                                // and a click on the video that took the focus would keep Esc and the arrows from the
+                                // page's controls and menus after the player (M3 review).
+                                isFocusable = false
                                 videoCanvas = this
                                 SwingUtilities.invokeLater { embedded.attach(this) }
                             }

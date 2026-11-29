@@ -255,6 +255,27 @@ class GridFocusTest {
 
     private fun pressCtrlF() = focused().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.F) } }
 
+    /** A Ctrl+F nothing used (no control of the page had the focus) goes to the search of the page on screen. */
+    @Test fun aCtrlFNothingUsedGoesToTheSearchOfThePageOnScreen() {
+        val model = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin"))).apply { all = videos(4) }
+        val organizer = organizer()
+        val targets = SearchTargets()
+        compose.setContent {
+            Page {
+                CompositionLocalProvider(LocalSearchTargets provides targets) {
+                    Box(Modifier.size(1000.dp, 700.dp)) {
+                        VideosScreen(model, organizer, HubState(), SelectionState(), emptyMap(), { _, _ -> }, {}, { _, _ -> }, {}, {})
+                    }
+                }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Video 02").fetchSemanticsNodes().isNotEmpty() }
+        var took = false
+        compose.runOnIdle { took = targets.focusNewest() }
+        assertTrue(took, "the page's search took the focus")
+        compose.onNodeWithText("Search videos").assertIsFocused()
+    }
+
     @Test fun ctrlFOnVideosFocusesItsSearch() {
         val model = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin"))).apply { all = videos(4) }
         val organizer = organizer()

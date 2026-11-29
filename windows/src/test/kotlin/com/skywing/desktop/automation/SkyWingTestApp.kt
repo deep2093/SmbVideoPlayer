@@ -503,6 +503,21 @@ internal object Win32 {
         user32.PostMessageW(Pointer(hwnd), WM_KEYUP, virtualKey.toLong(), down or 0xC0000000L)
     }
 
+    /**
+     * Posts [virtualKey] held down, as Windows sends a held key: a press, then [repeats] more presses marked "already
+     * down" [gapMs] apart, then the release. Like [postKey], posted to [hwnd] only.
+     */
+    fun postKeyHeld(hwnd: Long, virtualKey: Int, scanCode: Int, repeats: Int, gapMs: Long) {
+        val down = keyMessage(scanCode, extended = false)
+        user32.PostMessageW(Pointer(hwnd), WM_KEYDOWN, virtualKey.toLong(), down)
+        repeat(repeats) {
+            Thread.sleep(gapMs)
+            user32.PostMessageW(Pointer(hwnd), WM_KEYDOWN, virtualKey.toLong(), down or 0x40000000L)
+        }
+        Thread.sleep(gapMs)
+        user32.PostMessageW(Pointer(hwnd), WM_KEYUP, virtualKey.toLong(), down or 0xC0000000L)
+    }
+
     /** Posts [text] to [hwnd] as WM_CHAR messages, one per UTF-16 unit. */
     fun postText(hwnd: Long, text: String) = text.forEach { user32.PostMessageW(Pointer(hwnd), WM_CHAR, it.code.toLong(), 1L) }
 

@@ -119,4 +119,31 @@ class NavigationTest {
         assertFalse(esc(NOW_PLAYING), "on the player Esc only leaves full screen")
         assertFalse(esc("Videos", ctrl = true))
     }
+
+    @Test fun aCtrlFNothingUsedGoesToTheSearchExceptOnThePlayer() {
+        fun ctrlF(section: String, consumed: Boolean = false, ctrl: Boolean = true, shift: Boolean = false) =
+            isLeftoverSearchKey(KeyEvent.VK_F, alt = false, ctrl = ctrl, shift = shift, meta = false, consumed = consumed, section = section)
+        assertTrue(ctrlF("Videos"))
+        assertFalse(ctrlF("Videos", consumed = true), "the page's own Ctrl+F already took it")
+        assertFalse(ctrlF(NOW_PLAYING), "the player has no search")
+        assertFalse(ctrlF("Videos", shift = true))
+        assertFalse(ctrlF("Videos", ctrl = false), "a plain F")
+    }
+
+    @Test fun aHeldKeyIsARepeatUntilItIsLetGo() {
+        val keys = HeldKeys()
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        assertFalse(keys.repeat, "the first press")
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        assertTrue(keys.repeat, "Windows repeating the held key")
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_LEFT)
+        assertFalse(keys.repeat, "another key is a press of its own")
+        keys.track(KeyEvent.KEY_RELEASED, KeyEvent.VK_ESCAPE)
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        assertFalse(keys.repeat, "pressed again after it was let go")
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        keys.reset()
+        keys.track(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE)
+        assertFalse(keys.repeat, "after the window lost the focus, when the release may never come")
+    }
 }
