@@ -333,6 +333,8 @@ private fun SkyWingDesktopShell(
     val artwork = remember { ArtworkRepository() }
     val videoRenamer = remember(library, organizer, artwork, records) { VideoRenameService(library, organizer, artwork, records) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
+    // A folder chosen by Home's or Videos' Add folder, added on Files and drives once that page shows (M3 review).
+    var pendingFolder by remember { mutableStateOf<String?>(null) }
     // Always check for library changes at startup; the optional periodic scan runs while the app is open.
     val sync = remember { LibrarySync(library) }
     LaunchedEffect(sync) {
@@ -740,7 +742,7 @@ private fun SkyWingDesktopShell(
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             CompositionLocalProvider(LocalCovers provides covers) { when (selected) {
                                 "Home" -> HomeScreen(library, hub, history, playOne, { file, position -> openVideo(file, listOf(file), position) },
-                                    { go("Videos") }) { go("Files") }
+                                    { go("Videos") }) { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } }
                                 "Folders" -> FoldersScreen(library, organizer, hub, history,
                                     playOne,
                                     { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } },
@@ -752,10 +754,11 @@ private fun SkyWingDesktopShell(
                                     // A back by Esc or Alt+← is keyboard use: the card focus lands on shows its ring (spec 5.4).
                                     onKeyboardBack = { focusVisible.value = true })
                                 "Videos" -> VideosScreen(library, organizer, hub, selection, history, playOne, { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } }, { file, position -> openVideo(file, listOf(file), position) }, { renameTarget = it },
-                                    onAddFolder = { go("Files") },
+                                    onAddFolder = { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
                                     onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
                                     onSetWatched = setWatched, marks = marks)
-                                "Files" -> FilesScreen(library, playOne, { renameTarget = it }) { filesBack.value = it }
+                                "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
+                                    onPendingTaken = { pendingFolder = null }) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
                                     smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow) { go("Files") }
                             } }

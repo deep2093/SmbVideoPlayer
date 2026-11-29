@@ -49,7 +49,7 @@ internal fun HomeScreen(
     onResume: (File, Double) -> Unit,
     /** Opens Videos, where every video is. */
     onSeeAll: () -> Unit,
-    /** Opens Files, where folders are added. */
+    /** Opens the folder chooser; a chosen folder is added and scanned on Files and drives. */
     onAddFolder: () -> Unit,
 ) {
     val adaptive = LocalAdaptive.current

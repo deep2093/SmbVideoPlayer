@@ -39,18 +39,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Files: where the videos come from. Folders on this PC and Windows network shares. */
+/**
+ * Files and drives: where the videos come from. Folders on this PC and Windows network shares. [pendingFolder] is a
+ * folder already chosen elsewhere (Home's or Videos' Add folder): it is added and scanned here at once, then
+ * [onPendingTaken] is called. The page's title is the navigation's full name (M3 review: one name for one place).
+ */
 @Composable
 internal fun FilesScreen(library: LibraryModel, onPlay: (File, List<File>) -> Unit, onRename: (File) -> Unit,
+    pendingFolder: String? = null, onPendingTaken: () -> Unit = {}, folderStore: LocalFolderStore? = null,
     registerBack: (((() -> Boolean)?) -> Unit) = {}) {
+    // Always opens on This PC, where a pending folder is added (it only comes from another page).
     var section by remember { mutableStateOf(0) }
+    val store = remember(folderStore) { folderStore ?: LocalFolderStore() }
     if (section == 0) SideEffect { registerBack(null) }
     DisposableEffect(Unit) { onDispose { registerBack(null) } }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PageTitle("Files", "Add the places your videos are kept")
+        PageTitle("Files and drives", "Add the places your videos are kept")
         SkyChipBar(listOf("This PC", "Network shares"), section, { section = it })
-        if (section == 0) LocalSources(library) else NetworkSources(library, onPlay, onRename, registerBack)
+        if (section == 0) LocalSources(library, store, pendingFolder, onPendingTaken)
+        else NetworkSources(library, onPlay, onRename, registerBack)
     }
+}
+
+/** The folder chooser of "Add folder": a folder on this PC, or null when the person cancels. */
+internal fun chooseVideoFolder(): File? {
+    val chooser = JFileChooser().apply {
+        dialogTitle = "Add a SkyWing video folder"
+        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+        isAcceptAllFileFilterUsed = false
+    }
+    return if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
 }
 
 @Composable
@@ -77,8 +95,7 @@ private fun SourceRow(icon: SkyIcon, title: String, detail: String? = null, trai
 }
 
 @Composable
-private fun LocalSources(library: LibraryModel) {
-    val store = remember { LocalFolderStore() }
+private fun LocalSources(library: LibraryModel, store: LocalFolderStore, pendingFolder: String?, onPendingTaken: () -> Unit) {
     val scope = rememberCoroutineScope()
     // Null until the saved folders are read, off the screen thread (B8).
     var saved by remember { mutableStateOf<List<String>?>(null) }
@@ -113,26 +130,28 @@ private fun LocalSources(library: LibraryModel) {
         }
     }
 
+    fun addFolder(path: String) {
+        try {
+            val added = store.add(path)
+            saved = added
+            scan(added)
+        } catch (error: Exception) {
+            message = error.message ?: "Could not add folder"
+        }
+    }
+
+    // A folder chosen on Home or Videos: added and scanned as if it was chosen here.
+    LaunchedEffect(pendingFolder) {
+        if (pendingFolder == null) return@LaunchedEffect
+        addFolder(pendingFolder)
+        onPendingTaken()
+    }
+
     val scroll = rememberScrollState()
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(end = 14.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SkyButton("Add folder", {
-                val chooser = JFileChooser().apply {
-                    dialogTitle = "Add a SkyWing video folder"
-                    fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                    isAcceptAllFileFilterUsed = false
-                }
-                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                    try {
-                        val added = store.add(chooser.selectedFile.absolutePath)
-                        saved = added
-                        scan(added)
-                    } catch (error: Exception) {
-                        message = error.message ?: "Could not add folder"
-                    }
-                }
-            }, enabled = !scanning, icon = SkyIcon.Add)
+            SkyButton("Add folder", { chooseVideoFolder()?.let { addFolder(it.absolutePath) } }, enabled = !scanning, icon = SkyIcon.Add)
             SkyButton("Scan again", { scan(folders) }, enabled = !scanning && folders.isNotEmpty(), primary = false, icon = SkyIcon.Refresh)
         }
         StatusLine(message)
