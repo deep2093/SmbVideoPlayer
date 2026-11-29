@@ -16,7 +16,13 @@ import androidx.compose.ui.unit.dp
 import java.awt.Desktop
 import java.io.File
 import java.io.IOException
+import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -35,16 +41,21 @@ internal class VideoDeleteService(
 ) {
     /**
      * Deletes [targets] in order. One that can't be deleted stops there with an [IOException] that names it and says
-     * why; what was deleted before it, and any part of a folder that did go, stays deleted and leaves the library. A
-     * target that isn't there is left in the library: its drive may only be away.
+     * why. The library and the marks forget only what is known to be gone: what this delete removed on a network drive,
+     * what is no longer on a drive that is still there after the Recycle Bin. A share that stops answering, a drive that
+     * is pulled out or a file Windows skipped is never taken for deleted. A target that isn't there is left alone.
      */
     suspend fun delete(targets: List<File>): Unit = withContext(Dispatchers.IO) {
         try {
             targets.forEach { target ->
                 if (isWholeDrive(target)) throw IOException("SkyWing never deletes a whole drive or share (${target.absolutePath}).")
                 if (!target.exists()) throw IOException("“${target.name}” isn't there any more, or its drive can't be reached.")
-                val failure = runCatching { if (isNetwork(target.absolutePath)) deleteForGood(target) else trash(target) }.exceptionOrNull()
-                forget(target, everything = failure == null)
+                val failure = if (isNetwork(target.absolutePath)) {
+                    val gone = HashSet<String>()
+                    runCatching { deleteForGood(target, gone) }.exceptionOrNull().also { forget(library.store.load().filter { it.path.lowercase(Locale.ROOT) in gone }) }
+                } else {
+                    runCatching { trash(target) }.exceptionOrNull().also { forgetTrashed(target) }
+                }
                 if (failure is Explained) throw failure
                 if (failure != null) throw IOException("Could not delete “${target.name}”: ${reason(failure)}", failure)
             }
@@ -53,10 +64,16 @@ internal class VideoDeleteService(
         }
     }
 
-    /** Drops [target]'s library entries (those still on disk too when [everything]) and their playback marks. */
-    private fun forget(target: File, everything: Boolean) {
+    /** After the Recycle Bin: forgets [target]'s entries that are no longer there, while the drive above it still is. */
+    private fun forgetTrashed(target: File) {
+        val above = target.absoluteFile.parentFile ?: return
+        if (!Files.isDirectory(above.toPath())) return
         val key = deletedKey(target)
-        val gone = library.store.load().filter { atOrUnder(it.path, key) && (everything || !it.file.exists()) }
+        forget(library.store.load().filter { atOrUnder(it.path, key) && Files.notExists(it.file.toPath()) })
+    }
+
+    /** Drops [gone] from the library with their playback marks. */
+    private fun forget(gone: List<WindowsMediaEntry>) {
         if (gone.isEmpty()) return
         val paths = gone.mapTo(HashSet()) { it.path.lowercase(Locale.ROOT) }
         library.store.removeWhere { it.path.lowercase(Locale.ROOT) in paths }
@@ -64,25 +81,47 @@ internal class VideoDeleteService(
     }
 
     /**
-     * Deletes [target] for good; a folder deepest first. A file inside that can't go (another program has it open) is
-     * left with the folders above it, the rest still goes, and the first such file is named at the end.
+     * Deletes [target] for good, a folder deepest first, and puts what went into [gone] (as the library writes paths).
+     * A junction or a link inside is removed itself and never gone through: what it points to stays. A file that can't
+     * go (another program has it open) stays with the folders above it, the rest still goes, and it is named at the end.
      */
-    private fun deleteForGood(target: File) {
-        if (!target.isDirectory) return Files.delete(target.toPath())
-        val inside = Files.walk(target.toPath()).use { paths -> paths.sorted(Comparator.reverseOrder()).toList() }
-        var first: Pair<java.nio.file.Path, Exception>? = null
-        inside.forEach { path ->
-            try { Files.delete(path) }
-            catch (e: java.nio.file.DirectoryNotEmptyException) { /* it holds what could not go */ }
-            catch (e: Exception) { if (first == null) first = path to e }
-        }
-        first?.let { (path, e) ->
-            throw Explained("Not everything in “${target.name}” could be deleted. “${path.fileName}”: ${reason(e)}", e)
-        }
+    private fun deleteForGood(target: File, gone: MutableSet<String>) {
+        val root = target.toPath()
+        fun remove(path: Path) { Files.delete(path); gone += deletedKey(path.toFile()) }
+        val top = Files.readAttributes(root, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (!top.isDirectory || top.isOther || top.isSymbolicLink) return remove(root)
+        var first: Pair<Path, IOException>? = null
+        fun note(path: Path, e: IOException) { if (first == null) first = path to e }
+        Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (dir == root || !(attrs.isOther || attrs.isSymbolicLink)) return FileVisitResult.CONTINUE
+                try { remove(dir) } catch (e: IOException) { note(dir, e) }
+                return FileVisitResult.SKIP_SUBTREE
+            }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                try { remove(file) } catch (e: IOException) { note(file, e) }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                note(file, exc)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                exc?.let { note(dir, it) }
+                try { remove(dir) } catch (e: DirectoryNotEmptyException) { /* it holds what could not go */ } catch (e: IOException) { note(dir, e) }
+                return FileVisitResult.CONTINUE
+            }
+        })
+        first?.let { (path, e) -> throw Explained("Not everything in “${target.name}” could be deleted. “${path.fileName}”: ${reason(e)}", e) }
+        // Something new arrived while it was deleted: say so instead of reporting it gone.
+        if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) throw Explained("“${target.name}” could not be deleted completely: something new is in it.", null)
     }
 
     /** A failure whose message already says what happened. */
-    private class Explained(message: String, cause: Throwable) : IOException(message, cause)
+    private class Explained(message: String, cause: Throwable?) : IOException(message, cause)
 
     private fun reason(failure: Throwable): String = when (failure) {
         is java.nio.file.FileSystemException -> failure.reason ?: "Windows refused it."
@@ -90,11 +129,9 @@ internal class VideoDeleteService(
     }.trimEnd('.') + "."
 }
 
-/** [paths] without those at or under a deleted target; with a [prefix] ("file:"), only paths that start with it. */
-internal fun withoutDeleted(paths: Set<String>, deleted: List<File>, prefix: String = ""): Set<String> {
-    val keys = deleted.map(::deletedKey)
-    return paths.filterNotTo(LinkedHashSet()) { path -> path.startsWith(prefix) && keys.any { atOrUnder(path.removePrefix(prefix), it) } }
-}
+/** [paths] (with a [prefix], only those that start with it) that are still in the [library] (lower-cased paths). */
+internal fun stillInLibrary(paths: Set<String>, library: Set<String>, prefix: String = ""): Set<String> =
+    paths.filterTo(LinkedHashSet()) { !it.startsWith(prefix) || it.removePrefix(prefix).lowercase(Locale.ROOT) in library }
 
 /** A deleted target as the library writes paths, lower case, without a closing slash. */
 private fun deletedKey(target: File): String = ShareHosts.canonical(target.absolutePath).lowercase(Locale.ROOT).trimEnd('\\', '/')

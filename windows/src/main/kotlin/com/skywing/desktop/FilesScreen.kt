@@ -241,7 +241,7 @@ private fun LocalSources(library: LibraryModel, store: LocalFolderStore, pending
         DeleteDialog(listOf(File(doomed)), { files ->
             delete(files)
             // The folder is gone with its videos (the delete took them out of the library): it leaves the list too.
-            saved = store.remove(doomed)
+            saved = withContext(Dispatchers.IO) { store.remove(doomed) }
             message = "Deleted ${File(doomed).name.ifBlank { doomed }}."
         }) { deleting = null }
     }

@@ -138,6 +138,64 @@ class VideoDeleteTest {
         assertEquals(listOf("b.mkv"), names(library))
     }
 
+    @Test fun aNetworkFolderThatGoesPartwayForgetsOnlyWhatItDeleted() {
+        // Review 1: a share that stops answering makes its files look gone; only what the delete removed is forgotten.
+        val gone = video("Shows/a.mkv")
+        val held = video("Shows/b.mkv")
+        val unanswered = video("Shows/c.mkv")
+        val library = library(gone, held, unanswered)
+        records.setWatched(listOf(gone, held, unanswered), true)
+        unanswered.delete()
+
+        FileInputStream(held).use {
+            assertFailsWith<IOException> {
+                runBlocking { VideoDeleteService(library, records, recycleBin) { true }.delete(listOf(File(folder, "Shows"))) }
+            }
+        }
+
+        assertEquals(listOf("b.mkv", "c.mkv"), names(library))
+        assertEquals(setOf(markKey(held.absolutePath), markKey(unanswered.absolutePath)), records.watched.load())
+    }
+
+    @Test fun aRecycleBinThatSaysYesButLeavesTheFileKeepsIt() {
+        // Review 3: Windows' own dialog can skip a file and still report success.
+        val clip = video("Clip.mkv")
+        val library = library(clip)
+
+        runBlocking { VideoDeleteService(library, records, { }) { false }.delete(listOf(clip)) }
+
+        assertEquals(listOf("Clip.mkv"), names(library))
+    }
+
+    @Test fun aDriveThatGoesAwayDuringTheDeleteKeepsItsLibrary() {
+        val clip = video("Drive/Shows/a.mkv")
+        val library = library(clip)
+        records.save(clip, 60.0, 600.0)
+
+        // The whole drive vanishes (a USB stick pulled out): nothing can be told apart from "deleted".
+        runBlocking { VideoDeleteService(library, records, { File(folder, "Drive").deleteRecursively() }) { false }.delete(listOf(File(folder, "Drive/Shows"))) }
+
+        assertEquals(listOf("a.mkv"), names(library))
+        assertEquals(1, records.history.load().size)
+    }
+
+    @Test fun aJunctionInsideIsRemovedWithoutTouchingWhatItPointsTo() {
+        // Review 2: a junction is a door to another folder; deleting for good removes the door only.
+        val kept = video("Elsewhere/keep.mkv")
+        video("Shows/a.mkv")
+        val link = File(folder, "Shows/Door")
+        val made = ProcessBuilder("cmd", "/c", "mklink", "/J", link.absolutePath, kept.parentFile.absolutePath)
+            .redirectErrorStream(true).start().waitFor()
+        org.junit.Assume.assumeTrue("mklink /J is needed for this test", made == 0 && link.exists())
+        val library = library(kept)
+
+        runBlocking { VideoDeleteService(library, records, recycleBin) { true }.delete(listOf(File(folder, "Shows"))) }
+
+        assertFalse(File(folder, "Shows").exists())
+        assertTrue(kept.exists(), "what the junction pointed to is untouched")
+        assertEquals(listOf("keep.mkv"), names(library))
+    }
+
     @Test fun aWholeDriveOrShareIsNeverDeleted() {
         assertTrue(isWholeDrive(File("D:\\")))
         assertTrue(isWholeDrive(File("\\\\192.0.2.10\\videos")))
@@ -156,15 +214,15 @@ class VideoDeleteTest {
         assertEquals(listOf("Clip.mkv"), names(library))
     }
 
-    @Test fun aSelectionForgetsWhatWasDeleted() {
-        val shows = File(folder, "Shows")
-        val inside = File(shows, "a.mkv").path
-        val clip = File(folder, "Clip.mkv").path
-        val other = File(folder, "Shows 2\\b.mkv").path
+    @Test fun aSelectionKeepsOnlyWhatIsStillInTheLibrary() {
+        // After a delete, also one that stopped partway (review 6), the ticks of videos that left the library go.
+        val gone = File(folder, "Shows\\a.mkv").path
+        val left = File(folder, "Shows\\b.mkv").path
+        val library = setOf(left.lowercase())
 
-        assertEquals(setOf(other), withoutDeleted(setOf(inside, clip, other), listOf(shows, File(clip))))
+        assertEquals(setOf(left), stillInLibrary(setOf(gone, left), library))
         // The Folders page ticks "file:" keys among its folder keys; only those are looked at.
-        assertEquals(setOf("dir:" + shows.path, "file:$other"), withoutDeleted(setOf("dir:" + shows.path, "file:$inside", "file:$other"), listOf(shows), prefix = "file:"))
+        assertEquals(setOf("dir:$folder", "file:$left"), stillInLibrary(setOf("dir:$folder", "file:$gone", "file:$left"), library, prefix = "file:"))
     }
 
     @Test fun theWarningSaysWhereThingsGo() {

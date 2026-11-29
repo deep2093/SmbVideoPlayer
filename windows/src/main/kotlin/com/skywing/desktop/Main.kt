@@ -883,12 +883,17 @@ private fun SkyWingDesktopShell(
         }
         deleteTargets?.let { targets ->
             DeleteDialog(targets, { files ->
-                videoDeleter.delete(files)
-                // Ticked videos that are gone leave the selections (the count would still have them).
-                val ticked = withoutDeleted(selection.paths, files)
-                if (ticked.size != selection.paths.size) selection.set(ticked)
-                val keys = withoutDeleted(hub.folderKeys, files, prefix = "file:")
-                if (keys.size != hub.folderKeys.size) { if (keys.isEmpty()) hub.endFolderSelection() else hub.folderKeys = keys }
+                try {
+                    videoDeleter.delete(files)
+                } finally {
+                    // Ticked videos that left the library leave the selections (the count would still have them), also
+                    // after a delete that stopped partway. The index is in memory once the delete has read it.
+                    val present = library.store.load().mapTo(HashSet()) { it.path.lowercase(java.util.Locale.ROOT) }
+                    val ticked = stillInLibrary(selection.paths, present)
+                    if (ticked.size != selection.paths.size) selection.set(ticked)
+                    val keys = stillInLibrary(hub.folderKeys, present, prefix = "file:")
+                    if (keys.size != hub.folderKeys.size) { if (keys.isEmpty()) hub.endFolderSelection() else hub.folderKeys = keys }
+                }
             }) { deleteTargets = null; historyRevision++ }
         }
     }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -65,16 +66,22 @@ internal fun ContinueRow(
     title: @Composable (Modifier) -> Unit = { SectionLabel(CONTINUE_TITLE, it) },
     /** Buttons after the arrows (Home's See all). */
     actions: @Composable () -> Unit = {},
+    state: LazyListState = rememberLazyListState(),
 ) {
-    val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val animate = LocalAnimationEffects.current
     fun move(forward: Boolean) {
         val info = state.layoutInfo
-        // The cards wholly in view; a part-shown one at the edge comes first after the move.
-        val inView = info.visibleItemsInfo.count { it.offset >= info.viewportStartOffset && it.offset + it.size <= info.viewportEndOffset }
-            .coerceAtLeast(1)
-        val target = (state.firstVisibleItemIndex + if (forward) inView else -inView).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        val visible = info.visibleItemsInfo
+        if (visible.isEmpty()) return
+        // The cards wholly in view. Forward, the first card cut off at the right edge (or the next one) starts the page;
+        // back, the page before the first whole card. A card part-scrolled off at the left never counts as a page.
+        val whole = visible.filter { it.offset >= info.viewportStartOffset && it.offset + it.size <= info.viewportEndOffset }
+        val target = if (forward) {
+            visible.firstOrNull { it.offset + it.size > info.viewportEndOffset }?.index ?: (visible.last().index + 1)
+        } else {
+            (whole.firstOrNull() ?: visible.first()).index - whole.size.coerceAtLeast(1)
+        }.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         scope.launch { if (animate) state.animateScrollToItem(target) else state.scrollToItem(target) }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {

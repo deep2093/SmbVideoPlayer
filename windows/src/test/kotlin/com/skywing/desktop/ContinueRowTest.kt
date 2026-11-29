@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
@@ -78,6 +79,28 @@ class ContinueRowTest {
 
         assertTrue(abs(place("Clip 3").x - start) < 1f, "the third card is now first: ${place("Clip 3").x} vs $start")
         earlier.assertIsEnabled()
+    }
+
+    @Test fun afterAPartScrollMoreStartsAtTheCardThatWasCutOff() {
+        // Review 5: the wheel or the focus can leave the first card part-shown; › must still move by a whole page.
+        val items = (1..8).map(::item)
+        val state = androidx.compose.foundation.lazy.LazyListState()
+        compose.setContent {
+            Box(Modifier.width(600.dp)) {
+                ContinueRow(items, cardWidth = 200.dp, onOpen = { _, _ -> }, menu = { emptyList() }, onRemove = {}, state = state)
+            }
+        }
+        compose.waitForIdle()
+        val start = place("Clip 1").x
+        // Half a card: Clip 1 part-shown, Clip 2 and 3 whole, Clip 4 cut off at the right.
+        val half = with(compose.density) { 100.dp.toPx() }
+        compose.runOnIdle { runBlocking { state.scrollBy(half) } }
+        compose.waitForIdle()
+
+        more.performClick()
+        compose.waitForIdle()
+
+        assertTrue(abs(place("Clip 4").x - start) < 1f, "the cut-off card comes first: ${place("Clip 4").x} vs $start")
     }
 
     @Test fun earlierGoesBack() {
