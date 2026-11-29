@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -517,6 +521,24 @@ class GridFocusTest {
         focused().performKeyInput { pressKey(Key.Enter) }
         compose.waitForIdle()
         compose.onNodeWithText("Next actor").assertIsFocused()
+    }
+
+    @Test fun aFocusRequestACardRefusesIsNotCountedAsDone() {
+        // requestFocus says false when a card can't take the focus yet (a new actor's first card on a slow PC). The grid
+        // must then try again on the next frame; counting it as done left the focus nowhere, or on the old card (CI flakes).
+        val refuses = FocusRequester()
+        val takes = FocusRequester()
+        compose.setContent {
+            Column {
+                Box(Modifier.size(10.dp).focusRequester(refuses).focusProperties { canFocus = false }.focusable())
+                Box(Modifier.size(10.dp).focusRequester(takes).focusable())
+            }
+        }
+        compose.runOnIdle {
+            assertFalse(tookFocus(refuses), "a card that can't take the focus")
+            assertFalse(tookFocus(FocusRequester()), "a requester with no card")
+            assertTrue(tookFocus(takes), "a card that can")
+        }
     }
 
     @Test fun clickingNextActorWhileAVideoCardHasTheFocusLeavesItOnTheNewFirstCard() {

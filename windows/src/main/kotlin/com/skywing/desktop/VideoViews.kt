@@ -212,6 +212,12 @@ private data class CardFocus(val key: String)
 /** How many frames a card that is coming into view is waited for before focus is given up. */
 private const val FOCUS_TRIES = 5
 
+/**
+ * Whether [requester]'s card took the keyboard focus. requestFocus says false when the card can't take it yet (a new
+ * actor's first card, on a slow PC), and throws when no card has the requester: then the grid tries again next frame.
+ */
+internal fun tookFocus(requester: FocusRequester): Boolean = runCatching { requester.requestFocus() }.getOrDefault(false)
+
 /** Where an arrow key moves the focus (spec 5.10: arrows move between cards); null for other keys and with a modifier held. */
 private fun arrowDirection(event: KeyEvent): FocusDirection? {
     if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isAltPressed || event.isShiftPressed || event.isMetaPressed) return null
@@ -352,7 +358,7 @@ internal fun TileGrid(
         if (scrollNeeded(index, state.layoutInfo.visibleItemsInfo.map { it.index })) state.scrollToItem(index)
         repeat(FOCUS_TRIES) {
             val requester = current.getOrNull(index)?.let { requesters[it.key] }
-            if (requester != null && runCatching { requester.requestFocus() }.isSuccess) return
+            if (requester != null && tookFocus(requester)) return
             withFrameNanos {}
         }
     }
@@ -363,7 +369,7 @@ internal fun TileGrid(
             val cards = info.visibleItemsInfo.filter { item -> current.getOrNull(item.index).let { it != null && it !is LabelTile } }
             val card = (cards.firstOrNull { it.offset.y >= info.viewportStartOffset } ?: cards.firstOrNull())?.let { current[it.index] }
             val requester = if (card != null) requesters[card.key] else noCardFocus.takeIf { current.none { it !is LabelTile } }
-            if (requester != null && runCatching { requester.requestFocus() }.isSuccess) return
+            if (requester != null && tookFocus(requester)) return
             withFrameNanos {}
         }
     }
