@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -28,6 +30,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import com.skywing.desktop.artwork.ArtworkKeys
 import com.skywing.desktop.artwork.ArtworkRepository
@@ -513,33 +520,61 @@ internal fun FoldersScreen(
 @Composable
 private fun FolderTabsRow(f: Folders) {
     val prefs = f.prefs
+    val order = prefs.tabs
     var menuFor by remember { mutableStateOf<Int?>(null) }
+    // Dragging a tab onto the other swaps them (owner, 2026-11-29): the tab dragged, how far, and where each tab sits.
+    var dragging by remember { mutableStateOf<Int?>(null) }
+    var offset by remember { mutableStateOf(0f) }
+    val places = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    fun move(tab: Int, to: Int) = f.organizer.updatePrefs { it.copy(tabs = FolderTabs.moved(it.tabs, tab, to)) }
+    fun menu(tab: Int): List<MenuAction> {
+        val at = order.indexOf(tab)
+        return listOfNotNull(
+            MenuAction("Rename", SkyIcon.Edit) {
+                f.dialogs.naming = NameSpec(
+                    "Rename tab", prefs.tabName(tab),
+                    "Shown on the tab. Leave it as \"${FolderTabs.DEFAULTS[tab]}\" to keep the usual name.", "Rename",
+                ) { name -> f.organizer.updatePrefs { it.copy(tabNames = it.tabNames + (tab to name)) } }
+            },
+            if (at > 0) MenuAction("Move left", SkyIcon.ChevronLeft) { move(tab, at - 1) } else null,
+            if (at < order.lastIndex) MenuAction("Move right", SkyIcon.ChevronRight) { move(tab, at + 1) } else null,
+            MenuAction("Hide this tab", SkyIcon.Close, enabled = order.size > 1) {
+                f.organizer.updatePrefs { it.copy(tabs = it.tabs - tab) }
+            },
+        ) + FolderTabs.ALL.filterNot { it in order }.map { hidden ->
+            MenuAction("Show ${prefs.tabName(hidden)}", SkyIcon.Add) { f.organizer.updatePrefs { it.copy(tabs = it.tabs + hidden) } }
+        }
+    }
     Row(Modifier.skyPanel(RoundedCornerShape(50)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        prefs.tabs.forEach { tab ->
-            Box {
+        order.forEach { tab -> key(tab) {
+            val dragged = dragging == tab
+            Box(
+                Modifier
+                    .onGloballyPositioned { if (dragging == null) places[tab] = it.positionInParent().x to it.size.width.toFloat() }
+                    .zIndex(if (dragged) 1f else 0f)
+                    .graphicsLayer { translationX = if (dragged) offset else 0f }
+                    .pointerInput(order) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragging = tab; offset = 0f },
+                            onDragEnd = {
+                                val to = tabDropIndex(order, places, tab, offset)
+                                dragging = null
+                                offset = 0f
+                                if (to != order.indexOf(tab)) move(tab, to)
+                            },
+                            onDragCancel = { dragging = null; offset = 0f },
+                        ) { change, dx -> change.consume(); offset += dx }
+                    }
+                    .cardKeys({ menu(tab) }) { menuFor = tab },
+            ) {
                 SkyChip(
                     prefs.tabName(tab), f.hub.tab == tab,
                     onClick = { if (f.hub.tab != tab) { f.hub.tab = tab; f.hub.query = "" } },
                     onLongClick = { menuFor = tab },
                 )
-                SkyMenu(
-                    menuFor == tab, { menuFor = null },
-                    listOf(
-                        MenuAction("Rename", SkyIcon.Edit) {
-                            f.dialogs.naming = NameSpec(
-                                "Rename tab", prefs.tabName(tab),
-                                "Shown on the tab. Leave it as \"${FolderTabs.DEFAULTS[tab]}\" to keep the usual name.", "Rename",
-                            ) { name -> f.organizer.updatePrefs { it.copy(tabNames = it.tabNames + (tab to name)) } }
-                        },
-                        MenuAction("Hide this tab", SkyIcon.Close, enabled = prefs.tabs.size > 1) {
-                            f.organizer.updatePrefs { it.copy(tabs = it.tabs - tab) }
-                        },
-                    ) + FolderTabs.ALL.filterNot { it in prefs.tabs }.map { hidden ->
-                        MenuAction("Show ${prefs.tabName(hidden)}", SkyIcon.Add) { f.organizer.updatePrefs { it.copy(tabs = it.tabs + hidden) } }
-                    },
-                )
+                SkyMenu(menuFor == tab, { menuFor = null }, if (menuFor == tab) menu(tab) else emptyList())
             }
-        }
+        } }
         SkyIconButton(SkyIcon.Edit, "Rename ${prefs.tabName(f.hub.tab)} section", {
             val tab = f.hub.tab
             f.dialogs.naming = NameSpec(
@@ -547,6 +582,22 @@ private fun FolderTabsRow(f: Folders) {
                 "The usual name is ${FolderTabs.DEFAULTS[tab]}. Folders inside keep their own names.", "Rename",
             ) { name -> f.organizer.updatePrefs { it.copy(tabNames = it.tabNames + (tab to name)) } }
         }, box = 36.dp, glyph = 17.dp)
+    }
+}
+
+/**
+ * Where [tab] lands in [order] when it is let go [offset] px from its place: once its edge passes the middle of a
+ * neighbour, it takes that neighbour's side. [places] holds each tab's left edge and width in the row.
+ */
+internal fun tabDropIndex(order: List<Int>, places: Map<Int, Pair<Float, Float>>, tab: Int, offset: Float): Int {
+    val (x, width) = places[tab] ?: return order.indexOf(tab)
+    val left = x + offset
+    val right = left + width
+    return order.count { other ->
+        if (other == tab) return@count false
+        val (ox, ow) = places[other] ?: return@count order.indexOf(other) < order.indexOf(tab)
+        val middle = ox + ow / 2
+        if (ox < x) left >= middle else right > middle
     }
 }
 

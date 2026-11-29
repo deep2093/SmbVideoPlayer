@@ -138,6 +138,13 @@ internal object FolderTabs {
 
     /** All tabs in display order: shown ones first in their order, then hidden ones. */
     fun arranged(shown: List<Int>): List<Int> = shown + ALL.filterNot { it in shown }
+
+    /** The shown [order] with [tab] moved to place [to] (kept within the row); a tab not shown changes nothing. */
+    fun moved(order: List<Int>, tab: Int, to: Int): List<Int> {
+        if (tab !in order) return order
+        val rest = order - tab
+        return rest.toMutableList().apply { add(to.coerceIn(0, rest.size), tab) }
+    }
 }
 
 internal fun FolderPrefs.tabName(tab: Int): String = tabNames[tab]?.takeIf { it.isNotBlank() } ?: FolderTabs.DEFAULTS.getOrElse(tab) { "Folders" }

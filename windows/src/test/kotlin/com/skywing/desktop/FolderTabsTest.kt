@@ -1,0 +1,144 @@
+package com.skywing.desktop
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.unit.dp
+import java.nio.file.Files
+import org.junit.Rule
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** The Folders tabs (owner, 2026-11-29): drag one onto the other to swap them, or use Move left / Move right. */
+@OptIn(ExperimentalTestApi::class)
+class FolderTabsTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val folder = Files.createTempDirectory("skywing-foldertabs")
+
+    @AfterTest fun cleanUp() {
+        folder.toFile().deleteRecursively()
+    }
+
+    private val views = LibraryViews(LibraryViewStore(null), FolderPrefs())
+    private val organizer = Organizer(FolderOrganizerStore(folder.resolve("folders.bin")))
+    private val hub = HubState()
+
+    private fun page() {
+        val library = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin")))
+        compose.setContent {
+            CompositionLocalProvider(LocalLibraryViews provides views) {
+                Box(Modifier.size(1000.dp, 650.dp)) {
+                    FoldersScreen(library, organizer, hub, emptyMap(), { _, _ -> }, {}, { _, _, _, _ -> }, {}, { _, _ -> })
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun tab(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+
+    private fun x(name: String) = tab(name).fetchSemanticsNode().positionInRoot.x
+
+    /** Drags the tab [name] sideways by [dx] pixels, in small steps as a hand would. */
+    private fun drag(name: String, dx: Float) {
+        tab(name).performMouseInput {
+            moveTo(center)
+            press()
+            repeat(10) { moveBy(Offset(dx / 10, 0f)) }
+            release()
+        }
+        compose.waitForIdle()
+    }
+
+    private fun width(name: String) = tab(name).fetchSemanticsNode().size.width.toFloat()
+
+    @Test fun aMoveKeepsTheOtherTabsInOrder() {
+        assertEquals(listOf(1, 0), FolderTabs.moved(listOf(0, 1), tab = 0, to = 1))
+        assertEquals(listOf(0, 1), FolderTabs.moved(listOf(1, 0), tab = 0, to = 0))
+        assertEquals(listOf(0, 1), FolderTabs.moved(listOf(0, 1), tab = 1, to = 5), "past the end stays last")
+        assertEquals(listOf(0, 1), FolderTabs.moved(listOf(0, 1), tab = 0, to = -3), "before the start stays first")
+        assertEquals(listOf(1), FolderTabs.moved(listOf(1), tab = 0, to = 0), "a move never shows a hidden tab")
+    }
+
+    @Test fun aTabLandsPastANeighboursMiddle() {
+        // Two tabs 100 px wide, 4 px apart.
+        val places = mapOf(0 to (0f to 100f), 1 to (104f to 100f))
+        assertEquals(0, tabDropIndex(listOf(0, 1), places, tab = 1, offset = -60f), "its left edge passed the first tab's middle")
+        assertEquals(1, tabDropIndex(listOf(0, 1), places, tab = 1, offset = -40f), "not yet")
+        assertEquals(1, tabDropIndex(listOf(0, 1), places, tab = 0, offset = 60f))
+        assertEquals(0, tabDropIndex(listOf(0, 1), places, tab = 0, offset = 40f))
+    }
+
+    @Test fun draggingATabOntoTheOtherSwapsThem() {
+        page()
+        drag("Virtual folders", -width("Custom folders"))
+
+        assertEquals(listOf(1, 0), organizer.data.prefs.tabs)
+        assertTrue(x("Virtual folders") < x("Custom folders"), "the order on screen follows")
+        assertEquals(0, hub.tab, "a drag does not open the tab it moved")
+    }
+
+    @Test fun aShortDragChangesNothing() {
+        page()
+        drag("Virtual folders", -width("Custom folders") / 4)
+
+        assertEquals(listOf(0, 1), organizer.data.prefs.tabs)
+    }
+
+    @Test fun aClickStillOpensTheTab() {
+        page()
+        tab("Virtual folders").performClick()
+        compose.waitForIdle()
+
+        assertEquals(1, hub.tab)
+        assertEquals(listOf(0, 1), organizer.data.prefs.tabs)
+    }
+
+    @Test fun theTabMenuMovesItLeftOrRight() {
+        page()
+        tab("Custom folders").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("Move left").fetchSemanticsNodes().size, "the first tab can't go left")
+        compose.onNodeWithText("Move right").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(1, 0), organizer.data.prefs.tabs)
+
+        tab("Custom folders").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("Move right").fetchSemanticsNodes().size, "the last tab can't go right")
+        compose.onNodeWithText("Move left").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(0, 1), organizer.data.prefs.tabs)
+    }
+
+    @Test fun aMoveKeepsTheNamesAndAHiddenTabStaysHidden() {
+        organizer.updatePrefs { it.copy(tabNames = mapOf(0 to "My picks")) }
+        page()
+        drag("Virtual folders", -width("My picks"))
+        assertEquals(listOf(1, 0), organizer.data.prefs.tabs)
+        assertEquals(mapOf(0 to "My picks"), organizer.data.prefs.tabNames)
+
+        organizer.updatePrefs { it.copy(tabs = listOf(1)) }
+        compose.waitForIdle()
+        tab("Virtual folders").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("Move left").fetchSemanticsNodes().size + compose.onAllNodesWithText("Move right").fetchSemanticsNodes().size)
+        assertEquals(listOf(1), organizer.data.prefs.tabs)
+    }
+}
