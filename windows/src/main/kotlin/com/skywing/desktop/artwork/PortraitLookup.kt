@@ -3,6 +3,7 @@ package com.skywing.desktop.artwork
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.skywing.desktop.PerfMonitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,37 @@ import java.util.Locale
 
 /** A folder a lookup may find a portrait for: its cover key and the name to search. */
 internal data class LookupTarget(val key: String, val label: String)
+
+/** The perf-log mark of one looked-up name ([LookupTiming]). */
+internal const val PORTRAIT_LOOKUP_MARK = "portrait lookup"
+
+/**
+ * How long one looked-up name took, step by step (small batch, owner 2026-12-01: the Windows lookup is slower than
+ * Android's). Measured before anything changes; written to the perf log (SKYWING_PERF_LOG) as times and sizes only,
+ * never the name, the key or an address. A name already searched in this lookup costs no search and no pause.
+ */
+internal class LookupTiming {
+    var searchMs = 0L
+    var downloadMs = 0L
+    var bytes = 0L
+    var decodeMs = 0L
+    var saveMs = 0L
+
+    fun values(pauseMs: Long): Array<Pair<String, Number>> = arrayOf(
+        "search_ms" to searchMs, "download_ms" to downloadMs, "kB" to bytes / 1024, "decode_ms" to decodeMs,
+        "save_ms" to saveMs, "pause_ms" to pauseMs,
+    )
+}
+
+/** Runs [block] and gives [record] how many milliseconds it took, even when it fails. */
+private inline fun <T> timed(record: (Long) -> Unit, block: () -> T): T {
+    val start = System.nanoTime()
+    try {
+        return block()
+    } finally {
+        record((System.nanoTime() - start) / 1_000_000)
+    }
+}
 
 /**
  * Looks up performer portraits for folders, like the Android PortraitFetcher and its background worker. It only runs
@@ -75,13 +107,14 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
                 for ((index, target) in list.withIndex()) {
                     val query = repo.settings.searchTerm(ArtworkKeys.scopeOf(target.key), target.label).lowercase(Locale.ROOT)
                     val uncached = query.isNotEmpty() && query !in searchResults
+                    val timing = LookupTiming()
                     val outcome = try {
-                        var result = autoFetch(target.key, target.label, searchResults, batch = true)
+                        var result = autoFetch(target.key, target.label, searchResults, batch = true, timing = timing)
                         var retries = 0
                         while (result is Outcome.Failed && result.failure in setOf(ProviderFailure.NETWORK, ProviderFailure.RATE_LIMITED) && retries < 2) {
                             delay(if (result.failure == ProviderFailure.RATE_LIMITED) 60_000L * (retries + 1) else 10_000L * (retries + 1))
                             retries++
-                            result = autoFetch(target.key, target.label, searchResults, batch = true)
+                            result = autoFetch(target.key, target.label, searchResults, batch = true, timing = timing)
                         }
                         result
                     } catch (e: CancellationException) {
@@ -101,6 +134,7 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
                     progress = index + 1 to list.size
                     // Gentle pace: well under StashDB's rate limit.
                     if (uncached) delay(PACE_MS)
+                    PerfMonitor.mark(PORTRAIT_LOOKUP_MARK, *timing.values(pauseMs = if (uncached) PACE_MS else 0L))
                 }
                 say("Last lookup: $applied applied" + if (unclear > 0) ", $unclear waiting in Review matches." else ".")
             } finally {
@@ -128,7 +162,14 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
         return row == null || (forced && row.updatedAt < since)
     }
 
-    suspend fun autoFetch(key: String, label: String, searchResults: MutableMap<String, List<PerformerCandidate>>? = null, batch: Boolean = false): Outcome {
+    suspend fun autoFetch(
+        key: String,
+        label: String,
+        searchResults: MutableMap<String, List<PerformerCandidate>>? = null,
+        batch: Boolean = false,
+        /** Filled with how long each step took (the perf log); null when nobody measures. */
+        timing: LookupTiming? = null,
+    ): Outcome {
         val settings = repo.settings
         val scope = ArtworkKeys.scopeOf(key)
         if (!settings.portraitLookupWanted(scope)) return Outcome.Skipped
@@ -141,7 +182,7 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
         val apiKey = repo.keys.get() ?: return Outcome.Failed(ProviderFailure.NO_KEY)
         val found = try {
             searchResults?.get(query.lowercase(Locale.ROOT))
-                ?: StashDb.search(query, apiKey, settings.customEndpoint.ifBlank { null }).also {
+                ?: timed({ timing?.searchMs = it }) { StashDb.search(query, apiKey, settings.customEndpoint.ifBlank { null }) }.also {
                     searchResults?.put(query.lowercase(Locale.ROOT), it)
                 }
         } catch (e: ProviderException) {
@@ -151,7 +192,7 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
         }
         if (settings.selectionFor(scope) == PortraitSelection.AUTOMATIC) {
             when (val result = AutoMatch.evaluate(query, found)) {
-                is AutoMatch.Result.Match -> return apply(key, result.candidate)
+                is AutoMatch.Result.Match -> return apply(key, result.candidate, timing)
                 AutoMatch.Result.Ambiguous -> {
                     repo.saveSuggestions(key, AutoMatch.ranked(query, found), batch)
                     return Outcome.Ambiguous
@@ -189,17 +230,21 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
     }
 
     /** Applies [candidate]'s photo to [key] (Review suggestions, or a confident automatic match). */
-    suspend fun apply(key: String, candidate: PerformerCandidate): Outcome {
+    suspend fun apply(key: String, candidate: PerformerCandidate, timing: LookupTiming? = null): Outcome {
         val url = candidate.imageUrl ?: return Outcome.ItemError.also { repo.recordLookup(key, ArtworkOverride.STATUS_ERROR) }
         val image = try {
-            Pictures.decode(ArtworkHttp.downloadBytes(url, EndpointPolicy.hostOf(repo.settings.customEndpoint))) ?: throw ProviderException(ProviderFailure.BAD_RESPONSE)
+            val bytes = timed({ timing?.downloadMs = it }) { ArtworkHttp.downloadBytes(url, EndpointPolicy.hostOf(repo.settings.customEndpoint)) }
+            timing?.bytes = bytes.size.toLong()
+            timed({ timing?.decodeMs = it }) { Pictures.decode(bytes) } ?: throw ProviderException(ProviderFailure.BAD_RESPONSE)
         } catch (e: ProviderException) {
             if (e.failure != ProviderFailure.BAD_RESPONSE) return Outcome.Failed(e.failure)
             repo.recordLookup(key, ArtworkOverride.STATUS_ERROR)
             return Outcome.ItemError
         }
         return try {
-            repo.saveImage(key, ArtworkMode.PORTRAIT, image, manual = false, candidate = candidate, focusY = 0.25f)
+            timed({ timing?.saveMs = it }) {
+                repo.saveImage(key, ArtworkMode.PORTRAIT, image, manual = false, candidate = candidate, focusY = 0.25f)
+            }
             Outcome.Applied
         } catch (e: CancellationException) {
             throw e
