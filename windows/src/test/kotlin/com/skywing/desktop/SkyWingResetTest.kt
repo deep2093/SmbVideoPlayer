@@ -14,7 +14,11 @@ import com.skywing.desktop.artwork.PortraitLookup
 import java.io.File
 import java.io.FileInputStream
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.prefs.Preferences
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Surface
 import org.junit.Rule
@@ -75,6 +79,40 @@ class SkyWingResetTest {
         assertFalse(File(root, "library").exists())
         assertTrue(File(root, "browser/chromium.bin").isFile)
         assertFalse(SkyWingReset.finishPending(root, prefs), "done once")
+    }
+
+    // Review 2026-12-01: the old SkyWing may still be letting go of its files when the new one starts deleting.
+    @Test fun aResetWaitsBrieflyForFilesTheOldSkyWingStillHolds() = withData { root, prefs ->
+        SkyWingReset.markPending(root)
+        val held = FileInputStream(File(root, "library/media-index.bin"))
+        thread { Thread.sleep(1_500); held.close() }
+        assertTrue(SkyWingReset.finishPending(root, prefs))
+        assertFalse(File(root, "library").exists(), "deleted once the file was let go")
+    }
+
+    // Review 2026-12-01: a lookup that is only told to stop can still write a portrait after Reset pictures cleared them.
+    @Test fun stoppingALookupWaitsUntilItHasEnded() = runBlocking {
+        val root = Files.createTempDirectory("skywing-art")
+        val node = Preferences.userRoot().node("com/skywing/desktop/test-artwork-" + System.nanoTime())
+        try {
+            val repo = ArtworkRepository(root, ArtworkPreferences(node))
+            repo.updateSettings { it.copy(enabled = true, adultConsent = true) }
+            val lookup = PortraitLookup(repo)
+            val started = CountDownLatch(1)
+            val ended = AtomicBoolean(false)
+            lookup.start(forced = true) {
+                started.countDown()
+                Thread.sleep(300)
+                ended.set(true)
+                emptyList()
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            lookup.stop()
+            assertTrue(ended.get(), "stop returns only once the lookup has ended")
+        } finally {
+            node.removeNode()
+            root.toFile().deleteRecursively()
+        }
     }
 
     @Test fun theRestartIsSkyWingItselfNeverADevelopmentJava() {

@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,6 +112,11 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
 
     fun cancel() {
         job?.cancel()
+    }
+
+    /** Stops the lookup and returns once it has ended, its last results saved (Reset pictures, closing SkyWing). */
+    suspend fun stop() {
+        job?.cancelAndJoin()
     }
 
     /** Folders with a manual cover or a portrait are never looked up; earlier results are only retried when forced. */

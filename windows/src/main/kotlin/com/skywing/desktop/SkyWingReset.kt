@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -50,6 +51,7 @@ internal object SkyWingReset {
     /** What a full reset deletes in the data folder. `browser` (a 352 MB download, not the user's data) stays. */
     private val DATA = listOf("artwork", "library", "motion-scripts", "playback-logs")
     private const val PENDING = "reset-pending"
+    private const val RETRIES = 5
 
     /** The SkyWing a restart replaces, so the new one waits for it to close first. */
     const val PREVIOUS_PID = "SKYWING_RESET_PREVIOUS_PID"
@@ -62,7 +64,8 @@ internal object SkyWingReset {
 
     /** Reset pictures: stops a lookup, then removes every artwork row with its images and every thumbnail. */
     suspend fun pictures(art: ArtworkRepository, portraits: PortraitLookup) {
-        portraits.cancel()
+        // Waits for the lookup to end, so no portrait it was saving comes back after the reset.
+        portraits.stop()
         art.clearAll()
         withContext(Dispatchers.IO) { ThumbnailStore.clearCache() }
     }
@@ -83,7 +86,13 @@ internal object SkyWingReset {
     fun finishPending(root: File = dataRoot(), prefs: Preferences = preferences()): Boolean {
         val marker = File(root, PENDING)
         if (!marker.isFile) return false
-        val left = everything(root, prefs)
+        var left = everything(root, prefs)
+        // The SkyWing that asked may still be letting go of a file: a few more tries, a second apart.
+        repeat(RETRIES) {
+            if (left.isEmpty()) return@repeat
+            Thread.sleep(1_000)
+            left = everything(root, prefs)
+        }
         if (left.isNotEmpty()) System.err.println("Reset SkyWing could not delete: " + left.joinToString())
         // Asked once: what couldn't go is reported, not tried again on every start.
         marker.delete()
@@ -94,9 +103,12 @@ internal object SkyWingReset {
     fun everything(root: File, prefs: Preferences): List<String> {
         val left = mutableListOf<String>()
         runCatching {
-            val parent = prefs.parent()
-            prefs.removeNode()
-            parent?.flush()
+            // A node removed by an earlier try says it no longer exists.
+            if (prefs.nodeExists("")) {
+                val parent = prefs.parent()
+                prefs.removeNode()
+                parent?.flush()
+            }
         }.onFailure { left += "settings" }
         DATA.forEach { name ->
             val folder = File(root, name)
@@ -142,7 +154,7 @@ internal fun ResetDialog(onDismiss: () -> Unit, onPictures: () -> Unit, onEveryt
         textContentColor = theme.ink,
         title = { Text("Reset SkyWing") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ResetChoice(
                     "Reset pictures",
                     "Removes all covers, portraits, photos you added and thumbnails. Your videos, folders, history and settings stay.",

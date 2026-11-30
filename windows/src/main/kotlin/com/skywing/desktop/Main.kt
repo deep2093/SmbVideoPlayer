@@ -94,6 +94,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.system.exitProcess
 
 /** Continue watching's Remove and Undo, written one after another in the order they were asked for. */
@@ -154,6 +155,8 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
                 // A start from now on opens its own window rather than handing its video to this closing one.
                 try {
                     withContext(Dispatchers.IO) {
+                        // A running artwork lookup stops and saves what it found (at most 5 s).
+                        runCatching { withTimeoutOrNull(5_000) { closeGuard.stopLoading() } }
                         // First and on its own: it needs no player, and nothing below may stop it.
                         runCatching { ThumbnailStore.lengths.flush() }
                         runCatching { LibraryViews.flushAll() }
@@ -174,7 +177,7 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
         if (runCatching { SkyWingReset.markPending() }.isSuccess) {
             restart.set(true)
             close()
-        }
+        } else SaveTrouble.app.failed(background = false)
     }
     Window(
         onCloseRequest = { if (!closing && closeGuard.mayClose()) close() },
@@ -388,7 +391,10 @@ private fun SkyWingDesktopShell(
     }
     val portraits = remember { PortraitLookup(artwork) }
     // The window asks before closing while this lookup runs.
-    if (closeGuard != null) SideEffect { closeGuard.loading = { portraits.progress } }
+    if (closeGuard != null) SideEffect {
+        closeGuard.loading = { portraits.progress }
+        closeGuard.stopLoading = { portraits.stop() }
+    }
     // The menu's artwork line opens this Settings page.
     var settingsPage by remember { mutableStateOf<String?>(null) }
     val covers = remember(artwork, organizer.data.prefs.virtualRules) { CoverContext(artwork, organizer.data.prefs.virtualRules) }
@@ -857,7 +863,7 @@ private fun SkyWingDesktopShell(
                                     smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow,
                                     openPage = settingsPage, onPageOpened = { settingsPage = null },
                                     onResetPictures = { playbackScope.launch { runCatching { SkyWingReset.pictures(artwork, portraits) } } },
-                                    onResetEverything = { portraits.cancel(); ThumbnailStore.stop(); onResetEverything() }) { go("Files") }
+                                    onResetEverything = onResetEverything) { go("Files") }
                             } } }
                             // A change that couldn't be saved: shown here only, so never over the video.
                             SaveNotice(SaveTrouble.app, Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp))
@@ -933,7 +939,8 @@ private fun SkyWingDesktopShell(
         // The dialogs follow the same input mode: bigger targets after a touch.
         playbackProblem?.let { PlaybackProblemDialog(it) { playbackProblem = null } }
         closeGuard?.asking?.let { loading ->
-            CloseWhileLoadingDialog(loading, onKeepOpen = closeGuard::answered) { closeGuard.answered(); onCloseAnyway() }
+            // The count goes on while the question is open.
+            CloseWhileLoadingDialog(portraits.progress ?: loading, onKeepOpen = closeGuard::answered) { closeGuard.answered(); onCloseAnyway() }
         }
         if (smoothingMenu) SmoothingDialog(smoothingMode, smoothingStatus, ::selectSmoothing) { smoothingMenu = false }
         renameTarget?.let { file ->

@@ -306,7 +306,7 @@ internal fun ArtworkLoading(progress: Pair<Int, Int>, wide: Boolean, labelAlpha:
         ) {
             Text(text, color = c.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.alpha(labelAlpha))
-            Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(c.control)) {
+            Box(Modifier.fillMaxWidth().height(2.dp).alpha(labelAlpha).clip(RoundedCornerShape(1.dp)).background(c.control)) {
                 Box(Modifier.fillMaxWidth(done).fillMaxHeight().background(c.accent))
             }
         }

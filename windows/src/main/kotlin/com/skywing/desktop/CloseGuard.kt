@@ -18,6 +18,9 @@ internal class CloseGuard {
     /** What is loading now as (done, total), read when the window is asked to close. */
     var loading: () -> Pair<Int, Int>? = { null }
 
+    /** Stops what is loading and waits until its last results are saved; every close runs it first. */
+    var stopLoading: suspend () -> Unit = {}
+
     /** The loading the question shows, while it is asked. */
     var asking by mutableStateOf<Pair<Int, Int>?>(null)
         private set
