@@ -374,18 +374,22 @@ internal fun SkyIconButton(
     val theme = LocalSkyTheme.current
     val color = (tint ?: theme.ink).let { if (enabled) it else it.copy(alpha = 0.35f) }
     val shape = if (outlined) CircleShape else RoundedCornerShape(SkyRadius.control)
-    // The tooltip says what an icon-only button does (plan 6.3); the accessible name stays on the button.
+    val held = remember { mutableStateOf(false) }
+    // The tooltip says what an icon-only button does (plan 6.3); the accessible name stays on the button. A finger's
+    // hold shows it too (small batch polish).
     TooltipArea(tooltip = { SkyTooltip(description) }, delayMillis = 600) {
         Box(
             modifier
                 .size(box)
                 .clip(shape)
                 .then(if (outlined) Modifier.border(2.dp, color, CircleShape) else Modifier)
+                .fingerHoldName(held)
                 .skyClickable(onClick, enabled = enabled, role = Role.Button, ringShape = shape)
                 .accessibleName(description),
             contentAlignment = Alignment.Center,
         ) {
             SkyIconView(icon, color, size = glyph)
+            HeldName(description, held.value)
         }
     }
 }
@@ -398,15 +402,55 @@ internal fun SkyIconButton(
 @Composable
 internal fun PlayIconButton(name: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
     val c = LocalSkyTheme.current.colors
+    val held = remember { mutableStateOf(false) }
     TooltipArea(tooltip = { SkyTooltip(name) }, delayMillis = 600) {
         Box(
             modifier.size(LocalAdaptive.current.minTarget).clip(CircleShape)
                 .background(if (enabled) c.accent else c.control.copy(alpha = 0.5f))
+                .fingerHoldName(held)
                 .skyClickable(onClick, enabled = enabled, role = Role.Button, ringShape = CircleShape)
                 .accessibleName(name),
             contentAlignment = Alignment.Center,
         ) {
             SkyIconView(SkyIcon.Play, if (enabled) c.onAccent else c.textDisabled, size = 22.dp)
+            HeldName(name, held.value)
+        }
+    }
+}
+
+/**
+ * A round icon button with a thin ring, as big as a touch target (small batch polish, owner 2026-12-01: the selection
+ * bars are "Icons only", and Shuffle is an icon everywhere). [name] is its tooltip, what a finger's hold shows, and what
+ * screen readers hear. [danger] draws it in the danger colour (Delete).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun RoundIconButton(
+    icon: SkyIcon,
+    name: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalSkyTheme.current.colors
+    val held = remember { mutableStateOf(false) }
+    val tint = when {
+        !enabled -> c.textDisabled
+        danger -> c.danger
+        else -> c.text
+    }
+    TooltipArea(tooltip = { SkyTooltip(name) }, delayMillis = 600) {
+        Box(
+            modifier.size(LocalAdaptive.current.minTarget).clip(CircleShape)
+                .border(1.dp, if (danger && enabled) c.danger.copy(alpha = 0.6f) else c.stroke, CircleShape)
+                .fingerHoldName(held)
+                .skyClickable(onClick, enabled = enabled, role = Role.Button, ringShape = CircleShape)
+                .accessibleName(name),
+            contentAlignment = Alignment.Center,
+        ) {
+            SkyIconView(icon, tint, size = 20.dp)
+            HeldName(name, held.value)
         }
     }
 }
@@ -1123,16 +1167,26 @@ internal fun SkyDropdown(label: String, value: String, options: List<String>, on
 /** The accessible name of [OverflowButtons]' ⋮ button. */
 internal const val MORE_ACTIONS = "More actions"
 
+/** Whether a selection bar shows Select all: while something on the page isn't picked (there is no Unselect all; the ✕ ends selecting). */
+internal fun selectAllShown(picked: Int, total: Int): Boolean = total > 0 && picked < total
+
+/** Whether [action] is drawn in the danger colour: Delete, which can't be undone. */
+internal fun dangerAction(action: MenuAction): Boolean = action.label.removeSuffix("…") == "Delete"
+
 /**
  * [actions] as buttons in one line, at the end of the space they get. Those that don't fit go, from the last one back,
- * into a ⋮ menu after the ones shown (owner, 2026-11-29: the selection bars were cut off in a smaller window).
- * [accent] is the label drawn as the page's main action.
+ * into a ⋮ menu after the ones shown (owner, 2026-11-29: the selection bars were cut off in a smaller window). An action
+ * with an icon is a round icon named for it (small batch polish, owner 2026-12-01: "Icons only"); the ⋮ menu keeps the
+ * words. [accent] is the label drawn as the page's main action when it has no icon.
  */
 @Composable
 internal fun OverflowButtons(actions: List<MenuAction>, modifier: Modifier = Modifier, accent: String? = null, gap: Dp = 8.dp) {
     @Composable
-    fun button(action: MenuAction, enabled: Boolean, onClick: () -> Unit) =
-        SkyButton(action.label, onClick, enabled = enabled, primary = action.label == accent, icon = action.icon)
+    fun button(action: MenuAction, enabled: Boolean, onClick: () -> Unit) {
+        val icon = action.icon
+        if (icon != null) RoundIconButton(icon, action.label, onClick, enabled = enabled, danger = dangerAction(action))
+        else SkyButton(action.label, onClick, enabled = enabled, primary = action.label == accent)
+    }
     SubcomposeLayout(modifier) { constraints ->
         val gapPx = gap.roundToPx()
         // Copies that are only measured: never placed, disabled (so never focused) and without semantics.

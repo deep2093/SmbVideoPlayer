@@ -190,10 +190,10 @@ internal class Folders(
     /** Selection actions that work on any ticked videos, in the order of spec 5.6. */
     fun videoActions(videos: () -> List<WindowsMediaEntry>): List<MenuAction> = listOf(
         MenuAction("Play", SkyIcon.Play) { play(videos()); hub.endFolderSelection() },
-        MenuAction("Mark as watched", SkyIcon.Check) { onSetWatched(videos().map { it.file }, true); hub.endFolderSelection() },
-        MenuAction("Mark as unwatched", SkyIcon.Close) { onSetWatched(videos().map { it.file }, false); hub.endFolderSelection() },
-        MenuAction("Add to folder", SkyIcon.Folder) { dialogs.filing = false to videos().map { it.path } },
-        MenuAction("Add to virtual folder", SkyIcon.Grid) { dialogs.filing = true to videos().map { it.path } },
+        MenuAction("Mark as watched", SkyIcon.Visibility) { onSetWatched(videos().map { it.file }, true); hub.endFolderSelection() },
+        MenuAction("Mark as unwatched", SkyIcon.VisibilityOff) { onSetWatched(videos().map { it.file }, false); hub.endFolderSelection() },
+        MenuAction("Add to folder", SkyIcon.FolderAdd) { dialogs.filing = false to videos().map { it.path } },
+        MenuAction("Add to virtual folder", SkyIcon.LibraryAdd) { dialogs.filing = true to videos().map { it.path } },
     ) + listOfNotNull(onDelete?.let { ask -> MenuAction("Delete…", SkyIcon.Delete) { ask(videos().map { it.file }) } })
 
     /** What Rename says on an actor, instead of "folder". */
@@ -303,8 +303,8 @@ internal class Folders(
     fun selectionButtons(names: List<String>, videos: () -> List<WindowsMediaEntry>, hide: () -> Unit): List<MenuAction> = (
         listOf(
             MenuAction("Play all", SkyIcon.Play) { play(videos()); hub.endFolderSelection() },
-            MenuAction("Shuffle", SkyIcon.Queue) { play(videos().shuffled()); hub.endFolderSelection() },
-            MenuAction("Hide", SkyIcon.Close, action = hide),
+            MenuAction("Shuffle", SkyIcon.Shuffle) { play(videos().shuffled()); hub.endFolderSelection() },
+            MenuAction("Hide", SkyIcon.RemoveCircle, action = hide),
         ) + videoActions(videos)
         ).filter { it.label in names }
 
@@ -679,7 +679,7 @@ private fun CustomList(f: Folders) {
                 actions = listOf(
                     MenuAction("Play", SkyIcon.Play) { f.play(videosOf(keys)); f.hub.endFolderSelection() },
                     // Folders you made yourself are removed rather than hidden.
-                    MenuAction("Hide", SkyIcon.Close, enabled = !ownChosen) {
+                    MenuAction("Hide", SkyIcon.RemoveCircle, enabled = !ownChosen) {
                         f.organizer.hideMatch(keys.filter { it.startsWith("match:") }.map { it.removePrefix("match:") })
                         f.hub.endFolderSelection()
                     },
@@ -990,7 +990,7 @@ private fun OwnPage(f: Folders) {
                     onSelectAll = { f.hub.folderPage = page; f.hub.folderKeys = selectable.toSet() },
                     actions = f.selectionButtons(names, { videosOf(keys) }) {},
                     confirm = names.firstOrNull { it.startsWith("Take out") }?.let { label ->
-                        MenuAction(label, SkyIcon.Close) {
+                        MenuAction(label, SkyIcon.RemoveCircle) {
                             f.organizer.takeOutOfOwn(folder.id, keys.filter { it.startsWith("dir:") }.map { it.removePrefix("dir:") }, pathsOf(keys))
                             f.hub.endFolderSelection()
                         }
@@ -1315,7 +1315,7 @@ private fun SetPage(f: Folders) {
                         f.hideActors(set.id, keys.filter { it.startsWith("group:") }.map { it.removePrefix("group:") })
                         f.hub.endFolderSelection()
                     },
-                    confirm = if ("Take out" !in names) null else MenuAction("Take out", SkyIcon.Close) {
+                    confirm = if ("Take out" !in names) null else MenuAction("Take out", SkyIcon.RemoveCircle) {
                         val removeDirs = keys.filter { it.startsWith("direct:") }.map { it.removePrefix("direct:") }.toSet()
                         val removeFiles = keys.filter { it.startsWith("file:") }.map { it.removePrefix("file:") }.toSet()
                         if (removeDirs.isNotEmpty() || removeFiles.isNotEmpty()) f.organizer.setDirectSetMembers(set.id,

@@ -183,7 +183,11 @@ internal fun ContinueRow(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 },
-                optional = listOf(BarButton(MenuAction("Select all (${items.size})") { picks.set(order.toSet()) })),
+                // An icon (small batch polish, owner: "Icons only"), there only while something in the row isn't picked.
+                optional = listOfNotNull(
+                    BarButton(MenuAction("Select all (${items.size})", SkyIcon.SelectAll) { picks.set(order.toSet()) }, iconOnly = true)
+                        .takeIf { selectAllShown(chosen.size, items.size) },
+                ),
                 // A small icon, its name in the tooltip (owner's picture review, 2026-11-30: the wide button was too big).
                 primary = {
                     SkyIconButton(

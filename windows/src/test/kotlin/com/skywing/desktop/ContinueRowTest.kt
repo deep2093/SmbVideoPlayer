@@ -287,8 +287,18 @@ class ContinueRowTest {
         assertEquals(0, compose.onAllNodesWithText(MORE_ACTIONS).fetchSemanticsNodes().size)
     }
 
-    @Test fun aNarrowRowKeepsRemoveAndPutsSelectAllInTheMenu() {
+    // Select all is an icon now (small batch polish, owner: "Icons only"), so a 360 dp row has room for both.
+    @Test fun a360DpRowShowsBothIcons() {
         row(8, width = 360.dp)
+        ctrlClick("Clip 1")
+
+        compose.onNodeWithText("Select all (8)").assertIsDisplayed()
+        compose.onNodeWithText("Remove from Continue watching").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText(MORE_ACTIONS).fetchSemanticsNodes().size)
+    }
+
+    @Test fun aNarrowRowKeepsRemoveAndPutsSelectAllInTheMenu() {
+        row(8, width = 250.dp)
         ctrlClick("Clip 1")
 
         compose.onNodeWithText("Remove from Continue watching").assertIsDisplayed()
