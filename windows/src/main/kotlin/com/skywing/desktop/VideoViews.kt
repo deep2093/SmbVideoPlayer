@@ -865,9 +865,12 @@ internal fun SelectionBar(
     modifier: Modifier = Modifier,
     /** Asks to delete the ticked videos (Main shows the warning); null leaves Delete out. */
     onDelete: ((List<File>) -> Unit)? = null,
+    /** Whether a video counts as watched, so Mark as watched and Mark as unwatched show only when they change something. */
+    isWatched: (WindowsMediaEntry) -> Boolean = { false },
 ) {
     val theme = LocalSkyTheme.current
     val chosen = visible.filter { it.path in selection.paths }
+    val (markWatched, markUnwatched) = watchedActions(chosen.count(isWatched), chosen.size)
     var filing by remember { mutableStateOf<Boolean?>(null) }
     Row(
         modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.card)).padding(horizontal = 8.dp, vertical = 6.dp),
@@ -885,8 +888,10 @@ internal fun SelectionBar(
                 MenuAction("Select all", SkyIcon.SelectAll) { selection.paths = selection.paths + visible.map { it.path } }
                     .takeIf { selectAllShown(chosen.size, visible.size) },
                 MenuAction("Play", SkyIcon.Play, enabled = some) { chosen.firstOrNull()?.let { onPlay(it.file, chosen.map { c -> c.file }) } },
-                MenuAction("Mark as watched", SkyIcon.Visibility, enabled = some) { onSetWatched(chosen.map { it.file }, true); selection.clear() },
-                MenuAction("Mark as unwatched", SkyIcon.VisibilityOff, enabled = some) { onSetWatched(chosen.map { it.file }, false); selection.clear() },
+                MenuAction("Mark as watched", SkyIcon.Visibility) { onSetWatched(chosen.map { it.file }, true); selection.clear() }
+                    .takeIf { markWatched },
+                MenuAction("Mark as unwatched", SkyIcon.VisibilityOff) { onSetWatched(chosen.map { it.file }, false); selection.clear() }
+                    .takeIf { markUnwatched },
                 MenuAction("Add to folder", SkyIcon.FolderAdd, enabled = selection.paths.isNotEmpty()) { filing = false },
                 MenuAction("Add to virtual folder", SkyIcon.LibraryAdd, enabled = selection.paths.isNotEmpty()) { filing = true },
                 onDelete?.let { MenuAction("Delete…", SkyIcon.Delete, enabled = some) { it(chosen.map { c -> c.file }) } },

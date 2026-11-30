@@ -168,7 +168,7 @@ class PlaybackAutomationTest {
     fun videosPagePlaysTheQueueAndStopKeepsProgressAcrossARestart() {
         val first = SkyWingTestApp.launch("queue") { root, dir ->
             val library = dir.resolve("Library").toFile().apply { mkdirs() }
-            // Continue watching keeps only positions past 5 s and more than 30 s before the end, so these run 60 s.
+            // Continue watching keeps only positions past 5 s and under 90% of the length, so these run 60 s.
             longMp4.copyTo(File(library, mp4.name))
             longMkv.copyTo(File(library, mkv.name))
             root.node("com/skywing/desktop/local-library-folders").apply { putInt("count", 1); put("folder.0", library.absolutePath) }
@@ -193,7 +193,7 @@ class PlaybackAutomationTest {
                 player.waitAdvancing("the previous video")
 
                 player.press("Forward 10 seconds")
-                player.waitPercent("a position Continue watching keeps (past 5 s, before the last 30 s)", 12.0..45.0)
+                player.waitPercent("a position Continue watching keeps (past 5 s, under 90%)", 12.0..45.0)
                 player.press("Stop (S)")
                 first.find("Continue watching", PlayerControls.LABEL, timeoutMs = 15_000)
                 assertTrue(first.isAbsent("Seek", PlayerControls.LABEL), "the player closed")

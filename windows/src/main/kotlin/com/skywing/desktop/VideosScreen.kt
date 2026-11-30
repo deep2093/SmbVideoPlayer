@@ -125,7 +125,7 @@ internal fun VideosScreen(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().searchKey(search), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (selection.active) {
-            SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched, onDelete = onDelete)
+            SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched, onDelete = onDelete, isWatched = marks::isWatched)
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PageTitle(

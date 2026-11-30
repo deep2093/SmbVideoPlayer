@@ -34,11 +34,12 @@ class SelectionBarTest {
         folder.toFile().deleteRecursively()
     }
 
-    private val order = listOf("Select all", "Play", "Mark as watched", "Mark as unwatched", "Add to folder", "Add to virtual folder", "Delete…")
+    // Nothing ticked is watched, so Mark as unwatched isn't there (small batch polish).
+    private val order = listOf("Select all", "Play", "Mark as watched", "Add to folder", "Add to virtual folder", "Delete…")
     private val deleted = mutableListOf<List<File>>()
 
     /** The Videos page's bar, [width] wide, with one of two videos ticked (so Select all shows). */
-    private fun videosBar(width: Dp) {
+    private fun videosBar(width: Dp, watched: Boolean = false) {
         val video = folder.resolve("Clip.mkv").toFile()
         val entry = WindowsMediaEntry(video.path, "PC", "This PC", "Videos", 1, 1)
         val other = WindowsMediaEntry(folder.resolve("Other.mkv").toString(), "PC", "This PC", "Videos", 1, 1)
@@ -47,7 +48,7 @@ class SelectionBarTest {
         compose.setContent {
             // requiredWidth: the test window is about 1024 px, and a wider bar must not be squeezed into it.
             Box(Modifier.requiredWidth(width)) {
-                SelectionBar(selection, listOf(entry, other), organizer, { _, _ -> }, { _, _ -> }, onDelete = { deleted += it })
+                SelectionBar(selection, listOf(entry, other), organizer, { _, _ -> }, { _, _ -> }, onDelete = { deleted += it }, isWatched = { watched })
             }
         }
         compose.waitForIdle()
@@ -64,6 +65,14 @@ class SelectionBarTest {
 
         assertEquals(order, buttons().filter { it in order })
         compose.onNodeWithText("More actions").assertDoesNotExist()
+    }
+
+    // Small batch polish (owner: "mark unwatched button should only come if app can tell this videos already been played fully").
+    @Test fun markAsUnwatchedOnlyForWatchedVideos() {
+        videosBar(1800.dp, watched = true)
+
+        compose.onNodeWithText("Mark as unwatched").assertExists()
+        compose.onNodeWithText("Mark as watched").assertDoesNotExist()
     }
 
     @Test fun aNarrowBarKeepsTheFirstButtonsAndPutsTheRestInTheMoreMenu() {

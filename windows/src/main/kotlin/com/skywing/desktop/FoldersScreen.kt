@@ -187,14 +187,23 @@ internal class Folders(
         hub.focusTile = null
     }
 
-    /** Selection actions that work on any ticked videos, in the order of spec 5.6. */
-    fun videoActions(videos: () -> List<WindowsMediaEntry>): List<MenuAction> = listOf(
-        MenuAction("Play", SkyIcon.Play) { play(videos()); hub.endFolderSelection() },
-        MenuAction("Mark as watched", SkyIcon.Visibility) { onSetWatched(videos().map { it.file }, true); hub.endFolderSelection() },
-        MenuAction("Mark as unwatched", SkyIcon.VisibilityOff) { onSetWatched(videos().map { it.file }, false); hub.endFolderSelection() },
-        MenuAction("Add to folder", SkyIcon.FolderAdd) { dialogs.filing = false to videos().map { it.path } },
-        MenuAction("Add to virtual folder", SkyIcon.LibraryAdd) { dialogs.filing = true to videos().map { it.path } },
-    ) + listOfNotNull(onDelete?.let { ask -> MenuAction("Delete…", SkyIcon.Delete) { ask(videos().map { it.file }) } })
+    /**
+     * Selection actions that work on any ticked videos, in the order of spec 5.6. Mark as watched and Mark as unwatched
+     * show only when they change something (small batch polish), so the ticked videos are read now.
+     */
+    fun videoActions(videos: () -> List<WindowsMediaEntry>): List<MenuAction> {
+        val (markWatched, markUnwatched) = videos().let { picked -> watchedActions(picked.count(marks::isWatched), picked.size) }
+        return listOfNotNull(
+            MenuAction("Play", SkyIcon.Play) { play(videos()); hub.endFolderSelection() },
+            MenuAction("Mark as watched", SkyIcon.Visibility) { onSetWatched(videos().map { it.file }, true); hub.endFolderSelection() }
+                .takeIf { markWatched },
+            MenuAction("Mark as unwatched", SkyIcon.VisibilityOff) { onSetWatched(videos().map { it.file }, false); hub.endFolderSelection() }
+                .takeIf { markUnwatched },
+            MenuAction("Add to folder", SkyIcon.FolderAdd) { dialogs.filing = false to videos().map { it.path } },
+            MenuAction("Add to virtual folder", SkyIcon.LibraryAdd) { dialogs.filing = true to videos().map { it.path } },
+            onDelete?.let { ask -> MenuAction("Delete…", SkyIcon.Delete) { ask(videos().map { it.file }) } },
+        )
+    }
 
     /** What Rename says on an actor, instead of "folder". */
     private val actorRenameHint = "Only the name in SkyWing changes. Giving it the name of another actor joins the two. Your files keep their names."

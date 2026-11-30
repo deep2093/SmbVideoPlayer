@@ -314,7 +314,7 @@ internal class WindowsPlaybackHistoryStore(
     fun load(): List<WindowsWatchRecord> = synchronized(lock) { shown(all() ?: emptyList()) }
 
     private fun shown(records: List<WindowsWatchRecord>) = records
-        .filter { it.path.isNotBlank() && it.position > 0 && it.duration > 0 && it.position < it.duration - FINISHED_TAIL_SECONDS }
+        .filter { it.path.isNotBlank() && it.position > 0 && it.duration > 0 && !finishedAt(it.position, it.duration) }
         .sortedByDescending { it.updated }
 
     fun saveProgress(file: File, position: Double, duration: Double): Unit = synchronized(lock) {
@@ -324,7 +324,7 @@ internal class WindowsPlaybackHistoryStore(
         // Kept under the drive's main address, so Continue watching finds it whichever address played it.
         val path = ShareHosts.canonical(file.absolutePath)
         val current = load().filterNot { it.path.equals(path, ignoreCase = true) }
-        val next = if (position < duration - FINISHED_TAIL_SECONDS && position > 5) {
+        val next = if (!finishedAt(position, duration) && position > 5) {
             listOf(WindowsWatchRecord(path, position, duration, System.currentTimeMillis())) + current
         } else current
         write(next.take(MAX_RECORDS))
