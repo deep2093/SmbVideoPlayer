@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -347,9 +347,19 @@ internal fun ReviewSuggestionsWindow(
                         // left, and the card is as wide as a 3:4 photo of that height (never narrower than 140 dp).
                         val photoHeight = (maxHeight - PERSON_CARD_REST).coerceAtLeast(96.dp)
                         val cardWidth = maxOf(photoHeight * 0.75f + 16.dp, 140.dp).coerceAtMost(maxWidth)
-                        LazyVerticalGrid(GridCells.FixedSize(cardWidth), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            itemsIndexed(people, key = { _, c -> c.providerId + ":" + c.performerId }) { index, candidate ->
-                                Column(Modifier.skyPanel(RoundedCornerShape(12.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // As many cards to a row as fit. The cards in a row take the tallest one's height and keep Use
+                        // this at the bottom, so the buttons stay in line when one person has a note or a long name
+                        // (owner's picture review, 2026-11-30).
+                        val perRow = ((maxWidth + 16.dp) / (cardWidth + 16.dp)).toInt().coerceAtLeast(1)
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            itemsIndexed(people.chunked(perRow), key = { _, row -> row.joinToString("|") { it.providerId + ":" + it.performerId } }) { rowIndex, row ->
+                            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            row.forEachIndexed { column, candidate ->
+                                val index = rowIndex * perRow + column
+                                Column(
+                                    Modifier.width(cardWidth).fillMaxHeight().skyPanel(RoundedCornerShape(12.dp)).padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     Box(Modifier.fillMaxWidth().height(photoHeight).clip(RoundedCornerShape(8.dp))) {
                                         RemoteThumb(candidate.previewUrl, trusted, Modifier.fillMaxSize())
                                         Text(
@@ -358,7 +368,7 @@ internal fun ReviewSuggestionsWindow(
                                                 .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 2.dp),
                                         )
                                     }
-                                    Column(Modifier.padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Column(Modifier.weight(1f).padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(candidate.name, color = theme.ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         candidate.disambiguation?.takeIf { it.isNotBlank() }?.let {
                                             Text(it, color = theme.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -367,6 +377,8 @@ internal fun ReviewSuggestionsWindow(
                                     }
                                     SkyButton("Use this", { choose(candidate) }, Modifier.fillMaxWidth(), primary = false, enabled = !busy)
                                 }
+                            }
+                            }
                             }
                         }
                         }

@@ -133,11 +133,14 @@ class ReviewWindowTest {
     private val folderB = File(root.toFile(), "Folder B")
     private var closed = 0
 
-    /** The window's content with [waiting] drive folders waiting (A, then B). */
-    private fun seeded(waiting: Int): Pair<ArtworkRepository, @Composable () -> Unit> {
+    /** The window's content with [waiting] drive folders waiting (A, with [peopleA], then B). */
+    private fun seeded(
+        waiting: Int,
+        peopleA: List<PerformerCandidate> = listOf(person("Actor one"), person("Actor two")),
+    ): Pair<ArtworkRepository, @Composable () -> Unit> {
         val art = ArtworkRepository(root, ArtworkPreferences(node))
         runBlocking {
-            if (waiting >= 1) art.saveSuggestions(ArtworkKeys.originalFolder(folderA.path), listOf(person("Actor one"), person("Actor two")))
+            if (waiting >= 1) art.saveSuggestions(ArtworkKeys.originalFolder(folderA.path), peopleA)
             if (waiting >= 2) art.saveSuggestions(ArtworkKeys.originalFolder(folderB.path), listOf(person("Actor three")))
         }
         val library = LibraryModel(WindowsMediaIndex(root.resolve("media-index.bin"))).apply {
@@ -170,6 +173,32 @@ class ReviewWindowTest {
                 buttons.forEach { b ->
                     assertTrue(b.bottom <= list.bottom + 0.5f, "at $w × $h the button is inside the list: $b, list $list")
                     assertTrue(b.width >= 100f, "at $w × $h the card is wide enough to read: ${b.width}")
+                }
+            }
+        }
+    }
+
+    // The owner's picture review (2026-11-30): a person with a note ("Also in …") had a taller card, so its Use this
+    // sat lower than its neighbours' in every theme.
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun peopleInOneRowHaveTheirUseThisButtonsInLine() {
+        val people = listOf(
+            person("Actor one"),
+            person("Actor two").copy(disambiguation = "Also in Folder name"),
+            person("Actor three with a name long enough for two lines"),
+            person("Actor four"),
+        )
+        for ((w, h) in listOf(1024 to 720, 1440 to 900)) {
+            val (_, content) = seeded(1, people)
+            runDesktopComposeUiTest(w, h) {
+                setContent(content)
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Use this").fetchSemanticsNodes().isNotEmpty() }
+                // A card the list hasn't placed yet (below the fold) reports an empty box.
+                val buttons = onAllNodesWithText("Use this").fetchSemanticsNodes().map { it.boundsInWindow }.filter { it.width > 0f }
+                val firstRow = buttons.filter { it.top < buttons.first().bottom }
+                assertTrue(firstRow.size >= 2, "at $w × $h at least two people share the first row: $buttons")
+                firstRow.forEach { b ->
+                    assertEquals(firstRow.first().top, b.top, 0.5f, "at $w × $h every Use this in the row is in line: $firstRow")
                 }
             }
         }
