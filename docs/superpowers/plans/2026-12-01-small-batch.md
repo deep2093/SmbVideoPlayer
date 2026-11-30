@@ -190,3 +190,50 @@ loading on every screen with a close popup, and Reset SkyWing.
 
 - [ ] One perf-log line per name: `search_ms`, `download_ms`, `kB`, `decode_ms`, `save_ms`; never the name, key or URL.
 - [ ] Commit: "Small batch: The portrait lookup logs how long each step takes".
+
+## Polish (owner, after the add-ons; run before Task 6's review, pictures and verify)
+
+### Task 11: Icon-only bars, Shuffle icon, a finger's hold shows the name
+
+**Files:** `SkyIcons.kt` (`SelectAll`, `LibraryAdd`), `SkyUi.kt` (`OverflowButtons` draws icons, `BarIconButton`,
+`Modifier.fingerHoldName`), `VideoViews.kt` (`FolderSelectionBar`, `SelectionBar`), `FoldersScreen.kt`, `ActorPage.kt`,
+`ActorStudio.kt`, `ContinueRow.kt`. Tests: `SelectionBarIconsTest.kt`, `FingerHoldNameTest.kt`.
+
+- `internal fun selectAllShown(picked: Int, total: Int): Boolean` = `picked < total`.
+- [ ] Tests: `theBarsShowIconsNamedForTheirAction`, `thereIsNoUnselectAll`, `selectAllGoesOnceEverythingIsPicked`,
+  `deleteIsDrawnInTheDangerColour`, `shuffleIsAnIconEverywhere` (source), `aFingerHoldShowsTheNameAndDoesNotPress`,
+  `aMouseClickStillPresses`.
+- [ ] Commit: "Small batch: The selection bars are icons".
+
+### Task 12: Watched at 90%
+
+**Files:** `WatchedStore.kt` (`WATCHED_FRACTION = 0.9`, `finishedAt`), `WindowsLibraryData.kt` (history uses
+`finishedAt`), `VideoViews.kt`, `FoldersScreen.kt`. Tests: `WatchedStoreTest.kt`, `SelectionBarIconsTest.kt`.
+
+- `internal fun watchedActions(watched: Int, videos: Int): Pair<Boolean, Boolean>` (show watched, show unwatched).
+- [ ] Tests: `finishedAtNinetyPercent`, `continueWatchingDropsAVideoPastNinetyPercent`, `markAsUnwatchedOnlyForWatchedVideos`.
+- [ ] Commit: "Small batch: A video counts as watched at 90%".
+
+### Task 13: Settings Back arrow in two panes
+
+**Files:** `SettingsScreen.kt` (`SettingsNavigation.history`, `backLabel`), `Main.kt` (`onLeave`, `leaveTo`). Test:
+`SettingsNavigationTest.kt` (or the existing Settings tests).
+
+- [ ] Tests: `twoPanesBackGoesToThePageBefore`, `twoPanesBackFromTheFirstPageLeavesSettings`, `theArrowIsNamedForWhereItGoes`.
+- [ ] Commit: "Small batch: Settings has its Back arrow in two panes too".
+
+### Task 14: Settings opens smoothly
+
+**Files:** `Navigation.kt` (`SectionEnter`), `SettingsScreen.kt` (page fade). Measure with a throwaway frame capture.
+
+- [ ] Measure: capture frames while Settings and Videos open; say whether the fade shows.
+- [ ] Tests: `theFadeStartsAfterTheFirstFrame`, `aSettingsPageFadesIn`, `noFadeWithAnimationEffectsOff`.
+- [ ] Commit: "Small batch: Settings opens with the fade".
+
+### Task 15: One corner system
+
+**Files:** `ui/theme/Tokens.kt` (`SkyRadius.inner`), every file with a hand-picked corner. Test: `CornerSystemTest.kt`.
+
+- [ ] Tests: `innerCornerIsOuterMinusTheGap`, `noHandPickedCorners` (source: no `RoundedCornerShape(<n>.dp)` or `(50)`
+  outside the thin-line list).
+- [ ] Commit: "Small batch: One corner system".

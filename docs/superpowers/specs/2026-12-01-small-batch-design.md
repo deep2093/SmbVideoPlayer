@@ -124,3 +124,51 @@ internet portrait takes too long on window app". Shown a sketch of the buttons, 
 - Android and Windows both look up one name at a time with a 1.2 s pause, so the pause isn't the difference. Measured
   before anything changes: one perf-log line per looked-up name with the search, download (ms and kB), decode and save
   times. No names, keys or addresses. A lookup with the owner's key is run only with the owner's OK.
+
+## Polish (owner, after the handheld test of the add-ons)
+
+The owner wrote: "shuffle button should be shuffle icon only everywhere", "no back button in setting still", "all of
+these selected section highlighted borders radius should match main box radius … should do this to every box in app",
+"instead of showing unselect, play, mark watched and other button full text can we just use button? … current buttons
+look too big", "mark unwatched button should only come if app can tell this videos already been played fully like 85%
+or 90%", "remove add this to folder text just icon should be fine from everywhere", "remove unselect button from
+everywhere as we already have x", "match the radius everywhere … it should be one radius shape everywhere", "when i open
+setting it just opens without any kind of animation make it animation and smooth". Shown three bar styles, the owner
+chose **icons only**. Hold-and-drag to select waits for after the phases (owner: "can add this in another phase").
+
+### Approaches (bar buttons)
+
+- **Icons only** (chosen): round icon buttons; the name shows as a tooltip on hover, after a finger holds the button, and
+  to screen readers. Smallest bar; fits a handheld without ⋮.
+- Icon with a small name under it: readable without hovering, but nearly as wide as today's buttons.
+- Icons for the common actions and words for Delete only: two styles in one bar.
+
+### Design
+
+- **Selection bars** (Videos, every Folders page, actor and Studio pages): each action is a round icon button with a
+  thin ring, at the touch size. Delete is drawn in the danger colour. Icons: Select all ✓✓ (new), Play ▶, Shuffle
+  (the Shuffle icon, not Queue), Mark as watched 👁, Mark as unwatched 👁̸, Add to folder (folder +), Add to virtual
+  folder (stack +, new), Add to Custom folders (+), Hide and Take out (⊖), Delete 🗑. What doesn't fit still goes into
+  ⋮, where the words stay. Menus keep their words everywhere.
+- **No Unselect all.** The ✕ ends selecting. Select all shows only while something on the page isn't picked.
+- **Shuffle is an icon** wherever it is a button (actor and Studio headers: a round icon next to the round ▶).
+- **A finger holding an icon button** (half a second) shows its name, and letting go then doesn't press it. Every
+  icon-only button gets this, not only the bars.
+- **Watched.** A video counts as watched once it has played to **90%** of its length (was: its last 30 s), or when you
+  mark it. The same line drops it from Continue watching and from Resume. Android uses its last 10 s, so the two apps
+  differ here (owner's choice). Records saved under the old rule between 90% and the last 30 s leave Continue watching
+  without a watched mark; nothing is migrated.
+- **Mark as watched** shows only when a picked video isn't watched; **Mark as unwatched** only when one is.
+- **Settings Back arrow, two panes.** The page gets the arrow before its breadcrumb, as one pane has. It goes back to the
+  Settings page you were on before (Settings keeps the pages you opened, while it stays open); with none, it leaves
+  Settings to the section before, as Esc does. Esc, Alt+← and the mouse back button do the same. It is named for where
+  it goes ("Back to Appearance", "Back to Home"); with nowhere to go it isn't shown.
+- **Settings opens smoothly.** Measured first: frames are captured while Settings opens, to see whether the 0.2 s fade
+  is drawn at all. If its first frames are slow, the fade starts after the first frame is drawn. Switching between
+  Settings pages fades and rises the same way. With Windows' animation effects off, nothing moves.
+- **One corner system.** Three sizes only: `SkyRadius.control` 8 dp (buttons, fields, chips, list rows, small tiles,
+  badges), `card` 12 dp (cards, bars, tab switches, picture tiles), `panel` 16 dp (panels, popups, the player's control
+  panel). Circles only for round icon buttons, dots and avatars; thin progress lines keep half their height. Something
+  that sits inside a box with a gap smaller than the box's corner takes the box's corner minus the gap
+  (`SkyRadius.inner(outer, gap)`, at least 4 dp), so the curves run side by side. The pill bars (selection bars,
+  Virtual/Custom switch, the undo note) become 12 dp boxes. A source test keeps hand-picked corners out.
