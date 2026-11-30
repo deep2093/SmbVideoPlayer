@@ -64,8 +64,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** One page of Settings. A page that comes with a later milestone is shown, greyed and dashed, but doesn't open. */
-internal class SettingsPage(val title: String, val subtitle: String, val icon: SkyIcon, val later: Boolean = false)
+/**
+ * One page of Settings. A page that comes with a later milestone is shown, greyed and dashed, but doesn't open. A
+ * [dialog] row opens a popup instead of a page (Reset SkyWing).
+ */
+internal class SettingsPage(val title: String, val subtitle: String, val icon: SkyIcon, val later: Boolean = false, val dialog: Boolean = false)
 
 internal class SettingsGroup(val name: String, val pages: List<SettingsPage>)
 
@@ -99,6 +102,8 @@ internal val SETTINGS_GROUPS = listOf(
         listOf(
             SettingsPage("Performance", "Coming soon", SkyIcon.Computer, later = true),
             SettingsPage("About", "Version and licences", SkyIcon.Info),
+            // Owner, 2026-12-01: its own row under Help; it opens the two-choice popup.
+            SettingsPage("Reset SkyWing", "Pictures only, or everything", SkyIcon.Refresh, dialog = true),
         ),
     ),
 )
@@ -149,8 +154,18 @@ internal class SettingsNavigation {
         target = null
     }
 
-    /** A search result: its page and part, with the setting ringed and focused there. The search stays. */
+    /** The Reset SkyWing popup is showing. */
+    var askReset by mutableStateOf(false)
+
+    /**
+     * A search result: its page and part, with the setting ringed and focused there. The search stays. A row that opens
+     * a popup (Reset SkyWing) opens its popup.
+     */
     fun openSetting(entry: SettingEntry) {
+        if (SETTINGS_GROUPS.any { group -> group.pages.any { it.dialog && it.title == entry.page } }) {
+            askReset = true
+            return
+        }
         openPage(entry.page)
         entry.part?.let { openPart(it) }
         target = entry.id
@@ -221,6 +236,9 @@ internal fun SettingsScreen(
     /** A page to open now (the menu's artwork line opens Artwork); [onPageOpened] says it was. */
     openPage: String? = null,
     onPageOpened: () -> Unit = {},
+    /** The two choices of Help › Reset SkyWing. */
+    onResetPictures: () -> Unit = {},
+    onResetEverything: () -> Unit = {},
     onOpenFiles: () -> Unit,
 ) {
     val adaptive = LocalAdaptive.current
@@ -269,6 +287,13 @@ internal fun SettingsScreen(
         Box(Modifier.fillMaxSize().searchKey(nav.search)) {
             if (twoPanes) SettingsTwoPanes(nav, pageContent) else SettingsOnePane(nav, pageContent)
         }
+    }
+    if (nav.askReset) {
+        ResetDialog(
+            onDismiss = { nav.askReset = false },
+            onPictures = { nav.askReset = false; onResetPictures() },
+            onEverything = { nav.askReset = false; onResetEverything() },
+        )
     }
 }
 
@@ -346,8 +371,10 @@ internal fun SettingsList(nav: SettingsNavigation, twoPanes: Boolean, modifier: 
                     modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp).semantics { heading() },
                 )
                 group.pages.forEach { page ->
-                    SettingsListRow(page, selected = twoPanes && page.title == shown, tab = twoPanes, requesters.getValue(page.title)) {
-                        nav.openPage(page.title)
+                    // A popup row is a button, never the selected tab.
+                    SettingsListRow(page, selected = twoPanes && !page.dialog && page.title == shown, tab = twoPanes && !page.dialog,
+                        requesters.getValue(page.title)) {
+                        if (page.dialog) nav.askReset = true else nav.openPage(page.title)
                     }
                 }
             }

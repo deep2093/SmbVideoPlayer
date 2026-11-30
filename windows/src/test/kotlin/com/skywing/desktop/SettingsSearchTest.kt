@@ -86,7 +86,19 @@ class SettingsSearchTest {
             .flatMap { file -> anchor.findAll(file.readText()).map { it.groupValues[1] } }.toList()
         assertTrue(used.isNotEmpty(), "no SettingAnchor found under src/main/kotlin")
         assertEquals(used.size, used.toSet().size, "an anchor is used twice: $used")
-        assertEquals(SETTINGS_INDEX.map { it.id }.sorted(), used.sorted())
+        // A row that opens a popup (Reset SkyWing) has no page: its result opens the popup.
+        val popups = SETTINGS_GROUPS.flatMap { it.pages }.filter { it.dialog }.map { it.title }
+        assertEquals(SETTINGS_INDEX.filterNot { it.page in popups }.map { it.id }.sorted(), used.sorted())
+    }
+
+    @Test fun searchingResetFindsItAndItOpensThePopup() {
+        val entry = searchSettings("reset skywing").first()
+        assertEquals("Reset SkyWing", entry.title)
+        val nav = SettingsNavigation()
+        nav.openSetting(entry)
+        assertTrue(nav.askReset)
+        assertNull(nav.open)
+        assertNull(nav.target)
     }
 
     private fun list(nav: SettingsNavigation = SettingsNavigation()): SettingsNavigation {

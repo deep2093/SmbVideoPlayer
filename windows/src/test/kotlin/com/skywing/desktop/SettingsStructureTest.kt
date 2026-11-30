@@ -42,7 +42,7 @@ class SettingsStructureTest {
                 "Library and scanning", "Folder options", "Artwork", "Network drives",
                 "Appearance", "Pages and cards",
                 "Playback", "Keyboard shortcuts",
-                "Performance", "About",
+                "Performance", "About", "Reset SkyWing",
             ),
             SETTINGS_GROUPS.flatMap { group -> group.pages.map { it.title } },
         )
@@ -59,6 +59,16 @@ class SettingsStructureTest {
         compose.onNodeWithText("Pages and cards").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals("Pages and cards", nav.open)
+    }
+
+    // Small batch (owner, 2026-12-01: Reset SkyWing gets its "Own row under Help"): the row opens the popup, no page.
+    @Test fun helpEndsWithResetSkyWingWhichOpensThePopup() {
+        val nav = SettingsNavigation()
+        compose.setContent { SettingsList(nav, twoPanes = true) }
+        compose.onNodeWithText("Reset SkyWing").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals(true, nav.askReset)
+        assertNull(nav.open)
     }
 
     @Test fun backFromAPartGoesToItsPageThenToTheList() {

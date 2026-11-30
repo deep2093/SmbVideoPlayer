@@ -106,6 +106,8 @@ fun main(args: Array<String>) {
         exitProcess(parsed.fold(Bench::run) { Bench.reject(it.message ?: "bad bench arguments") })
     }
     val mainStarted = System.currentTimeMillis()
+    // A restart after Reset everything first waits for the SkyWing it replaces to be gone (its pipe and files).
+    SkyWingReset.awaitPrevious(System.getenv(SkyWingReset.PREVIOUS_PID))
     // A second start hands its video to the SkyWing already open and exits (B38).
     val claim = SingleInstance.claim(SingleInstance.dataFolder(), args.toList())
     val checkMs = System.currentTimeMillis() - mainStarted
@@ -114,6 +116,8 @@ fun main(args: Array<String>) {
         is SingleInstance.Owner -> claim
         is SingleInstance.Alone -> null.also { System.err.println("SkyWing runs without the single-instance check: " + claim.reason) }
     }
+    // Reset everything is done here, as the only SkyWing, before any setting or file is opened.
+    SkyWingReset.finishPending()
     PerfMonitor.startIfLogging()
     // The recorder starts after the check, so it logs what came before it: Java reaching this code, then the check.
     PerfMonitor.mark("single instance", "main_ms" to PerfMonitor.sinceStart(mainStarted), "check_ms" to checkMs, "alone" to if (instance == null) 1 else 0)
@@ -140,6 +144,8 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
     }
     // Asks first while artwork loads (owner, 2026-12-01); "Close anyway" comes back here.
     val closeGuard = remember { CloseGuard() }
+    // Set by Reset everything: SkyWing starts again once this one has closed.
+    val restart = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val close: () -> Unit = {
         if (!closing) {
             closing = true
@@ -156,8 +162,18 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
                         embedded.close()
                     }
                 }
-                finally { exitApplication() }
+                finally {
+                    if (restart.get()) SkyWingReset.relaunch()
+                    exitApplication()
+                }
             }
+        }
+    }
+    // Reset everything: mark it for the next start, close as usual (nothing asks), and start again.
+    val resetEverything: () -> Unit = {
+        if (runCatching { SkyWingReset.markPending() }.isSuccess) {
+            restart.set(true)
+            close()
         }
     }
     Window(
@@ -170,7 +186,7 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
             window, embedded, closing, initialFile, handoffs = instance?.handoffs,
             onFullscreenChange = { placementSaver.fullscreen = it },
             onResetWindow = { resetWindow(window, placementStore) },
-            closeGuard = closeGuard, onCloseAnyway = close,
+            closeGuard = closeGuard, onCloseAnyway = close, onResetEverything = resetEverything,
         )
     }
 }
@@ -193,6 +209,8 @@ internal fun SkyWingWindowContent(
     /** Asks before closing while artwork loads; [onCloseAnyway] closes after all. */
     closeGuard: CloseGuard? = null,
     onCloseAnyway: () -> Unit = {},
+    /** Help › Reset SkyWing › Reset everything: closes and starts again with nothing saved. */
+    onResetEverything: () -> Unit = {},
 ) {
     var fullscreen by remember { mutableStateOf(false) }
     var theme by remember { mutableStateOf(SkyThemeStore.load()) }
@@ -224,7 +242,7 @@ internal fun SkyWingWindowContent(
             SkyWingDesktopShell(
                 awtWindow, embedded, fullscreen, closing, changeFullscreen, initialFile, initialSection,
                 theme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
-                closeGuard, onCloseAnyway,
+                closeGuard, onCloseAnyway, onResetEverything,
             )
         }
     }
@@ -253,6 +271,7 @@ private fun SkyWingDesktopShell(
     onResetWindow: () -> Unit,
     closeGuard: CloseGuard?,
     onCloseAnyway: () -> Unit,
+    onResetEverything: () -> Unit,
 ) {
     var selected by remember { mutableStateOf(initialSection) }
     var previous by remember { mutableStateOf("Home") }
@@ -836,7 +855,9 @@ private fun SkyWingDesktopShell(
                                     onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
                                     smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow,
-                                    openPage = settingsPage, onPageOpened = { settingsPage = null }) { go("Files") }
+                                    openPage = settingsPage, onPageOpened = { settingsPage = null },
+                                    onResetPictures = { playbackScope.launch { runCatching { SkyWingReset.pictures(artwork, portraits) } } },
+                                    onResetEverything = { portraits.cancel(); ThumbnailStore.stop(); onResetEverything() }) { go("Files") }
                             } } }
                             // A change that couldn't be saved: shown here only, so never over the video.
                             SaveNotice(SaveTrouble.app, Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp))
