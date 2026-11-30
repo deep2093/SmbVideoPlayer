@@ -24,6 +24,20 @@ class CornerSystemTest {
         assertEquals(4.dp, SkyRadius.inner(SkyRadius.card, 10.dp), "never under 4 dp")
     }
 
+    // The owner's three pictures: the Settings selected row, the Virtual/Custom switch and the selection bar.
+    @Test fun theOwnersThreeBoxesFollowTheRule() {
+        val settings = File("src/main/kotlin/com/skywing/desktop/SettingsScreen.kt").readText()
+            .substringAfter("private fun SettingsListRow(").substringBefore("\n}\n")
+        assertTrue("RoundedCornerShape(SkyRadius.panel)" in settings && "SkyRadius.inner(SkyRadius.panel, 8.dp)" in settings,
+            "the selected row has the page boxes' corner and its tile follows it")
+        val tabs = File("src/main/kotlin/com/skywing/desktop/FoldersScreen.kt").readText()
+        assertTrue("skyPanel(RoundedCornerShape(SkyRadius.card)).padding(4.dp)" in tabs, "the tab switch is a card with a 4 dp gap")
+        val chip = File("src/main/kotlin/com/skywing/desktop/SkyUi.kt").readText().substringAfter("internal fun SkyChip(").substringBefore("\n}\n")
+        assertTrue("SkyRadius.inner(SkyRadius.card, 4.dp)" in chip, "its chips follow the card's corner")
+        val bars = File("src/main/kotlin/com/skywing/desktop/VideoViews.kt").readText()
+        assertTrue("RoundedCornerShape(50)" !in bars && "skyPanel(RoundedCornerShape(SkyRadius.card))" in bars, "the selection bars are cards")
+    }
+
     // Every file: read from the source, so no box picks its own corner again.
     @Test fun noHandPickedCorners() {
         val rules = listOf(

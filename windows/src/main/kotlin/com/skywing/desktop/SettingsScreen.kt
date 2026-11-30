@@ -437,27 +437,30 @@ internal fun SettingsList(nav: SettingsNavigation, twoPanes: Boolean, modifier: 
 private fun SettingsListRow(page: SettingsPage, selected: Boolean, tab: Boolean, focus: FocusRequester, onClick: () -> Unit) {
     val c = LocalSkyTheme.current.colors
     val dashes = c.text.copy(alpha = 0.22f)
+    // The selected row has the page boxes' corner, and its icon tile sits 8 dp in with the corner that follows it
+    // (small batch polish, owner: "selected section highlighted borders radius should match main box radius").
+    val rowShape = RoundedCornerShape(SkyRadius.panel)
     val base = Modifier.fillMaxWidth().heightIn(min = maxOf(48.dp, LocalAdaptive.current.rowHeight))
-        .clip(RoundedCornerShape(SkyRadius.control))
+        .clip(rowShape)
         .background(if (selected) c.accentSubtle else Color.Transparent)
     val row = if (page.later) {
         base.drawBehind {
             val line = 1.dp.toPx()
             drawRoundRect(
-                dashes, cornerRadius = CornerRadius(SkyRadius.control.toPx()),
+                dashes, cornerRadius = CornerRadius(SkyRadius.panel.toPx()),
                 style = Stroke(line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
             )
         }.semantics(mergeDescendants = true) { disabled() }
     } else {
-        base.focusRequester(focus).skyClickable(onClick, role = if (tab) Role.Tab else Role.Button)
+        base.focusRequester(focus).skyClickable(onClick, role = if (tab) Role.Tab else Role.Button, ringShape = rowShape)
             .semantics { if (tab) this.selected = selected }
     }
     Row(
-        row.padding(horizontal = 10.dp, vertical = 4.dp),
+        row.padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(SkyRadius.control)).background(c.accentSubtle), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(32.dp).clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.panel, 8.dp))).background(c.accentSubtle), contentAlignment = Alignment.Center) {
             SkyIconView(page.icon, if (page.later) c.textSecondary else c.accent, size = 18.dp)
         }
         Column(Modifier.weight(1f)) {
