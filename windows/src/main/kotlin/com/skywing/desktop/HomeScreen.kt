@@ -81,15 +81,14 @@ internal fun HomeScreen(
     var info by remember { mutableStateOf<Pair<String, String>?>(null) }
     var cover by remember { mutableStateOf<CoverTarget?>(null) }
     var filing by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    // Home's grid has no selection; Continue watching's cards get the row's own Select.
-    val videoMenu: (WindowsMediaEntry, List<WindowsMediaEntry>, (() -> Unit)?) -> List<MenuAction> = { entry, queue, select ->
+    // Home's grid has no selection; Continue watching's cards are picked by a hold or Ctrl+Space (the row's own).
+    val videoMenu: (WindowsMediaEntry, List<WindowsMediaEntry>) -> List<MenuAction> = { entry, queue ->
         if (organizer == null) emptyList() else libraryVideoMenu(
             entry, queue, history, marks, artwork, artworkOn, onPlay, onResumeQueue, onSetWatched, onRename,
             changePicture = { cover = videoCoverTarget(entry) },
             addToFolder = { filing = false to entry.path },
             addToVirtual = { filing = true to entry.path },
             details = { scope.launch { info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
-            select = select,
             onDelete = onDelete,
         )
     }
@@ -128,7 +127,7 @@ internal fun HomeScreen(
                             ContinueRow(
                                 continueItems, cardWidth = continueWidth,
                                 onOpen = { entry, record -> onResume(entry.file, record.position) },
-                                menu = { entry, select -> videoMenu(entry, queue, select) },
+                                menu = { entry -> videoMenu(entry, queue) },
                                 onRemove = { chosen ->
                                     val files = chosen.map { it.file }
                                     onHideFromContinue(files)
@@ -147,7 +146,7 @@ internal fun HomeScreen(
                     val shown = recent.take(columns * 2)
                     items(shown, key = { "recent:" + it.path.lowercase() }) { entry ->
                         var open by remember { mutableStateOf(false) }
-                        val options = { videoMenu(entry, recent, null) }
+                        val options = { videoMenu(entry, recent) }
                         Box {
                             VideoCard(
                                 entry = entry, onClick = { onPlay(entry.file, recent.map { it.file }) },

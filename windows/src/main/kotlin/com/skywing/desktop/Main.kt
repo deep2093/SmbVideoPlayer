@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.skywing.desktop.ui.adaptive.Adaptive
 import com.skywing.desktop.ui.adaptive.InputMode
 import com.skywing.desktop.ui.adaptive.LocalAdaptive
+import com.skywing.desktop.ui.adaptive.LocalLiveInput
 import com.skywing.desktop.ui.adaptive.NavigationShape
 import com.skywing.desktop.ui.adaptive.LocalFocusVisible
 import com.skywing.desktop.ui.adaptive.followFocusVisibility
@@ -754,7 +755,11 @@ private fun SkyWingDesktopShell(
 
     @OptIn(ExperimentalComposeUiApi::class)
     val takesDrop: (DragAndDropEvent) -> Boolean = { it.awtTransferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor) }
-    CompositionLocalProvider(LocalAdaptive provides adaptive, LocalFocusVisible provides focusVisible.value, LocalLibraryViews provides libraryViews) {
+    val liveInput = remember(inputMode) { { inputMode.value } }
+    CompositionLocalProvider(
+        LocalAdaptive provides adaptive, LocalLiveInput provides liveInput, LocalFocusVisible provides focusVisible.value,
+        LocalLibraryViews provides libraryViews,
+    ) {
         Box(Modifier.fillMaxSize().skyWallpaper(theme).followInputMode(inputMode).followFocusVisibility(focusVisible).dragAndDropTarget(shouldStartDragAndDrop = takesDrop, target = videoDrop)) {
             Row(Modifier.fillMaxSize()) {
                 // The rail by width (M3 design brief 5.2); the video's SwingPanel below keeps its one place in the tree.

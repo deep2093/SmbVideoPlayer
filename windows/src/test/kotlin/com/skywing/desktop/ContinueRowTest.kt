@@ -3,6 +3,7 @@ package com.skywing.desktop
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,18 +20,22 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.skywing.desktop.ui.adaptive.InputMode
+import com.skywing.desktop.ui.adaptive.LocalLiveInput
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
@@ -64,15 +69,18 @@ class ContinueRowTest {
     private fun row(
         count: Int,
         width: Dp = 600.dp,
-        menu: (WindowsMediaEntry, () -> Unit) -> List<MenuAction> = { _, _ -> emptyList() },
+        menu: (WindowsMediaEntry) -> List<MenuAction> = { emptyList() },
+        input: InputMode = InputMode.Mouse,
     ) {
         val items = (1..count).map(::item)
         compose.setContent {
-            Box(Modifier.width(width)) {
-                ContinueRow(
-                    items, cardWidth = 200.dp, onOpen = { entry, _ -> opened += entry.title() }, menu = menu,
-                    onRemove = { chosen -> removed.add(chosen.map { it.title() }) },
-                )
+            CompositionLocalProvider(LocalLiveInput provides { input }) {
+                Box(Modifier.width(width)) {
+                    ContinueRow(
+                        items, cardWidth = 200.dp, onOpen = { entry, _ -> opened += entry.title() }, menu = menu,
+                        onRemove = { chosen -> removed.add(chosen.map { it.title() }) },
+                    )
+                }
             }
         }
         compose.waitForIdle()
@@ -110,7 +118,7 @@ class ContinueRowTest {
         val state = androidx.compose.foundation.lazy.LazyListState()
         compose.setContent {
             Box(Modifier.width(600.dp)) {
-                ContinueRow(items, cardWidth = 200.dp, onOpen = { _, _ -> }, menu = { _, _ -> emptyList() }, onRemove = {}, state = state)
+                ContinueRow(items, cardWidth = 200.dp, onOpen = { _, _ -> }, menu = { emptyList() }, onRemove = {}, state = state)
             }
         }
         compose.waitForIdle()
@@ -195,6 +203,40 @@ class ContinueRowTest {
 
     /** The card's tick for screen readers: null while nothing is being selected. */
     private fun ticked(title: String) = compose.onNodeWithText(title).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected)
+
+    // Hold to select (owner, 2026-11-30, after the OneXPlayer test): a hold picks the card and starts selecting; the
+    // menu (a right click, or the controller's trigger) no longer has Select.
+
+    @Test fun holdingACardWithAFingerStartsSelectingWithIt() {
+        row(4, width = 1000.dp)
+        compose.onNodeWithText("Clip 3").performTouchInput { longClick(center) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        assertEquals(true, ticked("Clip 3"))
+        assertEquals(0, compose.onAllNodes(hasAnyAncestor(isPopup())).fetchSemanticsNodes().size, "no menu opened")
+    }
+
+    @Test fun holdingACardWithTheMouseStartsSelectingToo() {
+        row(4, width = 1000.dp)
+        compose.onNodeWithText("Clip 2").performMouseInput { longClick(center) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        assertEquals(true, ticked("Clip 2"))
+    }
+
+    @Test fun ctrlSpaceOnAFocusedCardPicksIt() {
+        row(4, width = 1000.dp)
+        val card = compose.onNodeWithText("Clip 2")
+        card.requestFocus()
+        card.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        assertEquals(true, ticked("Clip 2"))
+        assertEquals(emptyList(), opened)
+    }
 
     @Test fun ctrlClickSelectsACardWithoutOpeningIt() {
         row(4, width = 1000.dp)
@@ -292,25 +334,24 @@ class ContinueRowTest {
         assertEquals(null, ticked("Clip 2"))
     }
 
-    @Test fun theCardMenusSelectStartsTheRowsSelection() {
-        row(4, width = 1000.dp, menu = { _, select -> listOf(MenuAction("Select", SkyIcon.SelectBox, action = select)) })
+    @Test fun aRightClickWindowsMadeFromAFingerHoldSelects() {
+        row(4, width = 1000.dp, input = InputMode.Touch)
         compose.onNodeWithText("Clip 3").performMouseInput { rightClick(center) }
-        compose.waitForIdle()
-        compose.onNodeWithText("Select").performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText("1 selected").assertIsDisplayed()
         assertEquals(true, ticked("Clip 3"))
+        assertEquals(0, compose.onAllNodes(hasAnyAncestor(isPopup())).fetchSemanticsNodes().size, "no menu opened")
     }
 
-    /** A row whose videos the test changes, as Remove and Undo do; the menu offers Select. */
+    /** A row whose videos the test changes, as Remove and Undo do. */
     private fun liveRow(all: List<Pair<WindowsMediaEntry, WindowsWatchRecord>>, width: Dp = 600.dp): (List<Pair<WindowsMediaEntry, WindowsWatchRecord>>) -> Unit {
         var items by mutableStateOf(all)
         compose.setContent {
             Box(Modifier.width(width)) {
                 ContinueRow(
                     items, cardWidth = 200.dp, onOpen = { entry, _ -> opened += entry.title() },
-                    menu = { _, select -> listOf(MenuAction("Select", SkyIcon.SelectBox, action = select)) },
+                    menu = { emptyList() },
                     onRemove = { chosen -> items = items.filterNot { it.first in chosen } },
                 )
             }
@@ -351,7 +392,7 @@ class ContinueRowTest {
         card.performKeyInput { keyUp(Key.CtrlLeft) }
         compose.waitForIdle()
         // The menu goes; then Enter on the card opens it, as with no Ctrl.
-        compose.onNode(hasText("Select") and hasAnyAncestor(isPopup())).performKeyInput { pressKey(Key.Escape) }
+        compose.onNode(hasText("Remove from Continue watching") and hasAnyAncestor(isPopup())).performKeyInput { pressKey(Key.Escape) }
         compose.waitForIdle()
         card.requestFocus()
         card.performKeyInput { pressKey(Key.Enter) }
@@ -363,9 +404,7 @@ class ContinueRowTest {
 
     @Test fun removingTheOnlyPickedCardFromItsMenuEndsSelecting() {
         liveRow((1..4).map(::item), width = 1000.dp)
-        compose.onNodeWithText("Clip 3").performMouseInput { rightClick(center) }
-        compose.waitForIdle()
-        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Clip 3").performTouchInput { longClick(center) }
         compose.waitForIdle()
         compose.onNodeWithText("1 selected").assertIsDisplayed()
 
@@ -440,9 +479,7 @@ class ContinueRowTest {
         // Otherwise the next Esc would go on ending a selection nobody can see.
         val hub = HubState()
         home(mutableListOf(), hub = hub)
-        compose.onNodeWithText("9:00 left").performMouseInput { rightClick(center) }
-        compose.waitForIdle()
-        compose.onNode(hasText("Select") and hasAnyAncestor(isPopup())).performClick()
+        compose.onNodeWithText("9:00 left").performTouchInput { longClick(center) }
         compose.waitForIdle()
         assertTrue(hub.continuePicks.active)
 
@@ -473,12 +510,10 @@ class ContinueRowTest {
         assertEquals(listOf("Half Watched.mkv"), back.map { it.name })
     }
 
-    @Test fun selectInAHomeContinueCardsMenuStartsTheRowsSelection() {
+    @Test fun holdingAHomeContinueCardStartsTheRowsSelection() {
         home(mutableListOf())
 
-        compose.onNodeWithText("9:00 left").performMouseInput { rightClick(center) }
-        compose.waitForIdle()
-        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("9:00 left").performTouchInput { longClick(center) }
         compose.waitForIdle()
 
         compose.onNodeWithText("1 selected").assertIsDisplayed()
@@ -500,10 +535,8 @@ class ContinueRowTest {
         }
         compose.waitForIdle()
 
-        // The Continue watching card is the one that says how far it got; the page's bar has a Select of its own.
-        compose.onNodeWithText("1:00 of 10:00").performMouseInput { rightClick(center) }
-        compose.waitForIdle()
-        compose.onNode(hasText("Select") and hasAnyAncestor(isPopup())).performClick()
+        // The Continue watching card is the one that says how far it got.
+        compose.onNodeWithText("1:00 of 10:00").performTouchInput { longClick(center) }
         compose.waitForIdle()
 
         compose.onNodeWithText("in Continue watching").assertIsDisplayed()
@@ -518,6 +551,7 @@ class ContinueRowTest {
         compose.onNodeWithText("9:00 left").performMouseInput { rightClick(center) }
         compose.waitForIdle()
         compose.onNodeWithText("Play from start").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodes(hasText("Select") and hasAnyAncestor(isPopup())).fetchSemanticsNodes().size, "no Select in the menu")
         compose.onNodeWithText("Remove from Continue watching").performClick()
         compose.waitForIdle()
         assertEquals(listOf("Half Watched.mkv"), hidden.map { it.name })
@@ -527,6 +561,51 @@ class ContinueRowTest {
         compose.waitForIdle()
         compose.onNodeWithText("Play from start").assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Remove from Continue watching").fetchSemanticsNodes().size)
+    }
+
+    /** The Videos page with two videos on this PC, the first half watched; returns the grid's selection. */
+    private fun videosPage(): SelectionState {
+        val half = folder.resolve("Video 1.mkv").toFile()
+        val other = folder.resolve("Video 2.mkv").toFile()
+        val store = WindowsMediaIndex(folder.resolve("media-index.bin")).apply {
+            replaceSource("PC", "PC", "This PC", listOf(half, other).map { FoundVideo(it, 1, 2) })
+        }
+        val library = LibraryModel(store).also { runBlocking { it.reload() } }
+        val organizer = Organizer(FolderOrganizerStore(folder.resolve("folders.bin")))
+        val history = mapOf(half.path.lowercase() to WindowsWatchRecord(half.path, 60.0, 600.0, updated = 1))
+        val grid = SelectionState()
+        compose.setContent {
+            VideosScreen(library, organizer, HubState(), grid, history, { _, _ -> }, { }, { _, _ -> }, {}, onAddFolder = {})
+        }
+        compose.waitForIdle()
+        return grid
+    }
+
+    @Test fun theVideosBarHasNoSelect() {
+        videosPage()
+        assertEquals(0, compose.onAllNodesWithText("Select").fetchSemanticsNodes().size)
+    }
+
+    @Test fun holdingAVideoInTheVideosGridSelectsIt() {
+        val grid = videosPage()
+        // Video 2 is only in the grid: it was never started, so it is not in Continue watching.
+        compose.onAllNodesWithText("Video 2")[0].performTouchInput { longClick(center) }
+        compose.waitForIdle()
+
+        assertTrue(grid.active, "the grid is selecting")
+        assertEquals(1, grid.paths.size)
+        assertEquals(0, compose.onAllNodes(hasAnyAncestor(isPopup())).fetchSemanticsNodes().size, "no menu opened")
+    }
+
+    @Test fun ctrlSpaceOnAVideoInTheVideosGridPicksIt() {
+        val grid = videosPage()
+        val card = compose.onAllNodesWithText("Video 2")[0]
+        card.requestFocus()
+        card.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
+        compose.waitForIdle()
+
+        assertTrue(grid.active, "the grid is selecting")
+        assertEquals(1, grid.paths.size)
     }
 
     @Test fun removedVideosAreLeftOutNewestFirst() {

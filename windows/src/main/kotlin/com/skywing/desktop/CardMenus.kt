@@ -21,14 +21,14 @@ internal class VideoMenuActions(
     val rename: () -> Unit,
     val showInExplorer: () -> Unit,
     val details: () -> Unit,
-    val select: () -> Unit,
     /** Delete… (Del): null where the page can't delete, and the item is left out. */
     val delete: (() -> Unit)? = null,
 )
 
 /**
  * The menu of a video card, made for a PC (canvas board 1): play, watched, Add to › / picture / rename, then File
- * Explorer / Details / Select, and Delete last in the danger colour. Resume comes first when it is half watched.
+ * Explorer / Details, and Delete last in the danger colour. Resume comes first when it is half watched. No Select: a
+ * hold or Ctrl+Space picks the card (owner, 2026-11-30).
  */
 internal fun videoMenu(state: VideoMenuState, actions: VideoMenuActions): List<MenuAction> = listOfNotNull(
     MenuAction(
@@ -52,7 +52,6 @@ internal fun videoMenu(state: VideoMenuState, actions: VideoMenuActions): List<M
     MenuAction("Rename file…", SkyIcon.Edit, shortcut = "F2", action = actions.rename),
     MenuAction("Show in File Explorer", SkyIcon.Folder, dividerBefore = true, action = actions.showInExplorer),
     MenuAction("Details", SkyIcon.Info, shortcut = "Alt+Enter", action = actions.details),
-    MenuAction("Select", SkyIcon.SelectBox, action = actions.select),
     actions.delete?.let { MenuAction("Delete…", SkyIcon.Delete, shortcut = "Del", dividerBefore = true, danger = true, action = it) },
 )
 
@@ -93,7 +92,6 @@ internal fun actorMenu(state: ActorMenuState, actions: ActorMenuActions): List<M
         )
     },
     MenuAction("Details", SkyIcon.Info, shortcut = "Alt+Enter", action = actions.details),
-    MenuAction("Select", SkyIcon.SelectBox, action = actions.select),
     MenuAction(
         if (state.removal == ActorRemoval.HIDE) "Hide from ${state.folderName}" else "Take out of ${state.folderName}…",
         SkyIcon.VisibilityOff, dividerBefore = true, action = actions.remove,
@@ -140,7 +138,7 @@ internal fun resumePosition(history: Map<String, WindowsWatchRecord>, entry: Win
 
 /**
  * The menu of a video card on any library page, so it is the same everywhere. A step 1 call: the picture hint only
- * says whether a picture was chosen; step 2's dialog names the exact source. [select] null leaves Select out.
+ * says whether a picture was chosen; step 2's dialog names the exact source.
  */
 internal fun libraryVideoMenu(
     entry: WindowsMediaEntry,
@@ -157,7 +155,6 @@ internal fun libraryVideoMenu(
     addToFolder: () -> Unit,
     addToVirtual: () -> Unit,
     details: () -> Unit,
-    select: (() -> Unit)?,
     /** Asks to delete the video (the page shows the warning first); null leaves Delete out. */
     onDelete: ((List<File>) -> Unit)? = null,
 ): List<MenuAction> {
@@ -180,10 +177,9 @@ internal fun libraryVideoMenu(
             rename = { onRename(entry.file) },
             showInExplorer = { showInExplorer(entry.file, select = true) },
             details = details,
-            select = select ?: {},
             delete = onDelete?.let { ask -> { ask(listOf(entry.file)) } },
         ),
-    ).filter { select != null || it.label != "Select" }
+    )
 }
 
 /** The text of a video's Details; its length is read off the screen thread (the store loads its file on first use). */

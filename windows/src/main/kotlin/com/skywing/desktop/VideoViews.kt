@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import com.skywing.desktop.ui.adaptive.Adaptive
 import com.skywing.desktop.ui.adaptive.AutoColumns
+import com.skywing.desktop.ui.adaptive.InputMode
 import com.skywing.desktop.ui.adaptive.LocalAdaptive
+import com.skywing.desktop.ui.adaptive.LocalLiveInput
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -464,23 +466,31 @@ private fun TileView(
 ) {
     var menu by remember { mutableStateOf(false) }
     val window = LocalWindowInfo.current
-    fun cardKeys(items: () -> List<MenuAction>) = focus.cardKeys(items) { menu = true }
+    val input = LocalLiveInput.current
+    val echo = remember { HoldEcho() }
+    fun cardKeys(items: () -> List<MenuAction>, select: (() -> Unit)?) = focus.cardKeys(items, select) { menu = true }
     fun modified(): Boolean = onModifiedClick(tile, window.keyboardModifiers.isCtrlPressed, window.keyboardModifiers.isShiftPressed)
+    // A hold picks the card; a right click opens its menu, unless Windows made it from a finger hold ([cardPress]).
+    fun press(rightClick: Boolean, selected: Boolean?, select: (() -> Unit)?, items: () -> List<MenuAction>) {
+        if (!echo.take(rightClick, nowMs())) return
+        when (cardPress(rightClick, input() == InputMode.Touch, selected != null, select != null, items().isNotEmpty())) {
+            CardPress.SELECT -> select?.invoke()
+            CardPress.MENU -> menu = true
+            CardPress.NONE -> Unit
+        }
+    }
     when (tile) {
         is LabelTile -> SectionLabel(tile.title, Modifier.padding(top = 4.dp))
         is FolderTile -> Box {
             FolderCard(
                 tile.title, tile.detail, tile.coverKey, tile.coverVideos,
                 onClick = { if (!modified()) { if (tile.selected != null) tile.onSelect?.invoke() else tile.onOpen() } },
-                onLongClick = {
-                    if (tile.selected != null) tile.onSelect?.invoke()
-                    else if (tile.menu().isNotEmpty()) menu = true
-                    else tile.onSelect?.invoke()
-                },
+                onLongClick = { press(false, tile.selected, tile.onSelect, tile.menu) },
+                onRightClick = { press(true, tile.selected, tile.onSelect, tile.menu) },
                 listMode = view.list,
                 aspect = view.folderAspect,
                 selected = tile.selected,
-                modifier = cardKeys(tile.menu),
+                modifier = cardKeys(tile.menu, tile.onSelect),
                 actor = tile.actor,
                 dot = tile.dot,
                 initials = tile.initials,
@@ -496,33 +506,83 @@ private fun TileView(
                 listMode = view.list,
                 aspect = view.videoAspect,
                 badges = tile.badges,
-                modifier = cardKeys(tile.menu),
+                modifier = cardKeys(tile.menu, tile.onSelect),
                 onClick = {
                     if (!modified()) {
                         if (tile.selected != null) tile.onSelect?.invoke()
                         else tile.open?.invoke() ?: onPlay(tile.entry.file, tile.queue.map { it.file })
                     }
                 },
-                onLongClick = {
-                    if (tile.selected != null) tile.onSelect?.invoke()
-                    else if (tile.menu().isNotEmpty()) menu = true
-                    else tile.onSelect?.invoke()
-                },
+                onLongClick = { press(false, tile.selected, tile.onSelect, tile.menu) },
+                onRightClick = { press(true, tile.selected, tile.onSelect, tile.menu) },
             )
             SkyMenu(menu, { menu = false }, if (menu) tile.menu() else emptyList())
         }
     }
 }
 
-/** Keys on a focused card: its menu's shortcuts (F2, Alt+Enter), and Shift+F10 or the menu key for [openMenu]. */
-internal fun Modifier.cardKeys(items: () -> List<MenuAction>, openMenu: () -> Unit): Modifier = onPreviewKeyEvent { event ->
-    val shortcut = if (event.type == KeyEventType.KeyDown) cardKeyShortcut(event.key, event.isAltPressed, event.isShiftPressed) else null
+/** What a hold or a right click on a card does ([cardPress]). */
+internal enum class CardPress { SELECT, MENU, NONE }
+
+/**
+ * What a hold or a right click on a card does (owner, 2026-11-30, after the OneXPlayer test): a hold picks the card and
+ * starts selecting; a right click (a mouse, or the handheld's trigger) opens its menu, which has no Select. Windows turns
+ * a finger hold into a right click, so a right click while the input is [touch] counts as a hold. While [selecting],
+ * both pick or unpick. A card that can't be selected opens its menu; one with no menu is selected.
+ */
+internal fun cardPress(rightClick: Boolean, touch: Boolean, selecting: Boolean, canSelect: Boolean, hasMenu: Boolean): CardPress = when {
+    !canSelect -> if (hasMenu) CardPress.MENU else CardPress.NONE
+    selecting || !rightClick || touch || !hasMenu -> CardPress.SELECT
+    else -> CardPress.MENU
+}
+
+/**
+ * Keys on a focused card: its menu's shortcuts (F2, Alt+Enter), Shift+F10 or the menu key for [openMenu], and Ctrl+Space
+ * for [select] (pick or unpick, as in File Explorer), since the menu has no Select.
+ */
+internal fun Modifier.cardKeys(items: () -> List<MenuAction>, select: (() -> Unit)? = null, openMenu: () -> Unit): Modifier = onPreviewKeyEvent { event ->
+    val down = event.type == KeyEventType.KeyDown
+    val shortcut = if (down) cardKeyShortcut(event.key, event.isAltPressed, event.isShiftPressed) else null
     when {
+        select != null && down && isSelectKey(event.key, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed) -> {
+            select()
+            true
+        }
         shortcut == null -> false
         shortcut == MENU_KEY -> items().isNotEmpty().also { if (it) openMenu() }
         else -> shortcutAction(items(), shortcut)?.let { it.action(); true } ?: false
     }
 }
+
+/**
+ * One finger hold may reach a card twice: Compose's own long press, then the right click Windows makes from the same
+ * hold when the finger lifts. [take] drops the first right click within [WINDOW_MS] of the card's hold, so the card
+ * isn't picked and then unpicked again; everything else counts.
+ */
+internal class HoldEcho {
+    private var heldAt: Long? = null
+
+    /** Whether this press counts: a hold always; a right click unless it echoes the hold just before it. */
+    fun take(rightClick: Boolean, now: Long): Boolean {
+        if (!rightClick) {
+            heldAt = now
+            return true
+        }
+        val held = heldAt
+        heldAt = null
+        return held == null || now - held > WINDOW_MS
+    }
+
+    companion object {
+        const val WINDOW_MS = 1500L
+    }
+}
+
+/** A clock for [HoldEcho] that doesn't jump when the wall clock is set. */
+internal fun nowMs(): Long = System.nanoTime() / 1_000_000
+
+/** Ctrl+Space, and nothing else held: picks or unpicks the focused card. */
+internal fun isSelectKey(key: Key, ctrl: Boolean, alt: Boolean, shift: Boolean): Boolean = key == Key.Spacebar && ctrl && !alt && !shift
 
 /** What [cardKeyShortcut] answers for Shift+F10 and the menu key: open the card's menu. */
 internal const val MENU_KEY = "Menu"
@@ -660,6 +720,16 @@ internal fun VideoGridView(
             }
         }
     }
+    val input = LocalLiveInput.current
+    // A hold picks the video; a right click opens [openMenu], unless Windows made it from a finger hold ([cardPress]).
+    fun press(rightClick: Boolean, entry: WindowsMediaEntry, echo: HoldEcho, openMenu: () -> Unit) {
+        if (!echo.take(rightClick, nowMs())) return
+        when (cardPress(rightClick, input() == InputMode.Touch, selection.active, canSelect = true, hasMenu = menu(entry).isNotEmpty())) {
+            CardPress.SELECT -> selection.toggle(entry.path)
+            CardPress.MENU -> openMenu()
+            CardPress.NONE -> Unit
+        }
+    }
     // One Tab stop, as the folder grids (spec 5.10): Tab leaves the grid at once and the arrows move between cards.
     val exits = remember { TabExits() }
     val focusManager = LocalFocusManager.current
@@ -685,6 +755,7 @@ internal fun VideoGridView(
             }
             items(entries, key = { it.path.lowercase() }) { entry ->
                 var open by remember { mutableStateOf(false) }
+                val echo = remember { HoldEcho() }
                 Box {
                     VideoCard(
                         entry = entry,
@@ -692,18 +763,14 @@ internal fun VideoGridView(
                         selected = if (selection.active) entry.path in selection.paths else null,
                         listMode = view.list,
                         aspect = view.videoAspect,
-                        modifier = Modifier.cardKeys({ menu(entry) }) { open = true },
+                        modifier = Modifier.cardKeys({ menu(entry) }, { selection.toggle(entry.path) }) { open = true },
                         onClick = {
                             if (modifiedClick(entry)) Unit
                             else if (selection.active) selection.toggle(entry.path)
                             else onOpen?.invoke(entry) ?: onPlay(entry.file, entries.map { it.file })
                         },
-                        onLongClick = {
-                            // Hold or right click: the card's options, or picking while selecting.
-                            if (selection.active) selection.toggle(entry.path)
-                            else if (menu(entry).isNotEmpty()) open = true
-                            else selection.toggle(entry.path)
-                        },
+                        onLongClick = { press(false, entry, echo) { open = true } },
+                        onRightClick = { press(true, entry, echo) { open = true } },
                     )
                     if (open) SkyMenu(true, { open = false }, menu(entry))
                 }

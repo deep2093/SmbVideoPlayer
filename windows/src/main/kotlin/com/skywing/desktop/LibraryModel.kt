@@ -49,19 +49,15 @@ internal class LibraryModel(val store: WindowsMediaIndex) {
     }
 }
 
-/** Which videos are ticked. Selecting starts with a long press (or the Select button) and ends when cleared. */
+/** Which videos are ticked. Selecting starts with a hold, Ctrl+Space or a Ctrl/Shift click, and ends when cleared. */
 internal class SelectionState {
     var active by mutableStateOf(false)
     var paths by mutableStateOf(emptySet<String>())
 
+    /** Picks or unpicks [path]; unpicking the last one ends selecting, as on the folder pages. */
     fun toggle(path: String) {
         paths = if (path in paths) paths - path else paths + path
-        active = true
-    }
-
-    fun begin(path: String) {
-        paths = paths + path
-        active = true
+        active = paths.isNotEmpty()
     }
 
     fun clear() {
@@ -102,9 +98,6 @@ internal class HubState {
      */
     val onActorPage: Boolean get() = drivePath == null &&
         if (tab == 0) matchId == null && ownId != null && ownGroup != null else setId != null && setGroup != null
-
-    /** A card to tick ([page] to key) once the next move has ended any selection: Select on an actor page ticks it on the grid. */
-    var tickAfterMove: Pair<String, String>? = null
 
     /** The actor page's own actor was renamed (old identity to new): once the old one is gone, the page goes to the new one. */
     var renamedActor: Pair<String, String>? = null

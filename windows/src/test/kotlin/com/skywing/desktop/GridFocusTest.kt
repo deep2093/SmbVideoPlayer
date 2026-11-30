@@ -36,6 +36,13 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -782,6 +789,59 @@ class GridFocusTest {
         compose.onNodeWithText("Back").assertIsFocused()
     }
 
+    // Hold to select (owner, 2026-11-30, after the OneXPlayer test): a hold picks a card and starts selecting, the menu
+    // (a right click, or the controller's trigger) has no Select, the bars have no Select, and Add is a + button.
+
+    private fun popupCount() = compose.onAllNodes(hasAnyAncestor(isPopup())).fetchSemanticsNodes().size
+
+    @Test fun holdingAnActorCardStartsSelectingInsteadOfOpeningItsMenu() {
+        showVirtualFolder(width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Ada Moss").performTouchInput { longClick(center) }
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodesWithText("1 selected").fetchSemanticsNodes().isNotEmpty(), "the selection bar shows")
+        assertEquals(0, popupCount(), "no menu opened")
+    }
+
+    @Test fun ctrlSpaceOnAnActorCardPicksIt() {
+        showVirtualFolder(width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Ada Moss").requestFocus()
+        focused().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodesWithText("1 selected").fetchSemanticsNodes().isNotEmpty(), "the selection bar shows")
+    }
+
+    @Test fun aRightClickOnAnActorCardOpensItsMenuWithoutSelect() {
+        showVirtualFolder(width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Ada Moss").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodes(hasText("Details") and hasAnyAncestor(isPopup())).fetchSemanticsNodes().isNotEmpty(), "the menu opened")
+        assertEquals(0, compose.onAllNodes(hasText("Select") and hasAnyAncestor(isPopup())).fetchSemanticsNodes().size)
+    }
+
+    @Test fun aVirtualFolderPagesBarHasNoSelectAndAddIsAPlusButton() {
+        showVirtualFolder(width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(0, compose.onAllNodesWithText("Select").fetchSemanticsNodes().size)
+        val add = compose.onNodeWithText("Add").getBoundsInRoot()
+        assertTrue(add.right - add.left <= 48.dp, "Add is an icon-sized button, not " + (add.right - add.left))
+    }
+
+    @Test fun theVirtualFoldersListHasNoSelectAndAddIsAPlusButton() {
+        showVirtualFolder(open = false, width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Mix").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(0, compose.onAllNodesWithText("Select").fetchSemanticsNodes().size)
+        val add = compose.onNodeWithText("Add").getBoundsInRoot()
+        assertTrue(add.right - add.left <= 48.dp, "Add is an icon-sized button, not " + (add.right - add.left))
+    }
+
     /** Opens Ada's actor page on the Virtual folder screen and runs [item] of its Actor options menu with Enter. */
     private fun chooseOnAdasPage(item: String) {
         showVirtualFolder()
@@ -802,19 +862,14 @@ class GridFocusTest {
         assertEquals("Bea Lund", focusedText())
     }
 
-    @Test fun selectOnAnActorsPageLeavesTheFocusOnItsTickedCard() {
-        chooseOnAdasPage("Select")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Bea Lund").fetchSemanticsNodes().isNotEmpty() }
-        compose.waitForIdle()
-        assertEquals("Ada Moss", focusedText())
-    }
-
     @Test fun endingASelectionOnAnActorsPageLeavesTheFocusOnAVideoCard() {
         showVirtualFolder()
         click("Ada Moss")
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss - two").fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
-        chooseByKeys("Ada Moss - two", "Select")
+        compose.onNodeWithText("Ada Moss - two").requestFocus()
+        focused().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
+        compose.waitForIdle()
         compose.onNodeWithText("Stop selecting").requestFocus()
         focused().performKeyInput { pressKey(Key.Enter) }
         compose.waitForIdle()

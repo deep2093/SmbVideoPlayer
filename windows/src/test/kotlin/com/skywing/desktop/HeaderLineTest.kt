@@ -38,7 +38,6 @@ class HeaderLineTest {
         optional = listOf(
             BarButton(MenuAction("Rename folder", SkyIcon.Edit), iconOnly = true),
             BarButton(MenuAction("New folder inside", SkyIcon.Add), iconOnly = true),
-            BarButton(MenuAction("Select", SkyIcon.SelectBox)),
         ),
         more = listOf(MenuAction("Add or remove files/folders…", SkyIcon.FolderAdd)),
         primary = { SkyButton("Play all", {}, Modifier.testTag("play"), icon = SkyIcon.Play) },
@@ -72,21 +71,21 @@ class HeaderLineTest {
     }
 
     @Test fun anOpenedFolderKeepsOneLineAtTheNarrowestWindow() {
-        // 640 dp less the page's own padding.
+        // 640 dp less the page's own padding. With Select gone from the bar (owner, 2026-11-30), its two icon buttons fit.
         show(608.dp) { OpenedFolder() }
         assertPlayAllWhole()
         assertOnTheTitlesLine()
-        assertTrue(!shown("Rename folder") && !shown("New folder inside"), "the buttons that don't fit are not on the bar")
+        assertTrue(shown("Rename folder") && shown("New folder inside"), "the icon buttons stay on the bar")
         compose.onNode(hasText("Folder options") and hasClickAction()).performClick()
         compose.waitForIdle()
-        listOf("Rename folder", "New folder inside", "Add or remove files/folders…").forEach { assertTrue(shown(it), "the ⋮ has $it") }
+        assertTrue(shown("Add or remove files/folders…"), "the ⋮ has Add or remove files/folders…")
     }
 
     @Test fun anOpenedFolderShowsItsButtonsWhenThereIsRoom() {
         show(1100.dp) { OpenedFolder() }
         assertPlayAllWhole()
         assertOnTheTitlesLine()
-        assertTrue(shown("Rename folder") && shown("New folder inside") && shown("Select"))
+        assertTrue(shown("Rename folder") && shown("New folder inside"))
         assertEquals(node("line").boundsInRoot.right, node("play").boundsInRoot.right, 0.5f, "Play all ends the line")
     }
 
@@ -97,11 +96,10 @@ class HeaderLineTest {
         assertOnTheTitlesLine()
     }
 
-    /** The Videos page's second line: the source chips, then Select, View, the ⋮ (Sort by) and Play all. */
+    /** The Videos page's second line: the source chips, then View, the ⋮ (Sort by) and Play all (no Select, 2026-11-30). */
     @Composable
     private fun VideosToolbar() = ToolbarLine(
         lead = { SkyChipBar(listOf("All", "This PC", "Network"), 0, {}) },
-        optional = listOf(BarButton(MenuAction("Select", SkyIcon.SelectBox))),
         more = listOf(MenuAction("Sort by", SkyIcon.Sort, hint = "Name")),
         primary = { SkyButton("Play all", {}, Modifier.testTag("play"), icon = SkyIcon.Play) },
     ) {
@@ -116,10 +114,9 @@ class HeaderLineTest {
         assertTrue(node("play").boundsInRoot.top < chips().bottom, "the buttons stay on the chips' line")
     }
 
-    @Test fun theVideosToolbarShowsSelectWhenThereIsRoom() {
+    @Test fun theVideosToolbarEndsWithPlayAllWhenThereIsRoom() {
         show(1100.dp) { VideosToolbar() }
         assertPlayAllWhole()
-        assertTrue(shown("Select"))
         assertEquals(node("line").boundsInRoot.right, node("play").boundsInRoot.right, 0.5f, "Play all ends the line")
     }
 }

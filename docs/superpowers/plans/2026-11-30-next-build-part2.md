@@ -136,3 +136,27 @@ reported to the owner before they are built.
 
 - [ ] `verify.ps1 -Mode full`; layout check at every size, dark and light; one independent review agent; fix what
   it finds; report in plain words with what the owner checks on the OneXPlayer.
+
+### Follow-up (owner, 2026-11-30, after the OneXPlayer test): hold to select
+
+Owner: "on videos and folder when right click and hold into it will act like select button. remove select button
+from top and right click menu. instead off add+ use + button only". Agreed: Part 2; the menu stays reachable by a
+mouse or the controller's trigger (a real right click).
+
+- Hold (finger, or a mouse button held) on a selectable card (grid video, folder or actor card, Continue card) picks
+  it and starts selecting. While selecting, hold and right click pick or unpick, as today.
+- A right click opens the card's menu. Windows turns a finger hold into a right click; a right click while the
+  input is touch (the live input mode, read at the click) counts as a hold.
+- Ctrl+Space on a focused card picks or unpicks it (as in File Explorer), since Select leaves the menu.
+- Select leaves every card menu (video, actor, folder) and every bar (Videos, folder pages); the actor page's
+  "Select" path (tickOnGrid / tickAfterMove) goes with it. Ctrl/Shift-click, the drag box and Select all stay.
+- The folder pages' "Add" button is a + icon button named Add (tooltip); in the ⋮ it stays "Add ›".
+
+- Review (2026-11-30): one finger hold may reach a card twice (long press, then the right click Windows makes when
+  the finger lifts), so a right click within 1.5 s of the same card's hold is dropped (`HoldEcho`). Unpicking the
+  last card ends selecting on Videos and Continue watching too (`SelectionState.toggle`), as on the folder pages.
+  The `SelectBox` icon added in Task 1 is removed again.
+- [ ] Failing tests: the pure rule (hold / right click / touch / selecting / no menu), a hold on a Continue card
+  and on a grid card selects, a mouse right click opens a menu with no Select, Ctrl+Space selects, no Select on the
+  bars, Add is an icon button.
+- [ ] Implement; update the tests that used Select; focused verify; layout pictures; full verify; one review.

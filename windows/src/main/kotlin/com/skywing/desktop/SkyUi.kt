@@ -184,7 +184,10 @@ internal fun SkySwitch(
     )
 }
 
-/** Click and hold (long press) with a hand cursor, as on every card and button. A right click does what holding does. */
+/**
+ * Click and hold (long press) with a hand cursor, as on every card and button. A right click does [onRightClick], which
+ * is what holding does unless a card says otherwise (a card's hold selects, its right click opens the menu).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 internal fun Modifier.skyClickable(
     onClick: () -> Unit,
@@ -192,11 +195,12 @@ internal fun Modifier.skyClickable(
     enabled: Boolean = true,
     role: Role? = null,
     ringShape: Shape = RoundedCornerShape(SkyRadius.control),
+    onRightClick: (() -> Unit)? = onLongClick,
 ): Modifier =
     this.pointerHoverIcon(PointerIcon.Hand)
         .then(
-            if (onLongClick == null || !enabled) Modifier
-            else Modifier.pointerInput(onLongClick) {
+            if (onRightClick == null || !enabled) Modifier
+            else Modifier.pointerInput(onRightClick) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -208,7 +212,7 @@ internal fun Modifier.skyClickable(
                             if (next.changes.any { it.isConsumed }) taken = true
                             if (next.type == PointerEventType.Release || !next.buttons.areAnyPressed) break
                         }
-                        if (!taken) onLongClick()
+                        if (!taken) onRightClick()
                     }
                 }
             },
@@ -484,8 +488,8 @@ internal fun PageTitle(title: String, subtitle: String? = null, modifier: Modifi
 
 /**
  * A button of a [ToolbarLine] that moves into its ⋮ when the line is short of room: an icon button when [iconOnly]
- * (its label is its name), a button with its label otherwise, and a button that opens a menu when the action has
- * children (in the ⋮ they open beside it).
+ * (its label is its name), a button with its label otherwise. When the action has children it opens a menu of them
+ * (in the ⋮ they open beside it).
  */
 internal data class BarButton(val action: MenuAction, val iconOnly: Boolean = false)
 
@@ -514,7 +518,8 @@ internal fun ToolbarLine(
         when {
             b.action.children.isNotEmpty() -> Box {
                 var open by remember { mutableStateOf(false) }
-                SkyButton(b.action.label, { if (enabled) open = true }, primary = false, icon = icon, enabled = enabled)
+                if (b.iconOnly && icon != null) SkyIconButton(icon, b.action.label, { if (enabled) open = true }, enabled = enabled)
+                else SkyButton(b.action.label, { if (enabled) open = true }, primary = false, icon = icon, enabled = enabled)
                 SkyMenu(open, { open = false }, b.action.children)
             }
             b.iconOnly && icon != null -> SkyIconButton(icon, b.action.label, onClick, enabled = enabled)
@@ -678,6 +683,8 @@ internal fun FolderCard(
     initials: String? = null,
     /** Goes on the picture, before its size: the actor card's photo move into the actor page ([movingPhoto]). */
     pictureModifier: Modifier = Modifier,
+    /** A right click; a card that selects on hold opens its menu here ([cardPress]). */
+    onRightClick: (() -> Unit)? = onLongClick,
 ) {
     val theme = LocalSkyTheme.current
     val picture: @Composable (Modifier) -> Unit = { frame ->
@@ -702,7 +709,7 @@ internal fun FolderCard(
     }
     // Screen readers hear the name, then ", new videos" (the title's own text is replaced, as on a tab).
     val named = if (dot) modifier.accessibleName("$title, new videos") else modifier
-    CardFrame(named, selected, null, listMode, aspect, onClick, onLongClick, picture) { active ->
+    CardFrame(named, selected, null, listMode, aspect, onClick, onLongClick, onRightClick, picture) { active ->
         CardTitle(
             title, theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFamily = if (actor) SerifNames else null),
             active, modifier = if (dot) Modifier.clearAndSetSemantics {} else Modifier,
@@ -761,6 +768,8 @@ internal fun VideoCard(
     aspect: Float = CardAspect.SCENE,
     /** The length, watched tick and "New" tag on the picture; null shows none. */
     badges: VideoBadges? = null,
+    /** A right click; a card that selects on hold opens its menu here ([cardPress]). */
+    onRightClick: (() -> Unit)? = onLongClick,
 ) {
     val theme = LocalSkyTheme.current
     val picture: @Composable (Modifier) -> Unit = { pictureModifier ->
@@ -783,7 +792,7 @@ internal fun VideoCard(
         if (badges.watched) "Watched" else percent,
         badges.length?.takeIf { it > 0 }?.let { "Length " + formatClock(it) },
     ).joinToString(", ").ifEmpty { null }
-    CardFrame(modifier, selected, watched, listMode, aspect, onClick, onLongClick, picture) { active ->
+    CardFrame(modifier, selected, watched, listMode, aspect, onClick, onLongClick, onRightClick, picture) { active ->
         CardTitle(entry.title(), theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium), active)
         Text(
             detail ?: listOf(formatSize(entry.size), entry.sourceName).filter { it.isNotBlank() }.joinToString("  ·  "),
@@ -808,6 +817,7 @@ private fun CardFrame(
     aspect: Float,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
+    onRightClick: (() -> Unit)?,
     picture: @Composable (Modifier) -> Unit,
     text: @Composable (active: Boolean) -> Unit,
 ) {
@@ -825,7 +835,7 @@ private fun CardFrame(
         .background(if (selected == true) theme.accent.copy(alpha = 0.22f) else theme.surface)
         .hoverable(pointer)
         .onFocusChanged { focused = it.hasFocus }
-        .skyClickable(onClick, onLongClick, role = Role.Button, ringShape = shape)
+        .skyClickable(onClick, onLongClick, role = Role.Button, ringShape = shape, onRightClick = onRightClick)
         .semantics {
             if (selected != null) this.selected = selected
             if (watched != null) contentDescription = watched

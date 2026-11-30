@@ -96,7 +96,6 @@ internal class ActorMenuActions(
     val rename: () -> Unit,
     val showFolder: (String) -> Unit,
     val details: () -> Unit,
-    val select: () -> Unit,
     val remove: () -> Unit,
 )
 

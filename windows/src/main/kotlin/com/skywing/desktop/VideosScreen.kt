@@ -102,16 +102,15 @@ internal fun VideosScreen(
     var cover by remember { mutableStateOf<CoverTarget?>(null) }
     var filing by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     val continueItems = remember(history, byPath, hub.videoSource) { continueItems(history, byPath) { inSource(it, hub.videoSource) } }
-    // The same menu on the grid's cards and on Continue watching's; its Select starts the selection of the card's own
-    // place (the grid's, or the row's: canvas board 5).
-    val videoMenu: (WindowsMediaEntry, () -> Unit) -> List<MenuAction> = { entry, select ->
+    // The same menu on the grid's cards and on Continue watching's. A hold or Ctrl+Space picks a card in its own place
+    // (the grid's, or the row's: canvas board 5); the menu has no Select (owner, 2026-11-30).
+    val videoMenu: (WindowsMediaEntry) -> List<MenuAction> = { entry ->
         libraryVideoMenu(
             entry, shown, history, marks, artwork, artworkOn, onPlay, onResumeQueue, onSetWatched, onRename,
             changePicture = { cover = videoCoverTarget(entry) },
             addToFolder = { filing = false to entry.path },
             addToVirtual = { filing = true to entry.path },
             details = { scope.launch { info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
-            select = select,
             onDelete = onDelete,
         )
     }
@@ -137,10 +136,9 @@ internal fun VideosScreen(
                 // Esc clears what is typed and closes the box; Esc again goes back (shellBack).
                 SearchButton(search, hub.videoQuery, { hub.videoQuery = it }, "Search videos", width = 260.dp)
             }
-            // One line (canvas board 3): Select moves into the ⋮ when the line is short of room; Sort is in the ⋮.
+            // One line (canvas board 3); Sort is in the ⋮. No Select: a hold or Ctrl+Space picks a card (owner, 2026-11-30).
             ToolbarLine(
                 lead = { SkyChipBar(SOURCE_NAMES, hub.videoSource, { hub.videoSource = it }) },
-                optional = listOf(BarButton(MenuAction("Select", SkyIcon.SelectBox, enabled = shown.isNotEmpty()) { selection.active = true })),
                 more = listOf(videoSortMenu(hub.videoSort) { hub.videoSort = it }),
                 primary = {
                     SkyButton("Play all", {
@@ -196,7 +194,7 @@ internal fun VideosScreen(
                 else -> "No videos yet. Add folders or a network share in Files."
             },
             emptyAction = if (thisPcEmpty) MenuAction("Add folder", SkyIcon.Add) { onAddFolder() } else null,
-            menu = { entry -> videoMenu(entry) { selection.toggle(entry.path) } },
+            menu = videoMenu,
             onOpen = { entry ->
                 val at = resumePosition(history, entry)
                 if (at != null) onResumeQueue(entry.file, at, shown.map { it.file }, false) else onPlay(entry.file, shown.map { it.file })

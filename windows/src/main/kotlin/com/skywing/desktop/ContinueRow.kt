@@ -1,5 +1,7 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.adaptive.InputMode
+import com.skywing.desktop.ui.adaptive.LocalLiveInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,8 +76,8 @@ private class KnownOrder(var order: List<String>)
 /**
  * Continue watching on Home and Videos (owner, 2026-11-29): one row of cards, with ‹ › at the right of its heading when
  * the row is wider than the page. Each arrow moves by the cards in view (at once with Windows' Animation effects off);
- * the one at an end is off. A card opens with [onOpen]; its menu (right click, hold, the menu key) is the page's video
- * [menu], whose Select starts this row's selection, and then Remove from Continue watching.
+ * the one at an end is off. A card opens with [onOpen]; its menu (right click, the menu key) is the page's video [menu],
+ * then Remove from Continue watching. A hold or Ctrl+Space picks the card and starts this row's selection.
  *
  * Selecting several (owner, 2026-11-30, canvas board 5): Ctrl+click ticks a card, Shift+click the cards between, and
  * while selecting a click ticks. The heading becomes the selection bar: ✕, "N selected · in Continue watching", Select
@@ -87,8 +89,8 @@ internal fun ContinueRow(
     items: List<Pair<WindowsMediaEntry, WindowsWatchRecord>>,
     cardWidth: Dp,
     onOpen: (WindowsMediaEntry, WindowsWatchRecord) -> Unit,
-    /** The page's video menu for [entry]; its Select item runs [select]. */
-    menu: (entry: WindowsMediaEntry, select: () -> Unit) -> List<MenuAction>,
+    /** The page's video menu for [entry]. */
+    menu: (entry: WindowsMediaEntry) -> List<MenuAction>,
     /** Takes these videos out of the row, in the row's order: the menu's Remove or the selection bar's. */
     onRemove: (List<WindowsMediaEntry>) -> Unit,
     modifier: Modifier = Modifier,
@@ -103,6 +105,7 @@ internal fun ContinueRow(
     picks: SelectionState = remember { SelectionState() },
 ) {
     val theme = LocalSkyTheme.current
+    val input = LocalLiveInput.current
     val scope = rememberCoroutineScope()
     val animate = LocalAnimationEffects.current
     // Each card and gap is rounded to whole pixels, so a card that fits can end a few pixels past the edge.
@@ -224,8 +227,20 @@ internal fun ContinueRow(
             items(items, key = { "continue:" + it.first.path.lowercase() }) { (entry, record) ->
                 var open by remember { mutableStateOf(false) }
                 val options = {
-                    menu(entry) { picks.begin(entry.path); anchor = entry.path } +
+                    menu(entry) +
                         MenuAction("Remove from Continue watching", SkyIcon.Close, dividerBefore = true) { onRemove(listOf(entry)) }
+                }
+                val pick = { picks.toggle(entry.path); anchor = entry.path }
+                val echo = remember { HoldEcho() }
+                // A hold picks the card; a right click opens its menu, unless Windows made it from a finger hold
+                // ([cardPress]). The menu always has Remove.
+                fun press(rightClick: Boolean) {
+                    if (!echo.take(rightClick, nowMs())) return
+                    when (cardPress(rightClick, input() == InputMode.Touch, picks.active, canSelect = true, hasMenu = true)) {
+                        CardPress.SELECT -> pick()
+                        CardPress.MENU -> open = true
+                        CardPress.NONE -> Unit
+                    }
                 }
                 Box {
                     VideoCard(
@@ -235,14 +250,9 @@ internal fun ContinueRow(
                         detail = detail(record),
                         aspect = aspect,
                         onClick = { click(entry, record) },
-                        // Hold or right click: the card's options, or ticking while selecting (as on the grid).
-                        onLongClick = {
-                            if (picks.active) {
-                                picks.toggle(entry.path)
-                                anchor = entry.path
-                            } else open = true
-                        },
-                        modifier = Modifier.width(cardWidth).cardKeys(options) { open = true },
+                        onLongClick = { press(false) },
+                        onRightClick = { press(true) },
+                        modifier = Modifier.width(cardWidth).cardKeys(options, pick) { open = true },
                     )
                     SkyMenu(open, { open = false }, if (open) options() else emptyList())
                 }

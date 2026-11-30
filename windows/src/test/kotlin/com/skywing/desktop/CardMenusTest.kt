@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 /** Actor pages: the video menu made for a PC, and Ctrl/Shift-click selection. */
 class CardMenusTest {
-    private val noActions = VideoMenuActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    private val noActions = VideoMenuActions({}, {}, {}, {}, {}, {}, {}, {}, {})
 
     private fun menu(state: VideoMenuState, actions: VideoMenuActions = noActions) = videoMenu(state, actions)
 
@@ -18,11 +18,12 @@ class CardMenusTest {
 
     @Test fun videoMenuHalfWatched() {
         val items = menu(half)
-        // Canvas board 1 (owner, 2026-11-30): play, watched, Add to › / picture / rename, explorer / details / select.
+        // Canvas board 1 (owner, 2026-11-30): play, watched, Add to › / picture / rename, explorer / details. Select left
+        // the menu after the OneXPlayer test (owner, 2026-11-30): a hold selects.
         assertEquals(
             listOf(
                 "Resume (12:34)", "Play from start", "Mark as watched", "Add to", "Change picture…", "Rename file…",
-                "Show in File Explorer", "Details", "Select",
+                "Show in File Explorer", "Details",
             ),
             items.map { it.label },
         )
@@ -42,7 +43,6 @@ class CardMenusTest {
         assertEquals(SkyIcon.Replay, icon("Play from start"))
         assertEquals(SkyIcon.Visibility, icon("Mark as watched"))
         assertEquals(SkyIcon.FolderAdd, icon("Add to"))
-        assertEquals(SkyIcon.SelectBox, icon("Select"))
         assertEquals(SkyIcon.VisibilityOff, menu(half.copy(watched = true)).first { it.label == "Mark as unwatched" }.icon)
     }
 
@@ -86,7 +86,7 @@ class CardMenusTest {
         val actions = VideoMenuActions(
             play = { ran += "play" }, playFromStart = { ran += "start" }, setWatched = { ran += "watched=$it" },
             changePicture = {}, addToFolder = {}, addToVirtual = {}, rename = { ran += "rename" },
-            showInExplorer = {}, details = {}, select = {},
+            showInExplorer = {}, details = {},
         )
         val items = menu(half, actions)
         items.first { it.label.startsWith("Resume") }.action()
@@ -163,7 +163,7 @@ class CardMenusTest {
 
     @Test fun deleteComesLastWhenThePageCanDelete() {
         var deleted = false
-        val items = menu(half, VideoMenuActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, delete = { deleted = true }))
+        val items = menu(half, VideoMenuActions({}, {}, {}, {}, {}, {}, {}, {}, {}, delete = { deleted = true }))
         val last = items.last()
         assertEquals("Delete…", last.label)
         assertEquals("Del", last.shortcut)
@@ -180,7 +180,7 @@ class CardMenusTest {
         val asked = mutableListOf<List<File>>()
         val items = libraryVideoMenu(
             entry, listOf(entry), emptyMap(), LibraryMarks(), null, false,
-            { _, _ -> }, { _, _, _, _ -> }, { _, _ -> }, {}, {}, {}, {}, {}, {},
+            { _, _ -> }, { _, _, _, _ -> }, { _, _ -> }, {}, {}, {}, {}, {},
             onDelete = { asked += it },
         )
         items.last().action()
@@ -211,22 +211,21 @@ class CardMenusTest {
         val entry = WindowsMediaEntry("C:/clips/a.mkv", "s", "PC", "Clips", 1, 1)
         val history = mapOf(entry.path.lowercase() to WindowsWatchRecord(entry.path, 754.0, 1000.0, 1))
         val ran = mutableListOf<String>()
-        fun build(select: (() -> Unit)?) = libraryVideoMenu(
+        val items = libraryVideoMenu(
             entry, listOf(entry), history, LibraryMarks(), null, true,
             { _, _ -> ran += "play" }, { _, at, _, auto -> ran += "resume $at $auto" }, { _, w -> ran += "watched $w" }, {},
-            {}, {}, {}, {}, select,
+            {}, {}, {}, {},
         )
-        val withSelect = build {}
-        assertEquals("Resume (12:34)", withSelect.first().label)
-        assertEquals("Select", withSelect.last().label)
-        assertTrue(build(null).none { it.label == "Select" })
-        withSelect.first().action()
-        withSelect.first { it.label == "Play from start" }.action()
-        withSelect.first { it.label == "Mark as watched" }.action()
+        assertEquals("Resume (12:34)", items.first().label)
+        assertEquals("Details", items.last().label)
+        assertTrue(items.none { it.label == "Select" })
+        items.first().action()
+        items.first { it.label == "Play from start" }.action()
+        items.first { it.label == "Mark as watched" }.action()
         assertEquals(listOf("resume 754.0 false", "play", "watched true"), ran)
     }
 
-    private val noActorActions = ActorMenuActions({}, {}, {}, {}, {}, {}, {}, {}, {})
+    private val noActorActions = ActorMenuActions({}, {}, {}, {}, {}, {}, {}, {})
 
     private val actor = ActorMenuState(
         folderName = "Example", onActorPage = false, artworkOn = true, canRename = true,
@@ -236,7 +235,7 @@ class CardMenusTest {
     @Test fun actorMenuVirtualGrid() {
         val items = actorMenu(actor, noActorActions)
         assertEquals(
-            listOf("Open", "Play all", "Shuffle", "Change photo…", "Rename…", "Show in File Explorer", "Details", "Select", "Hide from Example"),
+            listOf("Open", "Play all", "Shuffle", "Change photo…", "Rename…", "Show in File Explorer", "Details", "Hide from Example"),
             items.map { it.label },
         )
         assertEquals(
@@ -247,7 +246,6 @@ class CardMenusTest {
         assertEquals("F2", items.first { it.label == "Rename…" }.shortcut)
         assertEquals("Alt+Enter", items.first { it.label == "Details" }.shortcut)
         assertEquals(SkyIcon.Shuffle, items.first { it.label == "Shuffle" }.icon)
-        assertEquals(SkyIcon.SelectBox, items.first { it.label == "Select" }.icon)
         assertEquals(SkyIcon.VisibilityOff, items.last().icon)
     }
 
@@ -299,7 +297,7 @@ class CardMenusTest {
 
     @Test fun actorMenuSeveralFoldersHasChildren() {
         val shown = mutableListOf<String>()
-        val actions = ActorMenuActions({}, {}, {}, {}, {}, { shown += it }, {}, {}, {})
+        val actions = ActorMenuActions({}, {}, {}, {}, {}, { shown += it }, {}, {})
         val one = actorMenu(actor, actions).first { it.label == "Show in File Explorer" }
         assertTrue(one.children.isEmpty())
         one.action()
@@ -317,10 +315,10 @@ class CardMenusTest {
         val ran = mutableListOf<String>()
         val actions = ActorMenuActions(
             open = { ran += "open" }, playAll = { ran += "all" }, shuffle = { ran += "shuffle" }, changePhoto = { ran += "photo" },
-            rename = { ran += "rename" }, showFolder = {}, details = { ran += "details" }, select = { ran += "select" }, remove = { ran += "remove" },
+            rename = { ran += "rename" }, showFolder = {}, details = { ran += "details" }, remove = { ran += "remove" },
         )
         actorMenu(actor, actions).forEach { if (it.children.isEmpty() && it.label != "Show in File Explorer") it.action() }
-        assertEquals(listOf("open", "all", "shuffle", "photo", "rename", "details", "select", "remove"), ran)
+        assertEquals(listOf("open", "all", "shuffle", "photo", "rename", "details", "remove"), ran)
         ran.clear()
         shortcutAction(actorMenu(actor, actions), "F2")!!.action()
         assertEquals(listOf("rename"), ran)

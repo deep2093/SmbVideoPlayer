@@ -78,7 +78,7 @@ class NavigationTest {
     // Esc or the back button stops selecting in Continue watching first (canvas board 5).
     @Test fun backEndsAContinueWatchingSelectionFirst() {
         for (page in listOf("Home", "Videos")) {
-            val picks = SelectionState().apply { begin("C:/clips/a.mkv") }
+            val picks = SelectionState().apply { toggle("C:/clips/a.mkv") }
             assertTrue(back(page, previous = "Folders", continuePicks = picks), page)
             assertFalse(picks.active, page)
         }
@@ -86,7 +86,7 @@ class NavigationTest {
     }
 
     @Test fun backEndsAVideosSelectionFirst() {
-        val selection = SelectionState().apply { begin("C:/clips/a.mkv") }
+        val selection = SelectionState().apply { toggle("C:/clips/a.mkv") }
         assertTrue(back("Videos", selection = selection))
         assertFalse(selection.active)
         assertEquals(0, wentBack)
