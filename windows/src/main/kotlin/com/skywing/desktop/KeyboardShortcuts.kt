@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -149,7 +150,7 @@ internal fun ShortcutsPage() {
 @Composable
 private fun ShortcutPanel(group: ShortcutGroup) {
     val c = LocalSkyTheme.current.colors
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(group.name, color = c.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         group.rows.forEach { row ->
             // One line for a screen reader: the keys, then what they do.
@@ -173,7 +174,7 @@ private fun ShortcutPanel(group: ShortcutGroup) {
 @Composable
 private fun KeyCap(key: String) {
     val c = LocalSkyTheme.current.colors
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(SkyRadius.control)
     Text(
         key, color = c.text, style = MaterialTheme.typography.labelMedium,
         modifier = Modifier.clip(shape).background(c.layer3).border(1.dp, c.stroke, shape).padding(horizontal = 6.dp, vertical = 2.dp),

@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -543,7 +544,7 @@ private fun FolderTabsRow(f: Folders) {
     }
     val gap = with(LocalDensity.current) { TAB_GAP.toPx() }
     val animate = LocalAnimationEffects.current
-    Row(Modifier.skyPanel(RoundedCornerShape(50)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(TAB_GAP)) {
+    Row(Modifier.skyPanel(RoundedCornerShape(SkyRadius.card)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(TAB_GAP)) {
         order.forEach { tab -> key(tab) {
             val held = dragging
             val dragged = held == tab

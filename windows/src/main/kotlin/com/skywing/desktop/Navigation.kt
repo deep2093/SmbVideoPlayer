@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.LineShape
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
@@ -343,7 +344,7 @@ internal fun ArtworkLoading(progress: Pair<Int, Int>, wide: Boolean, labelAlpha:
         ) {
             Text(text, color = c.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.alpha(labelAlpha))
-            Box(Modifier.fillMaxWidth().height(2.dp).alpha(labelAlpha).clip(RoundedCornerShape(1.dp)).background(c.control)) {
+            Box(Modifier.fillMaxWidth().height(2.dp).alpha(labelAlpha).clip(LineShape).background(c.control)) {
                 Box(Modifier.fillMaxWidth(done).fillMaxHeight().background(c.accent))
             }
         }
@@ -435,7 +436,7 @@ private fun NowPlayingCard(playing: NowPlaying, selected: Boolean, onOpen: () ->
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(playing.title, color = c.text, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clearAndSetSemantics {})
-            Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(c.control)) {
+            Box(Modifier.fillMaxWidth().height(2.dp).clip(LineShape).background(c.control)) {
                 Box(Modifier.fillMaxWidth(playing.progress.coerceIn(0f, 1f)).fillMaxHeight().background(c.accent))
             }
         }

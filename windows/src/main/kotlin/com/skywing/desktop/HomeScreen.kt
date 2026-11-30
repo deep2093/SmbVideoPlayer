@@ -218,7 +218,7 @@ private fun HomeSkeleton(modifier: Modifier = Modifier) {
         val columns = adaptive.gridColumns(maxWidth)
         val width: Dp = (maxWidth - gap * (columns - 1)) / columns
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            Box(Modifier.width(180.dp).height(20.dp).clip(RoundedCornerShape(6.dp)).background(c.layer2))
+            Box(Modifier.width(180.dp).height(20.dp).clip(RoundedCornerShape(SkyRadius.control)).background(c.layer2))
             repeat(2) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     repeat(columns) {

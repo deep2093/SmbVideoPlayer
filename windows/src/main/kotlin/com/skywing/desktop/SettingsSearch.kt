@@ -193,7 +193,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHalo(colour: Co
         colour,
         topLeft = Offset(-out + inset, -out + inset),
         size = Size(size.width + 2 * (out - inset), size.height + 2 * (out - inset)),
-        cornerRadius = CornerRadius(10.dp.toPx()),
+        cornerRadius = CornerRadius(SkyRadius.control.toPx() + out),
         style = if (line != null) Stroke(line) else androidx.compose.ui.graphics.drawscope.Fill,
     )
 }

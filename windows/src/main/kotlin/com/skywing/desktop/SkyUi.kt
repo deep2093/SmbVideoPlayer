@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.LineShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -324,7 +325,7 @@ internal fun SkyChip(
     val lens by animateColorAsState(if (selected) theme.colors.accentSubtle else Color.Transparent, animationSpec = SkyMotion.fast())
     val ink = if (selected) theme.accent else theme.ink
     Row(
-        modifier.heightIn(min = LocalAdaptive.current.minTarget - 8.dp).clip(RoundedCornerShape(6.dp)).background(lens)
+        modifier.heightIn(min = LocalAdaptive.current.minTarget - 8.dp).clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 4.dp))).background(lens)
             .skyClickable(onClick, onLongClick, role = Role.Tab).semantics { this.selected = selected }
             .then(if (name != null && name != text) Modifier.accessibleName(name) else Modifier)
             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -348,7 +349,7 @@ internal fun SkySegmented(labels: List<String>, selected: Int, onSelect: (Int) -
 @Composable
 internal fun SkyChipBar(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalSkyTheme.current.colors
-    val shape = RoundedCornerShape(SkyRadius.control)
+    val shape = RoundedCornerShape(SkyRadius.card)
     Row(
         modifier.clip(shape).background(c.control.copy(alpha = 0.6f)).border(1.dp, c.stroke, shape).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -708,7 +709,7 @@ private fun BoxScope.VideoBadgeMarks(badges: VideoBadges, small: Boolean) {
         if (badges.new) {
             Text(
                 "New", color = theme.onAccent, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(theme.accent).padding(horizontal = 6.dp, vertical = 1.dp),
+                modifier = Modifier.clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, edge))).background(theme.accent).padding(horizontal = 6.dp, vertical = 1.dp),
             )
         }
         if (badges.watched) {
@@ -721,7 +722,7 @@ private fun BoxScope.VideoBadgeMarks(badges: VideoBadges, small: Boolean) {
         Text(
             formatClock(length), color = Color.White, fontSize = 11.sp, lineHeight = 14.sp,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = edge, bottom = edge).clearAndSetSemantics {}
-                .clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 5.dp, vertical = 1.dp),
+                .clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, edge))).background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 5.dp, vertical = 1.dp),
         )
     }
 }
@@ -812,7 +813,7 @@ internal fun UndoNotice(text: String, onUndo: () -> Unit, onGone: () -> Unit, mo
     val alpha by animateFloatAsState(if (shown) 1f else 0f, SkyMotion.fast())
     Row(
         modifier.graphicsLayer { this.alpha = alpha }.hoverable(pointer).onFocusChanged { focused = it.hasFocus }
-            .skyPanel(RoundedCornerShape(50), theme.menu).padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            .skyPanel(RoundedCornerShape(SkyRadius.card), theme.menu).padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -909,7 +910,7 @@ private fun CardFrame(
         }
     if (listMode) {
         Row(frame.padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            picture(Modifier.width(if (aspect < 1f) 72.dp else 128.dp).aspectRatio(aspect).clip(RoundedCornerShape(10.dp)))
+            picture(Modifier.width(if (aspect < 1f) 72.dp else 128.dp).aspectRatio(aspect).clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 6.dp))))
             Column(Modifier.weight(1f)) { text(active) }
         }
     } else {
@@ -1022,7 +1023,7 @@ private fun MenuRows(actions: List<MenuAction>, onChoose: (MenuAction) -> Unit, 
                 ) {
                     val focus = LocalFocusManager.current
                     Surface(
-                        shape = MenuDefaults.shape,
+                        shape = RoundedCornerShape(SkyRadius.card),
                         color = MenuDefaults.containerColor,
                         tonalElevation = MenuDefaults.TonalElevation,
                         shadowElevation = MenuDefaults.ShadowElevation,
@@ -1099,7 +1100,7 @@ private fun MenuRow(item: MenuAction, height: Dp, onHover: () -> Unit, onClick: 
         item.danger -> theme.colors.danger
         else -> theme.ink
     }
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 4.dp))
     Row(
         modifier.widthIn(min = 200.dp).fillMaxWidth().height(height).clip(shape)
             .background(if ((hovered || focused) && item.enabled) theme.colors.control else Color.Transparent)
@@ -1266,7 +1267,7 @@ internal fun SkyScrollbar(
         style = ScrollbarStyle(
             minimalHeight = 40.dp,
             thickness = 8.dp,
-            shape = RoundedCornerShape(4.dp),
+            shape = LineShape,
             hoverDurationMillis = 200,
             unhoverColor = theme.ink.copy(alpha = 0.28f),
             hoverColor = theme.ink.copy(alpha = 0.55f),

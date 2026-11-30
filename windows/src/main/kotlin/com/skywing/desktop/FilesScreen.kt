@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -124,7 +125,7 @@ private fun SourceRow(
     var open by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().then(if (menu.isEmpty()) Modifier else Modifier.onRightClick { open = true })
-            .skyPanel(RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+            .skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -436,7 +437,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
                     val options = { shareEntryMenu(entry.directory, ::open, { onRename(entry.file) }, delete?.let { { deleting = entry.file } }) }
                     Box {
                         Row(
-                            Modifier.fillMaxWidth().cardKeys(options) { menuOpen = true }.skyPanel(RoundedCornerShape(14.dp))
+                            Modifier.fillMaxWidth().cardKeys(options) { menuOpen = true }.skyPanel(RoundedCornerShape(SkyRadius.card))
                                 .skyClickable(::open, onLongClick = { if (!loading) menuOpen = true })
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,

@@ -12,6 +12,9 @@ import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.SystemFont
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sun.jna.Native
@@ -134,7 +137,17 @@ internal object SkyRadius {
     val control = 8.dp
     val card = 12.dp
     val panel = 16.dp
+
+    /**
+     * The corner of something that sits inside a box with [gap] around it (a highlight, a chip, a picture), so the two
+     * curves run side by side; never under 4 dp (small batch polish, owner 2026-12-01: "match the radius everywhere …
+     * it should be one radius shape everywhere"). With a gap wider than 8 dp the inner thing takes its own size.
+     */
+    fun inner(outer: Dp, gap: Dp): Dp = maxOf(outer - gap, 4.dp)
 }
+
+/** Thin lines (progress, scroll bars) and the small lines of a picture: round ends, half their thickness. */
+internal val LineShape: Shape = RoundedCornerShape(percent = 50)
 
 /**
  * Motion (plan 6.1): 120 ms for small state changes, 200 ms standard, 250 ms for pages, never over 300 ms. With

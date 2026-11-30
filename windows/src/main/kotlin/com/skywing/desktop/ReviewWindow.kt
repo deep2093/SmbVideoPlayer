@@ -1,5 +1,7 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.LineShape
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -253,7 +255,7 @@ internal fun ReviewSuggestionsWindow(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier.fillMaxWidth(0.92f).widthIn(max = 1488.dp).fillMaxHeight(0.85f).heightIn(max = 880.dp)
-                .skyPanel(RoundedCornerShape(16.dp), theme.menu)
+                .skyPanel(RoundedCornerShape(SkyRadius.panel), theme.menu)
                 .focusRequester(focus).focusable()
                 .onPreviewKeyEvent { event ->
                     val plain = !event.isAltPressed && !event.isCtrlPressed && !event.isShiftPressed && !event.isMetaPressed
@@ -274,7 +276,7 @@ internal fun ReviewSuggestionsWindow(
                     if (key != null) {
                         Text(
                             session.countText(queue), color = theme.ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(theme.accent.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.clip(RoundedCornerShape(SkyRadius.control)).background(theme.accent.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 2.dp),
                         )
                     }
                     Box(Modifier.weight(1f))
@@ -283,7 +285,7 @@ internal fun ReviewSuggestionsWindow(
                 if (key != null) {
                     LinearProgressIndicator(
                         progress = { session.progress(queue) }, color = theme.accent, trackColor = theme.colors.control,
-                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(LineShape),
                     )
                 }
             }
@@ -292,7 +294,7 @@ internal fun ReviewSuggestionsWindow(
             } else {
                 val shown = place
                 Row(
-                    Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.card)).padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -328,7 +330,7 @@ internal fun ReviewSuggestionsWindow(
                                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                     pair.forEach { video ->
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Thumb(video.file, video.modified, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
+                                            Thumb(video.file, video.modified, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(SkyRadius.card)))
                                             Text(video.file.name, color = theme.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
@@ -359,14 +361,14 @@ internal fun ReviewSuggestionsWindow(
                             row.forEachIndexed { column, candidate ->
                                 val index = rowIndex * perRow + column
                                 Column(
-                                    Modifier.width(cardWidth).fillMaxHeight().skyPanel(RoundedCornerShape(12.dp)).padding(8.dp),
+                                    Modifier.width(cardWidth).fillMaxHeight().skyPanel(RoundedCornerShape(SkyRadius.card)).padding(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Box(Modifier.fillMaxWidth().height(photoHeight).clip(RoundedCornerShape(8.dp))) {
+                                    Box(Modifier.fillMaxWidth().height(photoHeight).clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 8.dp)))) {
                                         RemoteThumb(candidate.previewUrl, trusted, Modifier.fillMaxSize())
                                         Text(
                                             "${index + 1}", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(6.dp))
+                                            modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(SkyRadius.control))
                                                 .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 2.dp),
                                         )
                                     }

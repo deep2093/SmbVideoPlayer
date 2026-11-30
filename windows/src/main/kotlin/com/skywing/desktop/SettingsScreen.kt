@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.LineShape
 import com.skywing.desktop.artwork.PortraitLookup
 import com.skywing.desktop.playback.SmoothingMode
 import com.skywing.desktop.playback.SmoothingStatus
@@ -456,7 +457,7 @@ private fun SettingsListRow(page: SettingsPage, selected: Boolean, tab: Boolean,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(c.accentSubtle), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(30.dp).clip(RoundedCornerShape(SkyRadius.control)).background(c.accentSubtle), contentAlignment = Alignment.Center) {
             SkyIconView(page.icon, if (page.later) c.textSecondary else c.accent, size = 18.dp)
         }
         Column(Modifier.weight(1f)) {
@@ -536,7 +537,7 @@ private fun AppearancePage(current: SkyTheme, onTheme: (SkyTheme) -> Unit, onRes
 @Composable
 internal fun ThemeChoice(option: SkyTheme, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val theme = LocalSkyTheme.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(SkyRadius.card)
     Column(
         modifier.skyClickable(onClick, role = Role.RadioButton).semantics { this.selected = selected },
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -548,14 +549,14 @@ internal fun ThemeChoice(option: SkyTheme, selected: Boolean, modifier: Modifier
                 .padding(10.dp),
         ) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.width(36.dp).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(option.surface))
+                Box(Modifier.width(36.dp).fillMaxHeight().clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 8.dp))).background(option.surface))
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.width(70.dp).height(10.dp).clip(RoundedCornerShape(50)).background(option.accent))
+                    Box(Modifier.width(70.dp).height(10.dp).clip(LineShape).background(option.accent))
                     Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)).background(option.card))
-                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)).background(option.card))
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 8.dp))).background(option.card))
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 8.dp))).background(option.card))
                     }
-                    Box(Modifier.fillMaxWidth(0.6f).height(6.dp).clip(RoundedCornerShape(50)).background(option.muted))
+                    Box(Modifier.fillMaxWidth(0.6f).height(6.dp).clip(LineShape).background(option.muted))
                 }
             }
         }
@@ -573,7 +574,7 @@ internal fun LibraryScanningPage(library: LibraryModel, organizer: Organizer, sy
     val theme = LocalSkyTheme.current
     val pc = library.all.count { it.sourceType == "PC" }
     val network = library.all.count { it.sourceType == "SMB" }
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("${library.all.size} videos in your library", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         Text("$pc on this PC  ·  $network on network shares", color = theme.muted, style = MaterialTheme.typography.bodyMedium)
         val data = organizer.data
@@ -613,7 +614,7 @@ internal fun FoldersSettingsPage(organizer: Organizer) {
     val theme = LocalSkyTheme.current
     val prefs = organizer.data.prefs
     SettingAnchor("folder-tabs") {
-        Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Folder tabs", color = theme.ink, style = MaterialTheme.typography.titleMedium)
             Text("Choose which tabs Folders shows and their order. At least one stays on. Hold a tab to rename it.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
             FolderTabs.arranged(prefs.tabs).forEach { tab ->
@@ -654,7 +655,7 @@ private fun FileNameRules(organizer: Organizer) {
             Triple("Virtual folders", prefs.virtualRules) { rules: GroupingSwitches -> organizer.updatePrefs { it.copy(virtualRules = rules) } },
             Triple("Custom folders", prefs.customRules) { rules: GroupingSwitches -> organizer.updatePrefs { it.copy(customRules = rules) } },
         ).forEach { (title, rules, save) ->
-            Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = theme.ink, style = MaterialTheme.typography.titleMedium)
                 SwitchRow("Stop at the first hyphen", "Only the text before the first \"-\" names the folder.", rules.stopAtHyphen) { save(rules.copy(stopAtHyphen = it)) }
                 SwitchRow("Split at commas", "Each name before the hyphen gets its own folder; the video is listed in each.", rules.splitAtCommas) { save(rules.copy(splitAtCommas = it)) }
@@ -701,7 +702,7 @@ internal fun PagesAndCardsPage(organizer: Organizer) {
     val theme = LocalSkyTheme.current
     val prefs = organizer.data.prefs
     val views = LocalLibraryViews.current
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Grid columns", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         Text(
             "Auto fits as many cards as the window allows. Each page's View menu sets the card shape.",
@@ -736,7 +737,7 @@ internal fun PagesAndCardsPage(organizer: Organizer) {
         }
     }
     val layouts = listOf(ActorLayout.HEADER to "Header", ActorLayout.STUDIO to "Studio")
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Actor page layout", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         Text(
             "Header folds into a slim bar as the videos scroll. Studio keeps a small header with Continue watching and Up next.",
@@ -807,7 +808,7 @@ private fun AboutPage() {
 private fun ScanningPanels(library: LibraryModel, sync: LibrarySync) {
     val theme = LocalSkyTheme.current
     var showProblems by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Automatic sync", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         SettingAnchor("rescan-automatically") {
             SwitchRow(
@@ -822,7 +823,7 @@ private fun ScanningPanels(library: LibraryModel, sync: LibrarySync) {
             color = theme.muted, style = MaterialTheme.typography.bodySmall,
         )
     }
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Library scan", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         val pc = library.all.count { it.sourceType == "PC" }
         val shares = library.all.filter { it.sourceType == "SMB" }

@@ -169,6 +169,6 @@ chose **icons only**. Hold-and-drag to select waits for after the phases (owner:
 - **One corner system.** Three sizes only: `SkyRadius.control` 8 dp (buttons, fields, chips, list rows, small tiles,
   badges), `card` 12 dp (cards, bars, tab switches, picture tiles), `panel` 16 dp (panels, popups, the player's control
   panel). Circles only for round icon buttons, dots and avatars; thin progress lines keep half their height. Something
-  that sits inside a box with a gap smaller than the box's corner takes the box's corner minus the gap
+  that sits inside a box with a gap of 8 dp or less takes the box's corner minus the gap
   (`SkyRadius.inner(outer, gap)`, at least 4 dp), so the curves run side by side. The pill bars (selection bars,
   Virtual/Custom switch, the undo note) become 12 dp boxes. A source test keeps hand-picked corners out.

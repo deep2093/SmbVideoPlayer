@@ -696,7 +696,7 @@ private fun ActorRow(ref: ActorRef, here: Boolean, photoWidth: Dp, onOpen: () ->
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.width(photoWidth).aspectRatio(3f / 4f).clip(RoundedCornerShape(6.dp))) {
+            Box(Modifier.width(photoWidth).aspectRatio(3f / 4f).clip(RoundedCornerShape(SkyRadius.control))) {
                 ActorPicture(ref.photoKey, actorInitials(ref.title), tall = true, listMode = true)
             }
             Column(Modifier.weight(1f)) {
