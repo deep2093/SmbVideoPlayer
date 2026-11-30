@@ -35,9 +35,12 @@ import kotlinx.coroutines.withContext
 private val SORT_NAMES = listOf("Name", "Recently added", "File size")
 private val SOURCE_NAMES = listOf("All", "This PC", "Network")
 
-/** "Sort by ›" in the Videos page's ⋮ (canvas board 3): the sorts, with a dot on the one in use. */
+/**
+ * "Sort by ›" in the Videos page's ⋮ (canvas board 3): the sorts, with a dot on the one in use. Like Windows, the row
+ * doesn't repeat the sort in use (owner's picture review, 2026-11-30).
+ */
 internal fun videoSortMenu(sort: Int, onSort: (Int) -> Unit): MenuAction = MenuAction(
-    "Sort by", SkyIcon.Sort, hint = SORT_NAMES[sort.coerceIn(0, SORT_NAMES.lastIndex)],
+    "Sort by", SkyIcon.Sort,
     children = SORT_NAMES.mapIndexed { index, name -> MenuAction(name, chosen = index == sort) { onSort(index) } },
 )
 

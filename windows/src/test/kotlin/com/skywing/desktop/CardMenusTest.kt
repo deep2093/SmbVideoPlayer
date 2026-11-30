@@ -251,21 +251,31 @@ class CardMenusTest {
         assertEquals(SkyIcon.VisibilityOff, items.last().icon)
     }
 
+    // Like Windows (owner's picture review, 2026-11-30): the row is just "Sort by ›", and its side menu holds only the
+    // choices, a dot on the ones in use and a line before the order.
     @Test fun theSortMenuHasTheSortsAndTheOrder() {
         val ran = mutableListOf<String>()
         val sort = sortMenu("COUNT", descending = true, onSort = { ran += it }, onOrder = { ran += "descending=$it" })
         assertEquals("Sort by", sort.label)
-        assertEquals("Number of videos", sort.hint)
+        assertNull(sort.hint)
         assertEquals(
-            listOf("Sort by", "Name", "Number of videos", "Latest by date", "Total size", "Order", "Ascending", "Descending"),
+            listOf("Name", "Number of videos", "Latest by date", "Total size", "Ascending", "Descending"),
             sort.children.map { it.label },
         )
-        assertEquals(listOf("Sort by", "Order"), sort.children.filter { it.heading }.map { it.label })
+        assertTrue(sort.children.none { it.heading })
         assertEquals(listOf("Number of videos", "Descending"), sort.children.filter { it.chosen == true }.map { it.label })
-        assertTrue(sort.children.first { it.label == "Order" }.dividerBefore)
+        assertEquals(listOf("Ascending"), sort.children.filter { it.dividerBefore }.map { it.label })
         sort.children.first { it.label == "Name" }.action()
         sort.children.first { it.label == "Ascending" }.action()
         assertEquals(listOf("NAME", "descending=false"), ran)
+    }
+
+    @Test fun theVideosSortMenuIsPlainSortByWithADotOnTheSortInUse() {
+        val sort = videoSortMenu(1) {}
+        assertEquals("Sort by", sort.label)
+        assertNull(sort.hint)
+        assertEquals(listOf("Name", "Recently added", "File size"), sort.children.map { it.label })
+        assertEquals(listOf("Recently added"), sort.children.filter { it.chosen == true }.map { it.label })
     }
 
     @Test fun actorMenuArtworkOff() {

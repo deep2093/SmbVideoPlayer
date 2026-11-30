@@ -57,17 +57,16 @@ internal fun videoMenu(state: VideoMenuState, actions: VideoMenuActions): List<M
 )
 
 /**
- * "Sort by ›" in a page's ⋮ (canvas boards 1 and 3): the sorts of an actor list, then the order, each with a dot on
- * the one in use. Choosing the sort in use again keeps its order.
+ * "Sort by ›" in a page's ⋮ (canvas boards 1 and 3): the sorts of an actor list, then a line and the order, each with
+ * a dot on the one in use. Like Windows (owner's picture review, 2026-11-30), the row doesn't repeat the sort in use
+ * and the side menu has no headings. Choosing the sort in use again keeps its order.
  */
 internal fun sortMenu(sort: String, descending: Boolean, onSort: (String) -> Unit, onOrder: (Boolean) -> Unit): MenuAction =
     MenuAction(
-        "Sort by", SkyIcon.Sort, hint = ACTOR_SORTS.firstOrNull { it.first == sort }?.second,
-        children = listOf(MenuAction("Sort by", heading = true)) +
-            ACTOR_SORTS.map { (key, label) -> MenuAction(label, chosen = key == sort) { onSort(key) } } +
+        "Sort by", SkyIcon.Sort,
+        children = ACTOR_SORTS.map { (key, label) -> MenuAction(label, chosen = key == sort) { onSort(key) } } +
             listOf(
-                MenuAction("Order", heading = true, dividerBefore = true),
-                MenuAction("Ascending", chosen = !descending) { onOrder(false) },
+                MenuAction("Ascending", chosen = !descending, dividerBefore = true) { onOrder(false) },
                 MenuAction("Descending", chosen = descending) { onOrder(true) },
             ),
     )
