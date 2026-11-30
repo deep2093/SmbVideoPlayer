@@ -1,6 +1,13 @@
 package com.skywing.desktop
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -60,6 +67,51 @@ class NavigationRailTest {
     @Test fun theMenuFoldsAtOnceWhenAnimationsAreOff() {
         // A few frames for the change to reach the layout; a glide would still be near 200 dp here.
         assertEquals(72.dp, railWidth(animate = false, afterMillis = 50))
+    }
+
+    // Section change (owner, 2026-12-01: "moving between differnet section make it smooth with animation").
+    @Test fun theFirstSectionShowsAtOnce() {
+        showSections(animate = true)
+        assertTrue(greenAtCentre() < 0.02f, "solid at once")
+    }
+
+    @Test fun aNewSectionFadesInAndTheOldOneGoesAtOnce() {
+        showSections(animate = true)
+        section = "Videos"
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("Page Home").assertDoesNotExist()
+        compose.onNodeWithText("Page Videos").assertExists()
+        val halfway = greenAtCentre()
+        assertTrue(halfway > 0.05f && halfway < 0.95f, "fading in, not $halfway")
+        compose.mainClock.advanceTimeBy(300)
+        assertTrue(greenAtCentre() < 0.02f, "solid at the end")
+    }
+
+    @Test fun aNewSectionIsThereAtOnceWithoutAnimations() {
+        showSections(animate = false)
+        section = "Videos"
+        compose.mainClock.advanceTimeBy(50)
+        assertTrue(greenAtCentre() < 0.02f, "solid at once")
+    }
+
+    private var section by mutableStateOf("Home")
+
+    /** A red page over white: while it fades in, white shows through (green above 0). */
+    private fun showSections(animate: Boolean) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalAnimationEffects provides animate) {
+                Box(Modifier.size(80.dp).background(Color.White).testTag("page")) {
+                    SectionEnter(section) { Box(Modifier.size(80.dp).background(Color.Red)) { Text("Page $section") } }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+    }
+
+    private fun greenAtCentre(): Float {
+        val pixels = compose.onNodeWithTag("page").captureToImage().toPixelMap()
+        return pixels[pixels.width / 2, pixels.height / 2].green
     }
 
     /** The rail's width [afterMillis] after it was asked to fold. */

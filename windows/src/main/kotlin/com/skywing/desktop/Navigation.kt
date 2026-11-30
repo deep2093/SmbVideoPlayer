@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -23,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -33,6 +37,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
@@ -250,6 +256,28 @@ internal fun NavRail(
         NavRow(SETTINGS, SkyIcon.Settings, selected == SETTINGS, narrow = !shownWide, labelAlpha = labelAlpha) { onSelect(SETTINGS) }
         footer?.invoke(shownWide, labelAlpha)
     }
+}
+
+/** How long a new section's page takes to fade in. */
+private const val SECTION_ENTER_MILLIS = 200
+
+/**
+ * A section's page (owner, 2026-12-01: "moving between differnet section make it smooth with animation"). A new section
+ * fades in while it rises 8 dp, in 0.2 s; the page before goes at once, so only one page is drawn and only one has the
+ * keyboard focus and Ctrl+F. The first page shown, and every page with Windows' animation effects off, shows at once.
+ * Only the drawing changes: the page is there, and can take the focus, from its first frame.
+ */
+@Composable
+internal fun SectionEnter(section: String, content: @Composable () -> Unit) {
+    val animate = LocalAnimationEffects.current
+    val shown = remember { BooleanArray(1) }
+    val enter = remember(section) { Animatable(if (shown[0] && animate) 0f else 1f) }
+    SideEffect { shown[0] = true }
+    LaunchedEffect(enter) {
+        if (enter.value < 1f) enter.animateTo(1f, tween(SECTION_ENTER_MILLIS))
+    }
+    val rise = with(LocalDensity.current) { 8.dp.toPx() }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * rise }) { content() }
 }
 
 /** The rail's width ([wide], else folded to its icons) and whether it shows the Fold menu [switch]. */

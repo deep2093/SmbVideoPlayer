@@ -793,7 +793,7 @@ private fun SkyWingDesktopShell(
                     }
                     if (!fullscreen && !playerShown) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            CompositionLocalProvider(LocalCovers provides covers, LocalSearchTargets provides searchTargets) { when (selected) {
+                            CompositionLocalProvider(LocalCovers provides covers, LocalSearchTargets provides searchTargets) { SectionEnter(selected) { when (selected) {
                                 "Home" -> HomeScreen(library, hub, history, playOne, { file, position -> openVideo(file, listOf(file), position) },
                                     { go("Videos") }, { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
                                     organizer = organizer, marks = marks, onSetWatched = setWatched, onRename = { renameTarget = it },
@@ -818,7 +818,7 @@ private fun SkyWingDesktopShell(
                                     onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
                                     smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow) { go("Files") }
-                            } }
+                            } } }
                             // A change that couldn't be saved: shown here only, so never over the video.
                             SaveNotice(SaveTrouble.app, Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp))
                         }
