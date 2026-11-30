@@ -217,21 +217,6 @@ class ActorPageTest {
         assertEquals(400.dp, studioCardWidth(1400.dp), "never wider than 400 dp")
     }
 
-    @Test fun theRailFoldsOnAnActorPageInEitherLayout() {
-        val actor = HubState().apply { tab = 1; setId = "virtual"; setGroup = "owen pike" }
-        val header = ViewsData(actorLayout = ActorLayout.HEADER)
-        assertEquals(RailShape(wide = false, pin = true), railShape(wideRail = true, folders = true, actor, header))
-        val kept = header.copy(keepMenuOpen = true)
-        assertEquals(RailShape(wide = true, pin = true), railShape(wideRail = true, folders = true, actor, kept))
-        val studio = header.copy(actorLayout = ActorLayout.STUDIO)
-        assertEquals(RailShape(wide = false, pin = true), railShape(wideRail = true, folders = true, actor, studio))
-        assertEquals(RailShape(wide = true, pin = false), railShape(wideRail = true, folders = false, actor, header))
-        assertEquals(RailShape(wide = false, pin = false), railShape(wideRail = false, folders = true, actor, header))
-        // The actor page is on the other tab: an ordinary page, so the rail stays wide and shows no pin.
-        actor.tab = 0
-        assertEquals(RailShape(wide = true, pin = false), railShape(wideRail = true, folders = true, actor, header))
-    }
-
     @Test fun photoKeyIsNamedByThePage() {
         assertEquals("actor-photo:set:s|owen pike", actorPhotoKey("set:s|owen pike"))
     }

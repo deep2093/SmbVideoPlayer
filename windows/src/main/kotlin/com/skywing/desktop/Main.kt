@@ -764,15 +764,17 @@ private fun SkyWingDesktopShell(
                 // The rail by width (M3 design brief 5.2); the video's SwingPanel below keeps its one place in the tree.
                 if (!fullscreen && adaptive.navigation != NavigationShape.TopTabs) {
                     val wideRail = adaptive.navigation == NavigationShape.WideRail
-                    val rail = railShape(wideRail, selected == "Folders", hub, libraryViews.data)
-                    val keepOpen = libraryViews.data.keepMenuOpen
+                    val rail = railShape(wideRail, libraryViews.data)
+                    val fold = libraryViews.data.foldMenu
                     NavRail(
                         wide = rail.wide,
                         selected = selected,
                         nowPlaying = nowPlaying,
                         onSelect = { go(it) },
                         onTogglePause = { embedded.togglePause() },
-                        footer = if (rail.pin) ({ KeepMenuOpenPin(rail.wide, keepOpen) { libraryViews.setKeepMenuOpen(!keepOpen) } }) else null,
+                        footer = if (rail.switch) ({ shownWide, labelAlpha ->
+                            FoldMenuSwitch(shownWide, fold, labelAlpha) { libraryViews.setFoldMenu(!fold) }
+                        }) else null,
                     )
                 }
                 Column(

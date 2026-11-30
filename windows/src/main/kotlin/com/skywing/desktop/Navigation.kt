@@ -1,5 +1,8 @@
 package com.skywing.desktop
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -141,6 +145,8 @@ internal fun NavRow(
     selected: Boolean,
     name: String = label,
     narrow: Boolean = false,
+    /** How much of the label shows: it fades while the menu glides between wide and folded. */
+    labelAlpha: Float = 1f,
     onClick: () -> Unit,
 ) {
     val c = LocalSkyTheme.current.colors
@@ -152,7 +158,7 @@ internal fun NavRow(
         hovered -> c.layer3
         else -> Color.Transparent
     }
-    val labelSemantics = if (name != label) Modifier.clearAndSetSemantics {} else Modifier
+    val labelSemantics = (if (name != label) Modifier.clearAndSetSemantics {} else Modifier).alpha(labelAlpha)
     val row = Modifier.fillMaxWidth().clip(RoundedCornerShape(SkyRadius.control)).background(fill)
         .hoverable(hover)
         .skyClickable(onClick, role = Role.Tab)
@@ -181,10 +187,17 @@ internal fun NavRow(
     }
 }
 
+/** The menu's two widths, and how long it takes to glide between them (small batch, owner 2026-12-01). */
+private val WIDE_RAIL = 240.dp
+private val FOLDED_RAIL = 72.dp
+private const val RAIL_GLIDE_MILLIS = 200
+
 /**
  * The rail (M3 design brief 5.2) on layer 1 with a 1 px edge on its right: 240 dp with full labels and a Now playing
  * card, or 72 dp with icons over short labels and Now playing as an entry with a progress ring. Every entry is a tab
- * in one group, so one of them is always the selected one. [footer] goes at the very bottom (the actor page's pin).
+ * in one group, so one of them is always the selected one. Between the two it glides in 0.2 s (at once with Windows'
+ * animation effects off): the wide labels fade out, the layout changes halfway, then the short labels fade in.
+ * [footer] goes at the very bottom (the Fold menu switch), told the layout shown and its labels' alpha.
  */
 @Composable
 internal fun NavRail(
@@ -194,57 +207,68 @@ internal fun NavRail(
     onSelect: (String) -> Unit,
     onTogglePause: () -> Unit,
     modifier: Modifier = Modifier,
-    footer: (@Composable () -> Unit)? = null,
+    footer: (@Composable (wide: Boolean, labelAlpha: Float) -> Unit)? = null,
 ) {
     val c = LocalSkyTheme.current.colors
+    val animate = LocalAnimationEffects.current
+    val width by animateDpAsState(
+        if (wide) WIDE_RAIL else FOLDED_RAIL,
+        if (animate) tween(RAIL_GLIDE_MILLIS) else snap(),
+        label = "menu width",
+    )
+    val half = (WIDE_RAIL + FOLDED_RAIL) / 2
+    val shownWide = width > half
+    val labelAlpha = if (shownWide) ((width - half) / (WIDE_RAIL - half)).coerceIn(0f, 1f) else ((half - width) / (half - FOLDED_RAIL)).coerceIn(0f, 1f)
     Column(
-        modifier.width(if (wide) 240.dp else 72.dp).fillMaxHeight().background(c.layer1)
+        modifier.width(width).fillMaxHeight().background(c.layer1)
             .drawBehind { drawLine(c.stroke, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), 1f) }
-            .padding(horizontal = if (wide) 12.dp else 8.dp, vertical = 12.dp),
+            .padding(horizontal = if (shownWide) 12.dp else 8.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = if (wide) 8.dp else 0.dp),
+            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = if (shownWide) 8.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (wide) Arrangement.spacedBy(10.dp) else Arrangement.Center,
+            horizontalArrangement = if (shownWide) Arrangement.spacedBy(10.dp) else Arrangement.Center,
         ) {
             SkyMark(28.dp)
-            if (wide) Text("SkyWing", color = c.text, style = MaterialTheme.typography.titleMedium)
+            if (shownWide) Text("SkyWing", color = c.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.alpha(labelAlpha))
         }
         Spacer(Modifier.height(8.dp))
         SECTIONS.forEach { section ->
-            NavRow(if (wide) section.label else section.short, section.icon, selected == section.id, name = section.label, narrow = !wide) {
+            NavRow(if (shownWide) section.label else section.short, section.icon, selected == section.id, name = section.label, narrow = !shownWide,
+                labelAlpha = labelAlpha) {
                 onSelect(section.id)
             }
         }
         Spacer(Modifier.weight(1f))
         if (nowPlaying != null) {
-            if (wide) NowPlayingCard(nowPlaying, selected == NOW_PLAYING, { onSelect(NOW_PLAYING) }, onTogglePause)
-            else NowPlayingEntry(nowPlaying, selected == NOW_PLAYING) { onSelect(NOW_PLAYING) }
+            Box(Modifier.alpha(labelAlpha)) {
+                if (shownWide) NowPlayingCard(nowPlaying, selected == NOW_PLAYING, { onSelect(NOW_PLAYING) }, onTogglePause)
+                else NowPlayingEntry(nowPlaying, selected == NOW_PLAYING) { onSelect(NOW_PLAYING) }
+            }
         }
-        NavRow(SETTINGS, SkyIcon.Settings, selected == SETTINGS, narrow = !wide) { onSelect(SETTINGS) }
-        footer?.invoke()
+        NavRow(SETTINGS, SkyIcon.Settings, selected == SETTINGS, narrow = !shownWide, labelAlpha = labelAlpha) { onSelect(SETTINGS) }
+        footer?.invoke(shownWide, labelAlpha)
     }
 }
 
-/** The rail's width ([wide], else folded to its icons) and whether it shows the Keep menu open [pin]. */
-internal data class RailShape(val wide: Boolean, val pin: Boolean)
+/** The rail's width ([wide], else folded to its icons) and whether it shows the Fold menu [switch]. */
+internal data class RailShape(val wide: Boolean, val switch: Boolean)
 
 /**
- * An actor page, in either layout (Header or Studio, M3 review), folds the wide rail to its icons, unless Keep menu open
- * is on, and shows the pin (spec 5.3). [folders] is true while the Folders page is shown.
+ * The Fold menu switch decides for every page (owner, 2026-12-01, "One switch everywhere"; it replaced the actor page's
+ * own folding and its Keep menu open pin). Only the wide menu (1200 dp and up) has it: narrower, the menu is already
+ * its icons, or top tabs.
  */
-internal fun railShape(wideRail: Boolean, folders: Boolean, hub: HubState, views: ViewsData): RailShape {
-    val actorPage = folders && hub.onActorPage
-    return RailShape(wide = wideRail && !(actorPage && !views.keepMenuOpen), pin = wideRail && actorPage)
-}
+internal fun railShape(wideRail: Boolean, views: ViewsData): RailShape =
+    RailShape(wide = wideRail && !views.foldMenu, switch = wideRail)
 
 /**
- * The pin at the bottom of the rail on an actor page (spec 5.3): on, the rail keeps its 240 dp there; off, it folds to
- * its 72 dp icons to give the videos room. [wide] is the rail's width now; the choice is kept with the views.
+ * The Fold menu switch at the bottom of the menu: on, the menu shows only its icons on every page; off, its full
+ * names. [wide] is the layout shown now; folded it is an icon with its name in a tooltip. Kept with the views.
  */
 @Composable
-internal fun KeepMenuOpenPin(wide: Boolean, on: Boolean, onToggle: () -> Unit) {
+internal fun FoldMenuSwitch(wide: Boolean, on: Boolean, labelAlpha: Float = 1f, onToggle: () -> Unit) {
     val c = LocalSkyTheme.current.colors
     val tint = if (on) c.accent else c.textSecondary
     val state = Modifier.semantics { toggleableState = ToggleableState(on) }
@@ -252,23 +276,23 @@ internal fun KeepMenuOpenPin(wide: Boolean, on: Boolean, onToggle: () -> Unit) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = LocalAdaptive.current.rowHeight).clip(RoundedCornerShape(SkyRadius.control))
                 .background(if (on) c.accentSubtle else Color.Transparent)
-                .skyClickable(onToggle, role = Role.Checkbox).then(state)
+                .skyClickable(onToggle, role = Role.Switch).then(state)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SkyIconView(SkyIcon.Pin, tint, size = 20.dp)
-            Text(KEEP_MENU_OPEN, color = if (on) c.text else c.textSecondary, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
+            SkyIconView(SkyIcon.MenuOpen, tint, size = 20.dp)
+            Text(FOLD_MENU, color = if (on) c.text else c.textSecondary, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.alpha(labelAlpha))
         }
     } else {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            SkyIconButton(SkyIcon.Pin, KEEP_MENU_OPEN, onToggle, modifier = state, tint = tint)
+            SkyIconButton(SkyIcon.MenuOpen, FOLD_MENU, onToggle, modifier = state, tint = tint)
         }
     }
 }
 
-private const val KEEP_MENU_OPEN = "Keep menu open"
+private const val FOLD_MENU = "Fold menu"
 
 /** The wide rail's Now playing card: the title on one line, a 2 dp accent progress line, and play or pause. */
 @Composable

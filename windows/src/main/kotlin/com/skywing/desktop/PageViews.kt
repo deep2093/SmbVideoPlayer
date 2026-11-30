@@ -50,15 +50,18 @@ internal data class ViewsData(
     val last: PageView = PageView(),
     val pages: Map<String, PageView> = emptyMap(),
     val actorLayout: ActorLayout = ActorLayout.HEADER,
+    /** The actor page's old Keep menu open pin: no longer used, kept as it was so an earlier SkyWing still finds it. */
     val keepMenuOpen: Boolean = false,
     /** The Folders tab used last (0 Custom, 1 Virtual); Folders opens on it, on Virtual folders the first time. */
     val foldersTab: Int = 1,
+    /** The Fold menu switch (small batch, owner 2026-12-01): the wide menu shows only its icons, on every page. */
+    val foldMenu: Boolean = false,
 )
 
 /**
  * The views kept on this PC in views.json as
- * `{"version":1,"last":{...},"pages":{"<page>":{...}},"actorLayout":"HEADER","keepMenuOpen":false,"foldersTab":1}`.
- * An older SkyWing reads the file as before and skips `foldersTab`.
+ * `{"version":1,"last":{...},"pages":{"<page>":{...}},"actorLayout":"HEADER","keepMenuOpen":false,"foldersTab":1,"foldMenu":false}`.
+ * An older SkyWing reads the file as before and skips `foldersTab` and `foldMenu`.
  * With no file yet, [load] starts from the old organizer settings. A file that can't be read, has another version or
  * has the wrong shape gives the defaults and is never written over for the rest of the session. A null [path] keeps
  * nothing on disk.
@@ -104,6 +107,7 @@ internal class LibraryViewStore(path: Path? = libraryFile("views.json")) {
             actorLayout = root.get("actorLayout")?.asString?.let { name -> ActorLayout.entries.firstOrNull { it.name == name } } ?: ActorLayout.HEADER,
             keepMenuOpen = root.get("keepMenuOpen")?.asBoolean ?: false,
             foldersTab = runCatching { root.get("foldersTab")?.asInt }.getOrNull()?.takeIf { it in FolderTabs.ALL } ?: 1,
+            foldMenu = runCatching { root.get("foldMenu")?.asBoolean }.getOrNull() ?: false,
         )
     }.getOrNull()
 
@@ -128,6 +132,7 @@ internal class LibraryViewStore(path: Path? = libraryFile("views.json")) {
         addProperty("actorLayout", data.actorLayout.name)
         addProperty("keepMenuOpen", data.keepMenuOpen)
         addProperty("foldersTab", data.foldersTab)
+        addProperty("foldMenu", data.foldMenu)
     }
 }
 
@@ -188,6 +193,8 @@ internal class LibraryViews(private val store: LibraryViewStore, seed: FolderPre
     fun setLayout(layout: ActorLayout) = commit(data.copy(actorLayout = layout))
 
     fun setKeepMenuOpen(keep: Boolean) = commit(data.copy(keepMenuOpen = keep))
+
+    fun setFoldMenu(fold: Boolean) = commit(data.copy(foldMenu = fold))
 
     /** Keeps the Folders tab now shown, so the next start opens on it. */
     fun setFoldersTab(tab: Int) {
