@@ -136,18 +136,19 @@ internal fun VideosScreen(
                 // Esc clears what is typed and closes the box; Esc again goes back (shellBack).
                 SearchButton(search, hub.videoQuery, { hub.videoQuery = it }, "Search videos", width = 260.dp)
             }
-            // One line (canvas board 3); Sort is in the ⋮. No Select: a hold or Ctrl+Space picks a card (owner, 2026-11-30).
+            // One line (canvas board 3). A hold or Ctrl+Space picks a card (owner, 2026-11-30); the ⋮ starts with Select and
+            // View, then Sort, and Play all is a round icon (owner, 2026-12-01).
             ToolbarLine(
                 lead = { SkyChipBar(SOURCE_NAMES, hub.videoSource, { hub.videoSource = it }) },
-                more = listOf(videoSortMenu(hub.videoSort) { hub.videoSort = it }),
+                more = pageMenu(
+                    selectAction(enabled = shown.isNotEmpty()) { selection.active = true },
+                    viewAction(VIDEOS_PAGE, actors = false, videos = true),
+                    listOf(videoSortMenu(hub.videoSort) { hub.videoSort = it }),
+                ),
                 primary = {
-                    SkyButton("Play all", {
-                        if (shown.isNotEmpty()) onPlayAll(shown.map { e -> e.file })
-                    }, enabled = shown.isNotEmpty(), icon = SkyIcon.Play)
+                    PlayIconButton("Play all", { if (shown.isNotEmpty()) onPlayAll(shown.map { e -> e.file }) }, enabled = shown.isNotEmpty())
                 },
-            ) {
-                ViewButton(VIDEOS_PAGE, actors = false, videos = true)
-            }
+            )
         }
         // With This PC chosen and nothing found on it, the page says so and offers the way to add a folder (B39).
         val thisPcEmpty = !library.loading && hub.videoSource == 1 && hub.videoQuery.isBlank() && shown.isEmpty()

@@ -197,11 +197,11 @@ class SkyWingAutomationTest {
                 app.waitUntil("the library to show") { s -> s.nodes.none { ControlQuery.matches(it, "Seek", PlayerControls.LABEL) } }
                 app.activate("Videos", TAB)
                 app.waitUntil("Videos to be selected") { s -> ControlQuery.single(s.nodes, "Videos", TAB).selected }
-                app.activate("View", BUTTON)
-                // The View menu's rows (canvas board 2) each show their current choice: "Show as" then "Grid".
-                app.waitUntil("the View menu to open") { s -> s.nodes.any { it.label.startsWith("Show as") } }
+                // The page's ⋮ starts with Select and View (owner, 2026-12-01).
+                app.activate("More actions", BUTTON)
+                app.waitUntil("the page's menu to open") { s -> s.nodes.any { it.label.startsWith("Sort by") } }
                 RealInput.press(KeyEvent.VK_ESCAPE)
-                app.waitUntil("Esc to close the View menu") { s -> s.nodes.none { it.label.startsWith("Show as") } }
+                app.waitUntil("Esc to close the page's menu") { s -> s.nodes.none { it.label.startsWith("Sort by") } }
                 Thread.sleep(800)
                 assertTrue(app.find("Videos", TAB).selected, "Esc closed the menu and stayed on Videos")
             }

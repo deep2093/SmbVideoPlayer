@@ -146,6 +146,12 @@ internal class HubState {
         folderKeys = next
     }
 
+    /** Select in a page's ⋮: selecting starts on [page] with nothing picked. */
+    fun startSelecting(page: String) {
+        folderPage = page
+        folderKeys = emptySet()
+    }
+
     fun endFolderSelection() {
         folderPage = null
         folderKeys = emptySet()

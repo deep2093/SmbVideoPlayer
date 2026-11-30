@@ -417,6 +417,9 @@ internal fun ActorPage(
                         (key == SelectionBarFocus && hub.folderPage != page)
                 }
                 SideEffect { comeback.applied() }
+                // The ⋮ starts with Select and View, then the actor menu (owner, 2026-12-01).
+                val view = viewAction(page, actors = false, videos = true)
+                val pageActions = { pageMenu(selectAction(enabled = shown.isNotEmpty()) { hub.startSelecting(page) }, view, menuOf(actor, true, shown)) }
                 if (studio) ActorStudioHeader(
                     actor = actor,
                     line = actorLine(actor.videos.size, info.watched.size, info.new.size),
@@ -427,9 +430,8 @@ internal fun ActorPage(
                     canPlay = shown.isNotEmpty(),
                     onResume = playResume,
                     onPlayUpNext = { entry -> f.onResume(entry.file, 0.0, shown.map { it.file }, true) },
-                    onPlayAll = { f.play(shown) },
                     onShuffle = { f.play(shown.shuffled()) },
-                    menu = { menuOf(actor, true, shown) },
+                    menu = pageActions,
                     onBack = onBack,
                     backFocus = backFocus,
                     arrows = !showList,
@@ -445,10 +447,9 @@ internal fun ActorPage(
                     canResume = resume != ResumeChoice.None,
                     canPlay = shown.isNotEmpty(),
                     onResume = playResume,
-                    onPlayAll = { f.play(shown) },
                     onShuffle = { f.play(shown.shuffled()) },
-                    // Exactly the actor menu (spec 5.6); its Play all and Shuffle play the grid's list, the same as the buttons.
-                    menu = { menuOf(actor, true, shown) },
+                    // The actor menu (spec 5.6) after Select and View; its Play all and Shuffle play the grid's list.
+                    menu = pageActions,
                     onBack = onBack,
                     backFocus = backFocus,
                     arrows = !showList,
@@ -508,7 +509,6 @@ private fun ActorHeader(
     canResume: Boolean,
     canPlay: Boolean,
     onResume: () -> Unit,
-    onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
     menu: () -> List<MenuAction>,
     onBack: () -> Unit,
@@ -549,8 +549,8 @@ private fun ActorHeader(
                     Text(line, color = theme.muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // One line that scrolls sideways on a narrow page, so the open header (a fixed height) never cuts a button off.
                     Row(rememberScrollState().let { s -> Modifier.fingerScroll(s, Orientation.Horizontal).horizontalScroll(s) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SkyButton(resumeLabel, onResume, enabled = canResume, icon = SkyIcon.Play)
-                        SkyButton("Play all", onPlayAll, enabled = canPlay, primary = false, icon = SkyIcon.Play)
+                        // Play is a round icon named for what it plays; Play all is in the ⋮ (owner, 2026-12-01).
+                        PlayIconButton(resumeLabel, onResume, enabled = canResume)
                         SkyButton("Shuffle", onShuffle, enabled = canPlay, primary = false, icon = SkyIcon.Queue)
                         LazyMenuButton("Actor options", menu)
                     }
@@ -559,7 +559,7 @@ private fun ActorHeader(
         }
         if (!open) {
             Box(Modifier.graphicsLayer { alpha = (fold - 0.5f) * 2f }) {
-                SkyButton(resumeLabel, onResume, enabled = canResume, icon = SkyIcon.Play)
+                PlayIconButton(resumeLabel, onResume, enabled = canResume)
             }
         }
     }
@@ -594,7 +594,6 @@ private fun SortBar(hub: HubState, page: String, search: SearchBox, add: MenuAct
             optional = listOfNotNull(add?.let { BarButton(it) }),
         ) {
             FolderSearchField(hub, search, "Search here")
-            ViewButton(page, actors = false, videos = true)
         }
     }
 }

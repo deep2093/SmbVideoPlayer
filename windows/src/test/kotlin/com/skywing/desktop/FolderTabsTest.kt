@@ -138,7 +138,10 @@ class FolderTabsTest {
         compose.runOnIdle { hub.query = "nothing like this" }
         compose.waitForIdle()
         compose.onNodeWithText("Subfolder").assertDoesNotExist()
-        compose.onNodeWithText("View").performClick()
+        // View is in the page's ⋮ (owner, 2026-12-01).
+        compose.onNodeWithText("Folder options").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasText("View") and hasAnyAncestor(isPopup())).performClick()
         compose.waitForIdle()
 
         compose.onNode(hasText("Folder pictures") and hasAnyAncestor(isPopup())).assertExists()

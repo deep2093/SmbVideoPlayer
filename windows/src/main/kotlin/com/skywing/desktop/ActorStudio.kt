@@ -63,7 +63,6 @@ internal fun ActorStudioHeader(
     canPlay: Boolean,
     onResume: () -> Unit,
     onPlayUpNext: (WindowsMediaEntry) -> Unit,
-    onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
     menu: () -> List<MenuAction>,
     onBack: () -> Unit,
@@ -96,8 +95,8 @@ internal fun ActorStudioHeader(
                 }
                 Text(line, color = theme.muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(rememberScrollState().let { s -> Modifier.fingerScroll(s, Orientation.Horizontal).horizontalScroll(s) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SkyButton(resumeLabel, onResume, enabled = resume != ResumeChoice.None, icon = SkyIcon.Play)
-                    SkyButton("Play all", onPlayAll, enabled = canPlay, primary = false, icon = SkyIcon.Play)
+                    // Play is a round icon named for what it plays; Play all is in the ⋮ (owner, 2026-12-01).
+                    PlayIconButton(resumeLabel, onResume, enabled = resume != ResumeChoice.None)
                     SkyButton("Shuffle", onShuffle, enabled = canPlay, primary = false, icon = SkyIcon.Queue)
                     LazyMenuButton("Actor options", menu)
                 }

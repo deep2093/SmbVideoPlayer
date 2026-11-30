@@ -333,10 +333,22 @@ internal fun viewMenu(
     }
 }
 
-/** The one View menu of a page ([viewMenu]): picture shapes for [actors] and [videos], the size, and grid or list. */
+/**
+ * The page's View menu ([viewMenu]: picture shapes for [actors] and [videos], the size, and grid or list) as one item
+ * of its ⋮ (small batch, owner 2026-12-01: "move view toolbar in 3 dot menu").
+ */
 @Composable
-internal fun ViewButton(page: String, actors: Boolean, videos: Boolean) {
+internal fun viewAction(page: String, actors: Boolean, videos: Boolean): MenuAction {
     val views = LocalLibraryViews.current
-    val actions = viewMenu(views.of(page), actors, videos, change = { views.change(page, it) }, setSize = { views.setSize(page, it) })
-    SkyMenuButton(SkyIcon.Grid, "View", actions)
+    return MenuAction(
+        "View", SkyIcon.Grid,
+        children = viewMenu(views.of(page), actors, videos, change = { views.change(page, it) }, setSize = { views.setSize(page, it) }),
+    )
 }
+
+/** Select in a page's ⋮ (owner, 2026-12-01): starts selecting with nothing picked; a tap then picks a card. */
+internal fun selectAction(enabled: Boolean, start: () -> Unit): MenuAction = MenuAction("Select", SkyIcon.Check, enabled = enabled, action = start)
+
+/** A page's ⋮: [select] (none where there is nothing to pick) and [view] first, then what the page had, as its own group. */
+internal fun pageMenu(select: MenuAction?, view: MenuAction, rest: List<MenuAction>): List<MenuAction> =
+    listOfNotNull(select, view) + rest.mapIndexed { index, action -> if (index == 0) action.copy(dividerBefore = true) else action }

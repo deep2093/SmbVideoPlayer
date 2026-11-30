@@ -390,6 +390,27 @@ internal fun SkyIconButton(
     }
 }
 
+/**
+ * Play as a round accent icon (small batch, owner 2026-12-01: "Make play button just icon"). [name] ("Play all", "Play
+ * newest", "Resume (12:34)") is its tooltip and what screen readers hear. As big as a touch target with a finger.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun PlayIconButton(name: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    val c = LocalSkyTheme.current.colors
+    TooltipArea(tooltip = { SkyTooltip(name) }, delayMillis = 600) {
+        Box(
+            modifier.size(LocalAdaptive.current.minTarget).clip(CircleShape)
+                .background(if (enabled) c.accent else c.control.copy(alpha = 0.5f))
+                .skyClickable(onClick, enabled = enabled, role = Role.Button, ringShape = CircleShape)
+                .accessibleName(name),
+            contentAlignment = Alignment.Center,
+        ) {
+            SkyIconView(SkyIcon.Play, if (enabled) c.onAccent else c.textDisabled, size = 22.dp)
+        }
+    }
+}
+
 /** Windows' "Animation effects" ([SkyMotion.animations]), as a composition local so a test can choose it. */
 internal val LocalAnimationEffects = staticCompositionLocalOf { SkyMotion.animations }
 
