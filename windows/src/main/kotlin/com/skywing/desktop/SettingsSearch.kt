@@ -57,7 +57,12 @@ import kotlinx.coroutines.delay
  */
 internal data class SettingEntry(val id: String, val title: String, val page: String, val part: String?, val words: String) {
     /** Where it is, as a result shows it: "Artwork › Online matching". */
-    val place: String get() = listOfNotNull(page, part).joinToString(" › ")
+    val place: String get() = placeParts.joinToString(" › ")
+
+    /** [place] in parts. A row that opens a popup (Reset SkyWing) has no page of its own: it's in its group, "Help". */
+    val placeParts: List<String>
+        get() = SETTINGS_GROUPS.firstOrNull { group -> group.pages.any { it.dialog && it.title == page } }?.let { listOf(it.name) }
+            ?: listOfNotNull(page, part)
 }
 
 private fun entry(id: String, title: String, page: String, words: String, part: String? = null) = SettingEntry(id, title, page, part, words)
@@ -244,7 +249,7 @@ internal fun SettingsResults(nav: SettingsNavigation) {
                 .background(if (index == nav.picked) c.accentSubtle else Color.Transparent)
                 .skyClickable({ nav.picked = index; nav.openSetting(result) }, role = Role.Button)
                 // Named with its place, so it isn't a second control named like the setting it opens beside it.
-                .accessibleName("${result.title}, in ${listOfNotNull(result.page, result.part).joinToString(", ")}")
+                .accessibleName("${result.title}, in ${result.placeParts.joinToString(", ")}")
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {

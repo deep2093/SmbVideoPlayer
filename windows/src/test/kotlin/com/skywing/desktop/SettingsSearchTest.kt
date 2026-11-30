@@ -94,6 +94,8 @@ class SettingsSearchTest {
     @Test fun searchingResetFindsItAndItOpensThePopup() {
         val entry = searchSettings("reset skywing").first()
         assertEquals("Reset SkyWing", entry.title)
+        // Pictures 2026-12-01: its place said "Reset SkyWing" again; the row lives in Help.
+        assertEquals("Help", entry.place)
         val nav = SettingsNavigation()
         nav.openSetting(entry)
         assertTrue(nav.askReset)
