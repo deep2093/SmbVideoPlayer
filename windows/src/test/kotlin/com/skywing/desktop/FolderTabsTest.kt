@@ -9,7 +9,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -122,6 +124,24 @@ class FolderTabsTest {
         compose.waitForIdle()
         assertEquals(listOf(1, 0), organizer.data.prefs.tabs)
         assertTrue(x("Virtual folders") < x("Custom folders"))
+    }
+
+    // The View menu's picture rows follow what the page holds, not what its search shows (review, 2026-11-30).
+    @Test fun aSearchThatHidesEveryFolderKeepsFolderPicturesInTheViewMenu() {
+        val parent = organizer.createSet("Folder name")!!
+        organizer.createSet("Subfolder", parentId = parent)
+        hub.tab = 1
+        hub.setId = parent
+        page()
+        compose.onNodeWithText("Subfolder").assertExists()
+
+        compose.runOnIdle { hub.query = "nothing like this" }
+        compose.waitForIdle()
+        compose.onNodeWithText("Subfolder").assertDoesNotExist()
+        compose.onNodeWithText("View").performClick()
+        compose.waitForIdle()
+
+        compose.onNode(hasText("Folder pictures") and hasAnyAncestor(isPopup())).assertExists()
     }
 
     @Test fun foldersOpensOnTheTabUsedLast() {

@@ -66,7 +66,31 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
@@ -160,7 +184,10 @@ internal fun SkySwitch(
     )
 }
 
-/** Click and hold (long press) with a hand cursor, as on every card and button. A right click does what holding does. */
+/**
+ * Click and hold (long press) with a hand cursor, as on every card and button. A right click does [onRightClick], which
+ * is what holding does unless a card says otherwise (a card's hold selects, its right click opens the menu).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 internal fun Modifier.skyClickable(
     onClick: () -> Unit,
@@ -168,11 +195,12 @@ internal fun Modifier.skyClickable(
     enabled: Boolean = true,
     role: Role? = null,
     ringShape: Shape = RoundedCornerShape(SkyRadius.control),
+    onRightClick: (() -> Unit)? = onLongClick,
 ): Modifier =
     this.pointerHoverIcon(PointerIcon.Hand)
         .then(
-            if (onLongClick == null || !enabled) Modifier
-            else Modifier.pointerInput(onLongClick) {
+            if (onRightClick == null || !enabled) Modifier
+            else Modifier.pointerInput(onRightClick) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -184,7 +212,7 @@ internal fun Modifier.skyClickable(
                             if (next.changes.any { it.isConsumed }) taken = true
                             if (next.type == PointerEventType.Release || !next.buttons.areAnyPressed) break
                         }
-                        if (!taken) onLongClick()
+                        if (!taken) onRightClick()
                     }
                 }
             },
@@ -459,70 +487,89 @@ internal fun PageTitle(title: String, subtitle: String? = null, modifier: Modifi
 }
 
 /**
- * A page header's line (M3 design brief 5.6: Compact always fits, from the 640 dp minimum window): [lead], then the
- * [trail] actions at the end. When the line can't hold [lead] at [leadMin] (or, with no [leadMin], at its own width)
- * and every action at its own width, the actions go under [lead] instead, at the end, wrapping onto further lines if
- * they must. No action is ever squeezed.
+ * A button of a [ToolbarLine] that moves into its ⋮ when the line is short of room: an icon button when [iconOnly]
+ * (its label is its name), a button with its label otherwise. When the action has children it opens a menu of them
+ * (in the ⋮ they open beside it).
+ */
+internal data class BarButton(val action: MenuAction, val iconOnly: Boolean = false)
+
+/**
+ * A page's bar on one line (owner, 2026-11-30, canvas board 3): [lead] (the title, or the chips) on the left, then
+ * the [optional] buttons, the [pinned] ones (Search, View), the ⋮ and [primary] (Play all) at the end. [pinned], the
+ * ⋮ and [primary] always show; the optional buttons show while the line still has [leadMin] (or [lead]'s own width)
+ * for [lead], and the rest go, from the first one on, to the top of the ⋮, before [more]. Nothing wraps or squeezes:
+ * when even the pinned buttons need the room, [lead] is cut instead.
  */
 @Composable
-internal fun HeaderLine(
+internal fun ToolbarLine(
     modifier: Modifier = Modifier,
     leadMin: Dp? = null,
     gap: Dp = 8.dp,
     lead: @Composable RowScope.() -> Unit,
-    trail: @Composable () -> Unit,
+    optional: List<BarButton> = emptyList(),
+    more: List<MenuAction> = emptyList(),
+    moreLabel: String = MORE_ACTIONS,
+    primary: (@Composable () -> Unit)? = null,
+    pinned: @Composable () -> Unit = {},
 ) {
-    Layout(
-        contents = listOf(
-            { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) { lead() } },
-            trail,
-        ),
-        modifier = modifier.fillMaxWidth(),
-    ) { (leadParts, trailParts), constraints ->
-        val gapPx = gap.roundToPx()
-        val lineGap = 8.dp.roundToPx()
-        val actions = trailParts.map { it.measure(Constraints(maxWidth = constraints.maxWidth)) }
-        // A part with no width (a closed menu's anchor) takes no room and no gap.
-        fun widthOf(parts: List<Placeable>): Int {
-            val seen = parts.filter { it.width > 0 }
-            return seen.sumOf { it.width } + gapPx * (seen.size - 1).coerceAtLeast(0)
+    @Composable
+    fun button(b: BarButton, enabled: Boolean, onClick: () -> Unit) {
+        val icon = b.action.icon
+        when {
+            b.action.children.isNotEmpty() -> Box {
+                var open by remember { mutableStateOf(false) }
+                if (b.iconOnly && icon != null) SkyIconButton(icon, b.action.label, { if (enabled) open = true }, enabled = enabled)
+                else SkyButton(b.action.label, { if (enabled) open = true }, primary = false, icon = icon, enabled = enabled)
+                SkyMenu(open, { open = false }, b.action.children)
+            }
+            b.iconOnly && icon != null -> SkyIconButton(icon, b.action.label, onClick, enabled = enabled)
+            else -> SkyButton(b.action.label, onClick, primary = false, icon = icon, enabled = enabled)
         }
-        val actionsWidth = widthOf(actions)
-        val leadPart = leadParts.single()
+    }
+    SubcomposeLayout(modifier.fillMaxWidth()) { constraints ->
+        val gapPx = gap.roundToPx()
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE / 2
+        val loose = Constraints(maxWidth = width)
+        // A part with no width (a closed menu's anchor) takes no room and no gap.
+        fun span(parts: List<Placeable>): Int = parts.filter { it.width > 0 }.let { seen -> seen.sumOf { it.width } + gapPx * seen.size }
+        val pinnedParts = subcompose("pinned", pinned).map { it.measure(loose) }
+        val primaryParts = if (primary != null) subcompose("primary", primary).map { it.measure(loose) } else emptyList()
+        // Copies that are only measured: never placed, disabled (so never focused) and without semantics.
+        val widths = subcompose("measure") {
+            optional.forEach { b -> Box(Modifier.clearAndSetSemantics {}) { button(b, enabled = false) {} } }
+        }.map { it.measure(Constraints()).width }
+        val leadPart = subcompose("lead") {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) { lead() }
+        }.single()
         val leadNeed = leadMin?.roundToPx() ?: leadPart.maxIntrinsicWidth(constraints.maxHeight)
-        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else leadNeed + gapPx + actionsWidth
-        val oneLine = actionsWidth == 0 || leadNeed + gapPx + actionsWidth <= width
-        val leadPlaced = leadPart.measure(Constraints(maxWidth = if (oneLine && actionsWidth > 0) width - gapPx - actionsWidth else width))
-
-        if (oneLine) {
-            val height = maxOf(constraints.minHeight, leadPlaced.height, actions.maxOfOrNull { it.height } ?: 0)
-            layout(width, height) {
-                leadPlaced.placeRelative(0, (height - leadPlaced.height) / 2)
-                var x = width - actionsWidth
-                actions.forEach { p ->
-                    p.placeRelative(x, (height - p.height) / 2)
-                    if (p.width > 0) x += p.width + gapPx
-                }
+        val room = width - leadNeed - span(pinnedParts) - span(primaryParts)
+        val moreWidth = 40.dp.roundToPx() + gapPx // SkyIconButton's box
+        fun need(shown: Int): Int =
+            widths.takeLast(shown).sumOf { it + gapPx } + if (shown < optional.size || more.isNotEmpty()) moreWidth else 0
+        val shown = (optional.size downTo 0).firstOrNull { need(it) <= room } ?: 0
+        val dropped = optional.take(optional.size - shown).map { it.action }
+        val menu = dropped + more.mapIndexed { index, action -> if (index == 0 && dropped.isNotEmpty()) action.copy(dividerBefore = true) else action }
+        val shownParts = subcompose("shown") {
+            optional.takeLast(shown).forEach { b -> button(b, b.action.enabled, b.action.action) }
+        }.map { it.measure(loose) }
+        val moreParts = if (menu.isEmpty()) emptyList() else subcompose("more") {
+            Box {
+                var open by remember { mutableStateOf(false) }
+                SkyIconButton(SkyIcon.MoreVert, moreLabel, { open = true })
+                SkyMenu(open, { open = false }, menu)
             }
-        } else {
-            val lines = mutableListOf(mutableListOf<Placeable>())
-            actions.forEach { p ->
-                val line = lines.last()
-                if (p.width > 0 && line.any { it.width > 0 } && widthOf(line) + gapPx + p.width > width) lines += mutableListOf(p) else line += p
-            }
-            val lineHeights = lines.map { line -> line.maxOfOrNull { it.height } ?: 0 }
-            val height = maxOf(constraints.minHeight, leadPlaced.height + lineHeights.sumOf { it + lineGap })
-            layout(width, height) {
-                leadPlaced.placeRelative(0, 0)
-                var y = leadPlaced.height + lineGap
-                lines.forEachIndexed { index, line ->
-                    var x = width - widthOf(line)
-                    line.forEach { p ->
-                        p.placeRelative(x, y + (lineHeights[index] - p.height) / 2)
-                        if (p.width > 0) x += p.width + gapPx
-                    }
-                    y += lineHeights[index] + lineGap
-                }
+        }.map { it.measure(loose) }
+        val bar = shownParts + pinnedParts + moreParts + primaryParts
+        val barWidth = (span(bar) - gapPx).coerceAtLeast(0)
+        val leadPlaced = leadPart.measure(Constraints(maxWidth = (width - barWidth - if (barWidth > 0) gapPx else 0).coerceAtLeast(0)))
+        val height = maxOf(constraints.minHeight, leadPlaced.height, bar.maxOfOrNull { it.height } ?: 0)
+        val lineWidth = if (constraints.hasBoundedWidth) width else leadPlaced.width + gapPx + barWidth
+        layout(lineWidth, height) {
+            leadPlaced.placeRelative(0, (height - leadPlaced.height) / 2)
+            var x = lineWidth - barWidth
+            bar.forEach { p ->
+                p.placeRelative(x, (height - p.height) / 2)
+                if (p.width > 0) x += p.width + gapPx
             }
         }
     }
@@ -636,6 +683,8 @@ internal fun FolderCard(
     initials: String? = null,
     /** Goes on the picture, before its size: the actor card's photo move into the actor page ([movingPhoto]). */
     pictureModifier: Modifier = Modifier,
+    /** A right click; a card that selects on hold opens its menu here ([cardPress]). */
+    onRightClick: (() -> Unit)? = onLongClick,
 ) {
     val theme = LocalSkyTheme.current
     val picture: @Composable (Modifier) -> Unit = { frame ->
@@ -660,7 +709,7 @@ internal fun FolderCard(
     }
     // Screen readers hear the name, then ", new videos" (the title's own text is replaced, as on a tab).
     val named = if (dot) modifier.accessibleName("$title, new videos") else modifier
-    CardFrame(named, selected, null, listMode, aspect, onClick, onLongClick, picture) { active ->
+    CardFrame(named, selected, null, listMode, aspect, onClick, onLongClick, onRightClick, picture) { active ->
         CardTitle(
             title, theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFamily = if (actor) SerifNames else null),
             active, modifier = if (dot) Modifier.clearAndSetSemantics {} else Modifier,
@@ -719,6 +768,8 @@ internal fun VideoCard(
     aspect: Float = CardAspect.SCENE,
     /** The length, watched tick and "New" tag on the picture; null shows none. */
     badges: VideoBadges? = null,
+    /** A right click; a card that selects on hold opens its menu here ([cardPress]). */
+    onRightClick: (() -> Unit)? = onLongClick,
 ) {
     val theme = LocalSkyTheme.current
     val picture: @Composable (Modifier) -> Unit = { pictureModifier ->
@@ -741,7 +792,7 @@ internal fun VideoCard(
         if (badges.watched) "Watched" else percent,
         badges.length?.takeIf { it > 0 }?.let { "Length " + formatClock(it) },
     ).joinToString(", ").ifEmpty { null }
-    CardFrame(modifier, selected, watched, listMode, aspect, onClick, onLongClick, picture) { active ->
+    CardFrame(modifier, selected, watched, listMode, aspect, onClick, onLongClick, onRightClick, picture) { active ->
         CardTitle(entry.title(), theme.ink, TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium), active)
         Text(
             detail ?: listOf(formatSize(entry.size), entry.sourceName).filter { it.isNotBlank() }.joinToString("  ·  "),
@@ -766,6 +817,7 @@ private fun CardFrame(
     aspect: Float,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
+    onRightClick: (() -> Unit)?,
     picture: @Composable (Modifier) -> Unit,
     text: @Composable (active: Boolean) -> Unit,
 ) {
@@ -783,7 +835,7 @@ private fun CardFrame(
         .background(if (selected == true) theme.accent.copy(alpha = 0.22f) else theme.surface)
         .hoverable(pointer)
         .onFocusChanged { focused = it.hasFocus }
-        .skyClickable(onClick, onLongClick, role = Role.Button, ringShape = shape)
+        .skyClickable(onClick, onLongClick, role = Role.Button, ringShape = shape, onRightClick = onRightClick)
         .semantics {
             if (selected != null) this.selected = selected
             if (watched != null) contentDescription = watched
@@ -803,7 +855,9 @@ private fun CardFrame(
 
 /**
  * One entry of a card's or a page's menu. [shortcut] (or else [hint]) shows on the right in the muted colour; a
- * [dividerBefore] item starts a new group; an item with [children] opens them in place of the menu.
+ * [dividerBefore] item starts a new group; an item with [children] opens them at the side of the menu. A [chosen]
+ * item is a choice (a dot when it is the chosen one), a [heading] names the group under it, and a [danger] item (Delete)
+ * is drawn in the danger colour.
  */
 internal data class MenuAction(
     val label: String,
@@ -813,40 +867,193 @@ internal data class MenuAction(
     val hint: String? = null,
     val dividerBefore: Boolean = false,
     val children: List<MenuAction> = emptyList(),
+    val danger: Boolean = false,
+    val chosen: Boolean? = null,
+    val heading: Boolean = false,
     val action: () -> Unit = {},
 )
 
-/** A small menu that opens where it is placed, in the theme's menu colour. */
+/** A menu row's height (canvas board 1): 32 dp with a mouse, 44 dp with touch. */
+internal fun menuRowHeight(input: InputMode): Dp = if (input == InputMode.Touch) 44.dp else 32.dp
+
+/**
+ * A small menu that opens where it is placed, in the theme's menu colour (owner, 2026-11-30: one style for every
+ * menu). Grey icons in one column, keys or the current choice on the right, and an item's [MenuAction.children] open
+ * beside it: by pointing at it, a click, or →; ← or Esc closes only them.
+ */
 @Composable
 internal fun SkyMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>) {
     val theme = LocalSkyTheme.current
-    // The children of the item chosen last, shown in place of the menu with "‹ Back" first.
-    var inside by remember(expanded) { mutableStateOf<MenuAction?>(null) }
-    val parent = inside
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.background(theme.menu)) {
-        @Composable
-        fun row(item: MenuAction, onChoose: () -> Unit) {
-            if (item.dividerBefore) Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(theme.muted.copy(alpha = 0.3f)))
-            val side = item.shortcut ?: item.hint
-            DropdownMenuItem(
-                text = { Text(item.label, color = if (item.enabled) theme.ink else theme.muted) },
-                leadingIcon = item.icon?.let { icon -> { SkyIconView(icon, if (item.enabled) theme.accent else theme.muted, size = 18.dp) } },
-                trailingIcon = side?.let { { Text(it, color = theme.muted, style = MaterialTheme.typography.labelMedium) } },
-                enabled = item.enabled,
-                onClick = onChoose,
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.background(theme.menu).padding(horizontal = 4.dp)) {
+        MenuRows(actions, onChoose = { item -> onDismiss(); item.action() }, onClose = null, first = null)
+    }
+}
+
+/**
+ * The rows of a menu, or of the choices beside one. [onClose] closes these choices (← in them); [first] is given the
+ * first row that can be chosen, so the keyboard lands there when they open.
+ */
+@Composable
+private fun MenuRows(actions: List<MenuAction>, onChoose: (MenuAction) -> Unit, onClose: (() -> Unit)?, first: FocusRequester?) {
+    val theme = LocalSkyTheme.current
+    val height = menuRowHeight(LocalAdaptive.current.input)
+    val density = LocalDensity.current
+    // The item whose choices are open beside the menu, and whether → opened them (then the keyboard goes there).
+    var open by remember { mutableStateOf<MenuAction?>(null) }
+    var byKey by remember { mutableStateOf(false) }
+    val firstChoosable = actions.indexOfFirst { it.enabled && !it.heading }
+    actions.forEachIndexed { index, item ->
+        if (item.dividerBefore) Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(theme.muted.copy(alpha = 0.3f)))
+        if (item.heading) {
+            Text(
+                item.label, color = theme.muted, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 2.dp),
             )
+            return@forEachIndexed
         }
-        if (parent != null) row(MenuAction("‹ Back")) { inside = null }
-        (parent?.children ?: actions).forEach { item ->
-            row(item) {
-                if (item.children.isNotEmpty()) {
-                    inside = item
-                } else {
-                    onDismiss()
-                    item.action()
+        val self = remember { FocusRequester() }
+        var width by remember { mutableStateOf(0) }
+        Box {
+            MenuRow(
+                item, height,
+                onHover = {
+                    if (open !== item) {
+                        open = if (item.children.isNotEmpty() && item.enabled) item else null
+                        byKey = false
+                    }
+                },
+                onClick = {
+                    if (item.children.isEmpty()) onChoose(item)
+                    else { open = item; byKey = false }
+                },
+                modifier = Modifier.onSizeChanged { width = it.width }
+                    .then(if (index == firstChoosable && first != null) Modifier.focusRequester(first) else Modifier)
+                    .focusRequester(self)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when {
+                            event.key == Key.DirectionRight && item.children.isNotEmpty() && item.enabled -> { open = item; byKey = true; true }
+                            event.key == Key.DirectionLeft && onClose != null -> { onClose(); true }
+                            else -> false
+                        }
+                    },
+            )
+            if (open === item) {
+                val inside = remember { FocusRequester() }
+                // Beside the row, the first choice level with it: on the right, or on the left when the window has
+                // no room there (a menu at the window's right edge). The library's menu never flips a side menu, it
+                // pushes it back over its own menu.
+                val beside = remember(width, density) {
+                    with(density) { BesideRow(width, 4.dp.roundToPx(), MENU_PAD_TOP.roundToPx()) }
+                }
+                Popup(
+                    popupPositionProvider = beside,
+                    onDismissRequest = { open = null },
+                    // Opened by pointing, the choices leave the keyboard and the pointer to the menu, so pointing at
+                    // another row still switches; opened with →, they take the keyboard.
+                    properties = PopupProperties(focusable = byKey),
+                ) {
+                    val focus = LocalFocusManager.current
+                    Surface(
+                        shape = MenuDefaults.shape,
+                        color = MenuDefaults.containerColor,
+                        tonalElevation = MenuDefaults.TonalElevation,
+                        shadowElevation = MenuDefaults.ShadowElevation,
+                    ) {
+                        Column(
+                            Modifier.background(theme.menu).padding(horizontal = 4.dp)
+                                .onPreviewKeyEvent { event ->
+                                    // Esc closes only these choices.
+                                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                                        open = null
+                                        tookFocus(self)
+                                        true
+                                    } else false
+                                }
+                                // ↓ and ↑ move through the choices, as in the menu itself.
+                                .onKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                                    when (event.key) {
+                                        Key.DirectionDown -> { focus.moveFocus(FocusDirection.Next); true }
+                                        Key.DirectionUp -> { focus.moveFocus(FocusDirection.Previous); true }
+                                        else -> false
+                                    }
+                                }
+                                .padding(vertical = MENU_PAD_TOP)
+                                .width(IntrinsicSize.Max)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            MenuRows(item.children, onChoose, onClose = { open = null; tookFocus(self) }, first = inside)
+                        }
+                    }
+                }
+                if (byKey) LaunchedEffect(item) {
+                    repeat(FOCUS_TRIES) {
+                        if (tookFocus(inside)) return@LaunchedEffect
+                        withFrameNanos {}
+                    }
                 }
             }
         }
+    }
+}
+
+/** The space above a menu's first row and below its last (the library menu's own). */
+private val MENU_PAD_TOP = 8.dp
+
+/**
+ * Places a row's choices beside it, [gap] away, with the first choice level with the row ([padTop] is the space above
+ * it): on the right when they fit, else on the left, else against the window's right edge.
+ */
+internal class BesideRow(private val rowWidth: Int, private val gap: Int, private val padTop: Int) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val right = anchorBounds.left + rowWidth + gap
+        val left = anchorBounds.left - gap - popupContentSize.width
+        val x = when {
+            right + popupContentSize.width <= windowSize.width -> right
+            left >= 0 -> left
+            else -> (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        }
+        val y = (anchorBounds.top - padTop).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+        return IntOffset(x, y)
+    }
+}
+
+/** One menu row: the icon (or a choice's dot) in a fixed column, the label, and the key or current choice on the right. */
+@Composable
+private fun MenuRow(item: MenuAction, height: Dp, onHover: () -> Unit, onClick: () -> Unit, modifier: Modifier) {
+    val theme = LocalSkyTheme.current
+    val pointer = remember { MutableInteractionSource() }
+    val hovered by pointer.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(hovered) { if (hovered) onHover() }
+    val ink = when {
+        !item.enabled -> theme.muted
+        item.danger -> theme.colors.danger
+        else -> theme.ink
+    }
+    val shape = RoundedCornerShape(4.dp)
+    Row(
+        modifier.widthIn(min = 200.dp).fillMaxWidth().height(height).clip(shape)
+            .background(if ((hovered || focused) && item.enabled) theme.colors.control else Color.Transparent)
+            .hoverable(pointer)
+            .onFocusChanged { focused = it.hasFocus }
+            .skyClickable(onClick, enabled = item.enabled, ringShape = shape)
+            .semantics { if (item.chosen != null) selected = item.chosen }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+            when {
+                item.chosen == true -> Box(Modifier.size(8.dp).clip(CircleShape).background(theme.accent))
+                item.chosen == null && item.icon != null ->
+                    SkyIconView(item.icon, if (item.danger && item.enabled) theme.colors.danger else theme.muted, size = 16.dp)
+            }
+        }
+        Text(item.label, color = ink, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
+        (item.shortcut ?: item.hint)?.let { Text(it, color = theme.muted, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
+        if (item.children.isNotEmpty()) SkyIconView(SkyIcon.ChevronRight, theme.muted, size = 16.dp)
     }
 }
 

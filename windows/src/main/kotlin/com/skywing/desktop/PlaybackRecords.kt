@@ -42,6 +42,13 @@ internal class PlaybackRecords(
         bump()
     }
 
+    /** Undo after [hideFromContinue]: [files] are back in Continue watching where they stopped. */
+    fun showInContinue(files: Collection<File>) {
+        if (files.isEmpty()) return
+        history.show(files)
+        bump()
+    }
+
     /** Forgets everything about [files] (deleted videos): where they stopped, the watched marks and the new marks. */
     fun forget(files: Collection<File>) {
         if (files.isEmpty()) return

@@ -270,28 +270,66 @@ internal fun Modifier.viewKeys(page: String): Modifier {
     }
 }
 
-/** The one View menu of a page: picture shapes for [actors] and [videos], the size, and grid or list. */
+/**
+ * The View menu's rows (owner, 2026-11-30, canvas board 2): Folder pictures on a page with folder or actor cards
+ * ([actors]), Video pictures on one with video cards ([videos]), Size and Show as. Each row shows what is chosen now
+ * and opens its choices beside it, with a dot on the one in use.
+ */
+internal fun viewMenu(
+    view: PageView,
+    actors: Boolean,
+    videos: Boolean,
+    change: ((PageView) -> PageView) -> Unit,
+    setSize: (Int) -> Unit,
+): List<MenuAction> {
+    fun choice(label: String, on: Boolean, shortcut: String? = null, act: () -> Unit) =
+        MenuAction(label, chosen = on, shortcut = shortcut, action = act)
+    val size = CardSizes.named(view.size)
+    return buildList {
+        if (actors) add(
+            MenuAction(
+                "Folder pictures", SkyIcon.Folder, hint = if (view.actorPortrait) "Portrait" else "Landscape",
+                children = listOf(
+                    choice("Portrait", view.actorPortrait) { change { it.copy(actorPortrait = true) } },
+                    choice("Landscape", !view.actorPortrait) { change { it.copy(actorPortrait = false) } },
+                ),
+            ),
+        )
+        if (videos) add(
+            MenuAction(
+                "Video pictures", SkyIcon.Movie, hint = if (view.videoPoster) "Poster" else "Scene",
+                children = listOf(
+                    choice("Scene (16:9)", !view.videoPoster) { change { it.copy(videoPoster = false) } },
+                    choice("Poster (2:3)", view.videoPoster) { change { it.copy(videoPoster = true) } },
+                ),
+            ),
+        )
+        add(
+            MenuAction(
+                "Size", SkyIcon.AspectRatio, hint = size,
+                children = listOf(
+                    choice("Small", size == "Small") { setSize(CardSizes.SMALL) },
+                    choice("Medium", size == "Medium", shortcut = "Ctrl+0") { setSize(CardSizes.NORMAL) },
+                    choice("Large", size == "Large") { setSize(CardSizes.LARGE) },
+                ),
+            ),
+        )
+        add(
+            MenuAction(
+                "Show as", SkyIcon.Grid, hint = if (view.list) "List" else "Grid",
+                children = listOf(
+                    choice("Grid", !view.list) { change { it.copy(list = false) } },
+                    choice("List", view.list) { change { it.copy(list = true) } },
+                ),
+            ),
+        )
+    }
+}
+
+/** The one View menu of a page ([viewMenu]): picture shapes for [actors] and [videos], the size, and grid or list. */
 @Composable
 internal fun ViewButton(page: String, actors: Boolean, videos: Boolean) {
     val views = LocalLibraryViews.current
-    val view = views.of(page)
-    fun item(label: String, on: Boolean, change: (PageView) -> PageView) =
-        MenuAction(label, if (on) SkyIcon.Check else null) { views.change(page, change) }
-    val size = CardSizes.named(view.size)
-    val actions = buildList {
-        if (actors) {
-            add(item("Portrait", view.actorPortrait) { it.copy(actorPortrait = true) })
-            add(item("Landscape", !view.actorPortrait) { it.copy(actorPortrait = false) })
-        }
-        if (videos) {
-            add(item("Scene (16:9)", !view.videoPoster) { it.copy(videoPoster = false) })
-            add(item("Poster (2:3)", view.videoPoster) { it.copy(videoPoster = true) })
-        }
-        add(MenuAction("Small", if (size == "Small") SkyIcon.Check else null) { views.setSize(page, CardSizes.SMALL) })
-        add(MenuAction("Medium", if (size == "Medium") SkyIcon.Check else null) { views.setSize(page, CardSizes.NORMAL) })
-        add(MenuAction("Large", if (size == "Large") SkyIcon.Check else null) { views.setSize(page, CardSizes.LARGE) })
-        add(item("Grid", !view.list) { it.copy(list = false) })
-        add(item("List", view.list) { it.copy(list = true) })
-    }
+    val actions = viewMenu(views.of(page), actors, videos, change = { views.change(page, it) }, setSize = { views.setSize(page, it) })
     SkyMenuButton(SkyIcon.Grid, "View", actions)
 }

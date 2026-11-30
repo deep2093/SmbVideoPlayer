@@ -58,12 +58,15 @@ internal fun shellBack(
     files: (() -> Boolean)?,
     settings: (() -> Boolean)?,
     videosSelection: SelectionState,
+    /** Continue watching's own selection, on Home and Videos (canvas board 5). */
+    continuePicks: SelectionState,
     goPrevious: () -> Unit,
 ): Boolean = when {
     selected == "Folders" && folders() -> true
     selected == "Files" && files?.invoke() == true -> true
     selected == SETTINGS && settings?.invoke() == true -> true
     selected == "Videos" && videosSelection.active -> { videosSelection.clear(); true }
+    (selected == "Home" || selected == "Videos") && continuePicks.active -> { continuePicks.clear(); true }
     selected == NOW_PLAYING || selected != previous -> { goPrevious(); true }
     else -> false
 }

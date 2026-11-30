@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.skywing.desktop.ui.adaptive.Adaptive
 import com.skywing.desktop.ui.adaptive.InputMode
 import com.skywing.desktop.ui.adaptive.LocalAdaptive
+import com.skywing.desktop.ui.adaptive.LocalLiveInput
 import com.skywing.desktop.ui.adaptive.NavigationShape
 import com.skywing.desktop.ui.adaptive.LocalFocusVisible
 import com.skywing.desktop.ui.adaptive.followFocusVisibility
@@ -93,6 +94,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.system.exitProcess
+
+/** Continue watching's Remove and Undo, written one after another in the order they were asked for. */
+private val CONTINUE_WRITES = Dispatchers.IO.limitedParallelism(1)
 
 fun main(args: Array<String>) {
     // The hidden benchmark (plan 5.6) runs before the single-instance check, so it never hands its video to a
@@ -399,6 +403,7 @@ private fun SkyWingDesktopShell(
         } else previous = selected
         selected = section
         selection.clear()
+        hub.continuePicks.clear()
         hub.endFolderSelection()
     }
 
@@ -406,7 +411,7 @@ private fun SkyWingDesktopShell(
     val focusVisible = remember { mutableStateOf(false) }
     // One back for the mouse back button, Esc and Alt+← (shellBack).
     val back by rememberUpdatedState<() -> Boolean>({
-        shellBack(selected, previous, { hub.navigateBack(organizer.data) }, filesBack.value, settingsBack.value, selection) { go(previous) }
+        shellBack(selected, previous, { hub.navigateBack(organizer.data) }, filesBack.value, settingsBack.value, selection, hub.continuePicks) { go(previous) }
     })
     // A back from the keyboard is keyboard use: the card focus lands on shows its ring (spec 5.4).
     val keyboardBack: () -> Boolean = { back().also { if (it) focusVisible.value = true } }
@@ -448,6 +453,7 @@ private fun SkyWingDesktopShell(
         if (selected != "Now Playing") previous = selected
         selected = "Now Playing"
         selection.clear()
+        hub.continuePicks.clear()
         currentFile = file
         playbackScope.launch(Dispatchers.IO) { runCatching { records.started(file) } }
         reportedFailure = null
@@ -648,9 +654,6 @@ private fun SkyWingDesktopShell(
                 // Escape must work even when a text field or a slider owns focus.
                 currentFullscreenChange(false)
                 true
-            } else if (event.keyCode == KeyEvent.VK_ESCAPE && currentSection == SETTINGS && settingsBack.value?.invoke() == true) {
-                // Esc leaves a Settings page for the list when the list is hidden (M3 design brief 5.6).
-                true
             } else if (event.keyCode == KeyEvent.VK_F12 && event.isControlDown && event.isShiftDown && !event.isAltDown) {
                 PerfMonitor.toggleOverlay()
                 true
@@ -732,9 +735,14 @@ private fun SkyWingDesktopShell(
         // The whole selection at once: one read and one write of each store, and one revision.
         playbackScope.launch(Dispatchers.IO) { runCatching { records.setWatched(files, watched) } }
     }
-    // Remove from Continue watching: the place is kept for Resume. Written off the screen thread, as above.
+    // Remove from Continue watching: the place is kept for Resume. Written off the screen thread, as above, one write
+    // after another (CONTINUE_WRITES), so a quick Undo never runs before the Remove it undoes.
     val hideFromContinue: (List<File>) -> Unit = { files ->
-        playbackScope.launch(Dispatchers.IO) { runCatching { records.hideFromContinue(files) } }
+        playbackScope.launch(CONTINUE_WRITES) { runCatching { records.hideFromContinue(files) } }
+    }
+    // Undo on the notice after a Remove: back in the row where they stopped.
+    val showInContinue: (List<File>) -> Unit = { files ->
+        playbackScope.launch(CONTINUE_WRITES) { runCatching { records.showInContinue(files) } }
     }
     val playOne: (File, List<File>) -> Unit = { file, files -> playQueue(file, files, autoNext = false) }
     val playerShown = selected == NOW_PLAYING
@@ -747,7 +755,11 @@ private fun SkyWingDesktopShell(
 
     @OptIn(ExperimentalComposeUiApi::class)
     val takesDrop: (DragAndDropEvent) -> Boolean = { it.awtTransferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor) }
-    CompositionLocalProvider(LocalAdaptive provides adaptive, LocalFocusVisible provides focusVisible.value, LocalLibraryViews provides libraryViews) {
+    val liveInput = remember(inputMode) { { inputMode.value } }
+    CompositionLocalProvider(
+        LocalAdaptive provides adaptive, LocalLiveInput provides liveInput, LocalFocusVisible provides focusVisible.value,
+        LocalLibraryViews provides libraryViews,
+    ) {
         Box(Modifier.fillMaxSize().skyWallpaper(theme).followInputMode(inputMode).followFocusVisibility(focusVisible).dragAndDropTarget(shouldStartDragAndDrop = takesDrop, target = videoDrop)) {
             Row(Modifier.fillMaxSize()) {
                 // The rail by width (M3 design brief 5.2); the video's SwingPanel below keeps its one place in the tree.
@@ -785,7 +797,7 @@ private fun SkyWingDesktopShell(
                                     { go("Videos") }, { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
                                     organizer = organizer, marks = marks, onSetWatched = setWatched, onRename = { renameTarget = it },
                                     onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
-                                    onHideFromContinue = hideFromContinue, onDelete = askDelete)
+                                    onHideFromContinue = hideFromContinue, onShowInContinue = showInContinue, onDelete = askDelete)
                                 "Folders" -> FoldersScreen(library, organizer, hub, history,
                                     playOne,
                                     { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } },
@@ -799,7 +811,8 @@ private fun SkyWingDesktopShell(
                                 "Videos" -> VideosScreen(library, organizer, hub, selection, history, playOne, { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } }, { file, position -> openVideo(file, listOf(file), position) }, { renameTarget = it },
                                     onAddFolder = { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
                                     onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
-                                    onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue, onDelete = askDelete)
+                                    onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue,
+                                    onShowInContinue = showInContinue, onDelete = askDelete)
                                 "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
                                     onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,

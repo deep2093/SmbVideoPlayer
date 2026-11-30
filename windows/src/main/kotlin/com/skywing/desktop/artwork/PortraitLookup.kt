@@ -159,6 +159,29 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
         return if (ranked.any { !it.imageUrl.isNullOrBlank() }) Outcome.Suggested else Outcome.NoMatch
     }
 
+    /**
+     * Search again… in Review suggestions: looks [key]'s person up under [name] and keeps what is found to pick from,
+     * best first. When nothing with a photo is found the earlier suggestions stay.
+     */
+    suspend fun searchAgain(key: String, name: String): Outcome {
+        val query = name.trim()
+        if (query.isEmpty()) return Outcome.NoMatch
+        val settings = repo.settings
+        if (!settings.portraitLookupWanted(ArtworkKeys.scopeOf(key))) return Outcome.Skipped
+        // A picture chosen by hand is never replaced (saveSuggestions would keep nothing).
+        if (repo.row(key)?.manual == true) return Outcome.Skipped
+        val apiKey = repo.keys.get() ?: return Outcome.Failed(ProviderFailure.NO_KEY)
+        val found = try {
+            StashDb.search(query, apiKey, settings.customEndpoint.ifBlank { null })
+        } catch (e: ProviderException) {
+            return Outcome.Failed(e.failure)
+        }
+        val ranked = AutoMatch.ranked(query, found)
+        if (ranked.none { !it.imageUrl.isNullOrBlank() }) return Outcome.NoMatch
+        repo.saveSuggestions(key, ranked)
+        return Outcome.Suggested
+    }
+
     /** Applies [candidate]'s photo to [key] (Review suggestions, or a confident automatic match). */
     suspend fun apply(key: String, candidate: PerformerCandidate): Outcome {
         val url = candidate.imageUrl ?: return Outcome.ItemError.also { repo.recordLookup(key, ArtworkOverride.STATUS_ERROR) }

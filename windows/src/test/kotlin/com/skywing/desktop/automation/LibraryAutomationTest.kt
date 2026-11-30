@@ -36,6 +36,8 @@ class LibraryAutomationTest {
                 first.find("2 of 2 videos", PlayerControls.LABEL, timeoutMs = 30_000)
                 assertTrue(first.isAbsent("notes", PlayerControls.BUTTON), "a text file is not listed as a video")
 
+                // Search is a button that opens the box (owner, 2026-11-30, canvas board 3).
+                first.activate("Search videos", PlayerControls.BUTTON)
                 first.typeInto("Search videos", "vp9")
                 first.find("1 of 2 videos", PlayerControls.LABEL)
                 first.waitUntil("only the VP9 clip to be listed") { s ->

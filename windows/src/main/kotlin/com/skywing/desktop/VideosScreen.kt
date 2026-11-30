@@ -4,15 +4,19 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
@@ -30,6 +34,15 @@ import kotlinx.coroutines.withContext
 
 private val SORT_NAMES = listOf("Name", "Recently added", "File size")
 private val SOURCE_NAMES = listOf("All", "This PC", "Network")
+
+/**
+ * "Sort by ›" in the Videos page's ⋮ (canvas board 3): the sorts, with a dot on the one in use. Like Windows, the row
+ * doesn't repeat the sort in use (owner's picture review, 2026-11-30).
+ */
+internal fun videoSortMenu(sort: Int, onSort: (Int) -> Unit): MenuAction = MenuAction(
+    "Sort by", SkyIcon.Sort,
+    children = SORT_NAMES.mapIndexed { index, name -> MenuAction(name, chosen = index == sort) { onSort(index) } },
+)
 
 /** Whether [entry] belongs under the source chip [source] ([SOURCE_NAMES]); every row on the page uses it (B39). */
 private fun inSource(entry: WindowsMediaEntry, source: Int): Boolean = when (source) {
@@ -58,6 +71,8 @@ internal fun VideosScreen(
     marks: LibraryMarks = LibraryMarks(),
     /** Takes videos out of Continue watching; they keep their place for Resume. */
     onHideFromContinue: (List<File>) -> Unit = {},
+    /** Undo on the notice after a Remove: the videos are back in Continue watching. */
+    onShowInContinue: (List<File>) -> Unit = {},
     /** Asks to delete real videos (Main shows the warning); null leaves Delete out. */
     onDelete: ((List<File>) -> Unit)? = null,
 ) {
@@ -87,7 +102,8 @@ internal fun VideosScreen(
     var cover by remember { mutableStateOf<CoverTarget?>(null) }
     var filing by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     val continueItems = remember(history, byPath, hub.videoSource) { continueItems(history, byPath) { inSource(it, hub.videoSource) } }
-    // The same menu on the grid's cards and on Continue watching's.
+    // The same menu on the grid's cards and on Continue watching's. A hold or Ctrl+Space picks a card in its own place
+    // (the grid's, or the row's: canvas board 5); the menu has no Select (owner, 2026-11-30).
     val videoMenu: (WindowsMediaEntry) -> List<MenuAction> = { entry ->
         libraryVideoMenu(
             entry, shown, history, marks, artwork, artworkOn, onPlay, onResumeQueue, onSetWatched, onRename,
@@ -95,14 +111,19 @@ internal fun VideosScreen(
             addToFolder = { filing = false to entry.path },
             addToVirtual = { filing = true to entry.path },
             details = { scope.launch { info = entry.file.name to videoDetailsText(entry, marks.isWatched(entry)) } },
-            select = { selection.toggle(entry.path) },
             onDelete = onDelete,
         )
     }
+    // Continue watching's selection is its own: it ends when the grid starts selecting, when the search hides the row,
+    // when another source is chosen and when the row's last video goes.
+    LaunchedEffect(selection.active, hub.videoQuery.isBlank(), hub.videoSource, continueItems.isEmpty()) { hub.continuePicks.clear() }
+    // The notice after a Remove from Continue watching, with Undo; it outlives the row.
+    var removed by remember { mutableStateOf<List<File>?>(null) }
 
-    // Ctrl+F anywhere on the page goes to its search (not while selecting, when the search isn't shown).
-    val searchFocus = remember { FocusRequester() }
-    Column(Modifier.fillMaxSize().searchKey(searchFocus), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Ctrl+F anywhere on the page opens its search (not while selecting, when the search isn't shown).
+    val search = remember { SearchBox() }
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().searchKey(search), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (selection.active) {
             SelectionBar(selection, shown, organizer, { _, files -> onPlayAll(files) }, onSetWatched, onDelete = onDelete)
         } else {
@@ -112,20 +133,20 @@ internal fun VideosScreen(
                     if (library.loading) "Loading your library…" else "${shown.size} of ${library.all.size} videos",
                     Modifier.weight(1f),
                 )
-                // Esc clears what is typed first; in an empty search it goes back (shellBack).
-                SkyField(hub.videoQuery, { hub.videoQuery = it }, "Search videos",
-                    Modifier.width(260.dp).focusRequester(searchFocus).escClears(hub.videoQuery) { hub.videoQuery = "" }, leading = SkyIcon.Search)
+                // Esc clears what is typed and closes the box; Esc again goes back (shellBack).
+                SearchButton(search, hub.videoQuery, { hub.videoQuery = it }, "Search videos", width = 260.dp)
             }
-            // In a narrow window the actions go under the chips ([HeaderLine]), so Play all is never cut.
-            HeaderLine(lead = { SkyChipBar(SOURCE_NAMES, hub.videoSource, { hub.videoSource = it }) }) {
-                SkyButton("Sort: " + SORT_NAMES[hub.videoSort.coerceIn(0, SORT_NAMES.lastIndex)], {
-                    hub.videoSort = (hub.videoSort + 1) % SORT_NAMES.size
-                }, primary = false, icon = SkyIcon.Sort)
+            // One line (canvas board 3); Sort is in the ⋮. No Select: a hold or Ctrl+Space picks a card (owner, 2026-11-30).
+            ToolbarLine(
+                lead = { SkyChipBar(SOURCE_NAMES, hub.videoSource, { hub.videoSource = it }) },
+                more = listOf(videoSortMenu(hub.videoSort) { hub.videoSort = it }),
+                primary = {
+                    SkyButton("Play all", {
+                        if (shown.isNotEmpty()) onPlayAll(shown.map { e -> e.file })
+                    }, enabled = shown.isNotEmpty(), icon = SkyIcon.Play)
+                },
+            ) {
                 ViewButton(VIDEOS_PAGE, actors = false, videos = true)
-                SkyButton("Select", { selection.active = true }, primary = false, icon = SkyIcon.Check, enabled = shown.isNotEmpty())
-                SkyButton("Play all", {
-                    if (shown.isNotEmpty()) onPlayAll(shown.map { e -> e.file })
-                }, enabled = shown.isNotEmpty(), icon = SkyIcon.Play)
             }
         }
         // With This PC chosen and nothing found on it, the page says so and offers the way to add a folder (B39).
@@ -143,10 +164,15 @@ internal fun VideosScreen(
                             continueItems, cardWidth = maxOf(260.dp, column),
                             onOpen = { entry, record -> onResume(entry.file, record.position) },
                             menu = videoMenu,
-                            onRemove = { entry -> onHideFromContinue(listOf(entry.file)) },
+                            onRemove = { chosen ->
+                                val files = chosen.map { it.file }
+                                onHideFromContinue(files)
+                                removed = files
+                            },
                             gap = adaptive.gridGap,
                             aspect = views.of(VIDEOS_PAGE).videoAspect,
                             detail = { record -> formatClock(record.position) + " of " + formatClock(record.duration) },
+                            picks = hub.continuePicks,
                         )
                     }
                 }
@@ -174,6 +200,17 @@ internal fun VideosScreen(
                 if (at != null) onResumeQueue(entry.file, at, shown.map { it.file }, false) else onPlay(entry.file, shown.map { it.file })
             },
         )
+    }
+    removed?.let { files ->
+        key(files) {
+            UndoNotice(
+                continueRemovedText(files.size),
+                onUndo = { onShowInContinue(files); removed = null },
+                onGone = { if (removed === files) removed = null },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
+            )
+        }
+    }
     }
     info?.let { (title, text) -> InfoDialog(title, text) { info = null } }
     cover?.let { target -> ChangeCoverDialog(target) { cover = null } }

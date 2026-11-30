@@ -98,12 +98,21 @@ class SkyWingAutomationTest {
             app.activate("Add", BUTTON)
             app.activate("Add drive folders", LABEL)
             // The menu item (focusable) and the dialog title (not focusable) share a label while the menu fades out.
-            // Wait until the dialog is open and the menu item has gone, so nothing below can match the menu.
+            // Wait until the dialog is open and the menu has gone, so nothing below can match the menu.
             app.waitUntil("the folder picker to open and the Add menu to close") { s ->
                 val same = s.nodes.filter { ControlQuery.matches(it, "Add drive folders", LABEL) }
-                same.size == 1 && !same[0].focusable && s.nodes.any { ControlQuery.matches(it, "Cancel", BUTTON) }
+                val home = s.nodes.firstOrNull { ControlQuery.matches(it, "Home", TAB) }
+                if (same.size != 1 || same[0].focusable || home == null || s.nodes.none { ControlQuery.matches(it, "Cancel", BUTTON) }) {
+                    return@waitUntil false
+                }
+                // The menu's popup stays empty for a moment after its items have gone; until it has gone too, the
+                // window's layers (the dialog, the page) can still move, and with them the dialog's path.
+                val scene = commonPath(same[0].path, home.path)
+                val layers = s.nodes.filter { it.path.startsWith("$scene/") && '/' !in it.path.removePrefix("$scene/") }
+                layers.all { layer -> s.nodes.any { it.path.startsWith(layer.path + "/") } }
             }
-            val dialog = app.find("Add drive folders", LABEL).parentPath
+            // The dialog's title: the menu item of the same name can take the focus, the title can't.
+            val dialog = app.find("Add drive folders", LABEL, where = { !it.focusable }).parentPath
             val inDialog: (JabNode) -> Boolean = { it.path.startsWith("$dialog/") }
 
             // Two "Add" buttons now exist: the toolbar's, behind the dialog, and the dialog's. Neither is guessed.
@@ -189,15 +198,44 @@ class SkyWingAutomationTest {
                 app.activate("Videos", TAB)
                 app.waitUntil("Videos to be selected") { s -> ControlQuery.single(s.nodes, "Videos", TAB).selected }
                 app.activate("View", BUTTON)
-                app.waitUntil("the View menu to open") { s -> s.nodes.any { it.label == "Medium" } }
+                // The View menu's rows (canvas board 2) each show their current choice: "Show as" then "Grid".
+                app.waitUntil("the View menu to open") { s -> s.nodes.any { it.label.startsWith("Show as") } }
                 RealInput.press(KeyEvent.VK_ESCAPE)
-                app.waitUntil("Esc to close the View menu") { s -> s.nodes.none { it.label == "Medium" } }
+                app.waitUntil("Esc to close the View menu") { s -> s.nodes.none { it.label.startsWith("Show as") } }
                 Thread.sleep(800)
                 assertTrue(app.find("Videos", TAB).selected, "Esc closed the menu and stayed on Videos")
             }
         } finally {
             media.deleteRecursively()
         }
+    }
+
+    /**
+     * Esc with a dialog open on a Settings page in one pane closes only the dialog, and the next Esc goes back to the list
+     * (layout check, 2026-11-30: the first Esc left the page and took the dialog with it, Review suggestions included).
+     */
+    @Test
+    fun escWithADialogOpenOnANarrowSettingsPageClosesOnlyTheDialog() = SkyWingTestApp.launch("esc-dialog-settings").use { app ->
+        app.waitUntil("Home to be selected") { s -> ControlQuery.single(s.nodes, "Home", TAB).selected }
+        WindowShots.setContentSizeDp(app.mainWindow(), 680, 720)
+        app.openSettingsPage("Library")
+        // The button may be below the fold: Tab to it (the focus scrolls it into view) and press Enter. A click on the
+        // page's title first brings SkyWing to the front, so the keys reach it.
+        RealInput.click(app.find("Library", "label"))
+        var tabs = 0
+        while (app.withScreen { s -> s.nodes.none { ControlQuery.matches(it, "Reset view settings", BUTTON) && "focused" in it.states } }) {
+            check(++tabs <= 40) { "Tab never reached Reset view settings" }
+            RealInput.press(KeyEvent.VK_TAB)
+            Thread.sleep(150)
+        }
+        RealInput.press(KeyEvent.VK_ENTER)
+        app.waitUntil("the dialog to open") { s -> s.nodes.any { it.label == "Reset view settings?" } }
+        RealInput.press(KeyEvent.VK_ESCAPE)
+        app.waitUntil("Esc to close the dialog") { s -> s.nodes.none { it.label == "Reset view settings?" } }
+        Thread.sleep(800)
+        assertFalse(app.isAbsent("Back to Settings", BUTTON), "Esc closed the dialog and stayed on Library")
+        RealInput.press(KeyEvent.VK_ESCAPE)
+        app.waitUntil("the next Esc to go back to the list") { s -> s.nodes.none { ControlQuery.matches(it, "Back to Settings", BUTTON) } }
     }
 
     /** B13: the Google Images browser (JCEF, about 150 MB) loads only when that tab of Change cover opens. */
@@ -219,6 +257,10 @@ class SkyWingAutomationTest {
     private fun SkyWingTestApp.openPlayback() = openSettingsPage("Playback")
 
     /** Toggles a check box once and waits for its new state. The action is never repeated. */
+    /** The path two controls' paths share, as the accessibility tree prints it. */
+    private fun commonPath(a: String, b: String): String =
+        a.split('/').zip(b.split('/')).takeWhile { (x, y) -> x == y }.joinToString("/") { it.first }
+
     private fun SkyWingTestApp.toggle(label: String, to: Boolean) {
         assertEquals(!to, find(label, CHECK_BOX).checked, "'$label' starts ${if (to) "unchecked" else "checked"}")
         activate(label, CHECK_BOX)

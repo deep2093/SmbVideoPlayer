@@ -261,7 +261,7 @@ class ActorPageTest {
 
     @Test fun emptyPlayListDisablesPlayAllAndShuffleInTheMenu() {
         val state = ActorMenuState("Example", true, false, true, listOf("C:\\Clips" to 3), ActorRemoval.HIDE)
-        val actions = ActorMenuActions({}, {}, {}, {}, {}, {}, {}, {}, {})
+        val actions = ActorMenuActions({}, {}, {}, {}, {}, {}, {}, {})
         val off = actorMenu(state.copy(canPlay = false), actions).filter { it.label == "Play all" || it.label == "Shuffle" }
         assertEquals(listOf(false, false), off.map { it.enabled })
         val on = actorMenu(state, actions).filter { it.label == "Play all" || it.label == "Shuffle" }

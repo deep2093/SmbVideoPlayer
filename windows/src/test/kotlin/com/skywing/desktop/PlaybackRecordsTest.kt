@@ -118,6 +118,22 @@ class PlaybackRecordsTest {
         assertFalse(records.history.load().single().hidden)
     }
 
+    /** Undo after Remove from Continue watching (owner, 2026-11-30, canvas board 5). */
+    @Test fun undoPutsRemovedVideosBackWhereTheyStopped() {
+        val records = records()
+        records.save(video("Video 1.mkv"), 300.0, 1000.0)
+        records.save(video("Video 2.mkv"), 400.0, 1000.0)
+        records.hideFromContinue(listOf(video("Video 1.mkv"), video("Video 2.mkv")))
+        val before = records.revision.value
+
+        records.showInContinue(listOf(video("Video 1.mkv"), video("Video 2.mkv")))
+
+        val back = records.history.load()
+        assertTrue(back.none { it.hidden }, "both are back in the row: $back")
+        assertEquals(setOf(300.0, 400.0), back.map { it.position }.toSet())
+        assertTrue(records.revision.value > before)
+    }
+
     @Test fun aRemovedVideoStaysRemovedWhenRenamed() {
         val records = records()
         records.save(video("Old.mkv"), 300.0, 1000.0)

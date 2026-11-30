@@ -29,10 +29,20 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -53,6 +63,12 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+
+/**
+ * Where the clips of these tests are: a folder that isn't there, so a card's picture fails at once. (A network path made
+ * each card wait up to 45 s for an address nobody answers, and kept the picture maker busy for the tests after these.)
+ */
+private val NO_FOLDER = File(System.getProperty("java.io.tmpdir"), "skywing-grid-test-no-folder")
 
 /**
  * Spec 5.4, 5.5 and 5.10: focus comes back to the card the person left (scrolling only when it is out of view), typing a
@@ -363,7 +379,10 @@ class GridFocusTest {
         }
     }
 
-    @Test fun escInASearchWithTextClearsItAndStaysThere() {
+    /** A page's search while its box is closed (canvas board 3): the button that opens it. */
+    private fun searchButton() = compose.onNode(hasText("Search here") and hasClickAction() and hasSetTextAction().not())
+
+    @Test fun escInASearchWithTextClearsAndClosesItAndTheButtonKeepsTheFocus() {
         val f = folders()
         f.hub.query = "ab"
         var backs = 0
@@ -372,15 +391,15 @@ class GridFocusTest {
         focused().performKeyInput { pressKey(Key.Escape) }
         compose.waitForIdle()
         assertEquals("", f.hub.query)
-        compose.onNodeWithContentDescription("Search here").assertIsFocused()
+        searchButton().assertIsFocused()
         assertEquals(0, backs)
     }
 
-    @Test fun escInAnEmptySearchGoesBack() {
+    @Test fun escOnAClosedSearchGoesBack() {
         val f = folders()
         var backs = 0
         actorPageWithBackKeys(f) { backs++; true }
-        compose.onNodeWithContentDescription("Search here").requestFocus()
+        searchButton().requestFocus()
         focused().performKeyInput { pressKey(Key.Escape) }
         compose.waitForIdle()
         assertEquals(1, backs)
@@ -491,7 +510,7 @@ class GridFocusTest {
     private fun narrowActorPage(ids: List<String>): List<ActorRef> {
         val f = folders()
         val actors = ids.map { id ->
-            val clip = WindowsMediaEntry("\\\\192.0.2.10\\videos\\$id clip.mkv", "s", "PC", "Videos", 1, 1)
+            val clip = WindowsMediaEntry(File(NO_FOLDER, "$id clip.mkv").path, "s", "PC", "Videos", 1, 1)
             ActorRef(id, id.uppercase(), "vset:1:$id", "set:1|$id", listOf(clip))
         }
         var shown by mutableStateOf(ids.first())
@@ -654,7 +673,7 @@ class GridFocusTest {
         compose.waitForIdle()
     }
 
-    private fun clip(name: String, modified: Long) = WindowsMediaEntry("\\\\192.0.2.10\\videos\\$name.mkv", "s", "PC", "Videos", 1, modified)
+    private fun clip(name: String, modified: Long) = WindowsMediaEntry(File(NO_FOLDER, "$name.mkv").path, "s", "PC", "Videos", 1, modified)
 
     @Test fun aFocusedCardThatLeavesTheGridLateLeavesTheFocusOnACardInView() {
         // However late the focused card goes (here its video leaves the actor a second later), the focus comes back.
@@ -670,16 +689,16 @@ class GridFocusTest {
     }
 
     @Test fun focusThatMovedOnPurposeStaysWhenACardLeaves() {
-        // The search field has the focus (as when typing filters the cards): a card that goes takes nothing with it.
+        // The search has the focus (as when typing filters the cards): a card that goes takes nothing with it.
         val one = clip("ada one", 1)
         val two = clip("ada two", 2)
         var videos by mutableStateOf(listOf(one, two))
         changingActorPage { videos }
-        compose.onNodeWithContentDescription("Search here").requestFocus()
+        searchButton().requestFocus()
         compose.waitForIdle()
         videos = listOf(one)
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Search here").assertIsFocused()
+        searchButton().assertIsFocused()
     }
 
     @Test fun escInAGridPagesSearchClearsItFirstThenGoesBack() {
@@ -694,7 +713,7 @@ class GridFocusTest {
         focused().performKeyInput { pressKey(Key.Escape) }
         compose.waitForIdle()
         assertEquals("" to id, hub.query to hub.ownId)
-        compose.onNodeWithContentDescription("Search here").assertIsFocused()
+        searchButton().assertIsFocused()
         focused().performKeyInput { pressKey(Key.Escape) }
         compose.waitForIdle()
         assertNull(hub.ownId)
@@ -770,6 +789,59 @@ class GridFocusTest {
         compose.onNodeWithText("Back").assertIsFocused()
     }
 
+    // Hold to select (owner, 2026-11-30, after the OneXPlayer test): a hold picks a card and starts selecting, the menu
+    // (a right click, or the controller's trigger) has no Select, the bars have no Select, and Add is a + button.
+
+    private fun popupCount() = compose.onAllNodes(hasAnyAncestor(isPopup())).fetchSemanticsNodes().size
+
+    @Test fun holdingAnActorCardStartsSelectingInsteadOfOpeningItsMenu() {
+        showVirtualFolder(width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Ada Moss").performTouchInput { longClick(center) }
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodesWithText("1 selected").fetchSemanticsNodes().isNotEmpty(), "the selection bar shows")
+        assertEquals(0, popupCount(), "no menu opened")
+    }
+
+    @Test fun ctrlSpaceOnAnActorCardPicksIt() {
+        showVirtualFolder(width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Ada Moss").requestFocus()
+        focused().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodesWithText("1 selected").fetchSemanticsNodes().isNotEmpty(), "the selection bar shows")
+    }
+
+    @Test fun aRightClickOnAnActorCardOpensItsMenuWithoutSelect() {
+        showVirtualFolder(width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Ada Moss").performMouseInput { rightClick(center) }
+        compose.waitForIdle()
+
+        assertTrue(compose.onAllNodes(hasText("Details") and hasAnyAncestor(isPopup())).fetchSemanticsNodes().isNotEmpty(), "the menu opened")
+        assertEquals(0, compose.onAllNodes(hasText("Select") and hasAnyAncestor(isPopup())).fetchSemanticsNodes().size)
+    }
+
+    @Test fun aVirtualFolderPagesBarHasNoSelectAndAddIsAPlusButton() {
+        showVirtualFolder(width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(0, compose.onAllNodesWithText("Select").fetchSemanticsNodes().size)
+        val add = compose.onNodeWithText("Add").getBoundsInRoot()
+        assertTrue(add.right - add.left <= 48.dp, "Add is an icon-sized button, not " + (add.right - add.left))
+    }
+
+    @Test fun theVirtualFoldersListHasNoSelectAndAddIsAPlusButton() {
+        showVirtualFolder(open = false, width = 1280.dp)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Mix").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(0, compose.onAllNodesWithText("Select").fetchSemanticsNodes().size)
+        val add = compose.onNodeWithText("Add").getBoundsInRoot()
+        assertTrue(add.right - add.left <= 48.dp, "Add is an icon-sized button, not " + (add.right - add.left))
+    }
+
     /** Opens Ada's actor page on the Virtual folder screen and runs [item] of its Actor options menu with Enter. */
     private fun chooseOnAdasPage(item: String) {
         showVirtualFolder()
@@ -790,19 +862,14 @@ class GridFocusTest {
         assertEquals("Bea Lund", focusedText())
     }
 
-    @Test fun selectOnAnActorsPageLeavesTheFocusOnItsTickedCard() {
-        chooseOnAdasPage("Select")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Bea Lund").fetchSemanticsNodes().isNotEmpty() }
-        compose.waitForIdle()
-        assertEquals("Ada Moss", focusedText())
-    }
-
     @Test fun endingASelectionOnAnActorsPageLeavesTheFocusOnAVideoCard() {
         showVirtualFolder()
         click("Ada Moss")
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Ada Moss - two").fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
-        chooseByKeys("Ada Moss - two", "Select")
+        compose.onNodeWithText("Ada Moss - two").requestFocus()
+        focused().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
+        compose.waitForIdle()
         compose.onNodeWithText("Stop selecting").requestFocus()
         focused().performKeyInput { pressKey(Key.Enter) }
         compose.waitForIdle()

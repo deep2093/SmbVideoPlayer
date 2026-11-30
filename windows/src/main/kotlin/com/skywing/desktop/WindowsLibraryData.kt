@@ -352,6 +352,14 @@ internal class WindowsPlaybackHistoryStore(
         if (records.any(::chosen)) write(records.map { if (chosen(it)) it.copy(hidden = true) else it })
     }
 
+    /** Puts [files] back in Continue watching where they stopped: Undo after [hide] (canvas board 5). */
+    fun show(files: Collection<File>): Unit = synchronized(lock) {
+        val records = shown(all() ?: return)
+        val paths = files.map { ShareHosts.canonical(it.absolutePath) }
+        fun chosen(record: WindowsWatchRecord) = record.hidden && paths.any { record.path.equals(it, ignoreCase = true) }
+        if (records.any(::chosen)) write(records.map { if (chosen(it)) it.copy(hidden = false) else it })
+    }
+
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {
         if (all() == null) return
         val records = load()

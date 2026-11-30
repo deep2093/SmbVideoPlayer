@@ -35,4 +35,14 @@ class SkyUiLogicTest {
         assertTrue(selection.paths.isEmpty())
         assertEquals(false, selection.active)
     }
+
+    // With Select gone from the bar (owner, 2026-11-30), selecting has nothing to stay open for once the last card is
+    // unpicked, as on the folder pages.
+    @Test fun unpickingTheLastCardEndsSelecting() {
+        val selection = SelectionState()
+        selection.toggle("a")
+        selection.toggle("a")
+        assertTrue(selection.paths.isEmpty())
+        assertEquals(false, selection.active)
+    }
 }
