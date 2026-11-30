@@ -666,22 +666,23 @@ private fun SkyWingDesktopShell(
             } else if (currentSection != "Now Playing") {
                 false
             } else {
-                when (event.keyCode) {
-                    KeyEvent.VK_F -> {
+                // The same list Settings › Keyboard shortcuts shows.
+                when (playerKeyFor(event.keyCode)) {
+                    PlayerKey.FULLSCREEN -> {
                         if (!fullscreenKeyDown) {
                             fullscreenKeyDown = true
                             currentFullscreenChange(!currentFullscreen)
                         }
                         true
                     }
-                    KeyEvent.VK_SPACE, KeyEvent.VK_K -> { embedded.togglePause(); true }
-                    KeyEvent.VK_LEFT -> { embedded.seek(-5); true }
-                    KeyEvent.VK_RIGHT -> { embedded.seek(10); true }
-                    KeyEvent.VK_UP -> { embedded.volumeUp(); true }
-                    KeyEvent.VK_DOWN -> { embedded.volumeDown(); true }
-                    KeyEvent.VK_M -> { embedded.toggleMute(); true }
-                    KeyEvent.VK_S -> { latestStop(); true }
-                    else -> false
+                    PlayerKey.PLAY_PAUSE -> { embedded.togglePause(); true }
+                    PlayerKey.BACK -> { embedded.seek(-5); true }
+                    PlayerKey.FORWARD -> { embedded.seek(10); true }
+                    PlayerKey.VOLUME_UP -> { embedded.volumeUp(); true }
+                    PlayerKey.VOLUME_DOWN -> { embedded.volumeDown(); true }
+                    PlayerKey.MUTE -> { embedded.toggleMute(); true }
+                    PlayerKey.STOP -> { latestStop(); true }
+                    null -> false
                 }
             }
             if (handled) event.consume()

@@ -683,30 +683,6 @@ private fun PlaybackPage(mode: SmoothingMode, status: SmoothingStatus, onMode: (
     )
 }
 
-/** Settings › Keyboard shortcuts: the player's keys. */
-@Composable
-private fun ShortcutsPage() {
-    val theme = LocalSkyTheme.current
-    val shortcuts = listOf(
-        "Space or K" to "Play / pause",
-        "Left / Right" to "Back 5 s / forward 10 s",
-        "Up / Down" to "Volume up / down",
-        "M" to "Mute",
-        "F" to "Full screen",
-        "Esc" to "Leave full screen",
-    )
-    SettingAnchor("keyboard-shortcuts") {
-        Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            shortcuts.forEach { (keys, what) ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(keys, color = theme.accent, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(150.dp))
-                    Text(what, color = theme.ink, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun AboutPage() {
     val theme = LocalSkyTheme.current

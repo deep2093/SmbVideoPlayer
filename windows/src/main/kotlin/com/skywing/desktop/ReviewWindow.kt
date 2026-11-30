@@ -151,7 +151,7 @@ internal class ReviewSession {
     fun progress(queue: List<String>): Float = handled.toFloat() / (handled + queue.size).coerceAtLeast(1)
 }
 
-/** What a key does in Review suggestions. */
+/** What a key does in Review matches. */
 internal sealed interface ReviewKey {
     data class Use(val index: Int) : ReviewKey
     data object Skip : ReviewKey
