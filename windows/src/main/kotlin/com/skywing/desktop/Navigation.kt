@@ -83,6 +83,21 @@ internal fun shellBack(
     else -> false
 }
 
+/**
+ * Whether [shellBack] has somewhere to go, so the on-screen Back arrow is greyed otherwise (small batch, owner
+ * 2026-12-01): something picked, the player, a page before, or a folder opened inside Folders. Files and Settings may
+ * have a level of their own open, so there the arrow stays on, and at their top it may do nothing, as Esc does.
+ */
+internal fun shellCanGoBack(selected: String, previous: String, folderDepth: Boolean, picking: Boolean): Boolean =
+    picking || selected == NOW_PLAYING || selected != previous || (selected == "Folders" && folderDepth) ||
+        selected == "Files" || selected == SETTINGS
+
+/** The Back arrow of the menu and the top tabs: what Esc, Alt+← and the mouse's back button do ([shellBack]). */
+@Composable
+private fun BackArrow(enabled: Boolean, onBack: () -> Unit) {
+    SkyIconButton(SkyIcon.Back, "Back", onBack, enabled = enabled, box = LocalAdaptive.current.minTarget)
+}
+
 /** Alt+← as AWT reports it, taken before the page sees it: back on every page, the player included. */
 internal fun isAltBack(keyCode: Int, alt: Boolean, ctrl: Boolean, shift: Boolean, meta: Boolean): Boolean =
     keyCode == java.awt.event.KeyEvent.VK_LEFT && alt && !ctrl && !shift && !meta
@@ -219,6 +234,9 @@ internal fun NavRail(
     artwork: Pair<Int, Int>? = null,
     onArtwork: () -> Unit = {},
     footer: (@Composable (wide: Boolean, labelAlpha: Float) -> Unit)? = null,
+    /** The Back arrow at the top ([shellBack]); none when null. */
+    canGoBack: Boolean = false,
+    onBack: (() -> Unit)? = null,
 ) {
     val c = LocalSkyTheme.current.colors
     val animate = LocalAnimationEffects.current
@@ -236,11 +254,14 @@ internal fun NavRail(
             .padding(horizontal = if (shownWide) 12.dp else 8.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        // Folded, the Back arrow sits above the mark; wide, before it (like the Windows Settings app).
+        if (onBack != null && !shownWide) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { BackArrow(canGoBack, onBack) }
         Row(
             Modifier.fillMaxWidth().height(48.dp).padding(horizontal = if (shownWide) 8.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (shownWide) Arrangement.spacedBy(10.dp) else Arrangement.Center,
         ) {
+            if (onBack != null && shownWide) BackArrow(canGoBack, onBack)
             SkyMark(28.dp)
             if (shownWide) Text("SkyWing", color = c.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.alpha(labelAlpha))
         }
@@ -447,9 +468,13 @@ internal fun TopTabs(
     /** A portrait lookup's (done, total) while it runs: a ring before Settings that opens Settings › Artwork. */
     artwork: Pair<Int, Int>? = null,
     onArtwork: () -> Unit = {},
+    /** The Back arrow before the tabs ([shellBack]); none when null. */
+    canGoBack: Boolean = false,
+    onBack: (() -> Unit)? = null,
 ) {
     val c = LocalSkyTheme.current.colors
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (onBack != null) BackArrow(canGoBack, onBack)
         SECTIONS.forEach { section ->
             SkyChip(section.short, selected == section.id, { onSelect(section.id) }, name = section.label)
         }

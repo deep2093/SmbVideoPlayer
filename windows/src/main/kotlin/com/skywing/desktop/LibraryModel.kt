@@ -155,6 +155,9 @@ internal class HubState {
      * The same parent navigation as the Back arrows on Custom and Virtual folder pages, for the tab on screen only
      * (FoldersScreen's order: tab 0 shows a self-filling folder, else an own folder; the others a Virtual folder).
      */
+    /** Whether [navigateBack] has a level to go back to on the tab shown (the on-screen Back arrow; nothing changes). */
+    fun canNavigateBack(): Boolean = folderPage != null || if (tab == 0) matchId != null || ownId != null else setId != null
+
     fun navigateBack(data: OrganizerData): Boolean {
         if (folderPage != null) { endFolderSelection(); return true }
         val moved = if (tab == 0) customBack(data) else virtualBack(data)

@@ -795,6 +795,8 @@ private fun SkyWingDesktopShell(
     @OptIn(ExperimentalComposeUiApi::class)
     val takesDrop: (DragAndDropEvent) -> Boolean = { it.awtTransferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor) }
     val liveInput = remember(inputMode) { { inputMode.value } }
+    // The on-screen Back arrow (small batch, owner 2026-12-01), greyed when Back has nowhere to go.
+    val canGoBack = shellCanGoBack(selected, previous, hub.canNavigateBack(), selection.active || hub.continuePicks.active)
     CompositionLocalProvider(
         LocalAdaptive provides adaptive, LocalLiveInput provides liveInput, LocalFocusVisible provides focusVisible.value,
         LocalLibraryViews provides libraryViews,
@@ -807,6 +809,8 @@ private fun SkyWingDesktopShell(
                     val rail = railShape(wideRail, libraryViews.data)
                     val fold = libraryViews.data.foldMenu
                     NavRail(
+                        canGoBack = canGoBack,
+                        onBack = { back() },
                         wide = rail.wide,
                         selected = selected,
                         nowPlaying = nowPlaying,
@@ -832,7 +836,8 @@ private fun SkyWingDesktopShell(
                 ) {
                     if (!fullscreen && adaptive.navigation == NavigationShape.TopTabs) {
                         TopTabs(selected, nowPlaying, { go(it) }, Modifier.padding(bottom = 8.dp),
-                            artwork = portraits.progress, onArtwork = { settingsPage = "Artwork"; go(SETTINGS) })
+                            artwork = portraits.progress, onArtwork = { settingsPage = "Artwork"; go(SETTINGS) },
+                            canGoBack = canGoBack, onBack = { back() })
                     }
                     if (!fullscreen && !playerShown) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
