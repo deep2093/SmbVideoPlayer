@@ -32,7 +32,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Review suggestions, the bigger window (owner, 2026-11-30, canvas board 4): where the folder is, how many videos it
+ * Review matches (called Review suggestions before Part 3), the bigger window (owner, 2026-11-30, canvas board 4): where the folder is, how many videos it
  * has, its place in the queue, Skip for later in this session, and the keys 1-9, S and Esc.
  */
 class ReviewWindowTest {
@@ -224,7 +224,7 @@ class ReviewWindowTest {
         open()
         waitFor("Files and drives › ${folderA.path}")
 
-        compose.onNodeWithText("Review suggestions").performKeyInput { pressKey(Key.S) }
+        compose.onNodeWithText("Review matches").performKeyInput { pressKey(Key.S) }
 
         waitFor("Files and drives › ${folderB.path}")
         compose.onNodeWithText("Actor three").assertExists()
@@ -235,7 +235,7 @@ class ReviewWindowTest {
     @Test fun escClosesTheWindow() {
         open()
 
-        compose.onNodeWithText("Review suggestions").performKeyInput { pressKey(Key.Escape) }
+        compose.onNodeWithText("Review matches").performKeyInput { pressKey(Key.Escape) }
 
         compose.waitForIdle()
         assertEquals(1, closed)

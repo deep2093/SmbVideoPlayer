@@ -56,10 +56,11 @@ internal object M3Pages {
         listOf("Settings"),
     )
 
-    /** Settings categories of the plan (6.5) and of the builds before it, in the plan's order. */
+    /** Settings pages of next build Part 3, then the names of the builds before it (the plan's 6.5 and M3). */
     val CATEGORIES = listOf(
-        "Appearance", "Library", "Sync & scanning", "Auto grouping", "App layout", "Network drives", "Artwork", "Playback",
-        "Controls", "Performance", "About",
+        "Library and scanning", "Folder options", "Artwork", "Network drives", "Appearance", "Pages and cards", "Playback",
+        "Keyboard shortcuts", "Performance", "About",
+        "Library", "Sync & scanning", "Auto grouping", "App layout", "Controls",
     )
 
     fun key(text: String): String = text.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-").trim('-')

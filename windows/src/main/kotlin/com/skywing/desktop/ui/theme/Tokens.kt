@@ -51,45 +51,69 @@ internal data class SkyColors(
     /** Over video: black 55 %. */
     val scrim: Color,
     val light: Boolean,
-) {
-    /** The same colours with another accent: all an adaptive theme changes. */
-    fun withAccent(color: Color): SkyColors = copy(accent = color, accentSubtle = color.copy(alpha = 0.16f), focus = color)
-}
-
-private fun dark(
-    base: Color, layer1: Color, layer2: Color, layer3: Color, control: Color,
-    accent: Color = Color(0xFF6CA8FF),
-    text: Color = Color(0xFFF3F4F6),
-    textSecondary: Color = Color(0xFFA9AEB8),
-    textDisabled: Color = Color(0xFF6B707A),
-) = SkyColors(
-    base = base, layer1 = layer1, layer2 = layer2, layer3 = layer3, control = control,
-    stroke = Color(0x14FFFFFF), text = text, textSecondary = textSecondary, textDisabled = textDisabled,
-    accent = accent, onAccent = Color(0xFF0B1220), accentSubtle = accent.copy(alpha = 0.16f), focus = accent,
-    danger = Color(0xFFFF6B6B), success = Color(0xFF4CC38A), warning = Color(0xFFFFB547), scrim = Color(0x8C000000),
-    light = false,
 )
 
-internal object SkyPalettes {
-    val Dark = dark(Color(0xFF111215), Color(0xFF16181C), Color(0xFF1C1E23), Color(0xFF24272D), Color(0xFF2B2F37))
+/**
+ * One theme from its ladders (next build Part 3, boards 1 and 2): every layer and text colour is a step of the theme's
+ * grey ladder, the accent a step of its accent ladder. Dark and light themes share their status colours; the stroke
+ * is white 8 % on dark themes and black 8 % on light ones.
+ */
+private fun palette(
+    light: Boolean,
+    base: Long, layer1: Long, layer2: Long, layer3: Long, control: Long,
+    text: Long, textSecondary: Long, textDisabled: Long,
+    accent: Long, onAccent: Long,
+): SkyColors {
+    val accentColor = Color(accent)
+    return SkyColors(
+        base = Color(base), layer1 = Color(layer1), layer2 = Color(layer2), layer3 = Color(layer3), control = Color(control),
+        stroke = if (light) Color(0x14000000) else Color(0x14FFFFFF),
+        text = Color(text), textSecondary = Color(textSecondary), textDisabled = Color(textDisabled),
+        accent = accentColor, onAccent = Color(onAccent), accentSubtle = accentColor.copy(alpha = 0.16f), focus = accentColor,
+        danger = if (light) Color(0xFFC32A28) else Color(0xFFF7726B),
+        success = if (light) Color(0xFF167645) else Color(0xFF65C98C),
+        warning = if (light) Color(0xFFA25C01) else Color(0xFFF4B352),
+        scrim = Color(0x8C000000),
+        light = light,
+    )
+}
 
-    /** Blue-black. */
-    val Midnight = dark(
-        Color(0xFF0E1320), Color(0xFF121828), Color(0xFF182032), Color(0xFF1F293D), Color(0xFF263149),
-        accent = Color(0xFF7AA7FF), text = Color(0xFFEEF2FA), textSecondary = Color(0xFFA3ADC2),
-        textDisabled = Color(0xFF667089),
+/** The six themes. Their colours pass the readability test (ThemeContrastTest); keep it passing when changing one. */
+internal object SkyPalettes {
+    /** Quiet grey, the everyday dark. */
+    val Graphite = palette(
+        false, 0xFF0E1114, 0xFF13161A, 0xFF191C21, 0xFF212529, 0xFF292D32,
+        0xFFEFF0F2, 0xFFB2B6BC, 0xFF6E7277, accent = 0xFF6EADFE, onAccent = 0xFF0D1014,
+    )
+
+    /** Deep evening blue with a soft periwinkle. */
+    val Dusk = palette(
+        false, 0xFF0D1220, 0xFF111727, 0xFF181E2E, 0xFF202637, 0xFF282F3F,
+        0xFFEDF0F7, 0xFFB0B9CE, 0xFF6C7488, accent = 0xFFA5A8F8, onAccent = 0xFF0B1120,
+    )
+
+    /** Warm and dim, like a cinema. */
+    val Ember = palette(
+        false, 0xFF16100C, 0xFF1C1511, 0xFF231C17, 0xFF2B241F, 0xFF342C27,
+        0xFFEDEAE8, 0xFFBCB2AC, 0xFF78706A, accent = 0xFFEFB05C, onAccent = 0xFF19120E,
     )
 
     /** Pure black for OLED screens, with a near-black rail. */
-    val Oled = dark(Color(0xFF000000), Color(0xFF0A0A0B), Color(0xFF121214), Color(0xFF1A1B1E), Color(0xFF232529))
+    val Ink = palette(
+        false, 0xFF000000, 0xFF07080A, 0xFF0F1113, 0xFF171A1C, 0xFF212326,
+        0xFFEAEBEC, 0xFFAEB1B5, 0xFF66696C, accent = 0xFF48CFC8, onAccent = 0xFF0B0D10,
+    )
 
-    val Light = SkyColors(
-        base = Color(0xFFF4F5F7), layer1 = Color(0xFFFAFAFB), layer2 = Color(0xFFFFFFFF), layer3 = Color(0xFFFFFFFF),
-        control = Color(0xFFE9EBEF), stroke = Color(0x14000000),
-        text = Color(0xFF14161A), textSecondary = Color(0xFF5B616B), textDisabled = Color(0xFF9AA0A8),
-        accent = Color(0xFF1F6FE5), onAccent = Color.White, accentSubtle = Color(0xFF1F6FE5).copy(alpha = 0.16f),
-        focus = Color(0xFF1F6FE5), danger = Color(0xFFD13438), success = Color(0xFF0F7B4F), warning = Color(0xFFB76E00),
-        scrim = Color(0x8C000000), light = true,
+    /** Warm off-white for daylight. */
+    val Paper = palette(
+        true, 0xFFF3F2F1, 0xFFF8F8F6, 0xFFFEFDFC, 0xFFFFFFFF, 0xFFE7E6E4,
+        0xFF201E1A, 0xFF5D5A56, 0xFF979590, accent = 0xFF2466C3, onAccent = 0xFFFFFFFF,
+    )
+
+    /** Soft grey-blue light, dimmer than Paper. */
+    val Mist = palette(
+        true, 0xFFE0E3E7, 0xFFE7EAEC, 0xFFEFF1F4, 0xFFF4F7F9, 0xFFD5DADE,
+        0xFF1B2127, 0xFF50585E, 0xFF858D94, accent = 0xFF6250B2, onAccent = 0xFFFFFFFF,
     )
 }
 

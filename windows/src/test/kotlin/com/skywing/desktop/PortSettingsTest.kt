@@ -1,11 +1,8 @@
 package com.skywing.desktop
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class PortSettingsTest {
     @Test fun droppedPicturesGiveTheirAddress() {
@@ -25,18 +22,5 @@ class PortSettingsTest {
         assertNull(LibrarySync.shareRootOf("""\\server"""))
         assertEquals("never", LibrarySync.ago(0))
         assertEquals("3 h ago", LibrarySync.ago(1_000L, now = 1_000L + 3 * 3_600_000L))
-    }
-
-    @Test fun adaptiveColoursFollowTheCovers() {
-        val style = skyThemes.first { it.id == "ADAPTIVE" }.adaptive!!
-        assertEquals(style.fallback, adaptivePalette(emptyList(), style))
-        assertEquals(style.fallbackAccent, adaptiveAccent(emptyList(), style))
-        val palette = adaptivePalette(listOf(Color(0xFFE03030), Color(0xFF3040E0)), style)
-        assertEquals(3, palette.size)
-        // The most colourful sample wins; an all-grey picture gives its average.
-        val red = Color(0xFFE03030).toArgb()
-        assertEquals(red, CoverColors.pickMain(intArrayOf(Color(0xFF808080).toArgb(), red)))
-        val grey = CoverColors.pickMain(intArrayOf(Color(0xFF404040).toArgb(), Color(0xFF606060).toArgb()))!!
-        assertTrue(Color(grey).red in 0.30f..0.33f)
     }
 }

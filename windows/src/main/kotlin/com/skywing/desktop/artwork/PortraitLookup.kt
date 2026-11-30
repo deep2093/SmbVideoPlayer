@@ -101,7 +101,7 @@ internal class PortraitLookup(private val repo: ArtworkRepository) {
                     // Gentle pace: well under StashDB's rate limit.
                     if (uncached) delay(PACE_MS)
                 }
-                say("Last lookup: $applied applied" + if (unclear > 0) ", $unclear waiting in Review suggestions." else ".")
+                say("Last lookup: $applied applied" + if (unclear > 0) ", $unclear waiting in Review matches." else ".")
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) { repo.flushLookupChanges() }
                 progress = null

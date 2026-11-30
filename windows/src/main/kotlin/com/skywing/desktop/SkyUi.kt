@@ -450,6 +450,8 @@ internal fun SkyField(
     leading: SkyIcon? = null,
     /** Hides what is typed (keys). */
     secret: Boolean = false,
+    /** Shown at the end of the box (a key hint, a Clear button). */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val theme = LocalSkyTheme.current
     OutlinedTextField(
@@ -462,6 +464,7 @@ internal fun SkyField(
         shape = RoundedCornerShape(SkyRadius.control),
         placeholder = { Text(placeholder, color = theme.muted, maxLines = 1) },
         leadingIcon = if (leading != null) ({ SkyIconView(leading, theme.muted) }) else null,
+        trailingIcon = trailing,
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = theme.ink,
             unfocusedTextColor = theme.ink,
@@ -605,7 +608,6 @@ internal fun Thumb(file: File?, stamp: Long, modifier: Modifier = Modifier, glyp
         contentAlignment = Alignment.Center,
     ) {
         val bitmap = picture
-        ReportScreenColor(file?.path ?: "", bitmap)
         if (bitmap != null) {
             Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
@@ -1064,6 +1066,36 @@ internal fun SkyMenuButton(icon: SkyIcon, description: String, actions: List<Men
     Box {
         SkyIconButton(icon, description, { open = true }, enabled = enabled)
         SkyMenu(open, { open = false }, actions)
+    }
+}
+
+/**
+ * A setting with one choice of several (next build Part 3, board 8): its name, then the current choice with a
+ * chevron. The whole line opens the choices as a menu, with a dot on the current one. A screen reader hears the
+ * name first, then the choice.
+ */
+@Composable
+internal fun SkyDropdown(label: String, value: String, options: List<String>, onPick: (Int) -> Unit) {
+    val c = LocalSkyTheme.current.colors
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = LocalAdaptive.current.rowHeight).clip(RoundedCornerShape(SkyRadius.control))
+            .skyClickable({ open = true }, role = Role.Button).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, color = c.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Box {
+            Row(
+                Modifier.clip(RoundedCornerShape(SkyRadius.control)).background(c.control).padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(value, color = c.text, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                SkyIconView(SkyIcon.ExpandMore, c.textSecondary, size = 18.dp)
+            }
+            SkyMenu(open, { open = false }, options.mapIndexed { index, option -> MenuAction(option, chosen = option == value) { onPick(index) } })
+        }
     }
 }
 

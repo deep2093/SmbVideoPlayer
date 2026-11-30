@@ -12,7 +12,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Settings › App layout holds the picture size new pages start at, and its chips set it. */
+/** Settings › Pages and cards holds the picture size new pages start at, and its chips set it. */
 class SettingsLayoutPageTest {
     @get:Rule val compose = createComposeRule()
 
@@ -27,7 +27,7 @@ class SettingsLayoutPageTest {
         val organizer = Organizer(FolderOrganizerStore(folder.resolve("folders.bin")))
         compose.setContent {
             CompositionLocalProvider(LocalLibraryViews provides views) {
-                Column { LayoutPage(organizer) }
+                Column { PagesAndCardsPage(organizer) }
             }
         }
         compose.onNodeWithText("Picture size").assertExists()

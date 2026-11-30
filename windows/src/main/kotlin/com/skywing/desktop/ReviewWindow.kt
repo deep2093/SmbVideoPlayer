@@ -151,7 +151,7 @@ internal class ReviewSession {
     fun progress(queue: List<String>): Float = handled.toFloat() / (handled + queue.size).coerceAtLeast(1)
 }
 
-/** What a key does in Review suggestions. */
+/** What a key does in Review matches. */
 internal sealed interface ReviewKey {
     data class Use(val index: Int) : ReviewKey
     data object Skip : ReviewKey
@@ -269,7 +269,7 @@ internal fun ReviewSuggestionsWindow(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Review suggestions", color = theme.ink, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Review matches", color = theme.ink, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                     if (key != null) {
                         Text(
                             session.countText(queue), color = theme.ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,

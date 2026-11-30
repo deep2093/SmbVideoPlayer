@@ -12,7 +12,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Settings › Library holds the actor page layout (spec, Settings › Library), and its chips set it. */
+/** Settings › Pages and cards holds the actor page layout (it was on Settings › Library before Part 3), and its chips set it. */
 class SettingsLibraryPageTest {
     @get:Rule val compose = createComposeRule()
 
@@ -22,13 +22,12 @@ class SettingsLibraryPageTest {
         folder.toFile().deleteRecursively()
     }
 
-    @Test fun theActorPageLayoutChipsAreOnTheLibraryPageAndSetTheLayout() {
+    @Test fun theActorPageLayoutChipsAreOnPagesAndCardsAndSetTheLayout() {
         val views = LibraryViews(LibraryViewStore(null), FolderPrefs())
-        val library = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin")))
         val organizer = Organizer(FolderOrganizerStore(folder.resolve("folders.bin")))
         compose.setContent {
             CompositionLocalProvider(LocalLibraryViews provides views) {
-                Column { LibraryPage(library, organizer, onOpenFiles = {}) }
+                Column { PagesAndCardsPage(organizer) }
             }
         }
         compose.onNodeWithText("Actor page layout").assertExists()

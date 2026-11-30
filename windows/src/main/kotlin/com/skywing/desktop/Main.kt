@@ -211,13 +211,11 @@ internal fun SkyWingWindowContent(
             delay(100)
         }
     }
-    // Adaptive themes take their accent from the covers on screen.
-    val shownTheme = rememberShownTheme(theme)
-    CompositionLocalProvider(LocalSkyTheme provides shownTheme, LocalContentColor provides shownTheme.ink) {
-        MaterialTheme(colorScheme = shownTheme.colorScheme(), typography = SkyTypography) {
+    CompositionLocalProvider(LocalSkyTheme provides theme, LocalContentColor provides theme.ink) {
+        MaterialTheme(colorScheme = theme.colorScheme(), typography = SkyTypography) {
             SkyWingDesktopShell(
                 awtWindow, embedded, fullscreen, closing, changeFullscreen, initialFile, initialSection,
-                shownTheme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
+                theme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
             )
         }
     }
@@ -668,22 +666,23 @@ private fun SkyWingDesktopShell(
             } else if (currentSection != "Now Playing") {
                 false
             } else {
-                when (event.keyCode) {
-                    KeyEvent.VK_F -> {
+                // The same list Settings › Keyboard shortcuts shows.
+                when (playerKeyFor(event.keyCode)) {
+                    PlayerKey.FULLSCREEN -> {
                         if (!fullscreenKeyDown) {
                             fullscreenKeyDown = true
                             currentFullscreenChange(!currentFullscreen)
                         }
                         true
                     }
-                    KeyEvent.VK_SPACE, KeyEvent.VK_K -> { embedded.togglePause(); true }
-                    KeyEvent.VK_LEFT -> { embedded.seek(-5); true }
-                    KeyEvent.VK_RIGHT -> { embedded.seek(10); true }
-                    KeyEvent.VK_UP -> { embedded.volumeUp(); true }
-                    KeyEvent.VK_DOWN -> { embedded.volumeDown(); true }
-                    KeyEvent.VK_M -> { embedded.toggleMute(); true }
-                    KeyEvent.VK_S -> { latestStop(); true }
-                    else -> false
+                    PlayerKey.PLAY_PAUSE -> { embedded.togglePause(); true }
+                    PlayerKey.BACK -> { embedded.seek(-5); true }
+                    PlayerKey.FORWARD -> { embedded.seek(10); true }
+                    PlayerKey.VOLUME_UP -> { embedded.volumeUp(); true }
+                    PlayerKey.VOLUME_DOWN -> { embedded.volumeDown(); true }
+                    PlayerKey.MUTE -> { embedded.toggleMute(); true }
+                    PlayerKey.STOP -> { latestStop(); true }
+                    null -> false
                 }
             }
             if (handled) event.consume()
@@ -760,7 +759,7 @@ private fun SkyWingDesktopShell(
         LocalAdaptive provides adaptive, LocalLiveInput provides liveInput, LocalFocusVisible provides focusVisible.value,
         LocalLibraryViews provides libraryViews,
     ) {
-        Box(Modifier.fillMaxSize().skyWallpaper(theme).followInputMode(inputMode).followFocusVisibility(focusVisible).dragAndDropTarget(shouldStartDragAndDrop = takesDrop, target = videoDrop)) {
+        Box(Modifier.fillMaxSize().background(theme.colors.base).followInputMode(inputMode).followFocusVisibility(focusVisible).dragAndDropTarget(shouldStartDragAndDrop = takesDrop, target = videoDrop)) {
             Row(Modifier.fillMaxSize()) {
                 // The rail by width (M3 design brief 5.2); the video's SwingPanel below keeps its one place in the tree.
                 if (!fullscreen && adaptive.navigation != NavigationShape.TopTabs) {

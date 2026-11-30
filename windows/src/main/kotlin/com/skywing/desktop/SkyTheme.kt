@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
 import com.skywing.desktop.ui.theme.SkyColors
 import com.skywing.desktop.ui.theme.SkyPalettes
@@ -20,15 +19,15 @@ import com.skywing.desktop.ui.theme.SkyRadius
 import java.util.prefs.Preferences
 
 /**
- * The SkyWing themes (plan 6.2): Dark, Light, Midnight and OLED black are flat layers from the Tokens board; Adaptive
- * is Dark with its accent, and a soft wash on the window background, taken from the covers on screen.
+ * The SkyWing themes (next build Part 3, board 1): six flat themes, four dark and two light, each made from its own
+ * grey and accent ladders. No cover tint.
  */
 internal data class SkyTheme(
     val id: String,
     val label: String,
+    /** One line on how the theme feels, under its name in Settings › Appearance. */
+    val mood: String,
     val colors: SkyColors,
-    /** The adaptive theme: how its accent and background wash follow the covers on screen. */
-    val adaptive: AdaptiveStyle? = null,
 ) {
     val light: Boolean get() = colors.light
     val accent: Color get() = colors.accent
@@ -41,24 +40,16 @@ internal data class SkyTheme(
     val menu: Color get() = colors.layer3
     val ink: Color get() = colors.text
     val muted: Color get() = colors.textSecondary
-
-    /** The same theme with another accent: what the adaptive theme shows. */
-    fun withAccent(color: Color): SkyTheme = copy(colors = colors.withAccent(color))
 }
 
-/** One soft cover colour washes down from the top of the window; the accent is the main cover colour, made bright. */
-private val adaptiveStyle = AdaptiveStyle(
-    listOf(0.22f, 0.15f, 0.30f), 0.25f, 0.55f, glow = 0.30f, scrim = 0.30f,
-    fallback = listOf(Color(0xFF1C2333), Color(0xFF14202A), Color(0xFF2A3550)),
-    layout = AdaptiveLayout.WASH, accent = AdaptiveAccent.SAME_HUE, fallbackAccent = SkyPalettes.Dark.accent,
-)
-
+/** The six themes, Graphite first: it is the default and where an unknown saved theme lands. */
 internal val skyThemes: List<SkyTheme> = listOf(
-    SkyTheme("DARK", "Dark", SkyPalettes.Dark),
-    SkyTheme("LIGHT", "Light", SkyPalettes.Light),
-    SkyTheme("MIDNIGHT", "Midnight", SkyPalettes.Midnight),
-    SkyTheme("OLED", "OLED black", SkyPalettes.Oled),
-    SkyTheme("ADAPTIVE", "Adaptive", SkyPalettes.Dark, adaptiveStyle),
+    SkyTheme("GRAPHITE", "Graphite", "Quiet grey. The everyday dark.", SkyPalettes.Graphite),
+    SkyTheme("DUSK", "Dusk", "Deep evening blue with a soft periwinkle.", SkyPalettes.Dusk),
+    SkyTheme("EMBER", "Ember", "Warm and dim, like a cinema. Kind to the eyes at night.", SkyPalettes.Ember),
+    SkyTheme("INK", "Ink", "True black for OLED screens. Lights off.", SkyPalettes.Ink),
+    SkyTheme("PAPER", "Paper", "Warm off-white for daylight, without the glare.", SkyPalettes.Paper),
+    SkyTheme("MIST", "Mist", "Soft grey-blue light, dimmer than Paper.", SkyPalettes.Mist),
 )
 
 internal val LocalSkyTheme = staticCompositionLocalOf { skyThemes.first() }
@@ -67,17 +58,18 @@ internal object SkyThemeStore {
     private val preferences = Preferences.userNodeForPackage(SkyThemeStore::class.java).node("appearance")
 
     /**
-     * The nine themes of builds before M3, by the set that replaced them. The saved value is not rewritten: it changes
-     * only when a theme is picked, so an earlier build still finds its own.
+     * The themes of earlier builds (M3's five, and the nine before M3), by the nearest new one. The saved value is not
+     * rewritten: it changes only when a theme is picked, so an earlier build still finds its own.
      */
     private val earlier = mapOf(
-        "LIQUID" to "DARK", "SKYWING_CRYSTAL_DARK" to "DARK",
-        "SKYWING_AURORA_LIGHT" to "LIGHT", "LIQUID_GLASS" to "LIGHT",
-        "AMOLED" to "OLED", "SLATE" to "MIDNIGHT",
-        "ADAPTIVE_GLOW" to "ADAPTIVE", "ADAPTIVE_MIDNIGHT" to "ADAPTIVE", "ADAPTIVE_VIVID" to "ADAPTIVE",
+        "DARK" to "GRAPHITE", "ADAPTIVE" to "GRAPHITE", "MIDNIGHT" to "DUSK", "OLED" to "INK", "LIGHT" to "PAPER",
+        "LIQUID" to "GRAPHITE", "SKYWING_CRYSTAL_DARK" to "GRAPHITE",
+        "SKYWING_AURORA_LIGHT" to "PAPER", "LIQUID_GLASS" to "PAPER",
+        "AMOLED" to "INK", "SLATE" to "DUSK",
+        "ADAPTIVE_GLOW" to "GRAPHITE", "ADAPTIVE_MIDNIGHT" to "GRAPHITE", "ADAPTIVE_VIVID" to "GRAPHITE",
     )
 
-    /** The theme a saved id stands for; Dark for none or an unknown one. */
+    /** The theme a saved id stands for; Graphite for none or an unknown one. */
     fun themeFor(id: String?): SkyTheme {
         val current = earlier[id] ?: id
         return skyThemes.firstOrNull { it.id == current } ?: skyThemes.first()
@@ -128,12 +120,6 @@ internal fun SkyTheme.colorScheme(): ColorScheme {
         outlineVariant = c.stroke,
         scrim = c.scrim,
     )
-}
-
-/** Paints the window background: the base colour; for the adaptive theme, its wash while no cover is on screen. */
-internal fun DrawScope.drawSkyWallpaper(theme: SkyTheme) {
-    val style = theme.adaptive
-    if (style != null) drawAdaptiveWallpaper(style.fallback, style) else drawRect(theme.colors.base)
 }
 
 /** A flat panel (plan 6.2): layer 2, or [color], with the theme's 1 px edge. No glass, no blur. */
