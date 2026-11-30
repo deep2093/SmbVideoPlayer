@@ -80,7 +80,12 @@ class SettingsStructureTest {
         assertEquals("Artwork", nav.open)
         assertNull(nav.part)
         assertEquals("Online matching", nav.returnTo)
+        // Two panes go back to the page before, here the first page (small batch polish: "no back button in setting still").
+        assertEquals(true, nav.back(listShown = true))
+        assertNull(nav.open)
         assertEquals(false, nav.back(listShown = true))
+        // One pane: the page goes back to the list.
+        nav.openPage("Artwork")
         assertEquals(true, nav.back(listShown = false))
         assertNull(nav.open)
         assertEquals("Artwork", nav.returnTo)

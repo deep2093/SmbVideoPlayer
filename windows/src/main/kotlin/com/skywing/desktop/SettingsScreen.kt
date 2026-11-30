@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -143,10 +144,25 @@ internal class SettingsNavigation {
     /** The search box, for Ctrl+F (always shown: from an open page Ctrl+F goes back to the list). */
     val search = SearchBox(stayShown = true)
 
+    /**
+     * The pages shown before, newest last (null: the first page, which two panes show unasked), so Back with two panes
+     * goes to them (small batch polish, owner 2026-12-01: "no back button in setting still"). Kept while Settings is open.
+     */
+    private val visited = mutableStateListOf<String?>()
+
     fun openPage(title: String) {
+        if (title != open) visited += open
         open = title
         part = null
         target = null
+    }
+
+    /** What the page's Back arrow is called, for where it goes; null when it goes nowhere (no arrow). */
+    fun backLabel(listShown: Boolean, leaveTo: String?): String? = when {
+        part != null -> "Back to ${open ?: FIRST_PAGE}"
+        !listShown -> if (open != null) "Back to Settings" else null
+        visited.isNotEmpty() -> "Back to ${visited.last() ?: FIRST_PAGE}"
+        else -> leaveTo?.let { "Back to $it" }
     }
 
     fun openPart(name: String) {
@@ -196,18 +212,27 @@ internal class SettingsNavigation {
     }
 
     /**
-     * Back inside Settings: a part goes back to its page, and a page to the list when the list is hidden. True when it
-     * did, false to leave it to the shell.
+     * Back inside Settings: a part goes back to its page; with two panes a page goes to the page shown before it, and
+     * with one to the list. True when it did, false to leave it to the shell (which leaves Settings).
      */
     fun back(listShown: Boolean): Boolean {
         if (part != null) {
             upToPage()
             return true
         }
-        if (listShown || open == null) return false
+        if (listShown) {
+            if (visited.isEmpty()) return false
+            val before = visited.removeAt(visited.lastIndex)
+            open = before
+            target = null
+            returnTo = before ?: FIRST_PAGE
+            return true
+        }
+        if (open == null) return false
         returnTo = open
         open = null
         target = null
+        visited.clear()
         return true
     }
 }
@@ -239,6 +264,10 @@ internal fun SettingsScreen(
     /** The two choices of Help › Reset SkyWing. */
     onResetPictures: () -> Unit = {},
     onResetEverything: () -> Unit = {},
+    /** The section Back leaves Settings for ("Home"), named on the page's Back arrow; null: Back has nowhere to go. */
+    leaveTo: String? = null,
+    /** Leaves Settings for [leaveTo], as Esc does when Settings has nothing to go back to. */
+    onLeave: () -> Unit = {},
     onOpenFiles: () -> Unit,
 ) {
     val adaptive = LocalAdaptive.current
@@ -285,7 +314,7 @@ internal fun SettingsScreen(
     // Ctrl+F anywhere in Settings goes to its search box; an Esc nothing else used clears the search first.
     CompositionLocalProvider(LocalSettingsNavigation provides nav) {
         Box(Modifier.fillMaxSize().searchKey(nav.search)) {
-            if (twoPanes) SettingsTwoPanes(nav, pageContent) else SettingsOnePane(nav, pageContent)
+            if (twoPanes) SettingsTwoPanes(nav, leaveTo, onLeave, pageContent) else SettingsOnePane(nav, leaveTo, onLeave, pageContent)
         }
     }
     if (nav.askReset) {
@@ -299,13 +328,13 @@ internal fun SettingsScreen(
 
 /** From 900 dp: the list at the left and the chosen page beside it. */
 @Composable
-private fun SettingsTwoPanes(nav: SettingsNavigation, pageContent: @Composable (String) -> Unit) {
+private fun SettingsTwoPanes(nav: SettingsNavigation, leaveTo: String?, onLeave: () -> Unit, pageContent: @Composable (String) -> Unit) {
     val adaptive = LocalAdaptive.current
     val shown = nav.open ?: FIRST_PAGE
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(adaptive.pagePadding)) {
         SettingsList(nav, twoPanes = true, Modifier.width(adaptive.settingsListWidth).fillMaxHeight())
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SettingsBreadcrumb(nav, twoPanes = true, shown = shown)
+            SettingsBackRow(nav, twoPanes = true, leaveTo, onLeave, shown = shown)
             PageTitle(nav.part ?: shown)
             Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
                 // A page's own state (its scroll) starts again when another page is chosen.
@@ -317,7 +346,7 @@ private fun SettingsTwoPanes(nav: SettingsNavigation, pageContent: @Composable (
 
 /** Narrower: the list is a page of its own, and each page slides in over it with a back arrow. */
 @Composable
-private fun SettingsOnePane(nav: SettingsNavigation, pageContent: @Composable (String) -> Unit) {
+private fun SettingsOnePane(nav: SettingsNavigation, leaveTo: String?, onLeave: () -> Unit, pageContent: @Composable (String) -> Unit) {
     AnimatedContent(
         targetState = nav.open,
         modifier = Modifier.fillMaxSize(),
@@ -333,14 +362,32 @@ private fun SettingsOnePane(nav: SettingsNavigation, pageContent: @Composable (S
             SettingsList(nav, twoPanes = false, Modifier.fillMaxSize())
         } else {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SkyIconButton(SkyIcon.Back, if (nav.part != null) "Back to $page" else "Back to Settings", { nav.back(listShown = false) })
-                    SettingsBreadcrumb(nav, twoPanes = false, shown = page)
-                }
+                SettingsBackRow(nav, twoPanes = false, leaveTo, onLeave, shown = page)
                 PageTitle(nav.part ?: page)
                 Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) { pageContent(page) }
             }
         }
+    }
+}
+
+/**
+ * The page's Back arrow and its breadcrumb, with one pane or two (small batch polish, owner 2026-12-01: "no back button
+ * in setting still"). The arrow goes where [SettingsNavigation.back] goes, else leaves Settings for [leaveTo] as Esc does,
+ * and is named for where it goes; with nowhere to go there is no arrow.
+ */
+@Composable
+internal fun SettingsBackRow(
+    nav: SettingsNavigation,
+    twoPanes: Boolean,
+    leaveTo: String?,
+    onLeave: () -> Unit,
+    shown: String? = nav.open ?: FIRST_PAGE.takeIf { twoPanes },
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        nav.backLabel(listShown = twoPanes, leaveTo = leaveTo)?.let { label ->
+            SkyIconButton(SkyIcon.Back, label, { if (!nav.back(listShown = twoPanes)) onLeave() })
+        }
+        SettingsBreadcrumb(nav, twoPanes = twoPanes, shown = shown)
     }
 }
 

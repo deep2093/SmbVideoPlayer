@@ -868,7 +868,10 @@ private fun SkyWingDesktopShell(
                                     smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow,
                                     openPage = settingsPage, onPageOpened = { settingsPage = null },
                                     onResetPictures = { playbackScope.launch { runCatching { SkyWingReset.pictures(artwork, portraits) } } },
-                                    onResetEverything = onResetEverything) { go("Files") }
+                                    onResetEverything = onResetEverything,
+                                    // The page's Back arrow leaves for the section before, as Esc does.
+                                    leaveTo = SECTIONS.firstOrNull { it.id == previous }?.label,
+                                    onLeave = { go(previous) }) { go("Files") }
                             } } }
                             // A change that couldn't be saved: shown here only, so never over the video.
                             SaveNotice(SaveTrouble.app, Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp))
