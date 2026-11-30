@@ -337,8 +337,9 @@ private fun SettingsTwoPanes(nav: SettingsNavigation, leaveTo: String?, onLeave:
             SettingsBackRow(nav, twoPanes = true, leaveTo, onLeave, shown = shown)
             PageTitle(nav.part ?: shown)
             Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
-                // A page's own state (its scroll) starts again when another page is chosen.
-                key(shown) { pageContent(shown) }
+                // A page's own state (its scroll) starts again when another page is chosen, and the page (or part) fades
+                // and rises in as a section does (small batch polish: "make it animation and smooth").
+                SectionEnter(shown + "›" + nav.part.orEmpty()) { key(shown) { pageContent(shown) } }
             }
         }
     }

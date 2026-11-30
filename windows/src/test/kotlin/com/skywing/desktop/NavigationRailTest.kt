@@ -87,6 +87,24 @@ class NavigationRailTest {
         assertTrue(greenAtCentre() < 0.02f, "solid at the end")
     }
 
+    // Small batch polish (owner, 2026-12-01: "when i open setting it just opens without any kind of animation"). Measured:
+    // the 0.2 s fade was drawn but read as a cut; it takes the app's page time (0.25 s) now.
+    @Test fun theFadeTakesAQuarterSecond() {
+        showSections(animate = true)
+        section = "Settings"
+        compose.mainClock.advanceTimeBy(200)
+        assertTrue(greenAtCentre() > 0.02f, "still fading at 0.2 s")
+        compose.mainClock.advanceTimeBy(150)
+        assertTrue(greenAtCentre() < 0.02f, "solid after 0.25 s and its first frame")
+    }
+
+    // Every Settings page and part fades in the same way when another is chosen.
+    @Test fun aSettingsPageFadesIn() {
+        val text = java.io.File("src/main/kotlin/com/skywing/desktop/SettingsScreen.kt").readText()
+        val twoPanes = text.substringAfter("private fun SettingsTwoPanes(").substringBefore("\n}\n")
+        assertTrue("SectionEnter(" in twoPanes, "the page beside the list fades in")
+    }
+
     @Test fun aNewSectionIsThereAtOnceWithoutAnimations() {
         showSections(animate = false)
         section = "Videos"

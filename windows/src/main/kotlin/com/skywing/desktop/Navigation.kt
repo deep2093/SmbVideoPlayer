@@ -4,6 +4,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.runtime.withFrameNanos
+import com.skywing.desktop.ui.theme.SkyMotion
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
@@ -291,14 +294,17 @@ internal fun NavRail(
     }
 }
 
-/** How long a new section's page takes to fade in. */
-private const val SECTION_ENTER_MILLIS = 200
+/** How far a new section's page rises while it fades in. */
+private val SECTION_RISE = 16.dp
 
 /**
  * A section's page (owner, 2026-12-01: "moving between differnet section make it smooth with animation"). A new section
- * fades in while it rises 8 dp, in 0.2 s; the page before goes at once, so only one page is drawn and only one has the
- * keyboard focus and Ctrl+F. The first page shown, and every page with Windows' animation effects off, shows at once.
- * Only the drawing changes: the page is there, and can take the focus, from its first frame.
+ * fades in while it rises 16 dp, in the app's page time (0.25 s, [SkyMotion.PAGE_MS]); the page before goes at once, so
+ * only one page is drawn and only one has the keyboard focus and Ctrl+F. The first page shown, and every page with
+ * Windows' animation effects off, shows at once. Only the drawing changes: the page is there, and can take the focus,
+ * from its first frame. The fade starts once that first frame is drawn, so a page that is slow to build (Settings the
+ * first time) doesn't use its time up (small batch polish, owner: "when i open setting it just opens without any kind
+ * of animation"; measured: the 0.2 s, 8 dp fade was drawn but read as a cut).
  */
 @Composable
 internal fun SectionEnter(section: String, content: @Composable () -> Unit) {
@@ -307,9 +313,13 @@ internal fun SectionEnter(section: String, content: @Composable () -> Unit) {
     val enter = remember(section) { Animatable(if (shown[0] && animate) 0f else 1f) }
     SideEffect { shown[0] = true }
     LaunchedEffect(enter) {
-        if (enter.value < 1f) enter.animateTo(1f, tween(SECTION_ENTER_MILLIS))
+        if (enter.value < 1f) {
+            withFrameNanos { }
+            // LocalAnimationEffects already said yes (a test can choose it), so the page time, eased.
+            enter.animateTo(1f, tween(SkyMotion.PAGE_MS, easing = FastOutSlowInEasing))
+        }
     }
-    val rise = with(LocalDensity.current) { 8.dp.toPx() }
+    val rise = with(LocalDensity.current) { SECTION_RISE.toPx() }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * rise }) { content() }
 }
 
