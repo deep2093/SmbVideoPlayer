@@ -4,7 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -190,60 +193,34 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHalo(colour: Co
 }
 
 /**
- * The search box at the top of the Settings list (board 4). ↑ and ↓ move between the results, Enter opens one and Esc
- * clears the box. Ctrl+F anywhere in Settings puts the cursor here ([SettingsNavigation.search]).
+ * The top of the Settings list (board 4): the title, and the search icon at its right (owner, 2026-12-01: "make all
+ * search box just search icons"). A click or Ctrl+F anywhere in Settings slides the box open across the line, with the
+ * cursor in it, as on the other pages; while it is open the title gives way. ↑ and ↓ move between the results, Enter
+ * opens one, Esc clears and closes the box ([SettingsNavigation.search]).
  */
 @Composable
 internal fun SettingsSearchField(nav: SettingsNavigation) {
-    val c = LocalSkyTheme.current.colors
     val search = nav.search
-    DisposableEffect(search) {
-        // An Esc nothing else used clears the search first; with nothing typed it goes back.
-        search.closeBox = {
-            if (nav.query.isNotEmpty()) {
-                nav.clearSearch()
-                true
-            } else false
-        }
-        onDispose { search.closeBox = { false } }
+    val searching = search.open || nav.query.isNotEmpty()
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 8.dp), contentAlignment = Alignment.CenterEnd) {
+        if (!searching) PageTitle("Settings", modifier = Modifier.align(Alignment.CenterStart))
+        SearchButton(
+            search, nav.query,
+            { text -> if (text.isEmpty()) nav.clearSearch() else { nav.query = text; nav.picked = 0 } },
+            "Search settings",
+            width = maxWidth,
+            modifier = Modifier.onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val results = searchSettings(nav.query)
+                when (event.key) {
+                    Key.DirectionDown -> results.isNotEmpty().also { if (it) nav.picked = (nav.picked + 1).coerceAtMost(results.lastIndex) }
+                    Key.DirectionUp -> results.isNotEmpty().also { if (it) nav.picked = (nav.picked - 1).coerceAtLeast(0) }
+                    Key.Enter, Key.NumPadEnter -> results.getOrNull(nav.picked)?.let { nav.openSetting(it); true } ?: false
+                    else -> false
+                }
+            },
+        )
     }
-    LaunchedEffect(search.focusBox) {
-        if (!search.focusBox) return@LaunchedEffect
-        for (attempt in 0 until FOCUS_TRIES) {
-            if (tookFocus(search.box)) break
-            withFrameNanos {}
-        }
-        search.focusBox = false
-    }
-    SkyField(
-        nav.query,
-        { nav.query = it; nav.picked = 0 },
-        "Search settings",
-        Modifier.fillMaxWidth().focusRequester(search.box).onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            val results = searchSettings(nav.query)
-            when (event.key) {
-                Key.DirectionDown -> results.isNotEmpty().also { if (it) nav.picked = (nav.picked + 1).coerceAtMost(results.lastIndex) }
-                Key.DirectionUp -> results.isNotEmpty().also { if (it) nav.picked = (nav.picked - 1).coerceAtLeast(0) }
-                Key.Enter, Key.NumPadEnter -> results.getOrNull(nav.picked)?.let { nav.openSetting(it); true } ?: false
-                Key.Escape -> nav.query.isNotEmpty().also { if (it) nav.clearSearch() }
-                else -> false
-            }
-        },
-        leading = SkyIcon.Search,
-        trailing = {
-            if (nav.query.isEmpty()) {
-                val shape = RoundedCornerShape(4.dp)
-                Text(
-                    "Ctrl+F", color = c.textSecondary, style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(end = 8.dp).border(1.dp, c.stroke, shape).padding(horizontal = 5.dp, vertical = 1.dp),
-                )
-            } else {
-                // The button goes once the box is empty, so the cursor goes back in the box.
-                SkyIconButton(SkyIcon.Close, "Clear search", { nav.clearSearch(); search.focusBox = true })
-            }
-        },
-    )
 }
 
 /** The results that replace the list while the box has text: a count with the keys, then each title over its place. */

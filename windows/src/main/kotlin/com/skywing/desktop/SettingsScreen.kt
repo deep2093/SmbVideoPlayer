@@ -136,7 +136,7 @@ internal class SettingsNavigation {
     var picked by mutableStateOf(0)
 
     /** The search box, for Ctrl+F (always shown: from an open page Ctrl+F goes back to the list). */
-    val search = SearchBox().apply { shown = true }
+    val search = SearchBox(stayShown = true)
 
     fun openPage(title: String) {
         open = title
@@ -327,7 +327,6 @@ internal fun SettingsList(nav: SettingsNavigation, twoPanes: Boolean, modifier: 
     val scroll = rememberScrollState()
     Box(modifier) {
         Column(Modifier.fillMaxWidth().padding(end = 14.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PageTitle("Settings", modifier = Modifier.padding(bottom = 8.dp))
             SettingsSearchField(nav)
             if (nav.query.isNotBlank()) {
                 SettingsResults(nav)

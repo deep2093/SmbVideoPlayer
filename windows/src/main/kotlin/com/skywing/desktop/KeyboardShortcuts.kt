@@ -117,9 +117,14 @@ private val RIGHT_COLUMN = setOf("Player", "Review window", "Change picture wind
 internal fun ShortcutsPage() {
     val theme = LocalSkyTheme.current
     var filter by remember { mutableStateOf("") }
+    val box = remember { SearchBox() }
     SettingAnchor("keyboard-shortcuts") {
-        Text("The Player keys come from the same list the player uses, so they always match.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
-        SkyField(filter, { filter = it }, "Filter shortcuts", Modifier.fillMaxWidth(), leading = SkyIcon.Search)
+        // The filter is a search icon that slides open, like every page's search (owner, 2026-12-01).
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("The Player keys come from the same list the player uses, so they always match.", color = theme.muted,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            SearchButton(box, filter, { filter = it }, "Filter shortcuts")
+        }
     }
     val shown = filterShortcuts(filter)
     if (shown.isEmpty()) {

@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -92,9 +95,38 @@ class SettingsSearchTest {
         return nav
     }
 
+    /** Opens the search from its icon, then types. */
     private fun type(text: String) {
+        compose.onNodeWithText("Search settings").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Search settings").performTextInput(text)
         compose.waitForIdle()
+    }
+
+    // Small batch (owner, 2026-12-01: "make all search box just search icons").
+    @Test fun settingsSearchIsAnIconUntilOpened() {
+        val nav = list()
+        compose.onNodeWithContentDescription("Search settings").assertDoesNotExist()
+        compose.onNodeWithText("Search settings").assertExists()
+        type("vrr")
+        compose.onNodeWithText("1 setting found · Enter to open, Esc to clear").assertExists()
+        compose.onNodeWithContentDescription("Search settings").performKeyInput { pressKey(Key.Escape) }
+        compose.waitForIdle()
+        assertEquals("", nav.query)
+        compose.onNodeWithContentDescription("Search settings").assertDoesNotExist()
+        compose.onNodeWithText("Search settings").assertIsFocused()
+        compose.onNodeWithText("Your library").assertExists()
+    }
+
+    // With one pane, an open page hides the list and its search icon; Ctrl+F there must still reach the search.
+    @Test fun theSearchStaysReachableWhileTheListIsHidden() {
+        val nav = SettingsNavigation()
+        var listShown by mutableStateOf(true)
+        compose.setContent { if (listShown) SettingsList(nav, twoPanes = false) }
+        compose.waitForIdle()
+        listShown = false
+        compose.waitForIdle()
+        assertTrue(nav.search.open(), "Ctrl+F opens the search even while the list is hidden")
     }
 
     @Test fun typingShowsTheResultsWithTheirPlaceInsteadOfTheList() {
@@ -192,15 +224,4 @@ class SettingsSearchTest {
         compose.onNodeWithText("Look up portraits now, in Artwork, Online matching").assertExists()
     }
 
-    // Review 2026-12-01: the Clear search button goes away when the box is empty; the cursor goes back in the box.
-    @Test fun clearSearchPutsTheCursorBackInTheBox() {
-        val nav = list()
-        type("art")
-        compose.onNodeWithText("Clear search").performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.waitForIdle()
-        compose.onNodeWithText("Clear search").performSemanticsAction(SemanticsActions.OnClick)
-        compose.waitForIdle()
-        assertEquals("", nav.query)
-        compose.onNodeWithContentDescription("Search settings").assertIsFocused()
-    }
 }

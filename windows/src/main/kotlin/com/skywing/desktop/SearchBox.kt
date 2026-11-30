@@ -41,11 +41,14 @@ private const val SEARCH_OPEN_MILLIS = 200
  * [SearchButton] and to [searchKey], so Ctrl+F opens the same box.
  */
 @Stable
-internal class SearchBox {
+internal class SearchBox(
+    /** A search Ctrl+F always reaches, even while its button is off screen (Settings brings its list back for it). */
+    internal val stayShown: Boolean = false,
+) {
     var open by mutableStateOf(false)
 
     /** Set while the page shows its [SearchButton]; a page that is selecting doesn't, and Ctrl+F goes on. */
-    internal var shown = false
+    internal var shown = stayShown
 
     /** Asks for the cursor in the box ([open]) or back on the button (Esc). */
     internal var focusBox by mutableStateOf(false)
@@ -106,7 +109,7 @@ internal fun SearchButton(
             }
         }
         onDispose {
-            box.shown = false
+            box.shown = box.stayShown
             box.closeBox = { false }
         }
     }
