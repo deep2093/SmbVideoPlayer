@@ -6,6 +6,7 @@ import com.skywing.desktop.playback.SmoothingStatus
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -114,13 +115,37 @@ internal class SettingsNavigation {
     var part by mutableStateOf<String?>(null)
     var returnTo by mutableStateOf<String?>(null)
 
+    /** The setting a search result opened, until its [SettingAnchor] has the focus. */
+    var target by mutableStateOf<String?>(null)
+
+    /** What is typed in the search box, and the result ↑ and ↓ have reached. */
+    var query by mutableStateOf("")
+    var picked by mutableStateOf(0)
+
+    /** The search box, for Ctrl+F (always shown: from an open page Ctrl+F goes back to the list). */
+    val search = SearchBox().apply { shown = true }
+
     fun openPage(title: String) {
         open = title
         part = null
+        target = null
     }
 
     fun openPart(name: String) {
         part = name
+        target = null
+    }
+
+    /** A search result: its page and part, with the setting ringed and focused there. The search stays. */
+    fun openSetting(entry: SettingEntry) {
+        openPage(entry.page)
+        entry.part?.let { openPart(it) }
+        target = entry.id
+    }
+
+    fun clearSearch() {
+        query = ""
+        picked = 0
     }
 
     /** Settings › page › part, as the breadcrumb shows it. [shown] is the page on screen: two panes show the first unasked. */
@@ -131,11 +156,13 @@ internal class SettingsNavigation {
         if (part == null) return
         returnTo = part
         part = null
+        target = null
     }
 
     /** The Settings link: back to the list, with the page's row under the focus. Two panes keep the page beside it. */
     fun upToList(twoPanes: Boolean, shown: String? = open) {
         part = null
+        target = null
         returnTo = shown
         if (!twoPanes) open = null
     }
@@ -152,6 +179,7 @@ internal class SettingsNavigation {
         if (listShown || open == null) return false
         returnTo = open
         open = null
+        target = null
         return true
     }
 }
@@ -187,6 +215,13 @@ internal fun SettingsScreen(
         onBackHandler { nav.back(listShown) }
         onDispose { onBackHandler(null) }
     }
+    // Ctrl+F on an open page of one pane goes back to the list, where the search box takes the cursor.
+    LaunchedEffect(nav.search.focusBox) {
+        if (nav.search.focusBox && !listShown && nav.open != null) {
+            nav.part = null
+            nav.open = null
+        }
+    }
     // Keyed by the part too, so a part opens at its top, and so does its page when you come back.
     val pageContent: @Composable (String) -> Unit = { page -> key(nav.part) {
         val scroll = rememberScrollState()
@@ -206,21 +241,35 @@ internal fun SettingsScreen(
             ColumnScrollbar(scroll, Modifier.align(Alignment.CenterEnd))
         }
     } }
-    if (twoPanes) {
-        val shown = nav.open ?: FIRST_PAGE
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(adaptive.pagePadding)) {
-            SettingsList(nav, twoPanes = true, Modifier.width(adaptive.settingsListWidth).fillMaxHeight())
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SettingsBreadcrumb(nav, twoPanes = true, shown = shown)
-                PageTitle(nav.part ?: shown)
-                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
-                    // A page's own state (its scroll) starts again when another page is chosen.
-                    key(shown) { pageContent(shown) }
-                }
+    // Ctrl+F anywhere in Settings goes to its search box; an Esc nothing else used clears the search first.
+    CompositionLocalProvider(LocalSettingsNavigation provides nav) {
+        Box(Modifier.fillMaxSize().searchKey(nav.search)) {
+            if (twoPanes) SettingsTwoPanes(nav, pageContent) else SettingsOnePane(nav, pageContent)
+        }
+    }
+}
+
+/** From 900 dp: the list at the left and the chosen page beside it. */
+@Composable
+private fun SettingsTwoPanes(nav: SettingsNavigation, pageContent: @Composable (String) -> Unit) {
+    val adaptive = LocalAdaptive.current
+    val shown = nav.open ?: FIRST_PAGE
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(adaptive.pagePadding)) {
+        SettingsList(nav, twoPanes = true, Modifier.width(adaptive.settingsListWidth).fillMaxHeight())
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SettingsBreadcrumb(nav, twoPanes = true, shown = shown)
+            PageTitle(nav.part ?: shown)
+            Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
+                // A page's own state (its scroll) starts again when another page is chosen.
+                key(shown) { pageContent(shown) }
             }
         }
-        return
     }
+}
+
+/** Narrower: the list is a page of its own, and each page slides in over it with a back arrow. */
+@Composable
+private fun SettingsOnePane(nav: SettingsNavigation, pageContent: @Composable (String) -> Unit) {
     AnimatedContent(
         targetState = nav.open,
         modifier = Modifier.fillMaxSize(),
@@ -268,7 +317,10 @@ internal fun SettingsList(nav: SettingsNavigation, twoPanes: Boolean, modifier: 
     Box(modifier) {
         Column(Modifier.fillMaxWidth().padding(end = 14.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             PageTitle("Settings", modifier = Modifier.padding(bottom = 8.dp))
-            SETTINGS_GROUPS.forEach { group ->
+            SettingsSearchField(nav)
+            if (nav.query.isNotBlank()) {
+                SettingsResults(nav)
+            } else SETTINGS_GROUPS.forEach { group ->
                 Text(
                     group.name, color = c.textSecondary, style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp).semantics { heading() },
@@ -357,10 +409,12 @@ private fun AppearancePage(current: SkyTheme, onTheme: (SkyTheme) -> Unit, onRes
     Text("Theme", color = theme.ink, style = MaterialTheme.typography.titleMedium)
     Text("Four dark themes and two light ones. The change shows at once.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
     // Board 3: three themes to a row, each with its name and mood.
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        skyThemes.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                row.forEach { option -> ThemeChoice(option, option.id == current.id, Modifier.weight(1f)) { onTheme(option) } }
+    SettingAnchor("theme") {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            skyThemes.chunked(3).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    row.forEach { option -> ThemeChoice(option, option.id == current.id, Modifier.weight(1f)) { onTheme(option) } }
+                }
             }
         }
     }
@@ -372,11 +426,15 @@ private fun AppearancePage(current: SkyTheme, onTheme: (SkyTheme) -> Unit, onRes
     )
     val store = remember { WindowPlacementStore() }
     var mode by remember { mutableStateOf(store.mode()) }
-    SkySegmented(StartMode.entries.map { it.label }, StartMode.entries.indexOf(mode), { index ->
-        mode = StartMode.entries[index]
-        store.setMode(mode)
-    })
-    SkyButton("Reset window size", onResetWindow, primary = false)
+    SettingAnchor("window-at-start") {
+        SkySegmented(StartMode.entries.map { it.label }, StartMode.entries.indexOf(mode), { index ->
+            mode = StartMode.entries[index]
+            store.setMode(mode)
+        })
+    }
+    SettingAnchor("reset-window-size") {
+        SkyButton("Reset window size", onResetWindow, primary = false)
+    }
 }
 
 @Composable
@@ -428,7 +486,9 @@ internal fun LibraryScanningPage(library: LibraryModel, organizer: Organizer, sy
             color = theme.muted, style = MaterialTheme.typography.bodyMedium,
         )
     }
-    Row { SkyButton("Manage folders and shares", onOpenFiles, icon = SkyIcon.Folder) }
+    SettingAnchor("manage-folders") {
+        Row { SkyButton("Manage folders and shares", onOpenFiles, icon = SkyIcon.Folder) }
+    }
     ScanningPanels(library, sync)
 }
 
@@ -456,22 +516,24 @@ internal fun SwitchRow(title: String, detail: String, checked: Boolean, enabled:
 internal fun FoldersSettingsPage(organizer: Organizer) {
     val theme = LocalSkyTheme.current
     val prefs = organizer.data.prefs
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Folder tabs", color = theme.ink, style = MaterialTheme.typography.titleMedium)
-        Text("Choose which tabs Folders shows and their order. At least one stays on. Hold a tab to rename it.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
-        FolderTabs.arranged(prefs.tabs).forEach { tab ->
-            val on = tab in prefs.tabs
-            val at = prefs.tabs.indexOf(tab)
-            FolderTabRow(
-                name = prefs.tabName(tab),
-                on = on,
-                canTurnOff = prefs.tabs.size > 1,
-                canMoveEarlier = on && at > 0,
-                canMoveLater = on && at in 0 until prefs.tabs.lastIndex,
-                onTick = { tick -> organizer.updatePrefs { it.copy(tabs = if (tick) it.tabs + tab else it.tabs - tab) } },
-                onEarlier = { organizer.updatePrefs { it.copy(tabs = it.tabs.toMutableList().apply { add(at - 1, removeAt(at)) }) } },
-                onLater = { organizer.updatePrefs { it.copy(tabs = it.tabs.toMutableList().apply { add(at + 1, removeAt(at)) }) } },
-            )
+    SettingAnchor("folder-tabs") {
+        Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Folder tabs", color = theme.ink, style = MaterialTheme.typography.titleMedium)
+            Text("Choose which tabs Folders shows and their order. At least one stays on. Hold a tab to rename it.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
+            FolderTabs.arranged(prefs.tabs).forEach { tab ->
+                val on = tab in prefs.tabs
+                val at = prefs.tabs.indexOf(tab)
+                FolderTabRow(
+                    name = prefs.tabName(tab),
+                    on = on,
+                    canTurnOff = prefs.tabs.size > 1,
+                    canMoveEarlier = on && at > 0,
+                    canMoveLater = on && at in 0 until prefs.tabs.lastIndex,
+                    onTick = { tick -> organizer.updatePrefs { it.copy(tabs = if (tick) it.tabs + tab else it.tabs - tab) } },
+                    onEarlier = { organizer.updatePrefs { it.copy(tabs = it.tabs.toMutableList().apply { add(at - 1, removeAt(at)) }) } },
+                    onLater = { organizer.updatePrefs { it.copy(tabs = it.tabs.toMutableList().apply { add(at + 1, removeAt(at)) }) } },
+                )
+            }
         }
     }
     FileNameRules(organizer)
@@ -485,21 +547,23 @@ internal fun FoldersSettingsPage(organizer: Organizer) {
 private fun FileNameRules(organizer: Organizer) {
     val theme = LocalSkyTheme.current
     val prefs = organizer.data.prefs
-    Text("Folders made from file names", color = theme.ink, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp))
-    Text(
-        "How names in your file names become folders. With all three on, \"Ava Stone, Mira Lake - Movie\" goes into Ava Stone and Mira Lake, " +
-            "and \"Ava Stone movie\" into Ava Stone. Videos you filed by hand keep their folder.",
-        color = theme.muted, style = MaterialTheme.typography.bodySmall,
-    )
-    listOf(
-        Triple("Virtual folders", prefs.virtualRules) { rules: GroupingSwitches -> organizer.updatePrefs { it.copy(virtualRules = rules) } },
-        Triple("Custom folders", prefs.customRules) { rules: GroupingSwitches -> organizer.updatePrefs { it.copy(customRules = rules) } },
-    ).forEach { (title, rules, save) ->
-        Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = theme.ink, style = MaterialTheme.typography.titleMedium)
-            SwitchRow("Stop at the first hyphen", "Only the text before the first \"-\" names the folder.", rules.stopAtHyphen) { save(rules.copy(stopAtHyphen = it)) }
-            SwitchRow("Split at commas", "Each name before the hyphen gets its own folder; the video is listed in each.", rules.splitAtCommas) { save(rules.copy(splitAtCommas = it)) }
-            SwitchRow("First two words", "A name with no hyphen or comma uses its first two words.", rules.firstTwoWords) { save(rules.copy(firstTwoWords = it)) }
+    SettingAnchor("file-name-folders") {
+        Text("Folders made from file names", color = theme.ink, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp))
+        Text(
+            "How names in your file names become folders. With all three on, \"Ava Stone, Mira Lake - Movie\" goes into Ava Stone and Mira Lake, " +
+                "and \"Ava Stone movie\" into Ava Stone. Videos you filed by hand keep their folder.",
+            color = theme.muted, style = MaterialTheme.typography.bodySmall,
+        )
+        listOf(
+            Triple("Virtual folders", prefs.virtualRules) { rules: GroupingSwitches -> organizer.updatePrefs { it.copy(virtualRules = rules) } },
+            Triple("Custom folders", prefs.customRules) { rules: GroupingSwitches -> organizer.updatePrefs { it.copy(customRules = rules) } },
+        ).forEach { (title, rules, save) ->
+            Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = theme.ink, style = MaterialTheme.typography.titleMedium)
+                SwitchRow("Stop at the first hyphen", "Only the text before the first \"-\" names the folder.", rules.stopAtHyphen) { save(rules.copy(stopAtHyphen = it)) }
+                SwitchRow("Split at commas", "Each name before the hyphen gets its own folder; the video is listed in each.", rules.splitAtCommas) { save(rules.copy(splitAtCommas = it)) }
+                SwitchRow("First two words", "A name with no hyphen or comma uses its first two words.", rules.firstTwoWords) { save(rules.copy(firstTwoWords = it)) }
+            }
         }
     }
 }
@@ -548,9 +612,11 @@ internal fun PagesAndCardsPage(organizer: Organizer) {
             color = theme.muted,
             style = MaterialTheme.typography.bodySmall,
         )
-        SkyChipBar(listOf("Auto", "2", "3", "4", "5"), if (prefs.columns in 2..5) prefs.columns - 1 else 0, { index ->
-            organizer.updatePrefs { it.copy(columns = if (index == 0) 0 else index + 1) }
-        })
+        SettingAnchor("grid-columns") {
+            SkyChipBar(listOf("Auto", "2", "3", "4", "5"), if (prefs.columns in 2..5) prefs.columns - 1 else 0, { index ->
+                organizer.updatePrefs { it.copy(columns = if (index == 0) 0 else index + 1) }
+            })
+        }
         Text("Picture size", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         Text(
             "New pages start at this size. Each page's View menu can change its own.",
@@ -560,13 +626,17 @@ internal fun PagesAndCardsPage(organizer: Organizer) {
         val sizes = listOf(CardSizes.SMALL, CardSizes.NORMAL, CardSizes.LARGE)
         val sizeNames = listOf("Small", "Medium", "Large")
         // Shows the size new pages start at: the last size picked anywhere, so a page's View menu moves it too.
-        SkyChipBar(sizeNames, sizeNames.indexOf(CardSizes.named(views.data.last.size)).coerceAtLeast(0), { index ->
-            views.setSizeForNewPages(sizes[index])
-        })
+        SettingAnchor("picture-size") {
+            SkyChipBar(sizeNames, sizeNames.indexOf(CardSizes.named(views.data.last.size)).coerceAtLeast(0), { index ->
+                views.setSizeForNewPages(sizes[index])
+            })
+        }
         // Shows the last choice made on any page's View menu; turning it on or off sets every page.
-        SwitchRow("Show as list", "One folder or video per line, with a small picture.", views.data.last.list) { list ->
-            views.setListEverywhere(list)
-            organizer.updatePrefs { it.copy(listMode = list) }
+        SettingAnchor("show-as-list") {
+            SwitchRow("Show as list", "One folder or video per line, with a small picture.", views.data.last.list) { list ->
+                views.setListEverywhere(list)
+                organizer.updatePrefs { it.copy(listMode = list) }
+            }
         }
     }
     val layouts = listOf(ActorLayout.HEADER to "Header", ActorLayout.STUDIO to "Studio")
@@ -576,10 +646,14 @@ internal fun PagesAndCardsPage(organizer: Organizer) {
             "Header folds into a slim bar as the videos scroll. Studio keeps a small header with Continue watching and Up next.",
             color = theme.muted, style = MaterialTheme.typography.bodySmall,
         )
-        SkyChipBar(layouts.map { it.second }, layouts.indexOfFirst { it.first == views.data.actorLayout }, { views.setLayout(layouts[it].first) })
+        SettingAnchor("actor-page-layout") {
+            SkyChipBar(layouts.map { it.second }, layouts.indexOfFirst { it.first == views.data.actorLayout }, { views.setLayout(layouts[it].first) })
+        }
     }
     var confirmReset by remember { mutableStateOf(false) }
-    Row { SkyButton("Reset view settings", { confirmReset = true }, primary = false) }
+    SettingAnchor("reset-view-settings") {
+        Row { SkyButton("Reset view settings", { confirmReset = true }, primary = false) }
+    }
     if (confirmReset) {
         ConfirmDialog(
             "Reset view settings?",
@@ -593,10 +667,16 @@ internal fun PagesAndCardsPage(organizer: Organizer) {
 @Composable
 private fun PlaybackPage(mode: SmoothingMode, status: SmoothingStatus, onMode: (SmoothingMode) -> Unit) {
     val theme = LocalSkyTheme.current
-    SmoothingOptions(mode, status, onMode)
+    SettingAnchor("motion-smoothing") {
+        SmoothingOptions(mode, status, onMode)
+    }
     MotionPlaybackSettings()
-    GraphicsForVideoSetting()
-    ScreenSetting()
+    SettingAnchor("graphics-for-video") {
+        GraphicsForVideoSetting()
+    }
+    SettingAnchor("screen") {
+        ScreenSetting()
+    }
     Text(
         "You can also drop a video onto the window, or choose SkyWing from Open with in Explorer.",
         color = theme.muted, style = MaterialTheme.typography.bodySmall,
@@ -615,11 +695,13 @@ private fun ShortcutsPage() {
         "F" to "Full screen",
         "Esc" to "Leave full screen",
     )
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        shortcuts.forEach { (keys, what) ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(keys, color = theme.accent, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(150.dp))
-                Text(what, color = theme.ink, style = MaterialTheme.typography.bodyMedium)
+    SettingAnchor("keyboard-shortcuts") {
+        Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            shortcuts.forEach { (keys, what) ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(keys, color = theme.accent, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(150.dp))
+                    Text(what, color = theme.ink, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }
@@ -628,19 +710,21 @@ private fun ShortcutsPage() {
 @Composable
 private fun AboutPage() {
     val theme = LocalSkyTheme.current
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        SkyMark(64.dp)
-        Column {
-            Text("SkyWing for Windows", color = theme.ink, style = MaterialTheme.typography.titleLarge)
-            Text("Development preview", color = theme.muted, style = MaterialTheme.typography.bodyMedium)
+    SettingAnchor("about") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            SkyMark(64.dp)
+            Column {
+                Text("SkyWing for Windows", color = theme.ink, style = MaterialTheme.typography.titleLarge)
+                Text("Development preview", color = theme.muted, style = MaterialTheme.typography.bodyMedium)
+            }
         }
+        Spacer(Modifier.size(4.dp))
+        Text(
+            "Videos play with the bundled libmpv player. SkyWing is free software under the GPL-3.0-or-later; " +
+                "licences and sources are installed in the app's legal folder.",
+            color = theme.muted, style = MaterialTheme.typography.bodyMedium,
+        )
     }
-    Spacer(Modifier.size(4.dp))
-    Text(
-        "Videos play with the bundled libmpv player. SkyWing is free software under the GPL-3.0-or-later; " +
-            "licences and sources are installed in the app's legal folder.",
-        color = theme.muted, style = MaterialTheme.typography.bodyMedium,
-    )
 }
 
 /**
@@ -653,12 +737,14 @@ private fun ScanningPanels(library: LibraryModel, sync: LibrarySync) {
     var showProblems by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Automatic sync", color = theme.ink, style = MaterialTheme.typography.titleMedium)
-        SwitchRow(
-            "Rescan automatically",
-            if (sync.auto) "SkyWing checks for changes at every startup and every 12 hours while open. Your names and covers are kept."
-            else "SkyWing checks for changes at every startup. Use Refresh library to check again while open.",
-            sync.auto,
-        ) { sync.updateAuto(it) }
+        SettingAnchor("rescan-automatically") {
+            SwitchRow(
+                "Rescan automatically",
+                if (sync.auto) "SkyWing checks for changes at every startup and every 12 hours while open. Your names and covers are kept."
+                else "SkyWing checks for changes at every startup. Use Refresh library to check again while open.",
+                sync.auto,
+            ) { sync.updateAuto(it) }
+        }
         Text(
             (if (sync.running) "Syncing…" else sync.status) + "  ·  last finished scan " + LibrarySync.ago(sync.lastSuccess),
             color = theme.muted, style = MaterialTheme.typography.bodySmall,
@@ -680,9 +766,11 @@ private fun ScanningPanels(library: LibraryModel, sync: LibrarySync) {
             "Scans the folders added under This PC and every network share in your library. A share or drive that can't be reached keeps its list.",
             color = theme.muted, style = MaterialTheme.typography.bodySmall,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SkyButton("Refresh library", { sync.refresh() }, enabled = !sync.running, icon = SkyIcon.Refresh)
-            if (sync.running) SkyButton("Stop", { sync.stop() }, primary = false, icon = SkyIcon.Stop)
+        SettingAnchor("refresh-library") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SkyButton("Refresh library", { sync.refresh() }, enabled = !sync.running, icon = SkyIcon.Refresh)
+                if (sync.running) SkyButton("Stop", { sync.stop() }, primary = false, icon = SkyIcon.Stop)
+            }
         }
         if (sync.problems.isNotEmpty()) {
             SkyButton(if (showProblems) "Hide scan errors" else "View scan errors (${sync.problems.size})", { showProblems = !showProblems }, primary = false)

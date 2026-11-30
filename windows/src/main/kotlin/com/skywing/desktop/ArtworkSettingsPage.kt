@@ -164,16 +164,18 @@ private fun ArtworkParts(art: ArtworkRepository, portraits: PortraitLookup, nav:
     val on = art.settings.enabled
     val waiting = remember(art.revision) { art.reviewQueue().size }
     Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(vertical = 4.dp)) {
-        PartRow(
-            SkyIcon.Visibility, "Review matches",
-            when {
-                !on -> "Artwork is off"
-                waiting == 0 -> "Nothing to review"
-                else -> "Portraits waiting for your choice. Opens the review window."
-            },
-            badge = if (on && waiting > 0) "$waiting waiting" else null, end = SkyIcon.OpenInNew,
-            enabled = on && waiting > 0, focus = null, onClick = onReview,
-        )
+        SettingAnchor("review-matches") {
+            PartRow(
+                SkyIcon.Visibility, "Review matches",
+                when {
+                    !on -> "Artwork is off"
+                    waiting == 0 -> "Nothing to review"
+                    else -> "Portraits waiting for your choice. Opens the review window."
+                },
+                badge = if (on && waiting > 0) "$waiting waiting" else null, end = SkyIcon.OpenInNew,
+                enabled = on && waiting > 0, focus = null, onClick = onReview,
+            )
+        }
         ARTWORK_PARTS.forEach { part ->
             val (icon, line) = PART_LINES.getValue(part)
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(c.stroke))
@@ -236,28 +238,38 @@ private fun AutomaticArtwork(art: ArtworkRepository) {
     val theme = LocalSkyTheme.current
     val s = art.settings
     ArtCard(null) {
-        SwitchRow("Use artwork", "Use covers you choose, moving covers, collages and portraits. Off shows plain video thumbnails.", s.enabled) { on ->
-            art.updateSettings { it.copy(enabled = on) }
+        SettingAnchor("use-artwork") {
+            SwitchRow("Use artwork", "Use covers you choose, moving covers, collages and portraits. Off shows plain video thumbnails.", s.enabled) { on ->
+                art.updateSettings { it.copy(enabled = on) }
+            }
         }
     }
     if (!s.enabled) return
     ArtCard("Default cover") {
-        ArtworkScope.entries.forEach { kind ->
-            SkyDropdown(kind.label, s.modeFor(kind).label, kind.defaultModes.map { it.label }) { index ->
-                art.updateSettings { it.withMode(kind, kind.defaultModes[index]) }
+        SettingAnchor("default-cover") {
+            ArtworkScope.entries.forEach { kind ->
+                SkyDropdown(kind.label, s.modeFor(kind).label, kind.defaultModes.map { it.label }) { index ->
+                    art.updateSettings { it.withMode(kind, kind.defaultModes[index]) }
+                }
             }
         }
         Note("A cover you choose for one item (Change cover in its menu) always wins over these defaults.")
     }
     ArtCard("Video collage tiles") {
-        SkyChipBar((2..6).map { it.toString() }, s.collageTiles - 2, { i -> art.updateSettings { it.copy(collageTiles = i + 2) } })
+        SettingAnchor("collage-tiles") {
+            SkyChipBar((2..6).map { it.toString() }, s.collageTiles - 2, { i -> art.updateSettings { it.copy(collageTiles = i + 2) } })
+        }
     }
     ArtCard("Portraits") {
-        SwitchRow("Portraits on folders", "Folders get a performer portrait as their cover (their default becomes the internet portrait).", s.portraitsOnFolders, enabled = s.adultConsent) { on ->
-            art.updateSettings { it.copy(portraitsOnFolders = on).withPortraitDefaults(folders = on, videos = false) }
+        SettingAnchor("portraits-on-folders") {
+            SwitchRow("Portraits on folders", "Folders get a performer portrait as their cover (their default becomes the internet portrait).", s.portraitsOnFolders, enabled = s.adultConsent) { on ->
+                art.updateSettings { it.copy(portraitsOnFolders = on).withPortraitDefaults(folders = on, videos = false) }
+            }
         }
-        SwitchRow("Portraits on videos", "Videos use the portrait of their name (their default becomes the internet portrait).", s.portraitsOnVideos, enabled = s.adultConsent) { on ->
-            art.updateSettings { it.copy(portraitsOnVideos = on).withPortraitDefaults(folders = false, videos = on) }
+        SettingAnchor("portraits-on-videos") {
+            SwitchRow("Portraits on videos", "Videos use the portrait of their name (their default becomes the internet portrait).", s.portraitsOnVideos, enabled = s.adultConsent) { on ->
+                art.updateSettings { it.copy(portraitsOnVideos = on).withPortraitDefaults(folders = false, videos = on) }
+            }
         }
         if (!s.adultConsent) Text(ALLOW_FIRST, color = theme.accent, style = MaterialTheme.typography.bodySmall)
     }
@@ -285,12 +297,16 @@ private fun OnlineMatching(
     }
     ArtCard("Internet portraits") {
         Note("Performer portraits from StashDB, using your own API key. Only the names you search are sent. Nothing is sent until you allow it here.")
-        SwitchRow("Allow internet portraits", "Names may be sent to StashDB, which lists adult performers.", s.adultConsent) { on ->
-            if (on) onConsent() else art.updateSettings { it.copy(adultConsent = false) }
+        SettingAnchor("allow-internet-portraits") {
+            SwitchRow("Allow internet portraits", "Names may be sent to StashDB, which lists adult performers.", s.adultConsent) { on ->
+                if (on) onConsent() else art.updateSettings { it.copy(adultConsent = false) }
+            }
         }
         if (s.adultConsent) {
-            SwitchRow("Look up after scans", "Find portraits in the background after the library changes.", s.autoFetchOnScan) { on ->
-                art.updateSettings { it.copy(autoFetchOnScan = on) }
+            SettingAnchor("look-up-after-scans") {
+                SwitchRow("Look up after scans", "Find portraits in the background after the library changes.", s.autoFetchOnScan) { on ->
+                    art.updateSettings { it.copy(autoFetchOnScan = on) }
+                }
             }
         }
     }
@@ -298,14 +314,16 @@ private fun OnlineMatching(
         var hasKey by remember { mutableStateOf(art.keys.has()) }
         var typed by remember { mutableStateOf("") }
         Note(if (hasKey) "A key is saved, encrypted for your Windows account." else "No key saved. Get one from your StashDB account page.")
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SkyField(typed, { typed = it }, "API key", Modifier.weight(1f), secret = true)
-            SkyButton("Save", {
-                hasKey = art.keys.save(typed)
-                onMessage(if (hasKey) "Key saved." else "The key couldn't be saved.")
-                typed = ""
-            }, enabled = typed.isNotBlank())
-            SkyButton("Remove", { art.keys.clear(); hasKey = false; onMessage("Key removed.") }, enabled = hasKey, primary = false)
+        SettingAnchor("stashdb-key") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SkyField(typed, { typed = it }, "API key", Modifier.weight(1f), secret = true)
+                SkyButton("Save", {
+                    hasKey = art.keys.save(typed)
+                    onMessage(if (hasKey) "Key saved." else "The key couldn't be saved.")
+                    typed = ""
+                }, enabled = typed.isNotBlank())
+                SkyButton("Remove", { art.keys.clear(); hasKey = false; onMessage("Key removed.") }, enabled = hasKey, primary = false)
+            }
         }
         var endpoint by remember { mutableStateOf(s.customEndpoint) }
         Note("Optional: your own StashDB-compatible address (https). Empty uses stashdb.org.")
@@ -324,12 +342,14 @@ private fun OnlineMatching(
     }
     if (s.adultConsent) {
         ArtCard("How portraits are chosen") {
-            FOLDER_KINDS.forEach { kind ->
-                Text(kind.label, color = theme.ink, style = MaterialTheme.typography.bodyMedium)
-                SkyChipBar(PortraitSelection.entries.map { it.label }, s.selectionFor(kind).ordinal, { i ->
-                    art.updateSettings { it.withSelection(kind, PortraitSelection.entries[i]) }
-                })
-                Note(s.selectionFor(kind).detail)
+            SettingAnchor("how-portraits-are-chosen") {
+                FOLDER_KINDS.forEach { kind ->
+                    Text(kind.label, color = theme.ink, style = MaterialTheme.typography.bodyMedium)
+                    SkyChipBar(PortraitSelection.entries.map { it.label }, s.selectionFor(kind).ordinal, { i ->
+                        art.updateSettings { it.withSelection(kind, PortraitSelection.entries[i]) }
+                    })
+                    Note(s.selectionFor(kind).detail)
+                }
             }
         }
     }
@@ -344,24 +364,26 @@ private fun OnlineMatching(
             )
         }
         portraits.note?.let { Note(it) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (progress == null) {
-                SkyButton("Look up portraits now", {
-                    onMessage(
-                        when {
-                            !(s.portraitsOnFolders || s.portraitsOnVideos) -> "Turn on Portraits on folders or Portraits on videos first (Automatic artwork)."
-                            !art.keys.has() -> "Save your StashDB API key first (StashDB key, above)."
-                            FOLDER_KINDS.none(s::portraitLookupWanted) ->
-                                "Nothing to look up: set a default cover to Internet performer portrait, and choose Automatic or Manual instead of Custom."
-                            else -> {
-                                portraits.start(forced = true) { lookupTargets(library.all, organizer.data) }
-                                null
-                            }
-                        },
-                    )
-                }, enabled = s.adultConsent, icon = SkyIcon.Search)
-            } else {
-                SkyButton("Stop", { portraits.cancel() }, primary = false, icon = SkyIcon.Stop)
+        SettingAnchor("look-up-portraits") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (progress == null) {
+                    SkyButton("Look up portraits now", {
+                        onMessage(
+                            when {
+                                !(s.portraitsOnFolders || s.portraitsOnVideos) -> "Turn on Portraits on folders or Portraits on videos first (Automatic artwork)."
+                                !art.keys.has() -> "Save your StashDB API key first (StashDB key, above)."
+                                FOLDER_KINDS.none(s::portraitLookupWanted) ->
+                                    "Nothing to look up: set a default cover to Internet performer portrait, and choose Automatic or Manual instead of Custom."
+                                else -> {
+                                    portraits.start(forced = true) { lookupTargets(library.all, organizer.data) }
+                                    null
+                                }
+                            },
+                        )
+                    }, enabled = s.adultConsent, icon = SkyIcon.Search)
+                } else {
+                    SkyButton("Stop", { portraits.cancel() }, primary = false, icon = SkyIcon.Stop)
+                }
             }
         }
     }
@@ -377,17 +399,23 @@ private fun AdvancedArtwork(art: ArtworkRepository, onConfirm: (String) -> Unit)
     val s = art.settings
     if (s.enabled) {
         ArtCard("Matching") {
-            SwitchRow("Videos: first name only", "Search with the part of the file name before the first comma or hyphen.", s.videoUseFirstName, enabled = s.adultConsent) { on ->
-                art.updateSettings { it.copy(videoUseFirstName = on) }
+            SettingAnchor("videos-first-name") {
+                SwitchRow("Videos: first name only", "Search with the part of the file name before the first comma or hyphen.", s.videoUseFirstName, enabled = s.adultConsent) { on ->
+                    art.updateSettings { it.copy(videoUseFirstName = on) }
+                }
             }
-            SwitchRow("Folders: whole name", "Search with the whole folder name.", s.folderUseWholeName, enabled = s.adultConsent) { on ->
-                art.updateSettings { it.copy(folderUseWholeName = on) }
+            SettingAnchor("folders-whole-name") {
+                SwitchRow("Folders: whole name", "Search with the whole folder name.", s.folderUseWholeName, enabled = s.adultConsent) { on ->
+                    art.updateSettings { it.copy(folderUseWholeName = on) }
+                }
             }
             if (!s.adultConsent) Text(ALLOW_FIRST, color = theme.accent, style = MaterialTheme.typography.bodySmall)
         }
         ArtCard("Looked-up portraits") {
             Note("Portraits that were found, and covers you chose, are never replaced by a later lookup. Clear them here, or change one in its Change cover.")
-            Row { SkyButton("Clear looked-up portraits", { onConfirm("fetched") }, primary = false) }
+            SettingAnchor("clear-looked-up") {
+                Row { SkyButton("Clear looked-up portraits", { onConfirm("fetched") }, primary = false) }
+            }
         }
     } else {
         Note(ARTWORK_OFF)
@@ -395,8 +423,12 @@ private fun AdvancedArtwork(art: ArtworkRepository, onConfirm: (String) -> Unit)
     ArtCard("Reset your choices") {
         Note("Covers, portraits and pictures you chose stay saved, even for folders and videos you take out, and come back when they return. Reset them here. Nothing on your drive changes.")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SkyButton("Reset artwork", { onConfirm("all") }, primary = false, icon = SkyIcon.Delete)
-            SkyButton("Reset thumbnails", { onConfirm("videos") }, primary = false, icon = SkyIcon.Delete)
+            SettingAnchor("reset-artwork") {
+                SkyButton("Reset artwork", { onConfirm("all") }, primary = false, icon = SkyIcon.Delete)
+            }
+            SettingAnchor("reset-thumbnails") {
+                SkyButton("Reset thumbnails", { onConfirm("videos") }, primary = false, icon = SkyIcon.Delete)
+            }
         }
     }
 }
@@ -443,11 +475,13 @@ private fun ThumbnailsCard(library: LibraryModel, onMessage: (String) -> Unit) {
             }
         }
         Text("Made in the background, cards on screen first. Each one is a frame about a tenth of the way into the video.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SkyButton("Generate", { ThumbnailStore.prefetch(videos); onMessage("Making thumbnails in the background."); tick++ }, enabled = (s?.waiting ?: 0) > 0, icon = SkyIcon.Image)
-            SkyButton("Retry failed", { ThumbnailStore.retryFailed(); ThumbnailStore.prefetch(videos); tick++ }, enabled = (s?.failed?.size ?: 0) > 0, primary = false)
-            SkyButton("Clear cache", { onMessage("${ThumbnailStore.clearCache()} thumbnails deleted. They are made again when shown."); tick++ }, primary = false)
-            if (ThumbnailStore.working) SkyButton("Stop", { ThumbnailStore.stop(); tick++ }, primary = false, icon = SkyIcon.Stop)
+        SettingAnchor("thumbnails") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SkyButton("Generate", { ThumbnailStore.prefetch(videos); onMessage("Making thumbnails in the background."); tick++ }, enabled = (s?.waiting ?: 0) > 0, icon = SkyIcon.Image)
+                SkyButton("Retry failed", { ThumbnailStore.retryFailed(); ThumbnailStore.prefetch(videos); tick++ }, enabled = (s?.failed?.size ?: 0) > 0, primary = false)
+                SkyButton("Clear cache", { onMessage("${ThumbnailStore.clearCache()} thumbnails deleted. They are made again when shown."); tick++ }, primary = false)
+                if (ThumbnailStore.working) SkyButton("Stop", { ThumbnailStore.stop(); tick++ }, primary = false, icon = SkyIcon.Stop)
+            }
         }
         if (s != null && s.failed.isNotEmpty()) {
             SkyButton(if (showFailed) "Hide failed thumbnails" else "View failed thumbnails", { showFailed = !showFailed }, primary = false)

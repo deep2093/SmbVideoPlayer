@@ -450,6 +450,8 @@ internal fun SkyField(
     leading: SkyIcon? = null,
     /** Hides what is typed (keys). */
     secret: Boolean = false,
+    /** Shown at the end of the box (a key hint, a Clear button). */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val theme = LocalSkyTheme.current
     OutlinedTextField(
@@ -462,6 +464,7 @@ internal fun SkyField(
         shape = RoundedCornerShape(SkyRadius.control),
         placeholder = { Text(placeholder, color = theme.muted, maxLines = 1) },
         leadingIcon = if (leading != null) ({ SkyIconView(leading, theme.muted) }) else null,
+        trailingIcon = trailing,
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = theme.ink,
             unfocusedTextColor = theme.ink,
