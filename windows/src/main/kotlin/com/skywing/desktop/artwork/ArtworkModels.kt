@@ -44,8 +44,8 @@ internal enum class ArtworkMode(val label: String) {
 
 /** How internet portraits are chosen for a kind of folder. */
 internal enum class PortraitSelection(val label: String, val detail: String) {
-    AUTOMATIC("Automatic", "Applies a picture only when exactly one confident match is found; anything unclear waits for you in Review suggestions."),
-    MANUAL("Manual", "Finds suggestions in the background but applies nothing until you pick one in Review suggestions."),
+    AUTOMATIC("Automatic", "Applies a picture only when exactly one confident match is found; anything unclear waits for you in Review matches."),
+    MANUAL("Manual", "Finds suggestions in the background but applies nothing until you pick one in Review matches."),
     CUSTOM("Custom", "Nothing is searched in the background. Covers change only when you search or choose an image yourself in Change cover."),
 }
 

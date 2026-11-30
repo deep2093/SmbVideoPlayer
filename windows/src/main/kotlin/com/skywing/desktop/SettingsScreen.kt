@@ -187,14 +187,15 @@ internal fun SettingsScreen(
         onBackHandler { nav.back(listShown) }
         onDispose { onBackHandler(null) }
     }
-    val pageContent: @Composable (String) -> Unit = { page ->
+    // Keyed by the part too, so a part opens at its top, and so does its page when you come back.
+    val pageContent: @Composable (String) -> Unit = { page -> key(nav.part) {
         val scroll = rememberScrollState()
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().padding(end = 14.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when (page) {
                     "Library and scanning" -> LibraryScanningPage(library, organizer, sync, onOpenFiles)
                     "Folder options" -> FoldersSettingsPage(organizer)
-                    "Artwork" -> ArtworkPage(library, organizer, portraits)
+                    "Artwork" -> ArtworkPage(library, organizer, portraits, nav)
                     "Appearance" -> AppearancePage(current, onTheme, onResetWindow)
                     "Pages and cards" -> PagesAndCardsPage(organizer)
                     "Playback" -> PlaybackPage(smoothingMode, smoothingStatus, onSmoothingMode)
@@ -204,7 +205,7 @@ internal fun SettingsScreen(
             }
             ColumnScrollbar(scroll, Modifier.align(Alignment.CenterEnd))
         }
-    }
+    } }
     if (twoPanes) {
         val shown = nav.open ?: FIRST_PAGE
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(adaptive.pagePadding)) {
@@ -236,7 +237,7 @@ internal fun SettingsScreen(
         } else {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SkyIconButton(SkyIcon.Back, "Back to Settings", { nav.back(listShown = false) })
+                    SkyIconButton(SkyIcon.Back, if (nav.part != null) "Back to $page" else "Back to Settings", { nav.back(listShown = false) })
                     SettingsBreadcrumb(nav, twoPanes = false, shown = page)
                 }
                 PageTitle(nav.part ?: page)
@@ -431,19 +432,20 @@ internal fun LibraryScanningPage(library: LibraryModel, organizer: Organizer, sy
     ScanningPanels(library, sync)
 }
 
-/** A labelled on/off switch with a line of explanation, as on the Android settings pages. */
+/** A labelled on/off switch with a line of explanation, as on the Android settings pages. [enabled] false greys it out. */
 @Composable
-internal fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, detail: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val theme = LocalSkyTheme.current
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = theme.ink, style = MaterialTheme.typography.bodyMedium)
+            Text(title, color = if (enabled) theme.ink else theme.muted, style = MaterialTheme.typography.bodyMedium)
             Text(detail, color = theme.muted, style = MaterialTheme.typography.bodySmall)
         }
         SkySwitch(
             checked = checked,
             onCheckedChange = onChange,
             name = title,
+            enabled = enabled,
             colors = SwitchDefaults.colors(checkedTrackColor = theme.accent, checkedThumbColor = theme.onAccent),
         )
     }

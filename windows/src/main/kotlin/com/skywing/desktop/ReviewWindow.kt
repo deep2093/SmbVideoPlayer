@@ -269,7 +269,7 @@ internal fun ReviewSuggestionsWindow(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Review suggestions", color = theme.ink, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Review matches", color = theme.ink, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                     if (key != null) {
                         Text(
                             session.countText(queue), color = theme.ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
