@@ -15,6 +15,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
@@ -234,8 +235,18 @@ class ContinueRowTest {
         compose.onNodeWithText("8 selected").assertIsDisplayed()
     }
 
-    @Test fun aNarrowRowKeepsRemoveAndPutsSelectAllInTheMenu() {
+    // With Remove a small icon (2026-11-30), a 560 dp row has room for Select all on the bar.
+    @Test fun a560DpRowShowsSelectAllAndRemoveOnTheBar() {
         row(8, width = 560.dp)
+        ctrlClick("Clip 1")
+
+        compose.onNodeWithText("Select all (8)").assertIsDisplayed()
+        compose.onNodeWithText("Remove from Continue watching").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText(MORE_ACTIONS).fetchSemanticsNodes().size)
+    }
+
+    @Test fun aNarrowRowKeepsRemoveAndPutsSelectAllInTheMenu() {
+        row(8, width = 360.dp)
         ctrlClick("Clip 1")
 
         compose.onNodeWithText("Remove from Continue watching").assertIsDisplayed()
@@ -244,6 +255,18 @@ class ContinueRowTest {
         compose.onNodeWithText("Select all (8)").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("8 selected").assertIsDisplayed()
+    }
+
+    // The owner's picture review (2026-11-30): the wide "Remove from Continue watching" button was too big. It is a
+    // small icon button now (its name in the tooltip and for screen readers); the right-click menu stays as it was.
+    @Test fun removeOnTheBarIsASmallIconButton() {
+        row(8, width = 1000.dp)
+        ctrlClick("Clip 1")
+
+        val remove = compose.onNode(hasText("Remove from Continue watching") and !hasAnyAncestor(isPopup()))
+        remove.assertIsDisplayed()
+        val bounds = remove.getBoundsInRoot()
+        assertTrue(bounds.right - bounds.left <= 48.dp, "the remove button is icon-sized: ${bounds.right - bounds.left}")
     }
 
     @Test fun removeGivesTheChosenVideosInTheRowsOrderAndEndsSelecting() {

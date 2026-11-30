@@ -180,10 +180,11 @@ internal fun ContinueRow(
                     )
                 },
                 optional = listOf(BarButton(MenuAction("Select all (${items.size})") { picks.set(order.toSet()) })),
+                // A small icon, its name in the tooltip (owner's picture review, 2026-11-30: the wide button was too big).
                 primary = {
-                    SkyButton(
-                        "Remove from Continue watching", { onRemove(chosen); picks.clear() },
-                        enabled = chosen.isNotEmpty(), icon = SkyIcon.Close,
+                    SkyIconButton(
+                        SkyIcon.RemoveCircle, "Remove from Continue watching", { onRemove(chosen); picks.clear() },
+                        enabled = chosen.isNotEmpty(),
                     )
                 },
             )
