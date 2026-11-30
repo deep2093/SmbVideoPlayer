@@ -211,13 +211,11 @@ internal fun SkyWingWindowContent(
             delay(100)
         }
     }
-    // Adaptive themes take their accent from the covers on screen.
-    val shownTheme = rememberShownTheme(theme)
-    CompositionLocalProvider(LocalSkyTheme provides shownTheme, LocalContentColor provides shownTheme.ink) {
-        MaterialTheme(colorScheme = shownTheme.colorScheme(), typography = SkyTypography) {
+    CompositionLocalProvider(LocalSkyTheme provides theme, LocalContentColor provides theme.ink) {
+        MaterialTheme(colorScheme = theme.colorScheme(), typography = SkyTypography) {
             SkyWingDesktopShell(
                 awtWindow, embedded, fullscreen, closing, changeFullscreen, initialFile, initialSection,
-                shownTheme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
+                theme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
             )
         }
     }
@@ -760,7 +758,7 @@ private fun SkyWingDesktopShell(
         LocalAdaptive provides adaptive, LocalLiveInput provides liveInput, LocalFocusVisible provides focusVisible.value,
         LocalLibraryViews provides libraryViews,
     ) {
-        Box(Modifier.fillMaxSize().skyWallpaper(theme).followInputMode(inputMode).followFocusVisibility(focusVisible).dragAndDropTarget(shouldStartDragAndDrop = takesDrop, target = videoDrop)) {
+        Box(Modifier.fillMaxSize().background(theme.colors.base).followInputMode(inputMode).followFocusVisibility(focusVisible).dragAndDropTarget(shouldStartDragAndDrop = takesDrop, target = videoDrop)) {
             Row(Modifier.fillMaxSize()) {
                 // The rail by width (M3 design brief 5.2); the video's SwingPanel below keeps its one place in the tree.
                 if (!fullscreen && adaptive.navigation != NavigationShape.TopTabs) {

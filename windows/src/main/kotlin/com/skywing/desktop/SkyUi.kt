@@ -605,7 +605,6 @@ internal fun Thumb(file: File?, stamp: Long, modifier: Modifier = Modifier, glyp
         contentAlignment = Alignment.Center,
     ) {
         val bitmap = picture
-        ReportScreenColor(file?.path ?: "", bitmap)
         if (bitmap != null) {
             Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {

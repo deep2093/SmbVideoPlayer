@@ -58,7 +58,6 @@ internal fun CoverImage(file: File, modifier: Modifier = Modifier) {
             val picture by produceState(CardPictures.memory.get(file.path)?.bitmap, file, box) {
                 value = CardPictures.load(file, file.path, CardPictures.COVERS, box)?.bitmap
             }
-            ReportScreenColor(file.path, picture)
             Box(modifier.fillMaxSize().onSizeChanged { box = it }) {
                 picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }

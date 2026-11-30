@@ -221,15 +221,12 @@ internal fun SettingsRow(icon: SkyIcon, title: String, subtitle: String, onClick
 private fun AppearancePage(current: SkyTheme, onTheme: (SkyTheme) -> Unit, onResetWindow: () -> Unit) {
     val theme = LocalSkyTheme.current
     Text("Theme", color = theme.ink, style = MaterialTheme.typography.titleMedium)
-    Text(
-        "Dark, Light, Midnight and OLED black are plain colours. Adaptive is Dark with its accent and a soft tint taken " +
-            "from the covers on screen.",
-        color = theme.muted, style = MaterialTheme.typography.bodySmall,
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        skyThemes.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                pair.forEach { option -> ThemeChoice(option, option.id == current.id) { onTheme(option) } }
+    Text("Four dark themes and two light ones. The change shows at once.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
+    // Board 3: three themes to a row, each with its name and mood.
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        skyThemes.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                row.forEach { option -> ThemeChoice(option, option.id == current.id, Modifier.weight(1f)) { onTheme(option) } }
             }
         }
     }
@@ -249,34 +246,36 @@ private fun AppearancePage(current: SkyTheme, onTheme: (SkyTheme) -> Unit, onRes
 }
 
 @Composable
-internal fun ThemeChoice(option: SkyTheme, selected: Boolean, onClick: () -> Unit) {
+internal fun ThemeChoice(option: SkyTheme, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val theme = LocalSkyTheme.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(12.dp)
     Column(
-        Modifier.width(250.dp).skyClickable(onClick, role = Role.RadioButton).semantics { this.selected = selected },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier.skyClickable(onClick, role = Role.RadioButton).semantics { this.selected = selected },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        // A small picture of the theme: its rail, accent, two cards and a line of grey text.
         Box(
-            Modifier.fillMaxWidth().height(140.dp).clip(shape)
-                .drawBehind { drawSkyWallpaper(option) }
+            Modifier.fillMaxWidth().height(124.dp).clip(shape).background(option.colors.base)
                 .border(if (selected) 3.dp else 1.dp, if (selected) option.accent else option.ink.copy(alpha = 0.2f), shape)
-                .padding(12.dp),
+                .padding(10.dp),
         ) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.width(44.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(option.surface))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.width(90.dp).height(12.dp).clip(RoundedCornerShape(50)).background(option.accent))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(10.dp)).background(option.card))
-                        Box(Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(10.dp)).background(option.card))
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.width(36.dp).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(option.surface))
+                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.width(70.dp).height(10.dp).clip(RoundedCornerShape(50)).background(option.accent))
+                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)).background(option.card))
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)).background(option.card))
                     }
+                    Box(Modifier.fillMaxWidth(0.6f).height(6.dp).clip(RoundedCornerShape(50)).background(option.muted))
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (selected) SkyIconView(SkyIcon.Check, theme.accent, size = 18.dp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (selected) SkyIconView(SkyIcon.Check, theme.accent, size = 16.dp)
             Text(option.label, color = if (selected) theme.accent else theme.ink, style = MaterialTheme.typography.bodyMedium)
         }
+        Text(option.mood, color = theme.muted, style = MaterialTheme.typography.bodySmall)
     }
 }
 

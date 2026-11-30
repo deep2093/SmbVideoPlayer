@@ -341,7 +341,7 @@ internal fun ChangeCoverDialog(target: CoverTarget, onDismiss: () -> Unit) {
     ) {
         LaunchedEffect(theme) { WindowChrome.apply(window, theme) }
         Box(
-            Modifier.fillMaxSize().skyWallpaper(theme)
+            Modifier.fillMaxSize().background(theme.colors.base)
                 .dragAndDropTarget(shouldStartDragAndDrop = { true }, target = drop),
         ) {
             val scroll = rememberScrollState()
