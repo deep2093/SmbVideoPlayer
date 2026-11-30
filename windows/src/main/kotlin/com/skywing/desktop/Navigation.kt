@@ -92,11 +92,17 @@ internal fun shellCanGoBack(selected: String, previous: String, folderDepth: Boo
     picking || selected == NOW_PLAYING || selected != previous || (selected == "Folders" && folderDepth) ||
         selected == "Files" || selected == SETTINGS
 
-/** The Back arrow of the menu and the top tabs: what Esc, Alt+← and the mouse's back button do ([shellBack]). */
+/**
+ * The Back arrow of the menu and the top tabs: what Esc, Alt+← and the mouse's back button do ([shellBack]). Named "Go
+ * back", not "Back": a folder or actor page has its own "Back" arrow, and two controls with one name confuse a screen
+ * reader (and stop the test robot, which never guesses between them).
+ */
 @Composable
 private fun BackArrow(enabled: Boolean, onBack: () -> Unit) {
-    SkyIconButton(SkyIcon.Back, "Back", onBack, enabled = enabled, box = LocalAdaptive.current.minTarget)
+    SkyIconButton(SkyIcon.Back, GO_BACK, onBack, enabled = enabled, box = LocalAdaptive.current.minTarget)
 }
+
+internal const val GO_BACK = "Go back"
 
 /** Alt+← as AWT reports it, taken before the page sees it: back on every page, the player included. */
 internal fun isAltBack(keyCode: Int, alt: Boolean, ctrl: Boolean, shift: Boolean, meta: Boolean): Boolean =

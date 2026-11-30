@@ -139,16 +139,16 @@ class NavigationTest {
         var wide by mutableStateOf(true)
         var pressed = 0
         compose.setContent { NavRail(wide = wide, selected = "Videos", nowPlaying = null, onSelect = {}, onTogglePause = {}, canGoBack = true, onBack = { pressed++ }) }
-        compose.onNodeWithText("Back").assertIsEnabled().performClick()
+        compose.onNodeWithText(GO_BACK).assertIsEnabled().performClick()
         wide = false
         compose.waitForIdle()
-        compose.onNodeWithText("Back").assertIsEnabled().performClick()
+        compose.onNodeWithText(GO_BACK).assertIsEnabled().performClick()
         assertEquals(2, pressed)
     }
 
     @Test fun theBackArrowIsGreyWhenThereIsNowhereToGo() {
         compose.setContent { NavRail(wide = true, selected = "Home", nowPlaying = null, onSelect = {}, onTogglePause = {}, canGoBack = false, onBack = {}) }
-        compose.onNodeWithText("Back").assertIsNotEnabled()
+        compose.onNodeWithText(GO_BACK).assertIsNotEnabled()
     }
 
     @Test fun theTopTabsStartWithTheBackArrow() {
@@ -158,11 +158,11 @@ class NavigationTest {
                 TopTabs(selected = "Videos", nowPlaying = null, onSelect = {}, canGoBack = true, onBack = { pressed++ })
             }
         }
-        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText(GO_BACK).performClick()
         assertEquals(1, pressed)
-        val back = compose.onNodeWithText("Back").fetchSemanticsNode().boundsInRoot
+        val back = compose.onNodeWithText(GO_BACK).fetchSemanticsNode().boundsInRoot
         val home = compose.onNodeWithText("Home").fetchSemanticsNode().boundsInRoot
-        assertTrue(back.right <= home.left, "Back comes before the tabs")
+        assertTrue(back.right <= home.left, "Go back comes before the tabs")
     }
 
     @Test fun aFolderOpenIsSomewhereToGoBackTo() {
