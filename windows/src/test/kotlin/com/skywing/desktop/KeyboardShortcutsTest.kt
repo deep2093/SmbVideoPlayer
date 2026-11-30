@@ -1,11 +1,19 @@
 package com.skywing.desktop
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import java.awt.event.KeyEvent
 import org.junit.Rule
 import kotlin.test.Test
@@ -78,5 +86,17 @@ class KeyboardShortcutsTest {
         compose.onNodeWithContentDescription("Filter shortcuts").performTextInput("zzzz")
         compose.waitForIdle()
         compose.onNodeWithText("No shortcuts match").assertExists()
+    }
+
+    // Pictures 2026-12-01: from 680 to 1280 dp windows the page is about 640 dp wide, and two columns squeezed what
+    // each key does into three lines. Two columns only where each has room.
+    @Test fun twoColumnsOnlyWhereEachHasRoom() {
+        var width by mutableStateOf(640.dp)
+        compose.setContent { Box(Modifier.width(width)) { Column { ShortcutsPage() } } }
+        fun left(name: String) = compose.onNodeWithText(name).getUnclippedBoundsInRoot().left
+        assertEquals(left("Everywhere"), left("Player"))
+        width = 800.dp
+        compose.waitForIdle()
+        assertTrue(left("Player") > left("Everywhere"))
     }
 }

@@ -24,7 +24,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -147,8 +146,7 @@ private fun ArtworkParts(art: ArtworkRepository, portraits: PortraitLookup, nav:
     val returnTo = nav.returnTo
     LaunchedEffect(returnTo) {
         val requester = requesters[returnTo] ?: return@LaunchedEffect
-        withFrameNanos {}
-        if (runCatching { requester.requestFocus() }.getOrDefault(false)) nav.returnTo = null
+        nav.focusReturn(requester)
     }
     portraits.progress?.let { (done, all) -> StatusLine("Looking up portraits: $done of $all") { portraits.cancel() } }
     // Thumbnails are made by a background job that Compose can't watch: look again each second while it runs.
@@ -463,7 +461,6 @@ private fun ThumbnailsCard(library: LibraryModel, onMessage: (String) -> Unit) {
         }
     }
     Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Thumbnails", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         val s = stats
         if (s == null) {
             Text("Counting…", color = theme.muted, style = MaterialTheme.typography.bodyMedium)

@@ -110,15 +110,15 @@ internal fun filterShortcuts(query: String): List<ShortcutGroup> {
 private val RIGHT_COLUMN = setOf("Player", "Review window", "Change picture window")
 
 /**
- * Settings › Keyboard shortcuts: a filter, then every group, in two columns where the page is wide enough (from a
- * 1000 dp window, with the Settings list beside it) and in one below that.
+ * Settings › Keyboard shortcuts: a filter, then every group, in two columns where each has room (a page 760 dp wide,
+ * from a 1440 dp window with the Settings list beside it) and in one below that.
  */
 @Composable
 internal fun ShortcutsPage() {
     val theme = LocalSkyTheme.current
     var filter by remember { mutableStateOf("") }
     SettingAnchor("keyboard-shortcuts") {
-        Text("Made from the same list the keys use, so it is always up to date.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
+        Text("The Player keys come from the same list the player uses, so they always match.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
         SkyField(filter, { filter = it }, "Filter shortcuts", Modifier.fillMaxWidth(), leading = SkyIcon.Search)
     }
     val shown = filterShortcuts(filter)
@@ -127,7 +127,7 @@ internal fun ShortcutsPage() {
         return
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth >= 620.dp) {
+        if (maxWidth >= 760.dp) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 listOf(shown.filterNot { it.name in RIGHT_COLUMN }, shown.filter { it.name in RIGHT_COLUMN }).forEach { column ->
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) { column.forEach { ShortcutPanel(it) } }

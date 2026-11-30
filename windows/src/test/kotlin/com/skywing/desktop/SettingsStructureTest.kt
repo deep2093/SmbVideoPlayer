@@ -1,6 +1,9 @@
 package com.skywing.desktop
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -12,11 +15,14 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import java.nio.file.Files
 import org.junit.Rule
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 /** Next build Part 3, boards 3, 5 and 6: Settings in four groups, a breadcrumb, and Back that keeps your place. */
@@ -80,6 +86,29 @@ class SettingsStructureTest {
         assertNull(nav.returnTo)
     }
 
+    // Review 2026-12-01: search results hide the rows, so the row can't take the focus; Back must not stay stuck on it.
+    @Test fun theRowGetsTheFocusBackAfterASearchHidTheList() {
+        val nav = SettingsNavigation()
+        compose.setContent { SettingsList(nav, twoPanes = true) }
+        compose.runOnUiThread {
+            nav.query = "portrait"
+            nav.openSetting(SETTINGS_INDEX.single { it.id == "allow-internet-portraits" })
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { nav.upToList(twoPanes = true) }
+        compose.waitForIdle()
+        assertNull(nav.returnTo)
+        compose.runOnUiThread {
+            nav.clearSearch()
+            nav.openPage("Artwork")
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { nav.upToList(twoPanes = true) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Artwork").assertIsFocused()
+        assertNull(nav.returnTo)
+    }
+
     @Test fun theBreadcrumbsLinksGoUp() {
         val nav = SettingsNavigation()
         nav.openPage("Artwork")
@@ -125,6 +154,21 @@ class SettingsStructureTest {
         }
         listOf("Grid columns", "Picture size", "Show as list", "Actor page layout", "Reset view settings").forEach {
             compose.onNodeWithText(it).assertExists()
+        }
+    }
+
+    // Pictures 2026-12-01: in a 1024 dp window the list is about 226 dp wide and cut "Tabs and folders from file na…".
+    @Test fun aRowSaysAllOfWhatItsPageHoldsInANarrowList() {
+        compose.setContent { Box(Modifier.width(226.dp)) { SettingsList(SettingsNavigation(), twoPanes = true) } }
+        // "Coming soon" is on two rows, so each subtitle is checked on every row that has it.
+        SETTINGS_GROUPS.flatMap { it.pages }.map { it.subtitle }.distinct().forEach { subtitle ->
+            compose.onAllNodesWithText(subtitle, useUnmergedTree = true).fetchSemanticsNodes().forEach { node ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+                // Cut means past its line limit, ended with "…" (a short line also reports it is wider than it is).
+                val text = layouts.single()
+                assertFalse(text.didOverflowHeight || text.isLineEllipsized(text.lineCount - 1), "\"$subtitle\" is cut")
+            }
         }
     }
 }

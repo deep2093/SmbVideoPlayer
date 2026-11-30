@@ -3,6 +3,7 @@ package com.skywing.desktop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -19,11 +20,18 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import java.nio.file.Files
 import org.junit.Rule
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -151,5 +159,48 @@ class SettingsSearchTest {
         compose.waitForIdle()
         assertEquals("Playback", nav.open)
         assertEquals("vrr", nav.query)
+    }
+
+    // Review 2026-12-01: a newer result opened while an older one scrolls into view cancels the older one. The older
+    // one must not ring itself, nor clear the newer one's target (its setting would never get the focus).
+    @Test fun aNewerResultCancelsTheOlderOneWithoutTakingItsTarget() = runBlocking(EveryFrameAtOnce) {
+        val nav = SettingsNavigation().apply { target = "first" }
+        var ringed = false
+        val scrolling = CompletableDeferred<Unit>()
+        val first = launch {
+            nav.arriveAt("first", takeFocus = { true }, bringIntoView = { scrolling.complete(Unit); awaitCancellation() }, ring = { ringed = true })
+        }
+        scrolling.await()
+        nav.target = "second"
+        first.cancelAndJoin()
+        assertFalse(ringed)
+        assertEquals("second", nav.target)
+    }
+
+    /** A frame clock whose frames come at once, for [arriveAt] outside a window. */
+    private object EveryFrameAtOnce : MonotonicFrameClock {
+        override suspend fun <R> withFrameNanos(onFrame: (frameTimeNanos: Long) -> R): R {
+            yield()
+            return onFrame(0L)
+        }
+    }
+
+    // Review 2026-12-01: a result is named with its place, so it isn't a second control named like the setting beside it.
+    @Test fun aResultIsNamedWithItsPlace() {
+        list()
+        type("look up portraits")
+        compose.onNodeWithText("Look up portraits now, in Artwork, Online matching").assertExists()
+    }
+
+    // Review 2026-12-01: the Clear search button goes away when the box is empty; the cursor goes back in the box.
+    @Test fun clearSearchPutsTheCursorBackInTheBox() {
+        val nav = list()
+        type("art")
+        compose.onNodeWithText("Clear search").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear search").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals("", nav.query)
+        compose.onNodeWithContentDescription("Search settings").assertIsFocused()
     }
 }

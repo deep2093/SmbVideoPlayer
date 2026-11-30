@@ -45,6 +45,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.skywing.desktop.ui.theme.SkyRadius
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /**
@@ -134,14 +135,7 @@ internal fun SettingAnchor(id: String, content: @Composable ColumnScope.() -> Un
     val target = nav?.target
     LaunchedEffect(target) {
         if (nav == null || target != id) return@LaunchedEffect
-        // A page that slides in is placed a frame or two later.
-        for (attempt in 0 until FOCUS_TRIES) {
-            withFrameNanos {}
-            if (tookFocus(focus)) break
-        }
-        runCatching { view.bringIntoView() }
-        lit = true
-        nav.target = null
+        nav.arriveAt(id, takeFocus = { tookFocus(focus) }, bringIntoView = { view.bringIntoView() }, ring = { lit = true })
     }
     LaunchedEffect(lit) {
         if (!lit) return@LaunchedEffect
@@ -159,6 +153,27 @@ internal fun SettingAnchor(id: String, content: @Composable ColumnScope.() -> Un
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
+}
+
+/**
+ * What a [SettingAnchor] does when a search result sends you to [id]: the focus (tried for a few frames, as a page that
+ * slides in is placed a frame or two later), the scroll into view, then the ring, and the target is done.
+ */
+internal suspend fun SettingsNavigation.arriveAt(id: String, takeFocus: () -> Boolean, bringIntoView: suspend () -> Unit, ring: () -> Unit) {
+    for (attempt in 0 until FOCUS_TRIES) {
+        withFrameNanos {}
+        if (takeFocus()) break
+    }
+    try {
+        bringIntoView()
+    } catch (e: CancellationException) {
+        // A newer result took over: it keeps its target, and this setting isn't ringed.
+        throw e
+    } catch (_: Exception) {
+        // Not placed yet: the ring still shows where it is.
+    }
+    ring()
+    if (target == id) target = null
 }
 
 /** The halo 6 dp round the setting: filled, or a ring of [line] px. */
@@ -224,7 +239,8 @@ internal fun SettingsSearchField(nav: SettingsNavigation) {
                     modifier = Modifier.padding(end = 8.dp).border(1.dp, c.stroke, shape).padding(horizontal = 5.dp, vertical = 1.dp),
                 )
             } else {
-                SkyIconButton(SkyIcon.Close, "Clear search", { nav.clearSearch() })
+                // The button goes once the box is empty, so the cursor goes back in the box.
+                SkyIconButton(SkyIcon.Close, "Clear search", { nav.clearSearch(); search.focusBox = true })
             }
         },
     )
@@ -249,6 +265,8 @@ internal fun SettingsResults(nav: SettingsNavigation) {
             Modifier.fillMaxWidth().clip(RoundedCornerShape(SkyRadius.control))
                 .background(if (index == nav.picked) c.accentSubtle else Color.Transparent)
                 .skyClickable({ nav.picked = index; nav.openSetting(result) }, role = Role.Button)
+                // Named with its place, so it isn't a second control named like the setting it opens beside it.
+                .accessibleName("${result.title}, in ${listOfNotNull(result.page, result.part).joinToString(", ")}")
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {

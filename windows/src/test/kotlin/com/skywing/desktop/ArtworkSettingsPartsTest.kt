@@ -153,6 +153,13 @@ class ArtworkSettingsPartsTest {
         compose.onNodeWithText("Reset artwork").assertExists()
     }
 
+    // Review 2026-12-01: the page title above the part already says Thumbnails.
+    @Test fun thumbnailsDoesntRepeatItsTitle() {
+        show("Thumbnails")
+        compose.onNodeWithText("Thumbnails").assertDoesNotExist()
+        compose.onNodeWithText("Generate").assertExists()
+    }
+
     @Test fun backFromAPartPutsTheFocusOnItsRow() {
         show("Advanced")
         nav.back(listShown = true)

@@ -103,6 +103,19 @@ internal val SETTINGS_GROUPS = listOf(
     ),
 )
 
+/**
+ * Gives the row [requester] the focus back, trying for a few frames (a slide places it a frame or two later), then
+ * forgets [SettingsNavigation.returnTo] either way: a row hidden behind search results can't take it, and the next
+ * Back to the same row must still work.
+ */
+internal suspend fun SettingsNavigation.focusReturn(requester: FocusRequester) {
+    for (attempt in 0 until FOCUS_TRIES) {
+        withFrameNanos {}
+        if (tookFocus(requester)) break
+    }
+    returnTo = null
+}
+
 /** The page two panes show before you choose one. */
 private val FIRST_PAGE = SETTINGS_GROUPS.first().pages.first().title
 
@@ -308,9 +321,7 @@ internal fun SettingsList(nav: SettingsNavigation, twoPanes: Boolean, modifier: 
     val returnTo = nav.returnTo
     LaunchedEffect(returnTo) {
         val requester = requesters[returnTo] ?: return@LaunchedEffect
-        // One frame first, so the row a slide brings back is in place.
-        withFrameNanos {}
-        if (runCatching { requester.requestFocus() }.getOrDefault(false)) nav.returnTo = null
+        nav.focusReturn(requester)
     }
     val shown = nav.open ?: FIRST_PAGE.takeIf { twoPanes }
     val scroll = rememberScrollState()
@@ -369,7 +380,8 @@ private fun SettingsListRow(page: SettingsPage, selected: Boolean, tab: Boolean,
                 page.title, color = if (page.later) c.textSecondary else c.text, style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text(page.subtitle, color = c.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Two lines where the list is narrow (a 1024 dp window), so what the page holds isn't cut.
+            Text(page.subtitle, color = c.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
