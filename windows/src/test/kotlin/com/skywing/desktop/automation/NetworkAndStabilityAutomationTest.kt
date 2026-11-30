@@ -59,7 +59,7 @@ class NetworkAndStabilityAutomationTest {
             Files.createDirectories(index.parent)
             WindowsMediaIndex(index).replaceSource(GONE_ID, "SMB", GONE_NAME, listOf(FoundVideo(File(GONE_FILE), 0, 0)))
         }.use { app ->
-            app.openSettingsPage("Sync & scanning")
+            app.openSettingsPage("Library and scanning")
             app.activate("View scan errors (1)", PlayerControls.BUTTON, timeoutMs = 30_000)
             app.find(GONE_NAME, PlayerControls.LABEL)
             app.find("Not reachable; the previous list was kept", PlayerControls.LABEL)

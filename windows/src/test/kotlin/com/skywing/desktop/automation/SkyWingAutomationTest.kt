@@ -218,10 +218,10 @@ class SkyWingAutomationTest {
     fun escWithADialogOpenOnANarrowSettingsPageClosesOnlyTheDialog() = SkyWingTestApp.launch("esc-dialog-settings").use { app ->
         app.waitUntil("Home to be selected") { s -> ControlQuery.single(s.nodes, "Home", TAB).selected }
         WindowShots.setContentSizeDp(app.mainWindow(), 680, 720)
-        app.openSettingsPage("Library")
+        app.openSettingsPage("Pages and cards")
         // The button may be below the fold: Tab to it (the focus scrolls it into view) and press Enter. A click on the
         // page's title first brings SkyWing to the front, so the keys reach it.
-        RealInput.click(app.find("Library", "label"))
+        RealInput.click(app.find("Pages and cards", "label"))
         var tabs = 0
         while (app.withScreen { s -> s.nodes.none { ControlQuery.matches(it, "Reset view settings", BUTTON) && "focused" in it.states } }) {
             check(++tabs <= 40) { "Tab never reached Reset view settings" }

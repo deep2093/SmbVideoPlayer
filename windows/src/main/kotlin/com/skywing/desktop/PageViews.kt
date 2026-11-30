@@ -168,7 +168,7 @@ internal class LibraryViews(private val store: LibraryViewStore, seed: FolderPre
     }
 
     /**
-     * The size pages start at until their own View menu changes it (Settings › App layout › Picture size). Pages with
+     * The size pages start at until their own View menu changes it (Settings › Pages and cards › Picture size). Pages with
      * their own view keep theirs. [onSizeChange] is told only when the size really changed.
      */
     fun setSizeForNewPages(size: Int) {

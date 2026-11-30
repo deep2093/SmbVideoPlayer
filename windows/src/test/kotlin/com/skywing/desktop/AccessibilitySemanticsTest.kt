@@ -233,11 +233,13 @@ class AccessibilitySemanticsTest {
     @Test fun settingsRowsAndThemesExposeRoles() {
         compose.setContent {
             androidx.compose.foundation.layout.Column {
-                SettingsRow(SkyIcon.Settings, "Appearance", "Theme", {})
                 ThemeChoice(skyThemes.first(), selected = true) {}
+                SettingsList(SettingsNavigation(), twoPanes = false)
             }
         }
-        compose.onNode(hasText("Appearance")).assert(role(Role.Button))
+        // One pane: each page is a button named by its title (the line under it is not part of the name).
+        compose.onNode(named("Appearance")).assert(role(Role.Button))
+        compose.onNode(named("Network drives")).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled))
         compose.onNode(hasText(skyThemes.first().label)).assert(role(Role.RadioButton)).assertIsSelected()
     }
 
@@ -265,14 +267,10 @@ class AccessibilitySemanticsTest {
     }
 
     @Test fun settingsCategoriesInTwoPanesAreTabsWithTheOpenOneSelected() {
-        compose.setContent {
-            androidx.compose.foundation.layout.Column {
-                SettingsListEntry(SkyIcon.Settings, "Appearance", selected = true) {}
-                SettingsListEntry(SkyIcon.Settings, "Playback", selected = false) {}
-            }
-        }
-        compose.onNodeWithText("Appearance").assert(role(Role.Tab)).assertIsSelected()
-        compose.onNodeWithText("Playback").assert(role(Role.Tab)).assertIsNotSelected()
+        val nav = SettingsNavigation().apply { openPage("Appearance") }
+        compose.setContent { SettingsList(nav, twoPanes = true) }
+        compose.onNode(named("Appearance")).assert(role(Role.Tab)).assertIsSelected()
+        compose.onNode(named("Playback")).assert(role(Role.Tab)).assertIsNotSelected()
     }
 
     @androidx.compose.runtime.Composable
