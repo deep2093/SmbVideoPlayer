@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -213,6 +215,9 @@ internal fun NavRail(
     onSelect: (String) -> Unit,
     onTogglePause: () -> Unit,
     modifier: Modifier = Modifier,
+    /** A portrait lookup's (done, total) while it runs: shown above Settings, a click opens Settings › Artwork. */
+    artwork: Pair<Int, Int>? = null,
+    onArtwork: () -> Unit = {},
     footer: (@Composable (wide: Boolean, labelAlpha: Float) -> Unit)? = null,
 ) {
     val c = LocalSkyTheme.current.colors
@@ -247,6 +252,7 @@ internal fun NavRail(
             }
         }
         Spacer(Modifier.weight(1f))
+        if (artwork != null) ArtworkLoading(artwork, shownWide, labelAlpha, onArtwork)
         if (nowPlaying != null) {
             Box(Modifier.alpha(labelAlpha)) {
                 if (shownWide) NowPlayingCard(nowPlaying, selected == NOW_PLAYING, { onSelect(NOW_PLAYING) }, onTogglePause)
@@ -278,6 +284,60 @@ internal fun SectionEnter(section: String, content: @Composable () -> Unit) {
     }
     val rise = with(LocalDensity.current) { 8.dp.toPx() }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * rise }) { content() }
+}
+
+/** What the menu says while a portrait lookup runs (owner, 2026-12-01: artwork loading on every screen). */
+internal fun artworkLoadingText(progress: Pair<Int, Int>): String = "Loading artwork ${progress.first} of ${progress.second}"
+
+/**
+ * Artwork loading, in the menu: wide, "Loading artwork 12 of 40" over a thin bar; folded, a ring that fills, named the
+ * same. A click opens Settings › Artwork, where its Stop is.
+ */
+@Composable
+internal fun ArtworkLoading(progress: Pair<Int, Int>, wide: Boolean, labelAlpha: Float = 1f, onOpen: () -> Unit) {
+    val c = LocalSkyTheme.current.colors
+    val text = artworkLoadingText(progress)
+    val done = if (progress.second > 0) (progress.first.toFloat() / progress.second).coerceIn(0f, 1f) else 0f
+    if (wide) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(SkyRadius.control)).skyClickable(onOpen, role = Role.Button)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(text, color = c.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.alpha(labelAlpha))
+            Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(c.control)) {
+                Box(Modifier.fillMaxWidth(done).fillMaxHeight().background(c.accent))
+            }
+        }
+    } else {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { ArtworkRing(text, done, onOpen) }
+    }
+}
+
+/** The folded menu's and the top tabs' artwork loading: a ring that fills, with its words in a tooltip. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ArtworkRing(text: String, done: Float, onOpen: () -> Unit) {
+    val c = LocalSkyTheme.current.colors
+    TooltipArea(tooltip = { SkyTooltip(text) }, delayMillis = 600) {
+        Box(
+            Modifier.size(LocalAdaptive.current.minTarget).clip(RoundedCornerShape(SkyRadius.control))
+                .skyClickable(onOpen, role = Role.Button).accessibleName(text),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(24.dp).drawBehind {
+                    val ring = Stroke(2.dp.toPx())
+                    drawCircle(c.control, style = ring)
+                    drawArc(c.accent, -90f, 360f * done, false, style = ring)
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                SkyIconView(SkyIcon.Image, c.accent, size = 12.dp)
+            }
+        }
+    }
 }
 
 /** The rail's width ([wide], else folded to its icons) and whether it shows the Fold menu [switch]. */
@@ -379,7 +439,15 @@ private fun NowPlayingEntry(playing: NowPlaying, selected: Boolean, onOpen: () -
  * while a video is loaded, and Settings at the right as an icon tab of the same group.
  */
 @Composable
-internal fun TopTabs(selected: String, nowPlaying: NowPlaying?, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun TopTabs(
+    selected: String,
+    nowPlaying: NowPlaying?,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    /** A portrait lookup's (done, total) while it runs: a ring before Settings that opens Settings › Artwork. */
+    artwork: Pair<Int, Int>? = null,
+    onArtwork: () -> Unit = {},
+) {
     val c = LocalSkyTheme.current.colors
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         SECTIONS.forEach { section ->
@@ -387,6 +455,10 @@ internal fun TopTabs(selected: String, nowPlaying: NowPlaying?, onSelect: (Strin
         }
         if (nowPlaying != null) SkyChip("Playing", selected == NOW_PLAYING, { onSelect(NOW_PLAYING) }, name = NOW_PLAYING_NAME)
         Spacer(Modifier.weight(1f))
+        if (artwork != null) {
+            val done = if (artwork.second > 0) (artwork.first.toFloat() / artwork.second).coerceIn(0f, 1f) else 0f
+            ArtworkRing(artworkLoadingText(artwork), done, onArtwork)
+        }
         Box(
             Modifier.size(LocalAdaptive.current.minTarget).clip(RoundedCornerShape(SkyRadius.control))
                 .background(if (selected == SETTINGS) c.accentSubtle else Color.Transparent)

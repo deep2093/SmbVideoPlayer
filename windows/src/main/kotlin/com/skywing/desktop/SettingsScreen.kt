@@ -218,11 +218,21 @@ internal fun SettingsScreen(
     onBackHandler: ((() -> Boolean)?) -> Unit = {},
     /** "Reset window size" in Appearance. */
     onResetWindow: () -> Unit = {},
+    /** A page to open now (the menu's artwork line opens Artwork); [onPageOpened] says it was. */
+    openPage: String? = null,
+    onPageOpened: () -> Unit = {},
     onOpenFiles: () -> Unit,
 ) {
     val adaptive = LocalAdaptive.current
     val twoPanes = adaptive.settingsTwoPanes
     val nav = remember { SettingsNavigation() }
+    LaunchedEffect(openPage) {
+        val page = openPage ?: return@LaunchedEffect
+        nav.clearSearch()
+        nav.search.open = false
+        nav.openPage(page)
+        onPageOpened()
+    }
     val listShown by rememberUpdatedState(twoPanes)
     DisposableEffect(nav) {
         onBackHandler { nav.back(listShown) }

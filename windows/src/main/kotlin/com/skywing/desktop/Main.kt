@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -137,27 +138,30 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
             Thread({ embedded.close() }, "skywing-mpv-dispose").start()
         }
     }
-    Window(
-        onCloseRequest = {
-            if (!closing) {
-                closing = true
-                val placement = placementSaver.pending(state)
-                scope.launch {
-                    // A start from now on opens its own window rather than handing its video to this closing one.
-                    try {
-                        withContext(Dispatchers.IO) {
-                            // First and on its own: it needs no player, and nothing below may stop it.
-                            runCatching { ThumbnailStore.lengths.flush() }
-                            runCatching { LibraryViews.flushAll() }
-                            placement?.let { (screen, start) -> placementStore.save(screen, start) }
-                            instance?.close()
-                            embedded.close()
-                        }
+    // Asks first while artwork loads (owner, 2026-12-01); "Close anyway" comes back here.
+    val closeGuard = remember { CloseGuard() }
+    val close: () -> Unit = {
+        if (!closing) {
+            closing = true
+            val placement = placementSaver.pending(state)
+            scope.launch {
+                // A start from now on opens its own window rather than handing its video to this closing one.
+                try {
+                    withContext(Dispatchers.IO) {
+                        // First and on its own: it needs no player, and nothing below may stop it.
+                        runCatching { ThumbnailStore.lengths.flush() }
+                        runCatching { LibraryViews.flushAll() }
+                        placement?.let { (screen, start) -> placementStore.save(screen, start) }
+                        instance?.close()
+                        embedded.close()
                     }
-                    finally { exitApplication() }
                 }
+                finally { exitApplication() }
             }
-        },
+        }
+    }
+    Window(
+        onCloseRequest = { if (!closing && closeGuard.mayClose()) close() },
         title = "SkyWing for Windows (Development Preview)",
         state = state,
     ) {
@@ -166,6 +170,7 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
             window, embedded, closing, initialFile, handoffs = instance?.handoffs,
             onFullscreenChange = { placementSaver.fullscreen = it },
             onResetWindow = { resetWindow(window, placementStore) },
+            closeGuard = closeGuard, onCloseAnyway = close,
         )
     }
 }
@@ -185,6 +190,9 @@ internal fun SkyWingWindowContent(
     onFullscreenChange: (Boolean) -> Unit = {},
     /** "Reset window size" in Appearance. */
     onResetWindow: () -> Unit = {},
+    /** Asks before closing while artwork loads; [onCloseAnyway] closes after all. */
+    closeGuard: CloseGuard? = null,
+    onCloseAnyway: () -> Unit = {},
 ) {
     var fullscreen by remember { mutableStateOf(false) }
     var theme by remember { mutableStateOf(SkyThemeStore.load()) }
@@ -216,6 +224,7 @@ internal fun SkyWingWindowContent(
             SkyWingDesktopShell(
                 awtWindow, embedded, fullscreen, closing, changeFullscreen, initialFile, initialSection,
                 theme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
+                closeGuard, onCloseAnyway,
             )
         }
     }
@@ -242,6 +251,8 @@ private fun SkyWingDesktopShell(
     onTheme: (SkyTheme) -> Unit,
     handoffs: ReceiveChannel<List<String>>?,
     onResetWindow: () -> Unit,
+    closeGuard: CloseGuard?,
+    onCloseAnyway: () -> Unit,
 ) {
     var selected by remember { mutableStateOf(initialSection) }
     var previous by remember { mutableStateOf("Home") }
@@ -357,6 +368,10 @@ private fun SkyWingDesktopShell(
         }
     }
     val portraits = remember { PortraitLookup(artwork) }
+    // The window asks before closing while this lookup runs.
+    if (closeGuard != null) SideEffect { closeGuard.loading = { portraits.progress } }
+    // The menu's artwork line opens this Settings page.
+    var settingsPage by remember { mutableStateOf<String?>(null) }
     val covers = remember(artwork, organizer.data.prefs.virtualRules) { CoverContext(artwork, organizer.data.prefs.virtualRules) }
     LaunchedEffect(library.all) {
         if (library.revision > 0 && library.all.isNotEmpty()) portraits.start(forced = false) { lookupTargets(library.all, organizer.data) }
@@ -772,6 +787,8 @@ private fun SkyWingDesktopShell(
                         nowPlaying = nowPlaying,
                         onSelect = { go(it) },
                         onTogglePause = { embedded.togglePause() },
+                        artwork = portraits.progress,
+                        onArtwork = { settingsPage = "Artwork"; go(SETTINGS) },
                         footer = if (rail.switch) ({ shownWide, labelAlpha ->
                             FoldMenuSwitch(shownWide, fold, labelAlpha) { libraryViews.setFoldMenu(!fold) }
                         }) else null,
@@ -789,7 +806,8 @@ private fun SkyWingDesktopShell(
                     },
                 ) {
                     if (!fullscreen && adaptive.navigation == NavigationShape.TopTabs) {
-                        TopTabs(selected, nowPlaying, { go(it) }, Modifier.padding(bottom = 8.dp))
+                        TopTabs(selected, nowPlaying, { go(it) }, Modifier.padding(bottom = 8.dp),
+                            artwork = portraits.progress, onArtwork = { settingsPage = "Artwork"; go(SETTINGS) })
                     }
                     if (!fullscreen && !playerShown) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -817,7 +835,8 @@ private fun SkyWingDesktopShell(
                                 "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
                                     onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
-                                    smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow) { go("Files") }
+                                    smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow,
+                                    openPage = settingsPage, onPageOpened = { settingsPage = null }) { go("Files") }
                             } } }
                             // A change that couldn't be saved: shown here only, so never over the video.
                             SaveNotice(SaveTrouble.app, Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp))
@@ -892,6 +911,9 @@ private fun SkyWingDesktopShell(
         }
         // The dialogs follow the same input mode: bigger targets after a touch.
         playbackProblem?.let { PlaybackProblemDialog(it) { playbackProblem = null } }
+        closeGuard?.asking?.let { loading ->
+            CloseWhileLoadingDialog(loading, onKeepOpen = closeGuard::answered) { closeGuard.answered(); onCloseAnyway() }
+        }
         if (smoothingMenu) SmoothingDialog(smoothingMode, smoothingStatus, ::selectSmoothing) { smoothingMenu = false }
         renameTarget?.let { file ->
             RenameVideoDialog(file, videoRenamer::rename) { renameTarget = null; historyRevision++ }
