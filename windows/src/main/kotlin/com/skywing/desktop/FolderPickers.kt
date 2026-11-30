@@ -88,7 +88,7 @@ internal fun DrivePicker(
                         shown == null -> EmptyNote("Loading…")
                         shown.folders.isEmpty() && (!withFiles || shown.videos.isEmpty()) ->
                             EmptyNote(if (current == null) "Add folders or a network share in Files first." else "Nothing more inside this folder.")
-                        else -> LazyColumn(Modifier.fillMaxSize().padding(end = 12.dp), state = listState) {
+                        else -> LazyColumn(Modifier.fillMaxSize().padding(end = 12.dp).fingerScroll(listState), state = listState) {
                             items(shown.folders, key = { "d:" + it.absolutePath }) { dir ->
                                 val path = dir.absolutePath
                                 val inherited = inTickedFolder(path)

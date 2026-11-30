@@ -119,7 +119,7 @@ internal fun HomeScreen(
                     state = hub.grid(HOME_PAGE),
                     horizontalArrangement = Arrangement.spacedBy(gap),
                     verticalArrangement = Arrangement.spacedBy(gap),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().fingerScroll(hub.grid(HOME_PAGE)),
                 ) {
                     if (continueItems.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }, key = "continue-row") {

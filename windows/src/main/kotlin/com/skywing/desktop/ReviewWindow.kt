@@ -3,6 +3,7 @@ package com.skywing.desktop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -351,7 +352,8 @@ internal fun ReviewSuggestionsWindow(
                         // this at the bottom, so the buttons stay in line when one person has a note or a long name
                         // (owner's picture review, 2026-11-30).
                         val perRow = ((maxWidth + 16.dp) / (cardWidth + 16.dp)).toInt().coerceAtLeast(1)
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        val rows = rememberLazyListState()
+                        LazyColumn(Modifier.fingerScroll(rows), state = rows, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             itemsIndexed(people.chunked(perRow), key = { _, row -> row.joinToString("|") { it.providerId + ":" + it.performerId } }) { rowIndex, row ->
                             Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             row.forEachIndexed { column, candidate ->

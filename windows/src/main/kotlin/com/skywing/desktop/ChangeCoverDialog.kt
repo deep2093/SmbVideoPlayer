@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -346,7 +347,7 @@ internal fun ChangeCoverDialog(target: CoverTarget, onDismiss: () -> Unit) {
         ) {
             val scroll = rememberScrollState()
             Column(
-                Modifier.fillMaxSize().padding(end = 14.dp).verticalScroll(scroll).padding(18.dp),
+                Modifier.fillMaxSize().padding(end = 14.dp).fingerScroll(scroll).verticalScroll(scroll).padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Change cover", color = theme.ink, style = MaterialTheme.typography.titleLarge)
@@ -857,9 +858,11 @@ private fun VideoChooser(title: String, videos: List<WindowsMediaEntry>, max: In
         SkyButton("Cancel", onDismiss, primary = false)
         SkyButton("Use ${chosen.size}", { onDone(chosen.toList()) }, enabled = chosen.isNotEmpty(), icon = SkyIcon.Check)
     }
+    val pick = rememberLazyGridState()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(160.dp),
-        modifier = Modifier.fillMaxWidth().height(520.dp),
+        state = pick,
+        modifier = Modifier.fillMaxWidth().height(520.dp).fingerScroll(pick),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

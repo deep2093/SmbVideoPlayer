@@ -267,7 +267,7 @@ internal fun SettingsScreen(
     val pageContent: @Composable (String) -> Unit = { page -> key(nav.part) {
         val scroll = rememberScrollState()
         Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(end = 14.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxSize().padding(end = 14.dp).fingerScroll(scroll).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when (page) {
                     "Library and scanning" -> LibraryScanningPage(library, organizer, sync, onOpenFiles)
                     "Folder options" -> FoldersSettingsPage(organizer)
@@ -361,7 +361,7 @@ internal fun SettingsList(nav: SettingsNavigation, twoPanes: Boolean, modifier: 
     val shown = nav.open ?: FIRST_PAGE.takeIf { twoPanes }
     val scroll = rememberScrollState()
     Box(modifier) {
-        Column(Modifier.fillMaxWidth().padding(end = 14.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.fillMaxWidth().padding(end = 14.dp).fingerScroll(scroll).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SettingsSearchField(nav)
             if (nav.query.isNotBlank()) {
                 SettingsResults(nav)

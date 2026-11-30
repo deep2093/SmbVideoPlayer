@@ -419,7 +419,7 @@ internal fun TileGrid(
         LazyVerticalGrid(
             columns = cells(view, prefs.columns, LocalAdaptive.current),
             state = state,
-            modifier = Modifier.fillMaxSize().padding(end = 14.dp),
+            modifier = Modifier.fillMaxSize().padding(end = 14.dp).fingerScroll(state),
             contentPadding = PaddingValues(bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(if (view.list) 8.dp else 14.dp),
@@ -744,7 +744,7 @@ internal fun VideoGridView(
         LazyVerticalGrid(
             columns = cells(view, prefs.columns, LocalAdaptive.current),
             state = state,
-            modifier = Modifier.fillMaxSize().padding(end = 14.dp),
+            modifier = Modifier.fillMaxSize().padding(end = 14.dp).fingerScroll(state),
             contentPadding = PaddingValues(bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(if (view.list) 8.dp else 14.dp),
@@ -960,7 +960,7 @@ internal fun PickDialog(
         textContentColor = theme.ink,
         title = { Text(title) },
         text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.heightIn(max = 420.dp).then(rememberScrollState().let { s -> Modifier.fingerScroll(s).verticalScroll(s) }), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 choices.forEach { (id, name) ->
                     SkyButton(name, { onPick(id); onDismiss() }, Modifier.width(320.dp), primary = false, icon = SkyIcon.Folder)
                 }

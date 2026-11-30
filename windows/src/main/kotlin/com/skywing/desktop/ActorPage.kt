@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -547,7 +548,7 @@ private fun ActorHeader(
                 Column(Modifier.graphicsLayer { alpha = 1f - fold * 2f }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(line, color = theme.muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // One line that scrolls sideways on a narrow page, so the open header (a fixed height) never cuts a button off.
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(rememberScrollState().let { s -> Modifier.fingerScroll(s, Orientation.Horizontal).horizontalScroll(s) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         SkyButton(resumeLabel, onResume, enabled = canResume, icon = SkyIcon.Play)
                         SkyButton("Play all", onPlayAll, enabled = canPlay, primary = false, icon = SkyIcon.Play)
                         SkyButton("Shuffle", onShuffle, enabled = canPlay, primary = false, icon = SkyIcon.Queue)
@@ -666,7 +667,7 @@ private fun ActorList(
                 LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(state = state, modifier = Modifier.fillMaxSize().padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                LazyColumn(state = state, modifier = Modifier.fillMaxSize().padding(end = 10.dp).fingerScroll(state), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (shown.isEmpty()) item { EmptyNote("No actors found.") }
                     items(shown, key = { it.identity }) { ref ->
                         val here = ref.identity == current.identity

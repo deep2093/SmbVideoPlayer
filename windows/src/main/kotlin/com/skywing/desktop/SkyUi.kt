@@ -983,7 +983,7 @@ private fun MenuRows(actions: List<MenuAction>, onChoose: (MenuAction) -> Unit, 
                                 }
                                 .padding(vertical = MENU_PAD_TOP)
                                 .width(IntrinsicSize.Max)
-                                .verticalScroll(rememberScrollState()),
+                                .then(rememberScrollState().let { s -> Modifier.fingerScroll(s).verticalScroll(s) }),
                         ) {
                             MenuRows(item.children, onChoose, onClose = { open = null; tookFocus(self) }, first = inside)
                         }

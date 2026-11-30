@@ -26,7 +26,7 @@ internal fun SmoothingDialog(mode: SmoothingMode, status: SmoothingStatus,
     DialogWindow(onCloseRequest = onClose, title = "Motion options",
         state = rememberDialogState(width = 620.dp, height = 600.dp)) {
         Column(Modifier.fillMaxSize().background(LocalSkyTheme.current.background)
-            .verticalScroll(rememberScrollState()).padding(24.dp),
+            .then(rememberScrollState().let { s -> Modifier.fingerScroll(s).verticalScroll(s) }).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SmoothingOptions(mode, status, onMode)
             SkyButton("Done", onClose)

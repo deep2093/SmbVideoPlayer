@@ -2,6 +2,7 @@ package com.skywing.desktop
 
 import com.skywing.desktop.ui.adaptive.InputMode
 import com.skywing.desktop.ui.adaptive.LocalLiveInput
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -207,7 +208,7 @@ internal fun ContinueRow(
             // Ctrl and Shift come with the press, so they hold for a click whichever window has the keyboard. They are
             // forgotten once the press ends (after the click read them), so a right click, a hold or a drag off the card
             // leaves nothing for a later Enter.
-            modifier = Modifier.pointerInput(Unit) {
+            modifier = Modifier.fingerScroll(state, Orientation.Horizontal).pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
