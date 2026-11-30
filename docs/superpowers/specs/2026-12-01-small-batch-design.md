@@ -83,3 +83,44 @@ Requests the owner made while testing Part 3 on the OneXPlayer:
   verify (`verify.ps1 -Mode full`).
 - Frame times while switching sections, before and after, on the large test library.
 - Reset tests run only on the isolated preferences and data folder that the test setup already redirects.
+
+## Add-ons (owner, later on 2026-12-01)
+
+After a test on the handheld, the owner asked: "I can't scroll any page with touch. Make this app touch friendly …
+Every page, section should be touch friendly. Also there should be back button to go back in pages. Make play button
+just icon remove play all button also add select button in 3 dot menu also move view toolbar in 3 dot menu. Check why
+internet portrait takes too long on window app". Shown a sketch of the buttons, the owner answered "Yes, every page".
+
+### Finger scroll
+
+- **Cause.** Windows gives SkyWing a finger as mouse input, and Compose 1.8.2's scrolling never scrolls on a mouse drag
+  (`Scrollable`'s `CanDragCalculation` rejects `PointerType.Mouse`). So no list, grid or page scrolls by finger.
+- **Design.** `Modifier.fingerScroll(state, orientation)` on every scrolling list, grid, row and page. At each press it
+  asks whether the press is a finger that Windows turned into mouse input (`LocalFingerPress`, by default the cursor
+  check `InputModes` already uses). For a finger, a drag past the touch slop along its own direction scrolls the state;
+  the moves are consumed, so the card under the finger isn't opened; letting go with speed glides on with Compose's
+  default fling, and a finger on a gliding list stops it. A drag a child already took (a row inside a page, a slider) is
+  left to the child. A mouse drag does what it did.
+- Box selection on grids stays mouse-only.
+
+### Back arrow
+
+- One Back arrow at the top of the side menu (left of the SkyWing mark on the wide menu, above it when folded) and at
+  the left of the top tabs. It does what Esc, Alt+← and the mouse's back button do (`shellBack`).
+- Greyed only when Back has nowhere to go: the page before is this page, nothing is picked, and a Folders page is at
+  its top (Files and Settings keep it on; there it may do nothing at their top level).
+
+### Page buttons (every page that has them)
+
+- Play all becomes a round accent ▶ icon named "Play all" (tooltip and screen reader).
+- Actor and Studio pages: the first button (Play newest or Resume) becomes the round ▶, named with its label; the Play
+  all button goes (Play all stays in ⋮); Shuffle stays.
+- The ⋮ starts with **Select** (starts selecting with nothing picked; the bar shows "0 selected") and **View ›** (the
+  View menu's items), then what it had. The View button leaves the bar. Select comes back only here: card menus stay
+  without it (Part 2).
+
+### Portrait lookup time
+
+- Android and Windows both look up one name at a time with a 1.2 s pause, so the pause isn't the difference. Measured
+  before anything changes: one perf-log line per looked-up name with the search, download (ms and kB), decode and save
+  times. No names, keys or addresses. A lookup with the owner's key is run only with the owner's OK.

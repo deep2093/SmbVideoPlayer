@@ -145,3 +145,48 @@ loading on every screen with a close popup, and Reset SkyWing.
 - [ ] Frame times switching sections on the large library, before (`3c8b201`) and after.
 - [ ] Full verify `verify.ps1 -Mode full -AllowDesktopFocus` with the installed SkyWing closed.
 - [ ] Report in `E:\Projects\Skywing Player\batch-acceptance\REPORT.md`, plain words, with the OneXPlayer checks.
+
+## Add-ons (owner, later on 2026-12-01; run before Task 6's review, pictures and verify)
+
+### Task 7: Finger scroll
+
+**Files:** create `windows/src/main/kotlin/com/skywing/desktop/FingerScroll.kt`; modify `ui/adaptive/Adaptive.kt`
+(`LocalFingerPress`), `GridSelection.kt` and every file with a scrolling list, grid, row or page. Test:
+`FingerScrollTest.kt`.
+
+- `internal val LocalFingerPress: ProvidableCompositionLocal<() -> Boolean>` (default: Windows' cursor-suppressed check).
+- `internal fun Modifier.fingerScroll(state: ScrollableState, orientation: Orientation = Orientation.Vertical): Modifier`,
+  placed before `verticalScroll`/`horizontalScroll`.
+- [ ] Tests (fail first): `aFingerDragScrollsTheList`, `aMouseDragDoesNotScroll`, `aFingerDragDoesNotOpenTheCardUnderIt`,
+  `aFingerTapStillOpensTheCard`, `aFlickKeepsGliding`, `aSidewaysRowTakesASidewaysDragAndThePageStays`,
+  `aFingerOnAGridDrawsNoSelectionBox`, `everyScrollingAreaTakesAFinger` (reads the source: each file has as many
+  `fingerScroll(` as scrolling lists, grids, rows and pages).
+- [ ] Commit: "Small batch: Every list, grid and page scrolls with a finger".
+
+### Task 8: Back arrow
+
+**Files:** `Navigation.kt` (`BackArrow`, `NavRail`/`TopTabs` take `canGoBack` and `onBack`), `LibraryModel.kt`
+(`HubState.canNavigateBack(data)`), `Main.kt`. Test: `NavigationRailTest.kt`.
+
+- `internal fun shellCanGoBack(selected: String, previous: String, folderDepth: Boolean, picking: Boolean): Boolean`.
+- [ ] Tests: `theBackArrowDoesWhatEscDoes`, `theBackArrowIsGreyOnlyWhenThereIsNowhereToGo`, `theTopTabsHaveTheBackArrow`.
+- [ ] Commit: "Small batch: A Back arrow on screen".
+
+### Task 9: Play icon, Select and View in ⋮
+
+**Files:** `SkyUi.kt` (`PlayIconButton`), `VideoViews.kt` (`FolderHeader`), `VideosScreen.kt`, `FoldersScreen.kt`,
+`ActorPage.kt`, `ActorStudio.kt`, `PageViews.kt` (`viewMenuAction`). Tests: `HeaderLineTest.kt`, `ActorPageTest.kt`,
+`FolderTabsTest.kt`, the automation tests that press Play all and View.
+
+- `internal fun viewMenuAction(page: String, actors: Boolean, videos: Boolean, views: LibraryViews): MenuAction` ("View",
+  children = `viewMenu(...)`).
+- [ ] Tests: `playAllIsARoundIconNamedPlayAll`, `theMenuStartsWithSelectAndView`, `selectFromTheMenuStartsSelectingWithNothingPicked`,
+  `theActorPageHasOnePlayIconAndNoPlayAllButton`.
+- [ ] Commit: "Small batch: Play is an icon; Select and View are in the ⋮".
+
+### Task 10: Portrait lookup timing
+
+**Files:** `artwork/PortraitLookup.kt`, `PerfMonitor.kt`. Test: `PortraitLookupTimingTest.kt`.
+
+- [ ] One perf-log line per name: `search_ms`, `download_ms`, `kB`, `decode_ms`, `save_ms`; never the name, key or URL.
+- [ ] Commit: "Small batch: The portrait lookup logs how long each step takes".
