@@ -283,6 +283,20 @@ class DriveForgetTest {
         assertEquals("""\\192.0.2.250\USB2\x""", ShareHosts.canonical("""\\192.0.2.249\USB2\x"""))
     }
 
+    // Final review F1: the drives left on the server put back all their other addresses, not the last one's.
+    @Test fun theDrivesLeftOnTheServerKeepAllTheirOtherAddresses() = runBlocking {
+        val f = Fixture()
+        saved += listOf("Near", "Plain")
+        profiles.save(WindowsShareProfile("Near", near, "192.0.2.249"))
+        profiles.save(WindowsShareProfile("Plain", """\\192.0.2.250\Plain""", ""))
+        save("USB", drive)
+        ShareHosts.register(drive, "192.0.2.249")
+
+        f.forget().forget(drive, "USB")
+
+        assertEquals(listOf("192.0.2.249"), ShareHosts.othersOf("192.0.2.250"))
+    }
+
     @Test fun theLastDriveOnAServerClearsItsOtherAddresses() = runBlocking {
         val f = Fixture()
         save("USB", drive)

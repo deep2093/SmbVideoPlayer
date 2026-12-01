@@ -17,6 +17,7 @@ import com.skywing.desktop.network.SmbFailure
 import com.skywing.desktop.network.checkDrive
 import com.skywing.desktop.network.connectedVia
 import com.skywing.desktop.network.driveChoices
+import com.skywing.desktop.network.registerServers
 import com.skywing.desktop.network.sourceIdFor
 import com.skywing.desktop.network.videosToForget
 import java.io.File
@@ -459,6 +460,13 @@ class DriveActionsTest {
         assertTrue(history.load().none { it.path.startsWith(usb) })
         assertTrue(watched.load().none { it.startsWith(usb.lowercase()) })
         assertTrue(news.snapshot().firstSeen.keys.none { it.startsWith(usb.lowercase()) })
+    }
+
+    // Final review F1: a server's other addresses are those of all its saved drives, so one with none wipes nothing.
+    @Test fun theStartLearnsTheOtherAddressesOfEveryDriveOnAServer() {
+        registerServers(listOf(drive("USB", usb, alternate = "192.0.2.249"), drive("Media", """\\192.0.2.250\Media""")))
+
+        assertEquals(listOf("192.0.2.249"), ShareHosts.othersOf("192.0.2.250"))
     }
 
     // Task 10: the rows' status lives as long as the app (the reconnect at start and Check connection both write it), by

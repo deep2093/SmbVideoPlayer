@@ -93,6 +93,7 @@ import com.skywing.desktop.network.DriveForget
 import com.skywing.desktop.network.DriveSignOut
 import com.skywing.desktop.network.Reconnect
 import com.skywing.desktop.network.SmbConnector
+import com.skywing.desktop.network.registerServers
 import com.skywing.desktop.network.currentNetwork
 import com.skywing.desktop.network.scanDrive
 import kotlinx.coroutines.Dispatchers
@@ -436,10 +437,10 @@ private fun SkyWingDesktopShell(
     LaunchedEffect(Unit) {
         val saved = withContext(Dispatchers.IO) { runCatching { WindowsShareProfileStore().load() }.getOrDefault(emptyList()) }
         val switched = withContext(Dispatchers.IO) {
-            saved.count { profile ->
-                ShareHosts.register(profile.primaryAddress, profile.alternateAddress)
-                val host = ShareHosts.hostOf(profile.primaryAddress) ?: return@count false
-                ShareHosts.parse(profile.alternateAddress).isNotEmpty() && ShareHosts.resolve(host)?.equals(host, ignoreCase = true) == false
+            // One list per server: the other addresses of all its saved drives together.
+            registerServers(saved)
+            saved.mapNotNull { ShareHosts.hostOf(it.primaryAddress) }.distinctBy { it.lowercase() }.count { host ->
+                ShareHosts.othersOf(host).isNotEmpty() && ShareHosts.resolve(host)?.equals(host, ignoreCase = true) == false
             }
         }
         if (switched > 0) library.changed()

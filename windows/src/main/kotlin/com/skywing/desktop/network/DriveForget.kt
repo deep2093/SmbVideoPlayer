@@ -82,9 +82,9 @@ internal class DriveForget(
         if (sameServer.isEmpty()) {
             ShareHosts.register(root, "")
             if (host != null) ShareHosts.remember(host, host)
-        } else {
-            // The other addresses are kept per server, so the drives still saved on it put theirs back.
-            sameServer.forEach { ShareHosts.register(it.primaryAddress, it.alternateAddress) }
+        } else if (host != null) {
+            // The other addresses are kept per server, so the drives still saved on it put all theirs back together.
+            registerServer(host, sameServer)
         }
         signOut(root, keep)
         ForgetResult.Done(entries.size)

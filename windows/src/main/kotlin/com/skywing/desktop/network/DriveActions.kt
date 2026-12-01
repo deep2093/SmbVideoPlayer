@@ -262,15 +262,27 @@ internal class DriveActions(
         e.message
     }
 
-    /** The other addresses kept for the main host [host] are those of every saved drive with that main host. */
-    private fun registerServer(host: String, all: List<WindowsShareProfile>) {
-        val onHost = all.filter { sameHost(it, host) }
-        val first = onHost.firstOrNull() ?: return
-        ShareHosts.register(first.primaryAddress, onHost.flatMap { ShareHosts.parse(it.alternateAddress) }.joinToString(", "))
-    }
-
     private fun stopText(name: String) = "SkyWing couldn't finish forgetting $name. Try again."
 }
+
+/** Learns the other addresses of every saved drive's server, once per server (at start). */
+internal fun registerServers(profiles: List<WindowsShareProfile>) {
+    profiles.map(::mainHostOf).filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.forEach { registerServer(it, profiles) }
+}
+
+/**
+ * The other addresses kept for the main host [host] are those of every one of [profiles] with that main host
+ * together (final review F1): ShareHosts keeps one list per server, so registering drive by drive let the last one
+ * win. With no drive left on [host], its other addresses are cleared.
+ */
+internal fun registerServer(host: String, profiles: List<WindowsShareProfile>) {
+    val onHost = profiles.filter { mainHostOf(it).equals(host, ignoreCase = true) }
+    // The first drive's spelling of the host is the one paths are turned back to, as before.
+    ShareHosts.register(onHost.firstOrNull()?.primaryAddress ?: host, onHost.flatMap { ShareHosts.parse(it.alternateAddress) }.joinToString(", "))
+}
+
+/** The host ShareHosts keeps [profile]'s other addresses under: the host of `\\host\share`, else the address itself. */
+private fun mainHostOf(profile: WindowsShareProfile): String = ShareHosts.hostOf(profile.primaryAddress) ?: profile.primaryAddress.trim()
 
 /** The addresses of [profile]'s server as the drive knows them: its main host and its other addresses. */
 internal fun addressesOf(profile: WindowsShareProfile): List<String> =
