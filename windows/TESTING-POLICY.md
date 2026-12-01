@@ -48,7 +48,7 @@ The runner is `windows/tools/verify.ps1`. Its change-to-test table must match th
 | `libmpv-2.dll` in `SKYWING_TEST_MPV_DIR` | native and UI tests | file exists. Default: `windows/build/native-resources/windows`, where the CI workflow puts the pinned libmpv (for a local setup see `FULLSCREEN-REGRESSION.md`); or the installed `app\resources` |
 | Vulkan loader `vulkan-1.dll` | native and UI tests | System32 or the libmpv folder. The pinned libmpv imports it; GPU drivers install it. A PC without it cannot load libmpv |
 | `ffmpeg` on `PATH` | `MotionAutomationTest`, `EmbeddedPlaybackNativeTest`, `MotionNativeTest` | `Get-Command ffmpeg`. Builds the multi-track MKV, 24 fps and variable-rate fixtures |
-| `\\localhost\C$` readable | `NetworkAndStabilityAutomationTest` | `Test-Path`. Plays a fixture over SMB loopback, read-only |
+| `\\localhost\C$` readable | `NetworkAndStabilityAutomationTest`, `LongPathTest` | `Test-Path`. Plays a fixture over SMB loopback, read-only |
 | Packaged app image | UI automation tests | `verify.ps1` runs `createDistributable` first, or tests the existing build that `-Image` names (section 4) |
 | `.claude/skills` identical to `.agents/skills` | always | file hashes. Copy `.agents/skills` over `.claude/skills` after editing a skill |
 
@@ -64,7 +64,7 @@ every test class that uses it. "Full" means a passing focused run is not enough:
 
 | Area | Files | Focused tests | Then |
 |---|---|---|---|
-| Playback / libmpv | `playback/EmbeddedMpv`, `GpuAdapters`, `LocalPlayback`, `ThumbnailExtractor`, `PlayerPage`, `PlaybackProblemDialog`, `LocalVideoDropHandler` | `EmbeddedPlaybackNativeTest`, `ThumbnailExtractorNativeTest`, `GpuAdaptersTest`, `VideoDropTest`, `PlaybackAutomationTest` | Full |
+| Playback / libmpv | `playback/EmbeddedMpv`, `GpuAdapters`, `LocalPlayback`, `ThumbnailExtractor`, `PlayerPage`, `PlaybackProblemDialog`, `LocalVideoDropHandler`, `LongPaths` | `EmbeddedPlaybackNativeTest`, `ThumbnailExtractorNativeTest`, `GpuAdaptersTest`, `VideoDropTest`, `PlaybackAutomationTest`, `LongPathTest` | Full |
 | Motion / smoothing | `playback/Motion*`, `Smoothing`, `SmoothingSize`, `RecentDrops`, `WindowsDisplayAdapter`, `SmoothingDialog`, `tools/build_motion.py`, the open-svpflow patch | `MotionEngineTest`, `SmoothingTest`, `SmoothingSizeTest`, `MotionNativeTest`, `MotionAutomationTest` | |
 | Screens / measuring | `playback/PlaybackLog`, `ScreenState`, `DisplayPaths`, `DisplayChanges`, `Bench`, `tools/bench.ps1` | `PlaybackLogTest`, `ScreenStateTest`, `BenchOptionsTest`, `SmoothingTest` | |
 | Full screen / window chrome | `BorderlessFullscreen`, `FullscreenChrome`, `PlayerChrome`, `WindowChrome`, `WindowMinimum` | `FullscreenWindowTest`, `PlayerChromeTest`, `FullscreenAutomationTest`, `WindowMinimumTest`, `WindowMinimumHookTest`, `WindowMinimumAutomationTest` | Full |

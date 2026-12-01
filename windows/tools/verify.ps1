@@ -65,9 +65,9 @@ $upgradeUuid = 'f40c59ef-e520-4e10-b7a2-b86e7458f923'
 # ---------------------------------------------------------------------------------------------------------------
 $rules = @(
     @{ Area = 'Playback / libmpv'; Escalate = $true
-       Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(playback/(EmbeddedMpv|GpuOverride|GpuAdapters|LocalPlayback|ThumbnailExtractor)\.kt|PlayerPage\.kt|PlaybackProblemDialog\.kt|LocalVideoDropHandler\.kt)$'
+       Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(playback/(EmbeddedMpv|GpuOverride|GpuAdapters|LocalPlayback|ThumbnailExtractor)\.kt|PlayerPage\.kt|PlaybackProblemDialog\.kt|LocalVideoDropHandler\.kt|LongPaths\.kt)$'
        Tests = @("$pkg.playback.EmbeddedPlaybackNativeTest", "$pkg.playback.ThumbnailExtractorNativeTest", "$pkg.playback.GpuAdaptersTest", "$pkg.VideoDropTest",
-                 "$pkg.automation.PlaybackAutomationTest") }
+                 "$pkg.automation.PlaybackAutomationTest", "$pkg.LongPathTest") }
     @{ Area = 'Motion interpolation / smoothing'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(playback/(Motion\w*|Smoothing|SmoothingSize|RecentDrops|WindowsDisplayAdapter)\.kt|SmoothingDialog\.kt)$|windows/tools/(build_motion\.py|open-svpflow-windows\.patch)$'
        Tests = @("$pkg.playback.MotionEngineTest", "$pkg.playback.SmoothingTest", "$pkg.playback.SmoothingSizeTest", "$pkg.playback.MotionNativeTest", "$pkg.automation.MotionAutomationTest") }
@@ -117,8 +117,8 @@ $rules = @(
 # Python build tools have their own unittest suite (windows/tools/test_*.py), run with the system Python.
 $toolTestsPattern = '^windows/tools/[^/]+\.py$'
 # Tests that open windows, go full screen or launch SkyWing. Everything else runs off screen.
-$focusTests = '^com\.skywing\.desktop\.(automation\..*|FullscreenWindowTest|AccessBridgeTreeTest|playback\.EmbeddedPlaybackNativeTest|playback\.MotionNativeTest|playback\.FrameSharingTeardownNativeTest)$'
-$nativeTests = '^com\.skywing\.desktop\.(automation\..*|FullscreenWindowTest|playback\.(EmbeddedPlaybackNativeTest|MotionNativeTest|ThumbnailExtractorNativeTest|FrameSharingTeardownNativeTest))$'
+$focusTests = '^com\.skywing\.desktop\.(automation\..*|FullscreenWindowTest|AccessBridgeTreeTest|LongPathTest|playback\.EmbeddedPlaybackNativeTest|playback\.MotionNativeTest|playback\.FrameSharingTeardownNativeTest)$'
+$nativeTests = '^com\.skywing\.desktop\.(automation\..*|FullscreenWindowTest|LongPathTest|playback\.(EmbeddedPlaybackNativeTest|MotionNativeTest|ThumbnailExtractorNativeTest|FrameSharingTeardownNativeTest))$'
 $ffmpegTests = '^com\.skywing\.desktop\.(automation\.MotionAutomationTest|playback\.(EmbeddedPlaybackNativeTest|MotionNativeTest))$'
 # The display state (refresh, Windows HDR, VRR range) is in the report; on-screen frame times
 # come from windows/tools/bench.ps1 -PresentMon. Neither shows how HDR looks or how smooth playback feels.
@@ -193,7 +193,7 @@ function Select-Tests([string[]]$changed) {
 function Test-Prerequisites([string[]]$tests, [string]$mode, [string]$mpv) {
     $needNative = ($mode -ne 'focused') -or [bool]($tests | Where-Object { $_ -match $nativeTests })
     $needFfmpeg = ($mode -ne 'focused') -or [bool]($tests | Where-Object { $_ -match $ffmpegTests })
-    $needLoopback = ($mode -ne 'focused') -or ($tests -contains "$pkg.automation.NetworkAndStabilityAutomationTest")
+    $needLoopback = ($mode -ne 'focused') -or ($tests -contains "$pkg.automation.NetworkAndStabilityAutomationTest") -or ($tests -contains "$pkg.LongPathTest")
     $checks = @()
     $checks += [pscustomobject]@{ Name = 'Windows x64'; Required = $true; Ok = ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64'); Detail = $env:PROCESSOR_ARCHITECTURE }
     $javaExe = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\java.exe' } else { 'java' }
