@@ -8,30 +8,44 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** M3 item 1: the design tokens (plan 6.2, Tokens board) and the themes made from them. */
+/** The design tokens (plan 6.2, Tokens board) and the six themes of the next build's Part 3 (boards 1 and 2). */
 class SkyTokensTest {
-    @Test fun theThemesAreThePlansFiveSets() {
-        assertEquals(listOf("DARK", "LIGHT", "MIDNIGHT", "OLED", "ADAPTIVE"), skyThemes.map { it.id })
-        assertEquals(1, skyThemes.count { it.adaptive != null })
-        assertEquals(listOf("LIGHT"), skyThemes.filter { it.light }.map { it.id })
+    @Test fun theThemesAreTheSixOfBoardOne() {
+        assertEquals(listOf("GRAPHITE", "DUSK", "EMBER", "INK", "PAPER", "MIST"), skyThemes.map { it.id })
+        assertEquals(listOf("Graphite", "Dusk", "Ember", "Ink", "Paper", "Mist"), skyThemes.map { it.label })
+        assertEquals(listOf("PAPER", "MIST"), skyThemes.filter { it.light }.map { it.id })
+        skyThemes.forEach { assertTrue(it.mood.isNotBlank(), it.id) }
     }
 
-    @Test fun darkHasTheTokensOfThePlanAndTheBoard() {
-        val dark = SkyPalettes.Dark
-        assertEquals(Color(0xFF111215), dark.base)
-        assertEquals(Color(0xFF16181C), dark.layer1)
-        assertEquals(Color(0xFF1C1E23), dark.layer2)
-        assertEquals(Color(0xFF24272D), dark.layer3)
-        assertEquals(Color(0xFF2B2F37), dark.control)
-        assertEquals(Color(0x14FFFFFF), dark.stroke)
-        assertEquals(Color(0xFFF3F4F6), dark.text)
-        assertEquals(Color(0xFFA9AEB8), dark.textSecondary)
-        assertEquals(Color(0xFF6CA8FF), dark.accent)
-        assertEquals(Color(0xFF0B1220), dark.onAccent)
-        assertEquals(Color(0xFF4CC38A), dark.success)
-        assertEquals(Color(0xFFFFB547), dark.warning)
-        assertEquals(Color(0xFFFF6B6B), dark.danger)
-        assertEquals(Color(0x8C000000), dark.scrim)
+    @Test fun graphiteHasTheColoursOfItsLadders() {
+        val graphite = SkyPalettes.Graphite
+        assertEquals(Color(0xFF0E1114), graphite.base)
+        assertEquals(Color(0xFF13161A), graphite.layer1)
+        assertEquals(Color(0xFF191C21), graphite.layer2)
+        assertEquals(Color(0xFF212529), graphite.layer3)
+        assertEquals(Color(0xFF292D32), graphite.control)
+        assertEquals(Color(0x14FFFFFF), graphite.stroke)
+        assertEquals(Color(0xFFEFF0F2), graphite.text)
+        assertEquals(Color(0xFFB2B6BC), graphite.textSecondary)
+        assertEquals(Color(0xFF6E7277), graphite.textDisabled)
+        assertEquals(Color(0xFF6EADFE), graphite.accent)
+        assertEquals(Color(0xFF0D1014), graphite.onAccent)
+        assertEquals(Color(0xFF65C98C), graphite.success)
+        assertEquals(Color(0xFFF4B352), graphite.warning)
+        assertEquals(Color(0xFFF7726B), graphite.danger)
+        assertEquals(Color(0x8C000000), graphite.scrim)
+    }
+
+    @Test fun paperHasTheColoursOfItsLadders() {
+        val paper = SkyPalettes.Paper
+        assertEquals(Color(0xFFF3F2F1), paper.base)
+        assertEquals(Color(0xFFFFFFFF), paper.layer3)
+        assertEquals(Color(0x14000000), paper.stroke)
+        assertEquals(Color(0xFF201E1A), paper.text)
+        assertEquals(Color(0xFF2466C3), paper.accent)
+        assertEquals(Color.White, paper.onAccent)
+        assertEquals(Color(0xFFC32A28), paper.danger)
+        assertTrue(paper.light)
     }
 
     @Test fun selectionIsTheAccentAt16PercentAndTheFocusRingIsTheAccent() {
@@ -42,10 +56,10 @@ class SkyTokensTest {
         }
     }
 
-    @Test fun oledIsPureBlackWithANearBlackRail() {
-        val oled = skyThemes.first { it.id == "OLED" }.colors
-        assertEquals(Color.Black, oled.base)
-        assertEquals(Color(0xFF0A0A0B), oled.layer1)
+    @Test fun inkIsPureBlackWithANearBlackRail() {
+        val ink = skyThemes.first { it.id == "INK" }.colors
+        assertEquals(Color.Black, ink.base)
+        assertEquals(Color(0xFF07080A), ink.layer1)
     }
 
     @Test fun textReadsOnEveryLayerOfEveryTheme() {
@@ -60,36 +74,31 @@ class SkyTokensTest {
         }
     }
 
-    @Test fun savedThemesOfEarlierBuildsMoveToTheirNewSet() {
+    @Test fun savedThemesOfEveryEarlierBuildMoveToTheNearestNewOne() {
         val moves = mapOf(
-            "LIQUID" to "DARK", "SKYWING_CRYSTAL_DARK" to "DARK",
-            "SKYWING_AURORA_LIGHT" to "LIGHT", "LIQUID_GLASS" to "LIGHT",
-            "AMOLED" to "OLED", "SLATE" to "MIDNIGHT",
-            "ADAPTIVE_GLOW" to "ADAPTIVE", "ADAPTIVE_MIDNIGHT" to "ADAPTIVE", "ADAPTIVE_VIVID" to "ADAPTIVE",
+            // M3 and Part 2 themes.
+            "DARK" to "GRAPHITE", "ADAPTIVE" to "GRAPHITE", "MIDNIGHT" to "DUSK", "OLED" to "INK", "LIGHT" to "PAPER",
+            // Builds before M3.
+            "LIQUID" to "GRAPHITE", "SKYWING_CRYSTAL_DARK" to "GRAPHITE",
+            "SKYWING_AURORA_LIGHT" to "PAPER", "LIQUID_GLASS" to "PAPER",
+            "AMOLED" to "INK", "SLATE" to "DUSK",
+            "ADAPTIVE_GLOW" to "GRAPHITE", "ADAPTIVE_MIDNIGHT" to "GRAPHITE", "ADAPTIVE_VIVID" to "GRAPHITE",
         )
         moves.forEach { (old, new) -> assertEquals(new, SkyThemeStore.themeFor(old).id, old) }
         skyThemes.forEach { assertEquals(it.id, SkyThemeStore.themeFor(it.id).id) }
-        assertEquals("DARK", SkyThemeStore.themeFor("SOMETHING_ELSE").id)
-        assertEquals("DARK", SkyThemeStore.themeFor(null).id)
-    }
-
-    @Test fun anAdaptiveAccentChangesOnlyTheAccentColours() {
-        val adaptive = skyThemes.first { it.adaptive != null }
-        val shown = adaptive.withAccent(Color(0xFFE05050))
-        assertEquals(Color(0xFFE05050), shown.accent)
-        assertEquals(Color(0xFFE05050).copy(alpha = 0.16f), shown.colors.accentSubtle)
-        assertEquals(adaptive.colors.copy(accent = shown.accent, accentSubtle = shown.colors.accentSubtle, focus = shown.accent), shown.colors)
+        assertEquals("GRAPHITE", SkyThemeStore.themeFor("SOMETHING_ELSE").id)
+        assertEquals("GRAPHITE", SkyThemeStore.themeFor(null).id)
     }
 
     @Test fun theOldNamesFollowTheNewTokens() {
-        val dark = skyThemes.first()
-        assertEquals(dark.colors.base, dark.background)
-        assertEquals(dark.colors.layer1, dark.surface)
-        assertEquals(dark.colors.layer2, dark.card)
-        assertEquals(dark.colors.layer3, dark.menu)
-        assertEquals(dark.colors.text, dark.ink)
-        assertEquals(dark.colors.textSecondary, dark.muted)
-        assertEquals(dark.colors.onAccent, dark.onAccent)
+        val graphite = skyThemes.first()
+        assertEquals(graphite.colors.base, graphite.background)
+        assertEquals(graphite.colors.layer1, graphite.surface)
+        assertEquals(graphite.colors.layer2, graphite.card)
+        assertEquals(graphite.colors.layer3, graphite.menu)
+        assertEquals(graphite.colors.text, graphite.ink)
+        assertEquals(graphite.colors.textSecondary, graphite.muted)
+        assertEquals(graphite.colors.onAccent, graphite.onAccent)
     }
 
     private fun contrast(a: Color, b: Color): Double {

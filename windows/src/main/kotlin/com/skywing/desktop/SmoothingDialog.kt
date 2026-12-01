@@ -26,7 +26,7 @@ internal fun SmoothingDialog(mode: SmoothingMode, status: SmoothingStatus,
     DialogWindow(onCloseRequest = onClose, title = "Motion options",
         state = rememberDialogState(width = 620.dp, height = 600.dp)) {
         Column(Modifier.fillMaxSize().background(LocalSkyTheme.current.background)
-            .verticalScroll(rememberScrollState()).padding(24.dp),
+            .then(rememberScrollState().let { s -> Modifier.fingerScroll(s).verticalScroll(s) }).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SmoothingOptions(mode, status, onMode)
             SkyButton("Done", onClose)
@@ -163,23 +163,29 @@ internal fun MotionPlaybackSettings() {
     var lower by remember { mutableStateOf(MotionSettingsStore.values.lowerAutomatically) }
     var screenSize by remember { mutableStateOf(MotionSettingsStore.values.smoothAtScreenSize) }
     val theme = LocalSkyTheme.current
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Lower automatically when needed", color = theme.ink)
-        SkySwitch(lower, { lower = it; MotionSettingsStore.values.lowerAutomatically = it }, "Lower automatically when needed")
+    SettingAnchor("lower-automatically") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Lower automatically when needed", color = theme.ink)
+            SkySwitch(lower, { lower = it; MotionSettingsStore.values.lowerAutomatically = it }, "Lower automatically when needed")
+        }
     }
     // Plan 5.7 item 4: off by default until the owner has compared it by eye.
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Smooth at screen size", color = theme.ink)
-        SkySwitch(screenSize, { screenSize = it; MotionSettingsStore.values.smoothAtScreenSize = it }, "Smooth at screen size")
+    SettingAnchor("smooth-at-screen-size") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Smooth at screen size", color = theme.ink)
+            SkySwitch(screenSize, { screenSize = it; MotionSettingsStore.values.smoothAtScreenSize = it }, "Smooth at screen size")
+        }
     }
     Text("A video larger than the screen is shrunk to the screen's size before smoothing, so there are fewer pixels " +
         "to smooth. Subtitles and the controls stay sharp.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
     // Plan 5.4: an advanced option, on by default where the screen can vary its refresh (VrrScreen). It does what
     // "My screen uses G-SYNC / FreeSync" did; the driver, not SkyWing, turns VRR on.
     Text("Advanced", color = theme.ink, style = MaterialTheme.typography.titleMedium)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Let VRR control refresh (fullscreen)", color = theme.ink)
-        SkySwitch(vrr, { vrr = it; MotionSettingsStore.values.chooseVrr(it) }, "Let VRR control refresh (fullscreen)")
+    SettingAnchor("let-vrr") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Let VRR control refresh (fullscreen)", color = theme.ink)
+            SkySwitch(vrr, { vrr = it; MotionSettingsStore.values.chooseVrr(it) }, "Let VRR control refresh (fullscreen)")
+        }
     }
     Text("Off: SkyWing paces smoothed video to the screen's refresh. On: in fullscreen the video's own timing leads, " +
         "for G-SYNC and FreeSync screens whose driver has VRR turned on. Until you choose, it is on for a screen " +

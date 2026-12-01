@@ -103,10 +103,16 @@ internal data class FolderPrefs(
 
 /** The grid sizes the - and + buttons step through, in dp of card width. */
 internal object CardSizes {
+    const val SMALL = 135
     const val NORMAL = 188
+    const val LARGE = 280
     val STEPS = listOf(88, 104, 120, 135, 150, 170, NORMAL, 210, 230, 255, 280, 310, 340, 380, 420, 470, 520, 580)
 
     fun of(saved: Int): Int = if (saved in STEPS) saved else NORMAL
+
+    /** The nearest of Small, Medium and Large to [size]; halfway between two goes to the smaller. */
+    fun named(size: Int): String =
+        listOf(SMALL to "Small", NORMAL to "Medium", LARGE to "Large").minBy { (width, _) -> kotlin.math.abs(width - size) }.second
 
     /** The next size in [direction] (-1 smaller, +1 larger), or the same at either end. */
     fun step(saved: Int, direction: Int): Int {
@@ -132,6 +138,13 @@ internal object FolderTabs {
 
     /** All tabs in display order: shown ones first in their order, then hidden ones. */
     fun arranged(shown: List<Int>): List<Int> = shown + ALL.filterNot { it in shown }
+
+    /** The shown [order] with [tab] moved to place [to] (kept within the row); a tab not shown changes nothing. */
+    fun moved(order: List<Int>, tab: Int, to: Int): List<Int> {
+        if (tab !in order) return order
+        val rest = order - tab
+        return rest.toMutableList().apply { add(to.coerceIn(0, rest.size), tab) }
+    }
 }
 
 internal fun FolderPrefs.tabName(tab: Int): String = tabNames[tab]?.takeIf { it.isNotBlank() } ?: FolderTabs.DEFAULTS.getOrElse(tab) { "Folders" }
@@ -584,6 +597,33 @@ internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> 
         setSetMembers(id, set.folders, set.files + files)
     }
 
+    /**
+     * Makes one top-level Virtual folder per drive folder, named after it (with a number when a top-level Virtual folder
+     * has that name), reading that folder. A folder a top-level Virtual folder already reads on its own is skipped.
+     */
+    fun addDriveFoldersAsSets(paths: Collection<String>) {
+        edit { d ->
+            val sets = ArrayList(d.sets)
+            paths.sortedBy { it.lowercase() }.forEach { path ->
+                val top = sets.filter { it.parentId == null }
+                if (top.none { it.folders.size == 1 && it.folders[0].equals(path, ignoreCase = true) }) {
+                    val leaf = path.trimEnd('\\').substringAfterLast('\\').ifBlank { path }
+                    var name = leaf
+                    var suffix = 2
+                    while (top.any { it.name.equals(name, ignoreCase = true) }) name = "$leaf (${suffix++})"
+                    sets += VirtualSet(newId(), name, folders = listOf(path))
+                }
+            }
+            d.copy(sets = sets)
+        }
+    }
+
+    /** Stops the Virtual folder reading [path] (any case); its single videos and what its main page shows stay. */
+    fun removeSetFolder(id: String, path: String) {
+        val set = data.sets.firstOrNull { it.id == id } ?: return
+        setSetMembers(id, set.folders.filterNot { it.equals(path, ignoreCase = true) }, set.files)
+    }
+
     fun setDirectSetMembers(id: String, folders: Collection<String>, files: Collection<String>) {
         val (dirs, singles) = cleanMembers(folders, files)
         edit { d -> d.copy(sets = d.sets.map { if (it.id == id) it.copy(directFolders = dirs, directFiles = singles) else it }) }
@@ -616,10 +656,13 @@ internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> 
         ) }
     }
 
-    /** Only the name in the app changes. Giving it the name of another subfolder joins the two. */
-    fun renameSubfolder(setId: String, identity: String, name: String) {
-        val clean = named(name)?.let(WindowsVirtualNames::display) ?: return
-        edit { d ->
+    /**
+     * Only the name in the app changes. Giving it the name of another subfolder joins the two. Returns the subfolder's
+     * identity under its new name, or null when nothing was saved.
+     */
+    fun renameSubfolder(setId: String, identity: String, name: String): String? {
+        val clean = named(name)?.let(WindowsVirtualNames::display) ?: return null
+        val saved = edit { d ->
             d.copy(sets = d.sets.map { set ->
                 if (set.id != setId) set else {
                     // A folder already renamed keeps its original name as the key, so rename every entry that points at it.
@@ -630,10 +673,20 @@ internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> 
                 }
             })
         }
+        return if (saved) WindowsVirtualNames.identity(clean) else null
     }
 
     fun hideSubfolders(setId: String, identities: Collection<String>) {
         edit { d -> d.copy(sets = d.sets.map { if (it.id == setId) it.copy(hidden = it.hidden + identities) else it }) }
+    }
+
+    /** Brings back one hidden subfolder (the Undo of Hide); the others stay hidden. */
+    fun restoreSubfolder(setId: String, identity: String) = restoreSubfolders(setId, listOf(identity))
+
+    /** Brings back several hidden subfolders in one save; the others stay hidden. */
+    fun restoreSubfolders(setId: String, identities: Collection<String>) {
+        val back = identities.toSet()
+        edit { d -> d.copy(sets = d.sets.map { if (it.id == setId) it.copy(hidden = it.hidden - back) else it }) }
     }
 
     fun restoreSubfolders(setId: String) {

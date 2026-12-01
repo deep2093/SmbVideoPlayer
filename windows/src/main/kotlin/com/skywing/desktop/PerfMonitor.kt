@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -319,7 +320,7 @@ internal fun PerfFrameProbe() {
 internal fun PerfOverlay(modifier: Modifier = Modifier) {
     if (!PerfMonitor.overlay) return
     val lines = PerfMonitor.latest?.overlayLines() ?: listOf("Measuring…")
-    Column(modifier.background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(10.dp)).padding(10.dp)) {
+    Column(modifier.background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(SkyRadius.card)).padding(10.dp)) {
         Text("Performance (Ctrl+Shift+F12 to hide)", color = Color.White, style = MaterialTheme.typography.labelMedium)
         lines.forEach { Text(it, color = Color.White, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
     }

@@ -127,6 +127,19 @@ internal data class AutoColumns(private val adaptive: Adaptive) : GridCells {
 
 internal val LocalAdaptive = staticCompositionLocalOf { Adaptive(1280.dp, InputMode.Mouse) }
 
+/**
+ * The input in use at this moment, read when a pointer event arrives. [LocalAdaptive]'s mode changes only at the next
+ * composition, too late for the press that changed it: the right click Windows makes from a finger hold is the first
+ * press of its gesture ([followInputMode] sets the mode before the cards see that press).
+ */
+internal val LocalLiveInput = staticCompositionLocalOf<() -> InputMode> { { InputMode.Mouse } }
+
+/**
+ * Whether the press arriving now is a finger that Windows turned into mouse input (small batch: finger scroll). Asked
+ * at each press, in any window, so it never waits for [followInputMode]; tests replace it.
+ */
+internal val LocalFingerPress = staticCompositionLocalOf<() -> Boolean> { { WindowsCursor.suppressed() } }
+
 /** Whether the keyboard is in use, so the focused control shows its ring (M3 design brief 5.7). */
 internal val LocalFocusVisible = compositionLocalOf { false }
 

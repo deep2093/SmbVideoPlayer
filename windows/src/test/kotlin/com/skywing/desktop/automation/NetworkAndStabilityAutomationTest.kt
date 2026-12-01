@@ -59,7 +59,7 @@ class NetworkAndStabilityAutomationTest {
             Files.createDirectories(index.parent)
             WindowsMediaIndex(index).replaceSource(GONE_ID, "SMB", GONE_NAME, listOf(FoundVideo(File(GONE_FILE), 0, 0)))
         }.use { app ->
-            app.openSettingsPage("Sync & scanning")
+            app.openSettingsPage("Library and scanning")
             app.activate("View scan errors (1)", PlayerControls.BUTTON, timeoutMs = 30_000)
             app.find(GONE_NAME, PlayerControls.LABEL)
             app.find("Not reachable; the previous list was kept", PlayerControls.LABEL)
@@ -92,7 +92,11 @@ class NetworkAndStabilityAutomationTest {
             val samples = mutableListOf<Long>()
             repeat(ROUNDS) { round ->
                 val clip = if (round % 2 == 0) mp4 else mkv
-                app.activate(clip.nameWithoutExtension, PlayerControls.BUTTON)
+                // A 20 s clip left under 90% stays in Continue watching (small batch, 2026-12-01), so the page shows
+                // it twice; open the card in the grid, beside "All videos" (only there with the Continue row).
+                val grid = if (app.isAbsent("All videos", PlayerControls.LABEL)) null
+                else app.find("All videos", PlayerControls.LABEL).parentPath
+                app.activate(clip.nameWithoutExtension, PlayerControls.BUTTON, where = { grid == null || it.parentPath == grid })
                 val player = PlayerControls(app)
                 player.waitTitle(clip.nameWithoutExtension)
                 player.waitAdvancing("round ${round + 1}: ${clip.name}")

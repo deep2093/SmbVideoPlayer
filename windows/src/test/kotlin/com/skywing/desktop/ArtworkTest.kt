@@ -10,6 +10,7 @@ import com.skywing.desktop.artwork.AutoMatch
 import com.skywing.desktop.artwork.CoverCrop
 import com.skywing.desktop.artwork.NameCleaner
 import com.skywing.desktop.artwork.PerformerCandidate
+import com.skywing.desktop.artwork.PortraitLookup
 import com.skywing.desktop.artwork.ProviderException
 import com.skywing.desktop.artwork.ProviderFailure
 import com.skywing.desktop.artwork.StashDb
@@ -123,5 +124,26 @@ class ArtworkTest {
             node.removeNode()
             root.toFile().deleteRecursively()
         }
+    }
+
+    /** A repository in a temporary folder, with Settings › Artwork as it is at first (portrait lookup off). */
+    private fun <T> withRepository(block: suspend (ArtworkRepository) -> T): T = runBlocking {
+        val root = Files.createTempDirectory("skywing-art")
+        val node = Preferences.userRoot().node("com/skywing/desktop/test-artwork-" + System.nanoTime())
+        try {
+            block(ArtworkRepository(root, ArtworkPreferences(node)))
+        } finally {
+            node.removeNode()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    // Search again… in Review suggestions (canvas board 4).
+    @Test fun searchAgainWithoutANameLooksNothingUp() = withRepository { repo ->
+        assertEquals(PortraitLookup.Outcome.NoMatch, PortraitLookup(repo).searchAgain(ArtworkKeys.virtualFolder("actor name"), "  "))
+    }
+
+    @Test fun searchAgainLooksNothingUpWhilePortraitLookupIsOff() = withRepository { repo ->
+        assertEquals(PortraitLookup.Outcome.Skipped, PortraitLookup(repo).searchAgain(ArtworkKeys.virtualFolder("actor name"), "Actor name"))
     }
 }

@@ -76,7 +76,7 @@ decision O1), so the runner checks two panes at 1300 and 1000 dp and one pane at
 
 ## What the runner can't see
 
-These stay hand tests on the laptop (RTX 5070 Ti), the MSI Claw 8 and the OneXPlayer 3:
+These stay hand tests on the laptop (RTX 5070 Ti) and the OneXPlayer 3 (Intel Arc B390; the MSI Claw 8 left the test machines on 27 November 2026):
 
 - Whether the pages match the boards' structure, sizes and tokens: the gallery shows them, the owner judges.
 - Narrator or NVDA actually reading the pages, and Windows high-contrast themes.

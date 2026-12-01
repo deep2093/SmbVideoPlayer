@@ -551,6 +551,36 @@ class FullscreenWindowTest {
         }
     }
 
+    @Test fun theParkedVideoCanvasIsOutsideTheWindowOnOtherPages() {
+        // M3 review: the idle video surface drew a black line under the pages. It keeps its native window, out of sight.
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+        assumeTrue(!GraphicsEnvironment.isHeadless())
+        val player = EmbeddedMpv()
+        val window = edt {
+            ComposeWindow().apply {
+                title = "SkyWing parked video regression"
+                setBounds(80, 80, 1000, 720)
+                setContent { SkyWingWindowContent(window, player, false, initialSection = "Home") }
+                isVisible = true
+            }
+        }
+        try {
+            await("Compose did not mount video Canvas") { edt { canvases(window).size == 1 } }
+            val canvas = edt { canvases(window).single() }
+            // A rectangle with no size never meets another, so wait until the Canvas is laid out.
+            await("the parked Canvas was not laid out") { edt { canvas.width > 0 && canvas.height > 0 } }
+            assertTrue(edt { canvas.isDisplayable }, "the parked Canvas keeps its native window")
+            val (placed, content) = edt {
+                SwingUtilities.convertRectangle(canvas.parent, canvas.bounds, window.contentPane) to
+                    Rectangle(0, 0, window.contentPane.width, window.contentPane.height)
+            }
+            assertFalse(placed.intersects(content), "the parked Canvas at $placed is inside the window's content $content")
+        } finally {
+            player.close()
+            edt { window.dispose() }
+        }
+    }
+
     @Test fun motionPanelRendersOnAndOffWithoutLegacyChoices() {
         assumeTrue(System.getProperty("os.name").startsWith("Windows"))
         assumeTrue(!GraphicsEnvironment.isHeadless())

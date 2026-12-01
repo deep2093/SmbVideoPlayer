@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.skywing.desktop.ui.adaptive.Adaptive
 import com.skywing.desktop.ui.adaptive.InputMode
 import com.skywing.desktop.ui.adaptive.LocalAdaptive
+import com.skywing.desktop.ui.adaptive.LocalLiveInput
 import com.skywing.desktop.ui.adaptive.NavigationShape
 import com.skywing.desktop.ui.adaptive.LocalFocusVisible
 import com.skywing.desktop.ui.adaptive.followFocusVisibility
@@ -69,6 +72,7 @@ import java.awt.AWTEvent
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.KeyEventDispatcher
+import java.awt.KeyEventPostProcessor
 import java.awt.KeyboardFocusManager
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
@@ -87,9 +91,14 @@ import com.skywing.desktop.artwork.PortraitLookup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.system.exitProcess
+
+/** Continue watching's Remove and Undo, written one after another in the order they were asked for. */
+private val CONTINUE_WRITES = Dispatchers.IO.limitedParallelism(1)
 
 fun main(args: Array<String>) {
     // The hidden benchmark (plan 5.6) runs before the single-instance check, so it never hands its video to a
@@ -98,6 +107,8 @@ fun main(args: Array<String>) {
         exitProcess(parsed.fold(Bench::run) { Bench.reject(it.message ?: "bad bench arguments") })
     }
     val mainStarted = System.currentTimeMillis()
+    // A restart after Reset everything first waits for the SkyWing it replaces to be gone (its pipe and files).
+    SkyWingReset.awaitPrevious(System.getenv(SkyWingReset.PREVIOUS_PID))
     // A second start hands its video to the SkyWing already open and exits (B38).
     val claim = SingleInstance.claim(SingleInstance.dataFolder(), args.toList())
     val checkMs = System.currentTimeMillis() - mainStarted
@@ -106,6 +117,8 @@ fun main(args: Array<String>) {
         is SingleInstance.Owner -> claim
         is SingleInstance.Alone -> null.also { System.err.println("SkyWing runs without the single-instance check: " + claim.reason) }
     }
+    // Reset everything is done here, as the only SkyWing, before any setting or file is opened.
+    SkyWingReset.finishPending()
     PerfMonitor.startIfLogging()
     // The recorder starts after the check, so it logs what came before it: Java reaching this code, then the check.
     PerfMonitor.mark("single instance", "main_ms" to PerfMonitor.sinceStart(mainStarted), "check_ms" to checkMs, "alone" to if (instance == null) 1 else 0)
@@ -130,24 +143,44 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
             Thread({ embedded.close() }, "skywing-mpv-dispose").start()
         }
     }
-    Window(
-        onCloseRequest = {
-            if (!closing) {
-                closing = true
-                val placement = placementSaver.pending(state)
-                scope.launch {
-                    // A start from now on opens its own window rather than handing its video to this closing one.
-                    try {
-                        withContext(Dispatchers.IO) {
-                            placement?.let { (screen, start) -> placementStore.save(screen, start) }
-                            instance?.close()
-                            embedded.close()
-                        }
+    // Asks first while artwork loads (owner, 2026-12-01); "Close anyway" comes back here.
+    val closeGuard = remember { CloseGuard() }
+    // Set by Reset everything: SkyWing starts again once this one has closed.
+    val restart = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val close: () -> Unit = {
+        if (!closing) {
+            closing = true
+            val placement = placementSaver.pending(state)
+            scope.launch {
+                // A start from now on opens its own window rather than handing its video to this closing one.
+                try {
+                    withContext(Dispatchers.IO) {
+                        // A running artwork lookup stops and saves what it found (at most 5 s).
+                        runCatching { withTimeoutOrNull(5_000) { closeGuard.stopLoading() } }
+                        // First and on its own: it needs no player, and nothing below may stop it.
+                        runCatching { ThumbnailStore.lengths.flush() }
+                        runCatching { LibraryViews.flushAll() }
+                        placement?.let { (screen, start) -> placementStore.save(screen, start) }
+                        instance?.close()
+                        embedded.close()
                     }
-                    finally { exitApplication() }
+                }
+                finally {
+                    if (restart.get()) SkyWingReset.relaunch()
+                    exitApplication()
                 }
             }
-        },
+        }
+    }
+    // Reset everything: mark it for the next start, close as usual (nothing asks), and start again.
+    val resetEverything: () -> Unit = {
+        if (runCatching { SkyWingReset.markPending() }.isSuccess) {
+            restart.set(true)
+            close()
+        } else SaveTrouble.app.failed(background = false)
+    }
+    Window(
+        onCloseRequest = { if (!closing && closeGuard.mayClose()) close() },
         title = "SkyWing for Windows (Development Preview)",
         state = state,
     ) {
@@ -156,9 +189,13 @@ private fun skyWingApplication(args: Array<String>, instance: SingleInstance.Own
             window, embedded, closing, initialFile, handoffs = instance?.handoffs,
             onFullscreenChange = { placementSaver.fullscreen = it },
             onResetWindow = { resetWindow(window, placementStore) },
+            closeGuard = closeGuard, onCloseAnyway = close, onResetEverything = resetEverything,
         )
     }
 }
+
+/** How far left of its column the idle video surface is placed, so the window clips it (it keeps its HWND). */
+internal val PARKED_VIDEO_OFFSET = (-4096).dp
 
 @Composable
 internal fun SkyWingWindowContent(
@@ -172,6 +209,11 @@ internal fun SkyWingWindowContent(
     onFullscreenChange: (Boolean) -> Unit = {},
     /** "Reset window size" in Appearance. */
     onResetWindow: () -> Unit = {},
+    /** Asks before closing while artwork loads; [onCloseAnyway] closes after all. */
+    closeGuard: CloseGuard? = null,
+    onCloseAnyway: () -> Unit = {},
+    /** Help › Reset SkyWing › Reset everything: closes and starts again with nothing saved. */
+    onResetEverything: () -> Unit = {},
 ) {
     var fullscreen by remember { mutableStateOf(false) }
     var theme by remember { mutableStateOf(SkyThemeStore.load()) }
@@ -198,13 +240,12 @@ internal fun SkyWingWindowContent(
             delay(100)
         }
     }
-    // Adaptive themes take their accent from the covers on screen.
-    val shownTheme = rememberShownTheme(theme)
-    CompositionLocalProvider(LocalSkyTheme provides shownTheme, LocalContentColor provides shownTheme.ink) {
-        MaterialTheme(colorScheme = shownTheme.colorScheme(), typography = SkyTypography) {
+    CompositionLocalProvider(LocalSkyTheme provides theme, LocalContentColor provides theme.ink) {
+        MaterialTheme(colorScheme = theme.colorScheme(), typography = SkyTypography) {
             SkyWingDesktopShell(
                 awtWindow, embedded, fullscreen, closing, changeFullscreen, initialFile, initialSection,
-                shownTheme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
+                theme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
+                closeGuard, onCloseAnyway, onResetEverything,
             )
         }
     }
@@ -231,6 +272,9 @@ private fun SkyWingDesktopShell(
     onTheme: (SkyTheme) -> Unit,
     handoffs: ReceiveChannel<List<String>>?,
     onResetWindow: () -> Unit,
+    closeGuard: CloseGuard?,
+    onCloseAnyway: () -> Unit,
+    onResetEverything: () -> Unit,
 ) {
     var selected by remember { mutableStateOf(initialSection) }
     var previous by remember { mutableStateOf("Home") }
@@ -240,10 +284,14 @@ private fun SkyWingDesktopShell(
     var currentFile by remember { mutableStateOf<File?>(null) }
     var queue by remember { mutableStateOf<List<File>>(emptyList()) }
     var queueIndex by remember { mutableStateOf(-1) }
+    var queueAutoNext by remember { mutableStateOf(false) }
+    var openCount by remember { mutableStateOf(0) }
     val historyStore = remember { WindowsPlaybackHistoryStore() }
+    val records = remember { PlaybackRecords(historyStore, WindowsWatchedStore(), NewVideoStore()) }
     var historyRevision by remember { mutableStateOf(0) }
     val playbackScope = rememberCoroutineScope()
     var videoCanvas by remember { mutableStateOf<Canvas?>(null) }
+    val searchTargets = remember { SearchTargets() }
     var seekTarget by remember { mutableStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var playbackTime by remember { mutableStateOf(0.0) }
@@ -292,6 +340,17 @@ private fun SkyWingDesktopShell(
     // What the pages show.
     val library = remember { LibraryModel(WindowsMediaIndex()) }
     LaunchedEffect(library.revision) { library.reload() }
+    // Videos that arrive in folders SkyWing already knows are marked new; the first load marks nothing.
+    var previousLibrary by remember { mutableStateOf<List<WindowsMediaEntry>>(emptyList()) }
+    // Keyed on the list itself: reload() fills it after the revision goes up, so that is when the scan result is there.
+    LaunchedEffect(library.all) {
+        val before = previousLibrary
+        val after = library.all
+        previousLibrary = after
+        withContext(Dispatchers.IO) {
+            runCatching { NewVideos.arrivals(before, after).takeIf { it.isNotEmpty() }?.let(records::arrived) }
+        }
+    }
     // Thumbnails for the whole library are made in the background, cards on screen first.
     LaunchedEffect(library.all) {
         if (library.revision > 0) ThumbnailStore.prefetch(library.all.map { it.file to it.modified })
@@ -299,15 +358,33 @@ private fun SkyWingDesktopShell(
     // While a video plays, thumbnails wait so they don't take the processor or disk from it (B24).
     LaunchedEffect(currentFile != null) { ThumbnailStore.playing = currentFile != null }
     val organizer = remember { Organizer(FolderOrganizerStore()) { WindowsCustomFolderStore().load() } }
+    // How each page shows its cards, kept on this PC; a first run starts from the old folder settings.
+    val libraryViews = remember {
+        LibraryViews(LibraryViewStore(), organizer.data.prefs).apply {
+            // A fixed column count from Settings gives way to a chosen size, as it always has.
+            onSizeChange = { if (organizer.data.prefs.columns != 0) organizer.updatePrefs { it.autoColumns() } }
+        }
+    }
     // Once folders.bin holds the custom folders, their old registry copy goes (B20). It can hold one value per video,
     // so it is removed off the screen thread.
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { runCatching { if (FolderOrganizerStore().exists()) WindowsCustomFolderStore().clear() } }
     }
+    // Videos an older rule (the last 30 s) left in the history past 90% count as watched now (review fix). A file that
+    // can't be written now is tried again at the next start.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { records.settleFinished() } }
+    }
     // Covers and portraits: one store for the app, and the background portrait lookup after each scan.
     val artwork = remember { ArtworkRepository() }
-    val videoRenamer = remember(library, organizer, artwork, historyStore) { VideoRenameService(library, organizer, artwork, historyStore) }
+    val videoRenamer = remember(library, organizer, artwork, records) { VideoRenameService(library, organizer, artwork, records) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
+    // Delete… on the library pages: one dialog for all of them (Files and drives asks on its own page).
+    val videoDeleter = remember(library, records) { VideoDeleteService(library, records) }
+    var deleteTargets by remember { mutableStateOf<List<File>?>(null) }
+    val askDelete: (List<File>) -> Unit = { files -> if (files.isNotEmpty()) deleteTargets = files }
+    // A folder chosen by Home's or Videos' Add folder, added on Files and drives once that page shows (M3 review).
+    var pendingFolder by remember { mutableStateOf<String?>(null) }
     // Always check for library changes at startup; the optional periodic scan runs while the app is open.
     val sync = remember { LibrarySync(library) }
     LaunchedEffect(sync) {
@@ -318,6 +395,13 @@ private fun SkyWingDesktopShell(
         }
     }
     val portraits = remember { PortraitLookup(artwork) }
+    // The window asks before closing while this lookup runs.
+    if (closeGuard != null) SideEffect {
+        closeGuard.loading = { portraits.progress }
+        closeGuard.stopLoading = { portraits.stop() }
+    }
+    // The menu's artwork line opens this Settings page.
+    var settingsPage by remember { mutableStateOf<String?>(null) }
     val covers = remember(artwork, organizer.data.prefs.virtualRules) { CoverContext(artwork, organizer.data.prefs.virtualRules) }
     LaunchedEffect(library.all) {
         if (library.revision > 0 && library.all.isNotEmpty()) portraits.start(forced = false) { lookupTargets(library.all, organizer.data) }
@@ -333,14 +417,19 @@ private fun SkyWingDesktopShell(
         }
         if (switched > 0) library.changed()
     }
-    val hub = remember { HubState() }
+    // Folders opens on the tab used last (Virtual folders the first time).
+    val hub = rememberHub(libraryViews)
     val selection = remember { SelectionState() }
     val filesBack = remember { mutableStateOf<(() -> Boolean)?>(null) }
     // What Back does inside Settings (one pane: back to the list); Settings chosen again does the same (B1).
     val settingsBack = remember { mutableStateOf<(() -> Boolean)?>(null) }
     // Read off the screen thread (B8). The pages keep the last history until the new one is read.
-    val history by produceState(emptyMap<String, WindowsWatchRecord>(), historyRevision) {
+    val history by produceState(emptyMap<String, WindowsWatchRecord>(), historyRevision, records.revision.value) {
         value = withContext(Dispatchers.IO) { historyStore.load().associateBy { it.path.lowercase() } }
+    }
+    // Watched and new marks, read off the screen thread like the history.
+    val marks by produceState(LibraryMarks(), historyRevision, records.revision.value) {
+        value = withContext(Dispatchers.IO) { LibraryMarks(records.watched.load(), records.newVideos.snapshot()) }
     }
 
     fun go(section: String) {
@@ -352,21 +441,23 @@ private fun SkyWingDesktopShell(
         if (selected == "Now Playing") {
             embedded.pause()
             if (fullscreen) onFullscreenChange(false)
+            // Back in Folders, focus lands on the card of the video that was playing (spec 5.5).
+            if (section == "Folders") currentFile?.let { hub.focusTile = videoFocusKey(it) }
         } else previous = selected
         selected = section
         selection.clear()
+        hub.continuePicks.clear()
         hub.endFolderSelection()
     }
 
-    val mouseBack by rememberUpdatedState<() -> Unit>({
-        when {
-            selected == "Folders" && hub.navigateBack(organizer.data) -> Unit
-            selected == "Files" && filesBack.value?.invoke() == true -> Unit
-            selected == SETTINGS && settingsBack.value?.invoke() == true -> Unit
-            selected == "Now Playing" -> go(previous)
-            selected != previous -> go(previous)
-        }
+    // Whether the keyboard is in use, so the focused control shows its ring (M3 item 9).
+    val focusVisible = remember { mutableStateOf(false) }
+    // One back for the mouse back button, Esc and Alt+← (shellBack).
+    val back by rememberUpdatedState<() -> Boolean>({
+        shellBack(selected, previous, { hub.navigateBack(organizer.data) }, filesBack.value, settingsBack.value, selection, hub.continuePicks) { go(previous) }
     })
+    // A back from the keyboard is keyboard use: the card focus lands on shows its ring (spec 5.4).
+    val keyboardBack: () -> Boolean = { back().also { if (it) focusVisible.value = true } }
     // Windows side mouse buttons arrive as AWT button 4/5, including over the native video canvas.
     DisposableEffect(awtWindow) {
         val listener = AWTEventListener { event ->
@@ -374,7 +465,7 @@ private fun SkyWingDesktopShell(
             if (mouse.id == MouseEvent.MOUSE_PRESSED && mouse.button == 4 &&
                 SwingUtilities.getWindowAncestor(mouse.component) === awtWindow
             ) {
-                mouseBack()
+                back()
                 mouse.consume()
             }
         }
@@ -382,7 +473,8 @@ private fun SkyWingDesktopShell(
         onDispose { Toolkit.getDefaultToolkit().removeAWTEventListener(listener) }
     }
 
-    fun openVideo(file: File, queuedFiles: List<File> = listOf(file), resumePosition: Double? = null) {
+    fun openVideo(file: File, queuedFiles: List<File> = listOf(file), resumePosition: Double? = null,
+        autoNext: Boolean? = null) {
         if (closing) return
         if (!file.isFile) {
             message = "File not available: " + file.name
@@ -393,16 +485,20 @@ private fun SkyWingDesktopShell(
         currentFile?.let { earlier ->
             val previousPosition = embedded.playbackPosition() ?: 0.0
             val previousDuration = embedded.playbackDuration() ?: 0.0
-            playbackScope.launch(Dispatchers.IO) { historyStore.saveProgress(earlier, previousPosition, previousDuration) }
+            playbackScope.launch(Dispatchers.IO) { runCatching { records.save(earlier, previousPosition, previousDuration) } }
         }
+        openCount++
         val safeQueue = queuedFiles.ifEmpty { listOf(file) }
         val selectedIndex = safeQueue.indexOfFirst { it.absolutePath.equals(file.absolutePath, ignoreCase = true) }
         queue = if (selectedIndex >= 0) safeQueue else listOf(file)
         queueIndex = if (selectedIndex >= 0) selectedIndex else 0
+        if (autoNext != null) queueAutoNext = autoNext
         if (selected != "Now Playing") previous = selected
         selected = "Now Playing"
         selection.clear()
+        hub.continuePicks.clear()
         currentFile = file
+        playbackScope.launch(Dispatchers.IO) { runCatching { records.started(file) } }
         reportedFailure = null
         val canvas = videoCanvas
         val accepted = canvas != null && embedded.attach(canvas) && embedded.open(file)
@@ -427,17 +523,22 @@ private fun SkyWingDesktopShell(
         currentFile = null
         queue = emptyList()
         queueIndex = -1
+        queueAutoNext = false
         message = ""
         playbackScope.launch(Dispatchers.IO) {
-            runCatching { historyStore.saveProgress(file, position, length) }
+            runCatching { records.save(file, position, length) }
             historyRevision++
         }
         if (fullscreen) onFullscreenChange(false)
-        if (selected == "Now Playing") selected = previous
+        if (selected == "Now Playing") {
+            // Back in Folders, focus lands on the card of the video that played (spec 5.5).
+            if (previous == "Folders") hub.focusTile = videoFocusKey(file)
+            selected = previous
+        }
     }
     fun openQueueAt(index: Int) {
         val files = queue
-        files.getOrNull(index)?.let { openVideo(it, files) }
+        files.getOrNull(index)?.let { openVideo(it, files, autoNext = null) }
     }
     val latestOpenVideo by rememberUpdatedState<(File) -> Unit>({ file -> openVideo(file) })
     // Compose puts its own drop target on the window content, so drops there come through Compose (B37). The video
@@ -468,7 +569,7 @@ private fun SkyWingDesktopShell(
             val reading = withContext(Dispatchers.IO) { embedded.reading() }
             val position = reading.position ?: return
             val length = reading.duration ?: return
-            runCatching { withContext(Dispatchers.IO) { historyStore.saveProgress(file, position, length) } }
+            runCatching { withContext(Dispatchers.IO) { records.save(file, position, length) } }
                 .onSuccess { historyRevision++ }
         }
         if (closing) {
@@ -478,19 +579,65 @@ private fun SkyWingDesktopShell(
         // While it plays, the place is written after a pause or a seek and at most every 30 s (B20). Stopping, closing
         // and the next video write it straight away.
         val saves = HistorySaves(startedAt = System.nanoTime() / 1_000_000)
+        var lengthNoted = -1
         while (true) {
             delay(5000)
             // Read off the screen thread: the player may be busy, for example starting motion smoothing (B7).
             val reading = withContext(Dispatchers.IO) { embedded.reading() }
             val position = reading.position ?: continue
             val length = reading.duration ?: continue
+            // The video's length, once per open, written off the screen thread and never in the way of playback.
+            if (lengthNoted != openCount) {
+                lengthNoted = openCount
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        // A failed stat gives 0; that would store a key no scan ever asks for.
+                        val stamp = file.lastModified()
+                        if (stamp != 0L) {
+                            ThumbnailStore.lengths.record(ThumbnailStore.keyOf(file.path, stamp), length)
+                            ThumbnailStore.lengths.flushIfDue()
+                        }
+                    }
+                }
+            }
             val now = System.nanoTime() / 1_000_000
             if (!saves.due(now, position, paused = reading.paused == true)) continue
-            runCatching { withContext(Dispatchers.IO) { historyStore.saveProgress(file, position, length) } }
+            runCatching { withContext(Dispatchers.IO) { records.save(file, position, length) } }
                 .onSuccess {
                     saves.saved(now, position)
                     historyRevision++
                 }
+        }
+    }
+
+    // A video that played to its end: write it as watched, then go on when this queue moves on by itself. Read off the
+    // screen thread; a failed read counts as not ended, and a failed save never stops the next video.
+    LaunchedEffect(currentFile, openCount, closing) {
+        val file = currentFile ?: return@LaunchedEffect
+        if (closing) return@LaunchedEffect
+        val opened = openCount
+        while (true) {
+            delay(750)
+            val reading = withContext(Dispatchers.IO) {
+                runCatching { if (embedded.ended()) embedded.reading() else null }.getOrNull()
+            } ?: continue
+            // What this video's queue looked like when it ended; the save below may suspend while the user moves on.
+            val index = queueIndex
+            val size = queue.size
+            val auto = queueAutoNext
+            val length = reading.duration
+            if (length != null && length.isFinite() && length > 0) {
+                withContext(Dispatchers.IO) { runCatching { records.save(file, length, length) } }
+                    .onSuccess { historyRevision++ }
+            }
+            if (!isActive) return@LaunchedEffect
+            QueueAdvance.afterEnd(
+                index, size, auto,
+                sameOpen = openCount == opened,
+                sameFile = currentFile == file,
+                onPlayerPage = selected == NOW_PLAYING,
+            )?.let(::openQueueAt)
+            return@LaunchedEffect
         }
     }
 
@@ -536,9 +683,12 @@ private fun SkyWingDesktopShell(
     DisposableEffect(awtWindow, embedded) {
         val manager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
         var fullscreenKeyDown = false
-        val focusListener = java.beans.PropertyChangeListener { fullscreenKeyDown = false }
+        // Back acts once per press of Esc or Alt+←, not on the presses Windows repeats while the key is held.
+        val heldKeys = HeldKeys()
+        val focusListener = java.beans.PropertyChangeListener { fullscreenKeyDown = false; heldKeys.reset() }
         manager.addPropertyChangeListener("focusedWindow", focusListener)
         val dispatcher = KeyEventDispatcher { event ->
+            heldKeys.track(event.id, event.keyCode)
             if (event.id == KeyEvent.KEY_PRESSED && manager.focusedWindow === awtWindow) currentShowPlayerChrome()
             if (event.keyCode == KeyEvent.VK_F && event.id == KeyEvent.KEY_RELEASED) fullscreenKeyDown = false
             val handled = if (event.id != KeyEvent.KEY_PRESSED || manager.focusedWindow !== awtWindow || currentClosing) {
@@ -547,12 +697,12 @@ private fun SkyWingDesktopShell(
                 // Escape must work even when a text field or a slider owns focus.
                 currentFullscreenChange(false)
                 true
-            } else if (event.keyCode == KeyEvent.VK_ESCAPE && currentSection == SETTINGS && settingsBack.value?.invoke() == true) {
-                // Esc leaves a Settings page for the list when the list is hidden (M3 design brief 5.6).
-                true
             } else if (event.keyCode == KeyEvent.VK_F12 && event.isControlDown && event.isShiftDown && !event.isAltDown) {
                 PerfMonitor.toggleOverlay()
                 true
+            } else if (isAltBack(event.keyCode, event.isAltDown, event.isControlDown, event.isShiftDown, event.isMetaDown)) {
+                // Alt+← goes back on every page and on the player, even where a field has the focus (spec 5.10).
+                !heldKeys.repeat && keyboardBack()
             } else if (
                 event.isControlDown || event.isAltDown || event.isMetaDown ||
                 manager.focusOwner is JTextComponent
@@ -561,38 +711,58 @@ private fun SkyWingDesktopShell(
             } else if (currentSection != "Now Playing") {
                 false
             } else {
-                when (event.keyCode) {
-                    KeyEvent.VK_F -> {
+                // The same list Settings › Keyboard shortcuts shows.
+                when (playerKeyFor(event.keyCode)) {
+                    PlayerKey.FULLSCREEN -> {
                         if (!fullscreenKeyDown) {
                             fullscreenKeyDown = true
                             currentFullscreenChange(!currentFullscreen)
                         }
                         true
                     }
-                    KeyEvent.VK_SPACE, KeyEvent.VK_K -> { embedded.togglePause(); true }
-                    KeyEvent.VK_LEFT -> { embedded.seek(-5); true }
-                    KeyEvent.VK_RIGHT -> { embedded.seek(10); true }
-                    KeyEvent.VK_UP -> { embedded.volumeUp(); true }
-                    KeyEvent.VK_DOWN -> { embedded.volumeDown(); true }
-                    KeyEvent.VK_M -> { embedded.toggleMute(); true }
-                    KeyEvent.VK_S -> { latestStop(); true }
-                    else -> false
+                    PlayerKey.PLAY_PAUSE -> { embedded.togglePause(); true }
+                    PlayerKey.BACK -> { embedded.seek(-5); true }
+                    PlayerKey.FORWARD -> { embedded.seek(10); true }
+                    PlayerKey.VOLUME_UP -> { embedded.volumeUp(); true }
+                    PlayerKey.VOLUME_DOWN -> { embedded.volumeDown(); true }
+                    PlayerKey.MUTE -> { embedded.toggleMute(); true }
+                    PlayerKey.STOP -> { latestStop(); true }
+                    null -> false
                 }
             }
             if (handled) event.consume()
             handled
         }
         manager.addKeyEventDispatcher(dispatcher)
+        // A key that nothing on the page used: Esc goes back, Ctrl+F goes to the page's search. This runs after the
+        // page: Compose marks the keys it uses consumed (a search clearing, a menu closing, Folders closing a folder, a
+        // page's own Ctrl+F), and it also runs when nothing in the window has the focus, where the page's own key
+        // handlers never hear the key. A held key acts once.
+        val leftovers = KeyEventPostProcessor { event ->
+            if (event.id != KeyEvent.KEY_PRESSED || manager.focusedWindow !== awtWindow || currentClosing || heldKeys.repeat) {
+                return@KeyEventPostProcessor false
+            }
+            val alt = event.isAltDown
+            val ctrl = event.isControlDown
+            val shift = event.isShiftDown
+            val meta = event.isMetaDown
+            val used = isLeftoverEscBack(event.keyCode, alt, ctrl, shift, meta, event.isConsumed, currentSection) && keyboardBack() ||
+                isLeftoverSearchKey(event.keyCode, alt, ctrl, shift, meta, event.isConsumed, currentSection) && searchTargets.focusNewest()
+            if (used) event.consume()
+            used
+        }
+        manager.addKeyEventPostProcessor(leftovers)
         onDispose {
             manager.removeKeyEventDispatcher(dispatcher)
+            manager.removeKeyEventPostProcessor(leftovers)
             manager.removePropertyChangeListener("focusedWindow", focusListener)
         }
     }
 
     // A video on a network drive whose address stopped answering is tried again through the drive's other addresses.
-    val playOne: (File, List<File>) -> Unit = { file, files ->
+    fun playQueue(file: File, files: List<File>, autoNext: Boolean) {
         if (ShareHosts.hostOf(file.path) == null) {
-            openVideo(file, files)
+            openVideo(file, files, autoNext = autoNext)
         } else {
             playbackScope.launch {
                 val again = withContext(Dispatchers.IO) {
@@ -600,10 +770,25 @@ private fun SkyWingDesktopShell(
                     else ShareHosts.hostOf(ShareHosts.canonical(file.path))?.let { ShareHosts.resolve(it) } != null
                 }
                 fun reach(f: File) = if (again) File(ShareHosts.reachable(ShareHosts.canonical(f.path))) else f
-                openVideo(reach(file), files.map(::reach))
+                openVideo(reach(file), files.map(::reach), autoNext = autoNext)
             }
         }
     }
+    // Plain disk writes: off the screen thread, and a failed one never reaches the UI.
+    val setWatched: (List<File>, Boolean) -> Unit = { files, watched ->
+        // The whole selection at once: one read and one write of each store, and one revision.
+        playbackScope.launch(Dispatchers.IO) { runCatching { records.setWatched(files, watched) } }
+    }
+    // Remove from Continue watching: the place is kept for Resume. Written off the screen thread, as above, one write
+    // after another (CONTINUE_WRITES), so a quick Undo never runs before the Remove it undoes.
+    val hideFromContinue: (List<File>) -> Unit = { files ->
+        playbackScope.launch(CONTINUE_WRITES) { runCatching { records.hideFromContinue(files) } }
+    }
+    // Undo on the notice after a Remove: back in the row where they stopped.
+    val showInContinue: (List<File>) -> Unit = { files ->
+        playbackScope.launch(CONTINUE_WRITES) { runCatching { records.showInContinue(files) } }
+    }
+    val playOne: (File, List<File>) -> Unit = { file, files -> playQueue(file, files, autoNext = false) }
     val playerShown = selected == NOW_PLAYING
     val nowPlaying = currentFile?.let { NowPlaying(it.nameWithoutExtension, paused, if (duration > 0) (playbackTime / duration).toFloat() else 0f) }
     // One answer for every screen (M3 item 3): the window's width, read again once a resize settles, and the last input.
@@ -611,22 +796,36 @@ private fun SkyWingDesktopShell(
     @OptIn(ExperimentalComposeUiApi::class)
     val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
     val adaptive = Adaptive(rememberSettledWidth(windowWidth), inputMode.value)
-    // Whether the keyboard is in use, so the focused control shows its ring (M3 item 9).
-    val focusVisible = remember { mutableStateOf(false) }
 
     @OptIn(ExperimentalComposeUiApi::class)
     val takesDrop: (DragAndDropEvent) -> Boolean = { it.awtTransferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor) }
-    CompositionLocalProvider(LocalAdaptive provides adaptive, LocalFocusVisible provides focusVisible.value) {
-        Box(Modifier.fillMaxSize().skyWallpaper(theme).followInputMode(inputMode).followFocusVisibility(focusVisible).dragAndDropTarget(shouldStartDragAndDrop = takesDrop, target = videoDrop)) {
+    val liveInput = remember(inputMode) { { inputMode.value } }
+    // The on-screen Back arrow (small batch, owner 2026-12-01), greyed when Back has nowhere to go.
+    val canGoBack = shellCanGoBack(selected, previous, hub.canNavigateBack(), selection.active || hub.continuePicks.active)
+    CompositionLocalProvider(
+        LocalAdaptive provides adaptive, LocalLiveInput provides liveInput, LocalFocusVisible provides focusVisible.value,
+        LocalLibraryViews provides libraryViews,
+    ) {
+        Box(Modifier.fillMaxSize().background(theme.colors.base).followInputMode(inputMode).followFocusVisibility(focusVisible).dragAndDropTarget(shouldStartDragAndDrop = takesDrop, target = videoDrop)) {
             Row(Modifier.fillMaxSize()) {
                 // The rail by width (M3 design brief 5.2); the video's SwingPanel below keeps its one place in the tree.
                 if (!fullscreen && adaptive.navigation != NavigationShape.TopTabs) {
+                    val wideRail = adaptive.navigation == NavigationShape.WideRail
+                    val rail = railShape(wideRail, libraryViews.data)
+                    val fold = libraryViews.data.foldMenu
                     NavRail(
-                        wide = adaptive.navigation == NavigationShape.WideRail,
+                        canGoBack = canGoBack,
+                        onBack = { back() },
+                        wide = rail.wide,
                         selected = selected,
                         nowPlaying = nowPlaying,
                         onSelect = { go(it) },
                         onTogglePause = { embedded.togglePause() },
+                        artwork = portraits.progress,
+                        onArtwork = { settingsPage = "Artwork"; go(SETTINGS) },
+                        footer = if (rail.switch) ({ shownWide, labelAlpha ->
+                            FoldMenuSwitch(shownWide, fold, labelAlpha) { libraryViews.setFoldMenu(!fold) }
+                        }) else null,
                     )
                 }
                 Column(
@@ -634,23 +833,53 @@ private fun SkyWingDesktopShell(
                         fullscreen -> Modifier.weight(1f).fillMaxHeight()
                         playerShown -> Modifier.weight(1f).fillMaxHeight().padding(12.dp)
                         else -> Modifier.weight(1f).fillMaxHeight()
-                            .padding(start = adaptive.pagePadding, end = adaptive.pagePadding, top = 16.dp, bottom = 12.dp)
+                            .padding(
+                                start = pageStartPadding(adaptive.pagePadding, actorPage = selected == "Folders" && hub.onActorPage),
+                                end = adaptive.pagePadding, top = 16.dp, bottom = 12.dp,
+                            )
                     },
                 ) {
                     if (!fullscreen && adaptive.navigation == NavigationShape.TopTabs) {
-                        TopTabs(selected, nowPlaying, { go(it) }, Modifier.padding(bottom = 8.dp))
+                        TopTabs(selected, nowPlaying, { go(it) }, Modifier.padding(bottom = 8.dp),
+                            artwork = portraits.progress, onArtwork = { settingsPage = "Artwork"; go(SETTINGS) },
+                            canGoBack = canGoBack, onBack = { back() })
                     }
                     if (!fullscreen && !playerShown) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            CompositionLocalProvider(LocalCovers provides covers) { when (selected) {
+                            CompositionLocalProvider(LocalCovers provides covers, LocalSearchTargets provides searchTargets) { SectionEnter(selected) { when (selected) {
                                 "Home" -> HomeScreen(library, hub, history, playOne, { file, position -> openVideo(file, listOf(file), position) },
-                                    { go("Videos") }) { go("Files") }
-                                "Folders" -> FoldersScreen(library, organizer, hub, history, playOne, { renameTarget = it })
-                                "Videos" -> VideosScreen(library, organizer, hub, selection, history, playOne, { file, position -> openVideo(file, listOf(file), position) }, { renameTarget = it }) { go("Files") }
-                                "Files" -> FilesScreen(library, playOne, { renameTarget = it }) { filesBack.value = it }
+                                    { go("Videos") }, { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
+                                    organizer = organizer, marks = marks, onSetWatched = setWatched, onRename = { renameTarget = it },
+                                    onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
+                                    onHideFromContinue = hideFromContinue, onShowInContinue = showInContinue, onDelete = askDelete)
+                                "Folders" -> FoldersScreen(library, organizer, hub, history,
+                                    playOne,
+                                    { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } },
+                                    { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
+                                    { renameTarget = it },
+                                    setWatched, marks,
+                                    // new.json is written as it is called, so never on the screen thread.
+                                    onOpenedActor = { key -> playbackScope.launch(Dispatchers.IO) { runCatching { records.openedActor(key) } } },
+                                    // A back by Esc or Alt+← is keyboard use: the card focus lands on shows its ring (spec 5.4).
+                                    onKeyboardBack = { focusVisible.value = true }, onDelete = askDelete)
+                                "Videos" -> VideosScreen(library, organizer, hub, selection, history, playOne, { files -> files.firstOrNull()?.let { playQueue(it, files, autoNext = true) } }, { file, position -> openVideo(file, listOf(file), position) }, { renameTarget = it },
+                                    onAddFolder = { chooseVideoFolder()?.let { pendingFolder = it.absolutePath; go("Files") } },
+                                    onResumeQueue = { file, position, files, auto -> openVideo(file, files, position, autoNext = auto) },
+                                    onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue,
+                                    onShowInContinue = showInContinue, onDelete = askDelete)
+                                "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
+                                    onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
-                                    smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow) { go("Files") }
-                            } }
+                                    smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow,
+                                    openPage = settingsPage, onPageOpened = { settingsPage = null },
+                                    onResetPictures = { playbackScope.launch { runCatching { SkyWingReset.pictures(artwork, portraits) } } },
+                                    onResetEverything = onResetEverything,
+                                    // The page's Back arrow leaves for the section before, as Esc does.
+                                    leaveTo = SECTIONS.firstOrNull { it.id == previous }?.label,
+                                    onLeave = { go(previous) }) { go("Files") }
+                            } } }
+                            // A change that couldn't be saved: shown here only, so never over the video.
+                            SaveNotice(SaveTrouble.app, Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp))
                         }
                     }
                     FullscreenChrome(awtWindow, fullscreen, playerShown && chromeVisible, bottom = false) {
@@ -663,13 +892,18 @@ private fun SkyWingDesktopShell(
                     }
                     // Keep the AWT Canvas HWND alive across navigation. Removing SwingPanel
                     // destroys the native window while libmpv still renders into it.
-                    // A one-dp placeholder preserves the component's lifecycle in other pages.
+                    // On other pages it stays, 1 × 1 dp, left of the window where the window clips it (a strip under
+                    // the page drew a black line, M3 review); the same Canvas and HWND, so nothing is torn down.
                     SwingPanel(
-                        modifier = if (fullscreen || playerShown) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().height(1.dp),
+                        modifier = if (fullscreen || playerShown) Modifier.fillMaxWidth().weight(1f)
+                            else Modifier.width(1.dp).height(1.dp).offset(x = PARKED_VIDEO_OFFSET),
                         factory = {
                             Canvas().apply {
                                 background = java.awt.Color.BLACK
-                                isFocusable = true
+                                // Never the keyboard focus: the player's keys go through the window's key dispatcher,
+                                // and a click on the video that took the focus would keep Esc and the arrows from the
+                                // page's controls and menus after the player (M3 review).
+                                isFocusable = false
                                 videoCanvas = this
                                 SwingUtilities.invokeLater { embedded.attach(this) }
                             }
@@ -717,9 +951,28 @@ private fun SkyWingDesktopShell(
         }
         // The dialogs follow the same input mode: bigger targets after a touch.
         playbackProblem?.let { PlaybackProblemDialog(it) { playbackProblem = null } }
+        closeGuard?.asking?.let { loading ->
+            // The count goes on while the question is open.
+            CloseWhileLoadingDialog(portraits.progress ?: loading, onKeepOpen = closeGuard::answered) { closeGuard.answered(); onCloseAnyway() }
+        }
         if (smoothingMenu) SmoothingDialog(smoothingMode, smoothingStatus, ::selectSmoothing) { smoothingMenu = false }
         renameTarget?.let { file ->
             RenameVideoDialog(file, videoRenamer::rename) { renameTarget = null; historyRevision++ }
+        }
+        deleteTargets?.let { targets ->
+            DeleteDialog(targets, { files ->
+                try {
+                    videoDeleter.delete(files)
+                } finally {
+                    // Ticked videos that left the library leave the selections (the count would still have them), also
+                    // after a delete that stopped partway. The index is in memory once the delete has read it.
+                    val present = library.store.load().mapTo(HashSet()) { it.path.lowercase(java.util.Locale.ROOT) }
+                    val ticked = stillInLibrary(selection.paths, present)
+                    if (ticked.size != selection.paths.size) selection.set(ticked)
+                    val keys = stillInLibrary(hub.folderKeys, present, prefix = "file:")
+                    if (keys.size != hub.folderKeys.size) { if (keys.isEmpty()) hub.endFolderSelection() else hub.folderKeys = keys }
+                }
+            }) { deleteTargets = null; historyRevision++ }
         }
     }
     PerfFrameProbe()

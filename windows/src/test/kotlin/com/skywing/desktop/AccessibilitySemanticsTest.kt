@@ -13,6 +13,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -72,6 +73,14 @@ class AccessibilitySemanticsTest {
         compose.setContent { SkyIconButton(SkyIcon.Play, "Play", { clicks++ }) }
         compose.onNode(named("Play")).assert(role(Role.Button)).assert(noDescription).assertHasClickAction().performClick()
         assertEquals(1, clicks)
+    }
+
+    @Test fun anActorCardWithoutAPhotoIsNamedByTheActorNotTheInitials() {
+        compose.setContent {
+            FolderCard("Ava Stone", "2 videos", null, emptyList(), {}, actor = true, initials = actorInitials("Ava Stone"))
+        }
+        compose.onNode(role(Role.Button) and named("Ava Stone")).assertHasClickAction()
+        compose.onAllNodes(role(Role.Button) and named("AS")).assertCountEquals(0)
     }
 
     @Test fun iconButtonKeepsKeyboardFocusAndEnterActivation() {
@@ -224,11 +233,13 @@ class AccessibilitySemanticsTest {
     @Test fun settingsRowsAndThemesExposeRoles() {
         compose.setContent {
             androidx.compose.foundation.layout.Column {
-                SettingsRow(SkyIcon.Settings, "Appearance", "Theme", {})
                 ThemeChoice(skyThemes.first(), selected = true) {}
+                SettingsList(SettingsNavigation(), twoPanes = false)
             }
         }
-        compose.onNode(hasText("Appearance")).assert(role(Role.Button))
+        // One pane: each page is a button named by its title (the line under it is not part of the name).
+        compose.onNode(named("Appearance")).assert(role(Role.Button))
+        compose.onNode(named("Network drives")).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled))
         compose.onNode(hasText(skyThemes.first().label)).assert(role(Role.RadioButton)).assertIsSelected()
     }
 
@@ -256,14 +267,10 @@ class AccessibilitySemanticsTest {
     }
 
     @Test fun settingsCategoriesInTwoPanesAreTabsWithTheOpenOneSelected() {
-        compose.setContent {
-            androidx.compose.foundation.layout.Column {
-                SettingsListEntry(SkyIcon.Settings, "Appearance", selected = true) {}
-                SettingsListEntry(SkyIcon.Settings, "Playback", selected = false) {}
-            }
-        }
-        compose.onNodeWithText("Appearance").assert(role(Role.Tab)).assertIsSelected()
-        compose.onNodeWithText("Playback").assert(role(Role.Tab)).assertIsNotSelected()
+        val nav = SettingsNavigation().apply { openPage("Appearance") }
+        compose.setContent { SettingsList(nav, twoPanes = true) }
+        compose.onNode(named("Appearance")).assert(role(Role.Tab)).assertIsSelected()
+        compose.onNode(named("Playback")).assert(role(Role.Tab)).assertIsNotSelected()
     }
 
     @androidx.compose.runtime.Composable
