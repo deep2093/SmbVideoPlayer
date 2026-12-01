@@ -70,9 +70,9 @@ The library's own manifest (merged at build time) declares `GoBackend$VpnService
 
 1. In the official WireGuard app (or wherever you made it), export your working tunnel as a `.conf` file and put it
    somewhere the file picker can reach (Downloads, Drive, ...). Treat that file like a password.
-2. In this app: **Settings > Connection** should already hold `192.168.71.250` and your share.
+2. In this app: **Settings > Connection** should already hold `192.0.2.250` and your share.
 3. **Settings > VPN > Import .conf**, pick the file. Accept Android's VPN connection request when you first Connect.
-4. Make sure the peer's `AllowedIPs` includes `192.168.71.250` (for example `192.168.71.0/24`).
+4. Make sure the peer's `AllowedIPs` includes `192.0.2.250` (for example `192.0.2.0/24`).
 5. Turn on **Auto Connect VPN** if you want it.
 
 Notes:
@@ -126,7 +126,7 @@ Please treat it as an unbuilt change: expect to fix small compile errors on firs
 
 ## Known limitations
 
-- **Same-subnet look-alike.** The "directly reachable" test is a TCP 445 probe of `192.168.71.250`. On someone else's network that happens to use `192.168.71.x`, a different device could answer and the VPN would be skipped. Using a less common home subnet avoids this.
+- **Same-subnet look-alike.** The "directly reachable" test is a TCP 445 probe of `192.0.2.250`. On someone else's network that happens to use `192.0.2.x`, a different device could answer and the VPN would be skipped. Using a less common home subnet avoids this.
 - **Background work.** Library scans, thumbnails and file transfers run in WorkManager and use the tunnel only if it is already up; they do not start it.
 - **Process-bound.** The tunnel lives in the app's process. If Android kills the app (for example while it sits in the background), the tunnel goes with it and the next launch reconnects if Auto Connect is on.
 - **One VPN at a time** (Android limitation), as above.

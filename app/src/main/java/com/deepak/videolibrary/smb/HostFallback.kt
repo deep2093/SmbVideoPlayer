@@ -6,7 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Several addresses for one server, for routers that move the drive between addresses (for example
- * 192.168.71.250 and 192.168.71.249). The address that answered last is tried first next time.
+ * 192.0.2.250 and 192.0.2.249). The address that answered last is tried first next time.
  */
 object HostFallback {
     private const val SMB_PORT = 445
@@ -15,7 +15,7 @@ object HostFallback {
     /** Main address -> the address that answered last (for this run of the app). */
     private val answered = ConcurrentHashMap<String, String>()
 
-    /** "192.168.71.249, 192.168.71.248" (commas, semicolons, spaces or new lines) -> clean, distinct addresses. */
+    /** "192.0.2.249, 192.0.2.248" (commas, semicolons, spaces or new lines) -> clean, distinct addresses. */
     fun parse(text: String): List<String> = text
         .split(',', ';', ' ', '\n', '\t')
         .map { it.trim().removePrefix("smb://").substringBefore('/').substringBefore('\\') }

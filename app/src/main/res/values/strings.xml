@@ -41,7 +41,7 @@
     <string name="ui_dismiss_70afe9e" formatted="false">Dismiss</string>
     <string name="ui_domain_optional_a897f4b" formatted="false">Domain (optional)</string>
     <string name="ui_done_e9b450d" formatted="false">Done</string>
-    <string name="ui_e_g_192_168_71_250_9c9a185" formatted="false">e.g. 192.168.71.250</string>
+    <string name="ui_e_g_192_0_2_250_9c9a185" formatted="false">e.g. 192.0.2.250</string>
     <string name="ui_enable_diagnostics_bc3f246" formatted="false">Enable diagnostics</string>
     <string name="ui_enter_your_server_address_and_share_name_ebe83d7" formatted="false">Enter your server address and share name.</string>
     <string name="ui_export_f3e4fad" formatted="false">Export</string>

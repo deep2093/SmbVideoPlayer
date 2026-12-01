@@ -14,7 +14,7 @@ class ConfigTextTest {
 
         [Peer]
         PublicKey = PLACEHOLDER_PUBLIC
-        AllowedIPs = 192.168.71.0/24
+        AllowedIPs = 192.0.2.0/24
         Endpoint = vpn.example.invalid:51820
     """.trimIndent()
 
