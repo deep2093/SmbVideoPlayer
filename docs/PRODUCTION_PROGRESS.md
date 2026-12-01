@@ -182,8 +182,13 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
      sample videos from at most 12 folder listings; at least 3 and 80% found), and a **join** for a drive already
      added again under a new name (its history and watched marks are carried over, the newer one kept; the copy
      leaves the library and Network shares). A new drive at a moved share's old address is refused; "Keep them apart"
-     is remembered. Nothing is written to a share and no video is opened. Focused verify for every item 5 file PASS
-     1012/0/0 (2026-12-01 17:41; the verdict is INCOMPLETE only because `Main.kt` changed, so full mode is due).
+     is remembered. Nothing is written to a share and no video is opened. A whole-branch review found 1 critical and 7
+     important problems, all fixed with tests first (9eece05): Add and Update library now skip another moved share's
+     place; a running sync can't bring a joined copy back; a moves file that couldn't be read at start is never written
+     over; a share moved onto a server keeps that server's other addresses; a join whose history can't be read keeps
+     the copy; Change address says when Save would join another share; listings no longer ask the drive about each
+     file. 14 small points wait for later (moved-share notes outside the repo). Full verify PASS 1046/0/0
+     (2026-12-01 18:10, 24 min).
 - Practical notes: never run two Gradle runs in one worktree at once. A fresh worktree has no staged libmpv: put the
   pinned one in `windows/build/native-resources/windows` (see `TESTING-POLICY.md` and `FULLSCREEN-REGRESSION.md`) and
   check its hash before the full verify (m4-work has it, copied from batch-work, hash checked 2026-12-01). Some files are stored with CRLF line endings in the index
@@ -197,8 +202,8 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
 2. Items 1–5 of the M4 list above are done. Nothing on this branch is pushed.
 3. Next: record M4's results in `windows/docs/modernise/M4-RESULTS.md` and in this file. Any other item of the M4
    prompt (the Add network drive dialog and the rest) waits for the owner's yes.
-4. Before the phase ends: the full verify (`Main.kt` changed in items 4 and 5), and the owner's hand checks on the
-   laptop.
+4. Before the phase ends: the owner's hand checks on the laptop (the full verify passed after items 4 and 5, 1046/0/0
+   on 2026-12-01; run it again after any later code change).
    - Item 4: play from a switched-off drive (from a card, Continue watching, Next in full screen) and see the
      message name the drive; press Cancel or Esc on "Connecting to drive…"; then check that keyboard shortcuts, full
      screen exit and Alt+Tab still work. Not covered: a drive that drops while a video plays, and a drive that
