@@ -587,8 +587,10 @@ class AddDriveFlowTest {
 
     private fun role(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 
+    /** The whole name a screen reader hears is [name]: a field's text, or every text merged into the node (final review F6). */
     private fun named(name: String) = SemanticsMatcher("accessible name '$name'") {
-        (it.config.getOrNull(SemanticsProperties.EditableText) ?: it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull())?.text == name
+        it.config.getOrNull(SemanticsProperties.EditableText)?.text == name ||
+            it.config.getOrNull(SemanticsProperties.Text)?.map { text -> text.text } == listOf(name)
     }
 
     private fun described(label: String) = SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(label))
@@ -627,6 +629,7 @@ class AddDriveFlowTest {
         compose.onNodeWithText("Is this a new drive?").assertExists()
         compose.onNode(named("Add as another drive")).assert(role(Role.RadioButton)).assertIsSelected()
         compose.onNode(named("Replace USB")).assert(role(Role.RadioButton)).assertIsNotSelected()
+            .assert(described("""\\192.0.2.250\USB · 1,240 videos"""))
         compose.onNode(named("Replace Media")).assert(role(Role.RadioButton))
         compose.onNode(named("Add drive")).assert(role(Role.Button))
     }

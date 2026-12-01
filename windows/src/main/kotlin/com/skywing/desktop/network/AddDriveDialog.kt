@@ -72,6 +72,7 @@ import com.skywing.desktop.SkyIconView
 import com.skywing.desktop.SkyTooltip
 import com.skywing.desktop.WindowChrome
 import com.skywing.desktop.accessibleDescription
+import com.skywing.desktop.accessibleName
 import com.skywing.desktop.fingerScroll
 import com.skywing.desktop.focusRing
 import com.skywing.desktop.skyClickable
@@ -421,7 +422,10 @@ private fun ShareCard(name: String, selected: Boolean, enabled: Boolean, onSelec
     }
 }
 
-/** One New or replace choice: a round mark, its name, and the line under it (spec sketch). */
+/**
+ * One New or replace choice: a round mark, its name, and the line under it (spec sketch). A screen reader hears the
+ * name alone ("Replace USB", design 5.2) and the line as its description.
+ */
 @Composable
 private fun Choice(title: String, detail: String?, selected: Boolean, modifier: Modifier = Modifier, onSelect: () -> Unit) {
     val c = LocalSkyTheme.current.colors
@@ -431,6 +435,8 @@ private fun Choice(title: String, detail: String?, selected: Boolean, modifier: 
             .border(1.dp, if (selected) c.accent else c.stroke, shape)
             .pointerHoverIcon(PointerIcon.Hand).focusRing(shape)
             .selectable(selected, role = Role.RadioButton, onClick = onSelect)
+            .accessibleName(title)
+            .then(if (detail != null) Modifier.accessibleDescription(detail) else Modifier)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -438,7 +444,8 @@ private fun Choice(title: String, detail: String?, selected: Boolean, modifier: 
         Box(Modifier.size(18.dp).border(2.dp, if (selected) c.accent else c.textSecondary, CircleShape), contentAlignment = Alignment.Center) {
             if (selected) Box(Modifier.size(8.dp).clip(CircleShape).background(c.accent))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // The texts are drawn only: the row's own name and description above are what is read.
+        Column(Modifier.weight(1f).clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, color = c.text, style = MaterialTheme.typography.bodyMedium)
             if (detail != null) Text(detail, color = c.textSecondary, style = MaterialTheme.typography.bodySmall)
         }
