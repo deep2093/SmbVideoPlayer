@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -124,7 +125,7 @@ private fun SourceRow(
     var open by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().then(if (menu.isEmpty()) Modifier else Modifier.onRightClick { open = true })
-            .skyPanel(RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+            .skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -199,7 +200,7 @@ private fun LocalSources(library: LibraryModel, store: LocalFolderStore, pending
 
     val scroll = rememberScrollState()
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().padding(end = 14.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().padding(end = 14.dp).fingerScroll(scroll).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SkyButton("Add folder", { chooseVideoFolder()?.let { addFolder(it.absolutePath) } }, enabled = !scanning, icon = SkyIcon.Add)
             SkyButton("Scan again", { scan(folders) }, enabled = !scanning && folders.isNotEmpty(), primary = false, icon = SkyIcon.Refresh)
@@ -425,7 +426,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
             }
             val listState = rememberLazyListState()
             Box(Modifier.fillMaxWidth().weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize().padding(end = 14.dp), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize().padding(end = 14.dp).fingerScroll(listState), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(listing.entries, key = { it.file.absolutePath }) { entry ->
                     fun open() {
                         if (loading) return
@@ -436,7 +437,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
                     val options = { shareEntryMenu(entry.directory, ::open, { onRename(entry.file) }, delete?.let { { deleting = entry.file } }) }
                     Box {
                         Row(
-                            Modifier.fillMaxWidth().cardKeys(options) { menuOpen = true }.skyPanel(RoundedCornerShape(14.dp))
+                            Modifier.fillMaxWidth().cardKeys(options) { menuOpen = true }.skyPanel(RoundedCornerShape(SkyRadius.card))
                                 .skyClickable(::open, onLongClick = { if (!loading) menuOpen = true })
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,

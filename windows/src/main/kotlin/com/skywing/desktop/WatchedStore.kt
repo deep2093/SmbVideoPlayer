@@ -5,11 +5,25 @@ import com.google.gson.JsonObject
 import java.io.File
 import java.nio.file.Path
 
-/** The last seconds of a video: the resume list drops a video inside them, and they count as watched to the end. */
-internal const val FINISHED_TAIL_SECONDS = 30.0
+/**
+ * How much of a video, in percent, counts as watched to the end (small batch polish, owner 2026-12-01: "played fully
+ * like 85% or 90%"; 90% agreed; it was the last 30 s). Android counts its last 10 s, so the two apps differ here.
+ */
+internal const val WATCHED_PERCENT = 90
 
+/**
+ * Whether [position] of [duration] counts as watched to the end: the video is marked watched, Continue watching drops
+ * it, and Resume starts it from the beginning.
+ */
 internal fun finishedAt(position: Double, duration: Double): Boolean =
-    position.isFinite() && duration.isFinite() && duration > 0 && position >= duration - FINISHED_TAIL_SECONDS
+    position.isFinite() && duration.isFinite() && duration > 0 && position * 100 >= duration * WATCHED_PERCENT
+
+/**
+ * Whether a selection bar shows Mark as watched and Mark as unwatched, for [watched] of [videos] picked videos: each
+ * only when it would change something (small batch polish, owner: "mark unwatched button should only come if app can
+ * tell this videos already been played fully").
+ */
+internal fun watchedActions(watched: Int, videos: Int): Pair<Boolean, Boolean> = (watched < videos) to (watched > 0)
 
 /**
  * The videos watched to the end, kept on this PC in watched.json as `{"version":1,"watched":[{"path","at"}]}`.

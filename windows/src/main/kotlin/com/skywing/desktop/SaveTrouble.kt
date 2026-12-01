@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,7 +50,7 @@ internal fun SaveNotice(trouble: SaveTrouble, modifier: Modifier = Modifier) {
     if (!trouble.showing) return
     val theme = LocalSkyTheme.current
     Row(
-        modifier.skyPanel(RoundedCornerShape(16.dp), theme.menu).padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        modifier.skyPanel(RoundedCornerShape(SkyRadius.panel), theme.menu).padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

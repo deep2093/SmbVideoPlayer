@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -126,7 +127,7 @@ internal fun ArtworkPage(library: LibraryModel, organizer: Organizer, portraits:
 @Composable
 private fun ArtCard(title: String?, content: @Composable () -> Unit) {
     val theme = LocalSkyTheme.current
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         title?.let { Text(it, color = theme.ink, style = MaterialTheme.typography.titleMedium) }
         content()
     }
@@ -161,7 +162,7 @@ private fun ArtworkParts(art: ArtworkRepository, portraits: PortraitLookup, nav:
 
     val on = art.settings.enabled
     val waiting = remember(art.revision) { art.reviewQueue().size }
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(vertical = 4.dp)) {
         SettingAnchor("review-matches") {
             PartRow(
                 SkyIcon.Visibility, "Review matches",
@@ -196,7 +197,7 @@ private fun PartRow(icon: SkyIcon, title: String, line: String, badge: String?, 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(c.accentSubtle), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(SkyRadius.control)).background(c.accentSubtle), contentAlignment = Alignment.Center) {
             SkyIconView(icon, if (enabled) c.accent else c.textSecondary, size = 20.dp)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -206,7 +207,7 @@ private fun PartRow(icon: SkyIcon, title: String, line: String, badge: String?, 
         badge?.let {
             Text(
                 it, color = c.onAccent, style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(c.accent).padding(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier.clip(RoundedCornerShape(SkyRadius.control)).background(c.accent).padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }
         SkyIconView(end, c.textSecondary, size = 18.dp)
@@ -218,7 +219,7 @@ private fun PartRow(icon: SkyIcon, title: String, line: String, badge: String?, 
 private fun StatusLine(text: String, onStop: () -> Unit) {
     val theme = LocalSkyTheme.current
     Row(
-        Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.card)).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -460,7 +461,7 @@ private fun ThumbnailsCard(library: LibraryModel, onMessage: (String) -> Unit) {
             delay(3_000)
         }
     }
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val s = stats
         if (s == null) {
             Text("Counting…", color = theme.muted, style = MaterialTheme.typography.bodyMedium)

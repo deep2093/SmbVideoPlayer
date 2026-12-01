@@ -131,6 +131,19 @@ class PageViewsTest {
         assertEquals(first.data, again.data)
     }
 
+    // Small batch (owner, 2026-12-01): one Fold menu switch; the actor page's old pin is kept for an earlier SkyWing.
+    @Test
+    fun theFoldSwitchIsKeptAndTheOldPinTravelsUnchanged() {
+        val path = file()
+        Files.writeString(path, """{"version":1,"last":{},"pages":{},"keepMenuOpen":true}""")
+        val first = views(path = path)
+        first.setFoldMenu(true)
+        first.flush()
+        val again = views(path = path)
+        assertTrue(again.data.foldMenu)
+        assertTrue(again.data.keepMenuOpen, "an earlier SkyWing still finds its pin")
+    }
+
     @Test
     fun unreadableFileKeepsDefaultsAndWritesNothing() {
         val path = file()

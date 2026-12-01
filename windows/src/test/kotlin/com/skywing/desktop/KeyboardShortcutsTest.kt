@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -79,6 +81,10 @@ class KeyboardShortcutsTest {
     @Test fun thePageShowsEveryGroupAndFiltersAsYouType() {
         compose.setContent { Column { ShortcutsPage() } }
         SHORTCUT_GROUPS.forEach { compose.onNodeWithText(it.name).assertExists() }
+        // Small batch (owner, 2026-12-01): the filter is a search icon until it is opened.
+        compose.onNodeWithContentDescription("Filter shortcuts").assertDoesNotExist()
+        compose.onNodeWithText("Filter shortcuts").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Filter shortcuts").performTextInput("stop")
         compose.waitForIdle()
         compose.onNodeWithText("Stop").assertExists()

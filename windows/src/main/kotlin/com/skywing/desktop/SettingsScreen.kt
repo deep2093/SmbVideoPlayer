@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.LineShape
 import com.skywing.desktop.artwork.PortraitLookup
 import com.skywing.desktop.playback.SmoothingMode
 import com.skywing.desktop.playback.SmoothingStatus
@@ -49,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,8 +66,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** One page of Settings. A page that comes with a later milestone is shown, greyed and dashed, but doesn't open. */
-internal class SettingsPage(val title: String, val subtitle: String, val icon: SkyIcon, val later: Boolean = false)
+/**
+ * One page of Settings. A page that comes with a later milestone is shown, greyed and dashed, but doesn't open. A
+ * [dialog] row opens a popup instead of a page (Reset SkyWing).
+ */
+internal class SettingsPage(val title: String, val subtitle: String, val icon: SkyIcon, val later: Boolean = false, val dialog: Boolean = false)
 
 internal class SettingsGroup(val name: String, val pages: List<SettingsPage>)
 
@@ -99,6 +104,8 @@ internal val SETTINGS_GROUPS = listOf(
         listOf(
             SettingsPage("Performance", "Coming soon", SkyIcon.Computer, later = true),
             SettingsPage("About", "Version and licences", SkyIcon.Info),
+            // Owner, 2026-12-01: its own row under Help; it opens the two-choice popup.
+            SettingsPage("Reset SkyWing", "Pictures only, or everything", SkyIcon.Refresh, dialog = true),
         ),
     ),
 )
@@ -136,12 +143,31 @@ internal class SettingsNavigation {
     var picked by mutableStateOf(0)
 
     /** The search box, for Ctrl+F (always shown: from an open page Ctrl+F goes back to the list). */
-    val search = SearchBox().apply { shown = true }
+    val search = SearchBox(stayShown = true)
+
+    /**
+     * The pages shown before, newest last (null: the first page, which two panes show unasked), so Back with two panes
+     * goes to them (small batch polish, owner 2026-12-01: "no back button in setting still"). Kept while Settings is open.
+     */
+    private val visited = mutableStateListOf<String?>()
 
     fun openPage(title: String) {
+        // Two panes show the first page unasked (open is null), so choosing its row adds nothing to go back to.
+        if (title != (open ?: FIRST_PAGE)) visited += open
         open = title
         part = null
         target = null
+    }
+
+    /**
+     * What the page's Back arrow is called, for where it goes; null when it goes nowhere (no arrow). [shown] is the page
+     * the arrow sits on: with one pane a page still sliding out after Back keeps its arrow.
+     */
+    fun backLabel(listShown: Boolean, leaveTo: String?, shown: String? = open): String? = when {
+        part != null -> "Back to ${open ?: FIRST_PAGE}"
+        !listShown -> if (shown != null) "Back to Settings" else null
+        visited.isNotEmpty() -> "Back to ${visited.last() ?: FIRST_PAGE}"
+        else -> leaveTo?.let { "Back to $it" }
     }
 
     fun openPart(name: String) {
@@ -149,8 +175,18 @@ internal class SettingsNavigation {
         target = null
     }
 
-    /** A search result: its page and part, with the setting ringed and focused there. The search stays. */
+    /** The Reset SkyWing popup is showing. */
+    var askReset by mutableStateOf(false)
+
+    /**
+     * A search result: its page and part, with the setting ringed and focused there. The search stays. A row that opens
+     * a popup (Reset SkyWing) opens its popup.
+     */
     fun openSetting(entry: SettingEntry) {
+        if (SETTINGS_GROUPS.any { group -> group.pages.any { it.dialog && it.title == entry.page } }) {
+            askReset = true
+            return
+        }
         openPage(entry.page)
         entry.part?.let { openPart(it) }
         target = entry.id
@@ -181,18 +217,27 @@ internal class SettingsNavigation {
     }
 
     /**
-     * Back inside Settings: a part goes back to its page, and a page to the list when the list is hidden. True when it
-     * did, false to leave it to the shell.
+     * Back inside Settings: a part goes back to its page; with two panes a page goes to the page shown before it, and
+     * with one to the list. True when it did, false to leave it to the shell (which leaves Settings).
      */
     fun back(listShown: Boolean): Boolean {
         if (part != null) {
             upToPage()
             return true
         }
-        if (listShown || open == null) return false
+        if (listShown) {
+            if (visited.isEmpty()) return false
+            val before = visited.removeAt(visited.lastIndex)
+            open = before
+            target = null
+            returnTo = before ?: FIRST_PAGE
+            return true
+        }
+        if (open == null) return false
         returnTo = open
         open = null
         target = null
+        visited.clear()
         return true
     }
 }
@@ -218,11 +263,28 @@ internal fun SettingsScreen(
     onBackHandler: ((() -> Boolean)?) -> Unit = {},
     /** "Reset window size" in Appearance. */
     onResetWindow: () -> Unit = {},
+    /** A page to open now (the menu's artwork line opens Artwork); [onPageOpened] says it was. */
+    openPage: String? = null,
+    onPageOpened: () -> Unit = {},
+    /** The two choices of Help › Reset SkyWing. */
+    onResetPictures: () -> Unit = {},
+    onResetEverything: () -> Unit = {},
+    /** The section Back leaves Settings for ("Home"), named on the page's Back arrow; null: Back has nowhere to go. */
+    leaveTo: String? = null,
+    /** Leaves Settings for [leaveTo], as Esc does when Settings has nothing to go back to. */
+    onLeave: () -> Unit = {},
     onOpenFiles: () -> Unit,
 ) {
     val adaptive = LocalAdaptive.current
     val twoPanes = adaptive.settingsTwoPanes
     val nav = remember { SettingsNavigation() }
+    LaunchedEffect(openPage) {
+        val page = openPage ?: return@LaunchedEffect
+        nav.clearSearch()
+        nav.search.open = false
+        nav.openPage(page)
+        onPageOpened()
+    }
     val listShown by rememberUpdatedState(twoPanes)
     DisposableEffect(nav) {
         onBackHandler { nav.back(listShown) }
@@ -239,7 +301,7 @@ internal fun SettingsScreen(
     val pageContent: @Composable (String) -> Unit = { page -> key(nav.part) {
         val scroll = rememberScrollState()
         Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(end = 14.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxSize().padding(end = 14.dp).fingerScroll(scroll).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when (page) {
                     "Library and scanning" -> LibraryScanningPage(library, organizer, sync, onOpenFiles)
                     "Folder options" -> FoldersSettingsPage(organizer)
@@ -257,24 +319,32 @@ internal fun SettingsScreen(
     // Ctrl+F anywhere in Settings goes to its search box; an Esc nothing else used clears the search first.
     CompositionLocalProvider(LocalSettingsNavigation provides nav) {
         Box(Modifier.fillMaxSize().searchKey(nav.search)) {
-            if (twoPanes) SettingsTwoPanes(nav, pageContent) else SettingsOnePane(nav, pageContent)
+            if (twoPanes) SettingsTwoPanes(nav, leaveTo, onLeave, pageContent) else SettingsOnePane(nav, leaveTo, onLeave, pageContent)
         }
+    }
+    if (nav.askReset) {
+        ResetDialog(
+            onDismiss = { nav.askReset = false },
+            onPictures = { nav.askReset = false; onResetPictures() },
+            onEverything = { nav.askReset = false; onResetEverything() },
+        )
     }
 }
 
 /** From 900 dp: the list at the left and the chosen page beside it. */
 @Composable
-private fun SettingsTwoPanes(nav: SettingsNavigation, pageContent: @Composable (String) -> Unit) {
+private fun SettingsTwoPanes(nav: SettingsNavigation, leaveTo: String?, onLeave: () -> Unit, pageContent: @Composable (String) -> Unit) {
     val adaptive = LocalAdaptive.current
     val shown = nav.open ?: FIRST_PAGE
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(adaptive.pagePadding)) {
         SettingsList(nav, twoPanes = true, Modifier.width(adaptive.settingsListWidth).fillMaxHeight())
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SettingsBreadcrumb(nav, twoPanes = true, shown = shown)
+            SettingsBackRow(nav, twoPanes = true, leaveTo, onLeave, shown = shown)
             PageTitle(nav.part ?: shown)
             Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
-                // A page's own state (its scroll) starts again when another page is chosen.
-                key(shown) { pageContent(shown) }
+                // A page's own state (its scroll) starts again when another page is chosen, and the page (or part) fades
+                // and rises in as a section does (small batch polish: "make it animation and smooth").
+                SectionEnter(shown + "›" + nav.part.orEmpty()) { key(shown) { pageContent(shown) } }
             }
         }
     }
@@ -282,7 +352,7 @@ private fun SettingsTwoPanes(nav: SettingsNavigation, pageContent: @Composable (
 
 /** Narrower: the list is a page of its own, and each page slides in over it with a back arrow. */
 @Composable
-private fun SettingsOnePane(nav: SettingsNavigation, pageContent: @Composable (String) -> Unit) {
+private fun SettingsOnePane(nav: SettingsNavigation, leaveTo: String?, onLeave: () -> Unit, pageContent: @Composable (String) -> Unit) {
     AnimatedContent(
         targetState = nav.open,
         modifier = Modifier.fillMaxSize(),
@@ -298,14 +368,35 @@ private fun SettingsOnePane(nav: SettingsNavigation, pageContent: @Composable (S
             SettingsList(nav, twoPanes = false, Modifier.fillMaxSize())
         } else {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SkyIconButton(SkyIcon.Back, if (nav.part != null) "Back to $page" else "Back to Settings", { nav.back(listShown = false) })
-                    SettingsBreadcrumb(nav, twoPanes = false, shown = page)
-                }
+                SettingsBackRow(nav, twoPanes = false, leaveTo, onLeave, shown = page)
                 PageTitle(nav.part ?: page)
                 Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) { pageContent(page) }
             }
         }
+    }
+}
+
+/**
+ * The page's Back arrow and its breadcrumb, with one pane or two (small batch polish, owner 2026-12-01: "no back button
+ * in setting still"). The arrow goes where [SettingsNavigation.back] goes, else leaves Settings for [leaveTo] as Esc does,
+ * and is named for where it goes; with nowhere to go there is no arrow.
+ */
+@Composable
+internal fun SettingsBackRow(
+    nav: SettingsNavigation,
+    twoPanes: Boolean,
+    leaveTo: String?,
+    onLeave: () -> Unit,
+    shown: String? = nav.open ?: FIRST_PAGE.takeIf { twoPanes },
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        nav.backLabel(listShown = twoPanes, leaveTo = leaveTo, shown = shown)?.let { label ->
+            SkyIconButton(SkyIcon.Back, label, {
+                // One pane: a page sliding out after Back is no longer the open page, and its arrow does nothing.
+                if ((twoPanes || shown == nav.open) && !nav.back(listShown = twoPanes)) onLeave()
+            })
+        }
+        SettingsBreadcrumb(nav, twoPanes = twoPanes, shown = shown)
     }
 }
 
@@ -326,8 +417,7 @@ internal fun SettingsList(nav: SettingsNavigation, twoPanes: Boolean, modifier: 
     val shown = nav.open ?: FIRST_PAGE.takeIf { twoPanes }
     val scroll = rememberScrollState()
     Box(modifier) {
-        Column(Modifier.fillMaxWidth().padding(end = 14.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PageTitle("Settings", modifier = Modifier.padding(bottom = 8.dp))
+        Column(Modifier.fillMaxWidth().padding(end = 14.dp).fingerScroll(scroll).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SettingsSearchField(nav)
             if (nav.query.isNotBlank()) {
                 SettingsResults(nav)
@@ -337,8 +427,10 @@ internal fun SettingsList(nav: SettingsNavigation, twoPanes: Boolean, modifier: 
                     modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp).semantics { heading() },
                 )
                 group.pages.forEach { page ->
-                    SettingsListRow(page, selected = twoPanes && page.title == shown, tab = twoPanes, requesters.getValue(page.title)) {
-                        nav.openPage(page.title)
+                    // A popup row is a button, never the selected tab.
+                    SettingsListRow(page, selected = twoPanes && !page.dialog && page.title == shown, tab = twoPanes && !page.dialog,
+                        requesters.getValue(page.title)) {
+                        if (page.dialog) nav.askReset = true else nav.openPage(page.title)
                     }
                 }
             }
@@ -352,27 +444,30 @@ internal fun SettingsList(nav: SettingsNavigation, twoPanes: Boolean, modifier: 
 private fun SettingsListRow(page: SettingsPage, selected: Boolean, tab: Boolean, focus: FocusRequester, onClick: () -> Unit) {
     val c = LocalSkyTheme.current.colors
     val dashes = c.text.copy(alpha = 0.22f)
+    // The selected row has the page boxes' corner, and its icon tile sits 8 dp in with the corner that follows it
+    // (small batch polish, owner: "selected section highlighted borders radius should match main box radius").
+    val rowShape = RoundedCornerShape(SkyRadius.panel)
     val base = Modifier.fillMaxWidth().heightIn(min = maxOf(48.dp, LocalAdaptive.current.rowHeight))
-        .clip(RoundedCornerShape(SkyRadius.control))
+        .clip(rowShape)
         .background(if (selected) c.accentSubtle else Color.Transparent)
     val row = if (page.later) {
         base.drawBehind {
             val line = 1.dp.toPx()
             drawRoundRect(
-                dashes, cornerRadius = CornerRadius(SkyRadius.control.toPx()),
+                dashes, cornerRadius = CornerRadius(SkyRadius.panel.toPx()),
                 style = Stroke(line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
             )
         }.semantics(mergeDescendants = true) { disabled() }
     } else {
-        base.focusRequester(focus).skyClickable(onClick, role = if (tab) Role.Tab else Role.Button)
+        base.focusRequester(focus).skyClickable(onClick, role = if (tab) Role.Tab else Role.Button, ringShape = rowShape)
             .semantics { if (tab) this.selected = selected }
     }
     Row(
-        row.padding(horizontal = 10.dp, vertical = 4.dp),
+        row.padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(c.accentSubtle), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(32.dp).clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.panel, 8.dp))).background(c.accentSubtle), contentAlignment = Alignment.Center) {
             SkyIconView(page.icon, if (page.later) c.textSecondary else c.accent, size = 18.dp)
         }
         Column(Modifier.weight(1f)) {
@@ -452,7 +547,7 @@ private fun AppearancePage(current: SkyTheme, onTheme: (SkyTheme) -> Unit, onRes
 @Composable
 internal fun ThemeChoice(option: SkyTheme, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val theme = LocalSkyTheme.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(SkyRadius.card)
     Column(
         modifier.skyClickable(onClick, role = Role.RadioButton).semantics { this.selected = selected },
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -464,14 +559,14 @@ internal fun ThemeChoice(option: SkyTheme, selected: Boolean, modifier: Modifier
                 .padding(10.dp),
         ) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.width(36.dp).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(option.surface))
+                Box(Modifier.width(36.dp).fillMaxHeight().clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 8.dp))).background(option.surface))
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.width(70.dp).height(10.dp).clip(RoundedCornerShape(50)).background(option.accent))
+                    Box(Modifier.width(70.dp).height(10.dp).clip(LineShape).background(option.accent))
                     Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)).background(option.card))
-                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)).background(option.card))
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 8.dp))).background(option.card))
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 8.dp))).background(option.card))
                     }
-                    Box(Modifier.fillMaxWidth(0.6f).height(6.dp).clip(RoundedCornerShape(50)).background(option.muted))
+                    Box(Modifier.fillMaxWidth(0.6f).height(6.dp).clip(LineShape).background(option.muted))
                 }
             }
         }
@@ -489,7 +584,7 @@ internal fun LibraryScanningPage(library: LibraryModel, organizer: Organizer, sy
     val theme = LocalSkyTheme.current
     val pc = library.all.count { it.sourceType == "PC" }
     val network = library.all.count { it.sourceType == "SMB" }
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("${library.all.size} videos in your library", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         Text("$pc on this PC  ·  $network on network shares", color = theme.muted, style = MaterialTheme.typography.bodyMedium)
         val data = organizer.data
@@ -529,7 +624,7 @@ internal fun FoldersSettingsPage(organizer: Organizer) {
     val theme = LocalSkyTheme.current
     val prefs = organizer.data.prefs
     SettingAnchor("folder-tabs") {
-        Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Folder tabs", color = theme.ink, style = MaterialTheme.typography.titleMedium)
             Text("Choose which tabs Folders shows and their order. At least one stays on. Hold a tab to rename it.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
             FolderTabs.arranged(prefs.tabs).forEach { tab ->
@@ -570,7 +665,7 @@ private fun FileNameRules(organizer: Organizer) {
             Triple("Virtual folders", prefs.virtualRules) { rules: GroupingSwitches -> organizer.updatePrefs { it.copy(virtualRules = rules) } },
             Triple("Custom folders", prefs.customRules) { rules: GroupingSwitches -> organizer.updatePrefs { it.copy(customRules = rules) } },
         ).forEach { (title, rules, save) ->
-            Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = theme.ink, style = MaterialTheme.typography.titleMedium)
                 SwitchRow("Stop at the first hyphen", "Only the text before the first \"-\" names the folder.", rules.stopAtHyphen) { save(rules.copy(stopAtHyphen = it)) }
                 SwitchRow("Split at commas", "Each name before the hyphen gets its own folder; the video is listed in each.", rules.splitAtCommas) { save(rules.copy(splitAtCommas = it)) }
@@ -617,7 +712,7 @@ internal fun PagesAndCardsPage(organizer: Organizer) {
     val theme = LocalSkyTheme.current
     val prefs = organizer.data.prefs
     val views = LocalLibraryViews.current
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Grid columns", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         Text(
             "Auto fits as many cards as the window allows. Each page's View menu sets the card shape.",
@@ -652,7 +747,7 @@ internal fun PagesAndCardsPage(organizer: Organizer) {
         }
     }
     val layouts = listOf(ActorLayout.HEADER to "Header", ActorLayout.STUDIO to "Studio")
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Actor page layout", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         Text(
             "Header folds into a slim bar as the videos scroll. Studio keeps a small header with Continue watching and Up next.",
@@ -723,7 +818,7 @@ private fun AboutPage() {
 private fun ScanningPanels(library: LibraryModel, sync: LibrarySync) {
     val theme = LocalSkyTheme.current
     var showProblems by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Automatic sync", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         SettingAnchor("rescan-automatically") {
             SwitchRow(
@@ -738,7 +833,7 @@ private fun ScanningPanels(library: LibraryModel, sync: LibrarySync) {
             color = theme.muted, style = MaterialTheme.typography.bodySmall,
         )
     }
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Library scan", color = theme.ink, style = MaterialTheme.typography.titleMedium)
         val pc = library.all.count { it.sourceType == "PC" }
         val shares = library.all.filter { it.sourceType == "SMB" }

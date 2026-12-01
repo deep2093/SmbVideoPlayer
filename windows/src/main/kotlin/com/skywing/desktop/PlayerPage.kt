@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +38,7 @@ private val PLAYER_MUTED = Color.White.copy(alpha = 0.7f)
 @Composable
 internal fun PlayerTopBar(title: String, queueLabel: String?, onBack: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+        modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = SkyRadius.panel, topEnd = SkyRadius.panel))
             .background(Brush.verticalGradient(listOf(Color(0xFF020307), Color(0xE6070B14))))
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -58,7 +59,7 @@ internal fun PlayerTopBar(title: String, queueLabel: String?, onBack: () -> Unit
 @Composable
 private fun TextControl(label: String, description: String, onClick: () -> Unit, enabled: Boolean = true) {
     Box(
-        Modifier.size(width = 48.dp, height = 40.dp).clip(RoundedCornerShape(50))
+        Modifier.size(width = 48.dp, height = 40.dp).clip(RoundedCornerShape(SkyRadius.control))
             .skyClickable(onClick, enabled = enabled, role = Role.Button)
             .accessibleName(description),
         contentAlignment = Alignment.Center,
@@ -105,7 +106,7 @@ internal fun PlayerControls(
     val theme = LocalSkyTheme.current
     val hasDuration = duration > 0
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp))
+        modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = SkyRadius.panel, bottomEnd = SkyRadius.panel))
             .background(Brush.verticalGradient(listOf(Color(0xE6070B14), Color(0xFF020307))))
             .padding(horizontal = 20.dp, vertical = 8.dp),
     ) {

@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.AfterTest
@@ -62,14 +63,32 @@ class WatchedStoreTest {
         assertTrue(watched.load().isEmpty())
     }
 
-    @Test fun finishedAtBoundary() {
-        assertTrue(finishedAt(970.0, 1000.0))
-        assertFalse(finishedAt(969.9, 1000.0))
+    // Small batch polish (owner, 2026-12-01: "played fully like 85% or 90%"; 90% agreed): watched at 90% of the length.
+    @Test fun finishedAtNinetyPercent() {
+        assertTrue(finishedAt(900.0, 1000.0))
+        assertFalse(finishedAt(899.9, 1000.0))
         assertFalse(finishedAt(10.0, 0.0))
         assertFalse(finishedAt(Double.NaN, 1000.0))
-        // The rule is the last 30 seconds, whatever the length.
-        assertTrue(finishedAt(7170.0, 7200.0))
-        assertFalse(finishedAt(7169.9, 7200.0))
+        // A two-hour film counts at its end credits, a one-minute clip at 54 s.
+        assertTrue(finishedAt(6480.0, 7200.0))
+        assertFalse(finishedAt(6479.9, 7200.0))
+        assertTrue(finishedAt(54.0, 60.0))
+        assertFalse(finishedAt(53.9, 60.0))
+    }
+
+    @Test fun continueWatchingDropsAVideoPastNinetyPercent() {
+        val history = WindowsPlaybackHistoryStore(folder.resolve("history.json")) { null }
+        history.saveProgress(video("Kept.mkv"), 800.0, 1_000.0)
+        history.saveProgress(video("Done.mkv"), 910.0, 1_000.0)
+
+        assertEquals(listOf("Kept.mkv"), history.load().map { File(it.path).name })
+    }
+
+    @Test fun markAsWatchedAndUnwatchedShowOnlyWhenTheyChangeSomething() {
+        assertEquals(true to false, watchedActions(watched = 0, videos = 3))
+        assertEquals(true to true, watchedActions(watched = 1, videos = 3))
+        assertEquals(false to true, watchedActions(watched = 3, videos = 3))
+        assertEquals(false to false, watchedActions(watched = 0, videos = 0))
     }
 
     @Test fun historyForgetRemovesTheResumeRecord() {

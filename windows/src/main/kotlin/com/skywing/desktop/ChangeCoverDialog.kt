@@ -1,5 +1,7 @@
 package com.skywing.desktop
 
+import androidx.compose.foundation.shape.CircleShape
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -7,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -346,7 +349,7 @@ internal fun ChangeCoverDialog(target: CoverTarget, onDismiss: () -> Unit) {
         ) {
             val scroll = rememberScrollState()
             Column(
-                Modifier.fillMaxSize().padding(end = 14.dp).verticalScroll(scroll).padding(18.dp),
+                Modifier.fillMaxSize().padding(end = 14.dp).fingerScroll(scroll).verticalScroll(scroll).padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Change cover", color = theme.ink, style = MaterialTheme.typography.titleLarge)
@@ -547,8 +550,8 @@ private fun SearchRow(query: String, onQuery: (String) -> Unit, choices: List<St
 private fun DropZone(busy: Boolean, onPaste: () -> Unit) {
     val theme = LocalSkyTheme.current
     Column(
-        Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(18.dp))
-            .border(2.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+        Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(SkyRadius.panel))
+            .border(2.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(SkyRadius.panel))
             .background(theme.card.copy(alpha = 0.25f)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
@@ -654,8 +657,8 @@ private fun FramePicker(video: WindowsMediaEntry, busy: Boolean, run: (suspend (
             position = (next / length * 100.0).toFloat().coerceIn(0f, 99f)
         }
     }
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.width(570.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(theme.card), contentAlignment = Alignment.Center) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.width(570.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(SkyRadius.card)).background(theme.card), contentAlignment = Alignment.Center) {
             val bitmap = remember(frame) { frame?.toComposeImageBitmap() }
             if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             if (loading) CircularProgressIndicator(Modifier.size(28.dp), color = theme.accent)
@@ -699,7 +702,7 @@ private fun PhotoCollageTab(
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         repeat(PhotoCollage.MAX_PHOTOS) { index ->
             val picture = collage.getOrNull(index)
-            Box(Modifier.size(110.dp).clip(RoundedCornerShape(12.dp)).background(theme.card), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(110.dp).clip(RoundedCornerShape(SkyRadius.card)).background(theme.card), contentAlignment = Alignment.Center) {
                 if (picture != null) {
                     val bitmap = remember(picture) { picture.toComposeImageBitmap() }
                     Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -785,7 +788,7 @@ private fun StashDbTab(
     SearchRow(query, onQuery, choices, "Search StashDB", enabled = !busy) { search(it, next = false) }
     results?.forEach { candidate ->
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(theme.surface)
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(SkyRadius.card)).background(theme.surface)
                 .skyClickable({
                     val url = candidate.imageUrl
                     when {
@@ -824,7 +827,7 @@ private fun PhotoChoice(candidate: PerformerCandidate, trusted: Set<String>, ena
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         candidate.images.drop(page * perPage).take(perPage).forEach { url ->
-            Box(Modifier.width(120.dp).aspectRatio(3f / 4f).clip(RoundedCornerShape(12.dp)).skyClickable({ onChoose(url) }, enabled = enabled)) {
+            Box(Modifier.width(120.dp).aspectRatio(3f / 4f).clip(RoundedCornerShape(SkyRadius.card)).skyClickable({ onChoose(url) }, enabled = enabled)) {
                 RemoteThumb(url, trusted, Modifier.fillMaxSize())
             }
         }
@@ -842,7 +845,7 @@ private fun PhotoChoice(candidate: PerformerCandidate, trusted: Set<String>, ena
 internal fun RemoteThumb(url: String?, trusted: Set<String>, modifier: Modifier) {
     val theme = LocalSkyTheme.current
     val picture by produceState<ImageBitmap?>(null, url) { value = url?.let { RemotePictures.load(it, trusted) } }
-    Box(modifier.clip(RoundedCornerShape(10.dp)).background(theme.card), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(RoundedCornerShape(SkyRadius.card)).background(theme.card), contentAlignment = Alignment.Center) {
         picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: SkyIconView(SkyIcon.Image, theme.muted, size = 20.dp)
     }
 }
@@ -857,26 +860,28 @@ private fun VideoChooser(title: String, videos: List<WindowsMediaEntry>, max: In
         SkyButton("Cancel", onDismiss, primary = false)
         SkyButton("Use ${chosen.size}", { onDone(chosen.toList()) }, enabled = chosen.isNotEmpty(), icon = SkyIcon.Check)
     }
+    val pick = rememberLazyGridState()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(160.dp),
-        modifier = Modifier.fillMaxWidth().height(520.dp),
+        state = pick,
+        modifier = Modifier.fillMaxWidth().height(520.dp).fingerScroll(pick),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(videos.take(500), key = { it.path.lowercase() }) { video ->
             val index = chosen.indexOf(video)
             Column(
-                Modifier.clip(RoundedCornerShape(12.dp))
-                    .border(2.dp, if (index >= 0) theme.accent else theme.ink.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                Modifier.clip(RoundedCornerShape(SkyRadius.card))
+                    .border(2.dp, if (index >= 0) theme.accent else theme.ink.copy(alpha = 0.12f), RoundedCornerShape(SkyRadius.card))
                     .skyClickable({ if (index >= 0) chosen.remove(video) else if (chosen.size < max) chosen.add(video) })
                     .padding(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp))) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 6.dp)))) {
                     Thumb(video.file, video.modified, Modifier.fillMaxSize())
                     if (index >= 0) {
                         Box(
-                            Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp).clip(RoundedCornerShape(50)).background(theme.accent),
+                            Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp).clip(CircleShape).background(theme.accent),
                             contentAlignment = Alignment.Center,
                         ) { Text("${index + 1}", color = theme.onAccent, style = MaterialTheme.typography.labelMedium) }
                     }
@@ -932,7 +937,7 @@ internal fun PositionStep(image: SkiaImage, saving: Boolean, onCancel: () -> Uni
 private fun CropPreview(bitmap: ImageBitmap, aspect: Float, fx: Float, fy: Float, zoom: Float) {
     val theme = LocalSkyTheme.current
     val window = CoverCrop.rect(bitmap.width, bitmap.height, aspect, fx, fy, zoom)
-    Canvas(Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(14.dp)).background(theme.card)) {
+    Canvas(Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(SkyRadius.card)).background(theme.card)) {
         // Draw the picture so the chosen window fills the box; outside the picture stays dark (blurred when saved).
         val scale = size.width / window.width
         drawImage(

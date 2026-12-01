@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.LineShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -324,7 +325,7 @@ internal fun SkyChip(
     val lens by animateColorAsState(if (selected) theme.colors.accentSubtle else Color.Transparent, animationSpec = SkyMotion.fast())
     val ink = if (selected) theme.accent else theme.ink
     Row(
-        modifier.heightIn(min = LocalAdaptive.current.minTarget - 8.dp).clip(RoundedCornerShape(6.dp)).background(lens)
+        modifier.heightIn(min = LocalAdaptive.current.minTarget - 8.dp).clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 4.dp))).background(lens)
             .skyClickable(onClick, onLongClick, role = Role.Tab).semantics { this.selected = selected }
             .then(if (name != null && name != text) Modifier.accessibleName(name) else Modifier)
             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -348,7 +349,7 @@ internal fun SkySegmented(labels: List<String>, selected: Int, onSelect: (Int) -
 @Composable
 internal fun SkyChipBar(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalSkyTheme.current.colors
-    val shape = RoundedCornerShape(SkyRadius.control)
+    val shape = RoundedCornerShape(SkyRadius.card)
     Row(
         modifier.clip(shape).background(c.control.copy(alpha = 0.6f)).border(1.dp, c.stroke, shape).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -374,18 +375,83 @@ internal fun SkyIconButton(
     val theme = LocalSkyTheme.current
     val color = (tint ?: theme.ink).let { if (enabled) it else it.copy(alpha = 0.35f) }
     val shape = if (outlined) CircleShape else RoundedCornerShape(SkyRadius.control)
-    // The tooltip says what an icon-only button does (plan 6.3); the accessible name stays on the button.
+    val held = remember { mutableStateOf(false) }
+    // The tooltip says what an icon-only button does (plan 6.3); the accessible name stays on the button. A finger's
+    // hold shows it too (small batch polish).
     TooltipArea(tooltip = { SkyTooltip(description) }, delayMillis = 600) {
         Box(
             modifier
                 .size(box)
                 .clip(shape)
                 .then(if (outlined) Modifier.border(2.dp, color, CircleShape) else Modifier)
+                .fingerHoldName(held)
                 .skyClickable(onClick, enabled = enabled, role = Role.Button, ringShape = shape)
                 .accessibleName(description),
             contentAlignment = Alignment.Center,
         ) {
             SkyIconView(icon, color, size = glyph)
+            HeldName(description, held.value)
+        }
+    }
+}
+
+/**
+ * Play as a round accent icon (small batch, owner 2026-12-01: "Make play button just icon"). [name] ("Play all", "Play
+ * newest", "Resume (12:34)") is its tooltip and what screen readers hear. As big as a touch target with a finger.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun PlayIconButton(name: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    val c = LocalSkyTheme.current.colors
+    val held = remember { mutableStateOf(false) }
+    TooltipArea(tooltip = { SkyTooltip(name) }, delayMillis = 600) {
+        Box(
+            modifier.size(LocalAdaptive.current.minTarget).clip(CircleShape)
+                .background(if (enabled) c.accent else c.control.copy(alpha = 0.5f))
+                .fingerHoldName(held)
+                .skyClickable(onClick, enabled = enabled, role = Role.Button, ringShape = CircleShape)
+                .accessibleName(name),
+            contentAlignment = Alignment.Center,
+        ) {
+            SkyIconView(SkyIcon.Play, if (enabled) c.onAccent else c.textDisabled, size = 22.dp)
+            HeldName(name, held.value)
+        }
+    }
+}
+
+/**
+ * A round icon button with a thin ring, as big as a touch target (small batch polish, owner 2026-12-01: the selection
+ * bars are "Icons only", and Shuffle is an icon everywhere). [name] is its tooltip, what a finger's hold shows, and what
+ * screen readers hear. [danger] draws it in the danger colour (Delete).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun RoundIconButton(
+    icon: SkyIcon,
+    name: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalSkyTheme.current.colors
+    val held = remember { mutableStateOf(false) }
+    val tint = when {
+        !enabled -> c.textDisabled
+        danger -> c.danger
+        else -> c.text
+    }
+    TooltipArea(tooltip = { SkyTooltip(name) }, delayMillis = 600) {
+        Box(
+            modifier.size(LocalAdaptive.current.minTarget).clip(CircleShape)
+                .border(1.dp, if (danger && enabled) c.danger.copy(alpha = 0.6f) else c.stroke, CircleShape)
+                .fingerHoldName(held)
+                .skyClickable(onClick, enabled = enabled, role = Role.Button, ringShape = CircleShape)
+                .accessibleName(name),
+            contentAlignment = Alignment.Center,
+        ) {
+            SkyIconView(icon, tint, size = 20.dp)
+            HeldName(name, held.value)
         }
     }
 }
@@ -643,7 +709,7 @@ private fun BoxScope.VideoBadgeMarks(badges: VideoBadges, small: Boolean) {
         if (badges.new) {
             Text(
                 "New", color = theme.onAccent, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(theme.accent).padding(horizontal = 6.dp, vertical = 1.dp),
+                modifier = Modifier.clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, edge))).background(theme.accent).padding(horizontal = 6.dp, vertical = 1.dp),
             )
         }
         if (badges.watched) {
@@ -656,7 +722,7 @@ private fun BoxScope.VideoBadgeMarks(badges: VideoBadges, small: Boolean) {
         Text(
             formatClock(length), color = Color.White, fontSize = 11.sp, lineHeight = 14.sp,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = edge, bottom = edge).clearAndSetSemantics {}
-                .clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 5.dp, vertical = 1.dp),
+                .clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, edge))).background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 5.dp, vertical = 1.dp),
         )
     }
 }
@@ -747,7 +813,7 @@ internal fun UndoNotice(text: String, onUndo: () -> Unit, onGone: () -> Unit, mo
     val alpha by animateFloatAsState(if (shown) 1f else 0f, SkyMotion.fast())
     Row(
         modifier.graphicsLayer { this.alpha = alpha }.hoverable(pointer).onFocusChanged { focused = it.hasFocus }
-            .skyPanel(RoundedCornerShape(50), theme.menu).padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            .skyPanel(RoundedCornerShape(SkyRadius.card), theme.menu).padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -844,7 +910,7 @@ private fun CardFrame(
         }
     if (listMode) {
         Row(frame.padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            picture(Modifier.width(if (aspect < 1f) 72.dp else 128.dp).aspectRatio(aspect).clip(RoundedCornerShape(10.dp)))
+            picture(Modifier.width(if (aspect < 1f) 72.dp else 128.dp).aspectRatio(aspect).clip(RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 6.dp))))
             Column(Modifier.weight(1f)) { text(active) }
         }
     } else {
@@ -957,7 +1023,7 @@ private fun MenuRows(actions: List<MenuAction>, onChoose: (MenuAction) -> Unit, 
                 ) {
                     val focus = LocalFocusManager.current
                     Surface(
-                        shape = MenuDefaults.shape,
+                        shape = RoundedCornerShape(SkyRadius.card),
                         color = MenuDefaults.containerColor,
                         tonalElevation = MenuDefaults.TonalElevation,
                         shadowElevation = MenuDefaults.ShadowElevation,
@@ -983,7 +1049,7 @@ private fun MenuRows(actions: List<MenuAction>, onChoose: (MenuAction) -> Unit, 
                                 }
                                 .padding(vertical = MENU_PAD_TOP)
                                 .width(IntrinsicSize.Max)
-                                .verticalScroll(rememberScrollState()),
+                                .then(rememberScrollState().let { s -> Modifier.fingerScroll(s).verticalScroll(s) }),
                         ) {
                             MenuRows(item.children, onChoose, onClose = { open = null; tookFocus(self) }, first = inside)
                         }
@@ -1034,7 +1100,7 @@ private fun MenuRow(item: MenuAction, height: Dp, onHover: () -> Unit, onClick: 
         item.danger -> theme.colors.danger
         else -> theme.ink
     }
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(SkyRadius.inner(SkyRadius.card, 4.dp))
     Row(
         modifier.widthIn(min = 200.dp).fillMaxWidth().height(height).clip(shape)
             .background(if ((hovered || focused) && item.enabled) theme.colors.control else Color.Transparent)
@@ -1102,16 +1168,26 @@ internal fun SkyDropdown(label: String, value: String, options: List<String>, on
 /** The accessible name of [OverflowButtons]' ⋮ button. */
 internal const val MORE_ACTIONS = "More actions"
 
+/** Whether a selection bar shows Select all: while something on the page isn't picked (there is no Unselect all; the ✕ ends selecting). */
+internal fun selectAllShown(picked: Int, total: Int): Boolean = total > 0 && picked < total
+
+/** Whether [action] is drawn in the danger colour: Delete, which can't be undone. */
+internal fun dangerAction(action: MenuAction): Boolean = action.label.removeSuffix("…") == "Delete"
+
 /**
  * [actions] as buttons in one line, at the end of the space they get. Those that don't fit go, from the last one back,
- * into a ⋮ menu after the ones shown (owner, 2026-11-29: the selection bars were cut off in a smaller window).
- * [accent] is the label drawn as the page's main action.
+ * into a ⋮ menu after the ones shown (owner, 2026-11-29: the selection bars were cut off in a smaller window). An action
+ * with an icon is a round icon named for it (small batch polish, owner 2026-12-01: "Icons only"); the ⋮ menu keeps the
+ * words. [accent] is the label drawn as the page's main action when it has no icon.
  */
 @Composable
 internal fun OverflowButtons(actions: List<MenuAction>, modifier: Modifier = Modifier, accent: String? = null, gap: Dp = 8.dp) {
     @Composable
-    fun button(action: MenuAction, enabled: Boolean, onClick: () -> Unit) =
-        SkyButton(action.label, onClick, enabled = enabled, primary = action.label == accent, icon = action.icon)
+    fun button(action: MenuAction, enabled: Boolean, onClick: () -> Unit) {
+        val icon = action.icon
+        if (icon != null) RoundIconButton(icon, action.label, onClick, enabled = enabled, danger = dangerAction(action))
+        else SkyButton(action.label, onClick, enabled = enabled, primary = action.label == accent)
+    }
     SubcomposeLayout(modifier) { constraints ->
         val gapPx = gap.roundToPx()
         // Copies that are only measured: never placed, disabled (so never focused) and without semantics.
@@ -1191,7 +1267,7 @@ internal fun SkyScrollbar(
         style = ScrollbarStyle(
             minimalHeight = 40.dp,
             thickness = 8.dp,
-            shape = RoundedCornerShape(4.dp),
+            shape = LineShape,
             hoverDurationMillis = 200,
             unhoverColor = theme.ink.copy(alpha = 0.28f),
             hoverColor = theme.ink.copy(alpha = 0.55f),

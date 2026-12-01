@@ -134,6 +134,12 @@ internal val LocalAdaptive = staticCompositionLocalOf { Adaptive(1280.dp, InputM
  */
 internal val LocalLiveInput = staticCompositionLocalOf<() -> InputMode> { { InputMode.Mouse } }
 
+/**
+ * Whether the press arriving now is a finger that Windows turned into mouse input (small batch: finger scroll). Asked
+ * at each press, in any window, so it never waits for [followInputMode]; tests replace it.
+ */
+internal val LocalFingerPress = staticCompositionLocalOf<() -> Boolean> { { WindowsCursor.suppressed() } }
+
 /** Whether the keyboard is in use, so the focused control shows its ring (M3 design brief 5.7). */
 internal val LocalFocusVisible = compositionLocalOf { false }
 

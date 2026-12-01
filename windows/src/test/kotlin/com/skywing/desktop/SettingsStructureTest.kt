@@ -42,7 +42,7 @@ class SettingsStructureTest {
                 "Library and scanning", "Folder options", "Artwork", "Network drives",
                 "Appearance", "Pages and cards",
                 "Playback", "Keyboard shortcuts",
-                "Performance", "About",
+                "Performance", "About", "Reset SkyWing",
             ),
             SETTINGS_GROUPS.flatMap { group -> group.pages.map { it.title } },
         )
@@ -61,6 +61,16 @@ class SettingsStructureTest {
         assertEquals("Pages and cards", nav.open)
     }
 
+    // Small batch (owner, 2026-12-01: Reset SkyWing gets its "Own row under Help"): the row opens the popup, no page.
+    @Test fun helpEndsWithResetSkyWingWhichOpensThePopup() {
+        val nav = SettingsNavigation()
+        compose.setContent { SettingsList(nav, twoPanes = true) }
+        compose.onNodeWithText("Reset SkyWing").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals(true, nav.askReset)
+        assertNull(nav.open)
+    }
+
     @Test fun backFromAPartGoesToItsPageThenToTheList() {
         val nav = SettingsNavigation()
         nav.openPage("Artwork")
@@ -70,7 +80,12 @@ class SettingsStructureTest {
         assertEquals("Artwork", nav.open)
         assertNull(nav.part)
         assertEquals("Online matching", nav.returnTo)
+        // Two panes go back to the page before, here the first page (small batch polish: "no back button in setting still").
+        assertEquals(true, nav.back(listShown = true))
+        assertNull(nav.open)
         assertEquals(false, nav.back(listShown = true))
+        // One pane: the page goes back to the list.
+        nav.openPage("Artwork")
         assertEquals(true, nav.back(listShown = false))
         assertNull(nav.open)
         assertEquals("Artwork", nav.returnTo)

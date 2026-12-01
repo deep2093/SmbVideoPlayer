@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -117,9 +118,14 @@ private val RIGHT_COLUMN = setOf("Player", "Review window", "Change picture wind
 internal fun ShortcutsPage() {
     val theme = LocalSkyTheme.current
     var filter by remember { mutableStateOf("") }
+    val box = remember { SearchBox() }
     SettingAnchor("keyboard-shortcuts") {
-        Text("The Player keys come from the same list the player uses, so they always match.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
-        SkyField(filter, { filter = it }, "Filter shortcuts", Modifier.fillMaxWidth(), leading = SkyIcon.Search)
+        // The filter is a search icon that slides open, like every page's search (owner, 2026-12-01).
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("The Player keys come from the same list the player uses, so they always match.", color = theme.muted,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            SearchButton(box, filter, { filter = it }, "Filter shortcuts")
+        }
     }
     val shown = filterShortcuts(filter)
     if (shown.isEmpty()) {
@@ -144,7 +150,7 @@ internal fun ShortcutsPage() {
 @Composable
 private fun ShortcutPanel(group: ShortcutGroup) {
     val c = LocalSkyTheme.current.colors
-    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(20.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(group.name, color = c.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         group.rows.forEach { row ->
             // One line for a screen reader: the keys, then what they do.
@@ -168,7 +174,7 @@ private fun ShortcutPanel(group: ShortcutGroup) {
 @Composable
 private fun KeyCap(key: String) {
     val c = LocalSkyTheme.current.colors
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(SkyRadius.control)
     Text(
         key, color = c.text, style = MaterialTheme.typography.labelMedium,
         modifier = Modifier.clip(shape).background(c.layer3).border(1.dp, c.stroke, shape).padding(horizontal = 6.dp, vertical = 2.dp),

@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -416,6 +417,9 @@ internal fun ActorPage(
                         (key == SelectionBarFocus && hub.folderPage != page)
                 }
                 SideEffect { comeback.applied() }
+                // The ⋮ starts with Select and View, then the actor menu (owner, 2026-12-01).
+                val view = viewAction(page, actors = false, videos = true)
+                val pageActions = { pageMenu(selectAction(enabled = shown.isNotEmpty()) { hub.startSelecting(page) }, view, menuOf(actor, true, shown)) }
                 if (studio) ActorStudioHeader(
                     actor = actor,
                     line = actorLine(actor.videos.size, info.watched.size, info.new.size),
@@ -426,9 +430,8 @@ internal fun ActorPage(
                     canPlay = shown.isNotEmpty(),
                     onResume = playResume,
                     onPlayUpNext = { entry -> f.onResume(entry.file, 0.0, shown.map { it.file }, true) },
-                    onPlayAll = { f.play(shown) },
                     onShuffle = { f.play(shown.shuffled()) },
-                    menu = { menuOf(actor, true, shown) },
+                    menu = pageActions,
                     onBack = onBack,
                     backFocus = backFocus,
                     arrows = !showList,
@@ -444,10 +447,9 @@ internal fun ActorPage(
                     canResume = resume != ResumeChoice.None,
                     canPlay = shown.isNotEmpty(),
                     onResume = playResume,
-                    onPlayAll = { f.play(shown) },
                     onShuffle = { f.play(shown.shuffled()) },
-                    // Exactly the actor menu (spec 5.6); its Play all and Shuffle play the grid's list, the same as the buttons.
-                    menu = { menuOf(actor, true, shown) },
+                    // The actor menu (spec 5.6) after Select and View; its Play all and Shuffle play the grid's list.
+                    menu = pageActions,
                     onBack = onBack,
                     backFocus = backFocus,
                     arrows = !showList,
@@ -507,7 +509,6 @@ private fun ActorHeader(
     canResume: Boolean,
     canPlay: Boolean,
     onResume: () -> Unit,
-    onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
     menu: () -> List<MenuAction>,
     onBack: () -> Unit,
@@ -547,10 +548,10 @@ private fun ActorHeader(
                 Column(Modifier.graphicsLayer { alpha = 1f - fold * 2f }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(line, color = theme.muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // One line that scrolls sideways on a narrow page, so the open header (a fixed height) never cuts a button off.
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SkyButton(resumeLabel, onResume, enabled = canResume, icon = SkyIcon.Play)
-                        SkyButton("Play all", onPlayAll, enabled = canPlay, primary = false, icon = SkyIcon.Play)
-                        SkyButton("Shuffle", onShuffle, enabled = canPlay, primary = false, icon = SkyIcon.Queue)
+                    Row(rememberScrollState().let { s -> Modifier.fingerScroll(s, Orientation.Horizontal).horizontalScroll(s) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Play is a round icon named for what it plays; Play all is in the ⋮ (owner, 2026-12-01).
+                        PlayIconButton(resumeLabel, onResume, enabled = canResume)
+                        RoundIconButton(SkyIcon.Shuffle, "Shuffle", onShuffle, enabled = canPlay)
                         LazyMenuButton("Actor options", menu)
                     }
                 }
@@ -558,7 +559,7 @@ private fun ActorHeader(
         }
         if (!open) {
             Box(Modifier.graphicsLayer { alpha = (fold - 0.5f) * 2f }) {
-                SkyButton(resumeLabel, onResume, enabled = canResume, icon = SkyIcon.Play)
+                PlayIconButton(resumeLabel, onResume, enabled = canResume)
             }
         }
     }
@@ -593,7 +594,6 @@ private fun SortBar(hub: HubState, page: String, search: SearchBox, add: MenuAct
             optional = listOfNotNull(add?.let { BarButton(it) }),
         ) {
             FolderSearchField(hub, search, "Search here")
-            ViewButton(page, actors = false, videos = true)
         }
     }
 }
@@ -666,7 +666,7 @@ private fun ActorList(
                 LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(state = state, modifier = Modifier.fillMaxSize().padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                LazyColumn(state = state, modifier = Modifier.fillMaxSize().padding(end = 10.dp).fingerScroll(state), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (shown.isEmpty()) item { EmptyNote("No actors found.") }
                     items(shown, key = { it.identity }) { ref ->
                         val here = ref.identity == current.identity
@@ -696,7 +696,7 @@ private fun ActorRow(ref: ActorRef, here: Boolean, photoWidth: Dp, onOpen: () ->
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.width(photoWidth).aspectRatio(3f / 4f).clip(RoundedCornerShape(6.dp))) {
+            Box(Modifier.width(photoWidth).aspectRatio(3f / 4f).clip(RoundedCornerShape(SkyRadius.control))) {
                 ActorPicture(ref.photoKey, actorInitials(ref.title), tall = true, listMode = true)
             }
             Column(Modifier.weight(1f)) {

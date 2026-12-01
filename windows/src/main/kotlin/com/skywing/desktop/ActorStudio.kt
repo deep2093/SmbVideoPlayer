@@ -2,6 +2,7 @@ package com.skywing.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,7 +63,6 @@ internal fun ActorStudioHeader(
     canPlay: Boolean,
     onResume: () -> Unit,
     onPlayUpNext: (WindowsMediaEntry) -> Unit,
-    onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
     menu: () -> List<MenuAction>,
     onBack: () -> Unit,
@@ -94,10 +94,10 @@ internal fun ActorStudioHeader(
                     if (arrows) ActorArrows(previous, next, onOpenActor, comeback)
                 }
                 Text(line, color = theme.muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SkyButton(resumeLabel, onResume, enabled = resume != ResumeChoice.None, icon = SkyIcon.Play)
-                    SkyButton("Play all", onPlayAll, enabled = canPlay, primary = false, icon = SkyIcon.Play)
-                    SkyButton("Shuffle", onShuffle, enabled = canPlay, primary = false, icon = SkyIcon.Queue)
+                Row(rememberScrollState().let { s -> Modifier.fingerScroll(s, Orientation.Horizontal).horizontalScroll(s) }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Play is a round icon named for what it plays; Play all is in the ⋮ (owner, 2026-12-01).
+                    PlayIconButton(resumeLabel, onResume, enabled = resume != ResumeChoice.None)
+                    RoundIconButton(SkyIcon.Shuffle, "Shuffle", onShuffle, enabled = canPlay)
                     LazyMenuButton("Actor options", menu)
                 }
             }

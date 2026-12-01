@@ -19,6 +19,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.unit.dp
+import com.skywing.desktop.ui.adaptive.Adaptive
+import com.skywing.desktop.ui.adaptive.InputMode
+import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import java.nio.file.Files
 import org.junit.Rule
 import kotlin.test.AfterTest
@@ -41,16 +44,35 @@ class FolderTabsTest {
     private val organizer = Organizer(FolderOrganizerStore(folder.resolve("folders.bin")))
     private val hub = HubState()
 
-    private fun page() {
+    private fun page(input: InputMode? = null) {
         val library = LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin")))
         compose.setContent {
             CompositionLocalProvider(LocalLibraryViews provides views) {
-                Box(Modifier.size(1000.dp, 650.dp)) {
-                    FoldersScreen(library, organizer, hub, emptyMap(), { _, _ -> }, {}, { _, _, _, _ -> }, {}, { _, _ -> })
+                val screen = @androidx.compose.runtime.Composable {
+                    Box(Modifier.size(1000.dp, 650.dp)) {
+                        FoldersScreen(library, organizer, hub, emptyMap(), { _, _ -> }, {}, { _, _, _, _ -> }, {}, { _, _ -> })
+                    }
                 }
+                if (input == null) screen() else CompositionLocalProvider(LocalAdaptive provides Adaptive(1000.dp, input)) { screen() }
             }
         }
         compose.waitForIdle()
+    }
+
+    // Owner, 2026-12-01 (a picture of the switch): "virtual folder selected highlighted box is not aligned to the
+    // original box properly". Every piece of the switch is one height, so the box has the same gap above and below.
+    @Test fun theSelectedTabsBoxHasEvenGapsWithAMouse() = evenGaps(InputMode.Mouse)
+
+    @Test fun theSelectedTabsBoxHasEvenGapsWithAFinger() = evenGaps(InputMode.Touch)
+
+    private fun evenGaps(input: InputMode) {
+        hub.tab = 1
+        page(input)
+        val selected = tab("Virtual folders").fetchSemanticsNode().boundsInRoot
+        val rename = compose.onNode(hasText("Rename Virtual folders section") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(rename.top, selected.top, "$input: the selected box starts where the pencil does")
+        assertEquals(rename.bottom, selected.bottom, "$input: and ends where it does, so the gap below matches the gap above")
     }
 
     private fun tab(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
@@ -138,7 +160,10 @@ class FolderTabsTest {
         compose.runOnIdle { hub.query = "nothing like this" }
         compose.waitForIdle()
         compose.onNodeWithText("Subfolder").assertDoesNotExist()
-        compose.onNodeWithText("View").performClick()
+        // View is in the page's ⋮ (owner, 2026-12-01).
+        compose.onNodeWithText("Folder options").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasText("View") and hasAnyAncestor(isPopup())).performClick()
         compose.waitForIdle()
 
         compose.onNode(hasText("Folder pictures") and hasAnyAncestor(isPopup())).assertExists()

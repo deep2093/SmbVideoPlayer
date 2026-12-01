@@ -951,16 +951,24 @@ class GridFocusTest {
 
     private val videoBarOrder = listOf("Play", "Mark as watched", "Mark as unwatched", "Add to folder", "Add to virtual folder")
 
+    // One watched and one unwatched video ticked, so both Mark buttons show (each shows only when it changes something).
+    private val seen = WindowsMediaEntry(folder.resolve("Seen.mkv").toString(), "PC", "This PC", "Videos", 1, 1)
+    private val unseen = WindowsMediaEntry(folder.resolve("Unseen.mkv").toString(), "PC", "This PC", "Videos", 1, 1)
+
     @Test fun theFolderPagesVideoBarFollowsTheSpecOrder() {
-        assertEquals(videoBarOrder, folders().videoActions { emptyList() }.map { it.label })
+        val marks = LibraryMarks(watched = setOf(markKey(seen.path)))
+        assertEquals(videoBarOrder, folders(marks).videoActions { listOf(seen, unseen) }.map { it.label })
         assertEquals(videoBarOrder + "Take out", selectionActionsFor(setOf(TileKind.VIDEO), custom = false))
     }
 
     @Test fun theVideosPagesSelectionBarFollowsTheSpecOrder() {
+        val picked = SelectionState().apply { paths = setOf(seen.path, unseen.path) }
         compose.setContent {
             Page {
                 // requiredSize: wide enough for every button (a narrower bar puts the last ones into ⋮).
-                Box(Modifier.requiredSize(1800.dp, 200.dp)) { SelectionBar(SelectionState(), emptyList(), organizer(), { _, _ -> }, { _, _ -> }) }
+                Box(Modifier.requiredSize(1800.dp, 200.dp)) {
+                    SelectionBar(picked, listOf(seen, unseen), organizer(), { _, _ -> }, { _, _ -> }, isWatched = { it == seen })
+                }
             }
         }
         val buttons = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes()
@@ -992,9 +1000,9 @@ class GridFocusTest {
 
     private fun numbered(count: Int, from: Int = 0) = (from until from + count).map { folderTile(it, "Folder %03d".format(it)) }
 
-    private fun folders() = Folders(
+    private fun folders(marks: LibraryMarks = LibraryMarks()) = Folders(
         LibraryModel(WindowsMediaIndex(folder.resolve("media-index.bin"))),
-        organizer(), HubState(), emptyMap(), { _, _ -> }, {}, { _, _, _, _ -> }, {}, { _, _ -> }, LibraryMarks(),
+        organizer(), HubState(), emptyMap(), { _, _ -> }, {}, { _, _, _, _ -> }, {}, { _, _ -> }, marks,
         CoroutineScope(Dispatchers.Unconfined), null, emptyList(), FolderDialogs(), null, false, views,
     )
 

@@ -1,5 +1,7 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.ui.theme.SkyRadius
+import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -187,14 +189,23 @@ internal class Folders(
         hub.focusTile = null
     }
 
-    /** Selection actions that work on any ticked videos, in the order of spec 5.6. */
-    fun videoActions(videos: () -> List<WindowsMediaEntry>): List<MenuAction> = listOf(
-        MenuAction("Play", SkyIcon.Play) { play(videos()); hub.endFolderSelection() },
-        MenuAction("Mark as watched", SkyIcon.Check) { onSetWatched(videos().map { it.file }, true); hub.endFolderSelection() },
-        MenuAction("Mark as unwatched", SkyIcon.Close) { onSetWatched(videos().map { it.file }, false); hub.endFolderSelection() },
-        MenuAction("Add to folder", SkyIcon.Folder) { dialogs.filing = false to videos().map { it.path } },
-        MenuAction("Add to virtual folder", SkyIcon.Grid) { dialogs.filing = true to videos().map { it.path } },
-    ) + listOfNotNull(onDelete?.let { ask -> MenuAction("Delete…", SkyIcon.Delete) { ask(videos().map { it.file }) } })
+    /**
+     * Selection actions that work on any ticked videos, in the order of spec 5.6. Mark as watched and Mark as unwatched
+     * show only when they change something (small batch polish), so the ticked videos are read now.
+     */
+    fun videoActions(videos: () -> List<WindowsMediaEntry>): List<MenuAction> {
+        val (markWatched, markUnwatched) = videos().let { picked -> watchedActions(picked.count(marks::isWatched), picked.size) }
+        return listOfNotNull(
+            MenuAction("Play", SkyIcon.Play) { play(videos()); hub.endFolderSelection() },
+            MenuAction("Mark as watched", SkyIcon.Visibility) { onSetWatched(videos().map { it.file }, true); hub.endFolderSelection() }
+                .takeIf { markWatched },
+            MenuAction("Mark as unwatched", SkyIcon.VisibilityOff) { onSetWatched(videos().map { it.file }, false); hub.endFolderSelection() }
+                .takeIf { markUnwatched },
+            MenuAction("Add to folder", SkyIcon.FolderAdd) { dialogs.filing = false to videos().map { it.path } },
+            MenuAction("Add to virtual folder", SkyIcon.LibraryAdd) { dialogs.filing = true to videos().map { it.path } },
+            onDelete?.let { ask -> MenuAction("Delete…", SkyIcon.Delete) { ask(videos().map { it.file }) } },
+        )
+    }
 
     /** What Rename says on an actor, instead of "folder". */
     private val actorRenameHint = "Only the name in SkyWing changes. Giving it the name of another actor joins the two. Your files keep their names."
@@ -303,8 +314,8 @@ internal class Folders(
     fun selectionButtons(names: List<String>, videos: () -> List<WindowsMediaEntry>, hide: () -> Unit): List<MenuAction> = (
         listOf(
             MenuAction("Play all", SkyIcon.Play) { play(videos()); hub.endFolderSelection() },
-            MenuAction("Shuffle", SkyIcon.Queue) { play(videos().shuffled()); hub.endFolderSelection() },
-            MenuAction("Hide", SkyIcon.Close, action = hide),
+            MenuAction("Shuffle", SkyIcon.Shuffle) { play(videos().shuffled()); hub.endFolderSelection() },
+            MenuAction("Hide", SkyIcon.RemoveCircle, action = hide),
         ) + videoActions(videos)
         ).filter { it.label in names }
 
@@ -534,7 +545,14 @@ private fun FolderTabsRow(f: Folders) {
     }
     val gap = with(LocalDensity.current) { TAB_GAP.toPx() }
     val animate = LocalAnimationEffects.current
-    Row(Modifier.skyPanel(RoundedCornerShape(50)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(TAB_GAP)) {
+    // The pencil is as tall as a tab and the row is centred, so the selected tab's box has the same gap all round
+    // (owner, 2026-12-01: "not aligned to the original box properly").
+    val tabHeight = LocalAdaptive.current.minTarget - 8.dp
+    Row(
+        Modifier.skyPanel(RoundedCornerShape(SkyRadius.card)).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TAB_GAP),
+    ) {
         order.forEach { tab -> key(tab) {
             val held = dragging
             val dragged = held == tab
@@ -577,7 +595,7 @@ private fun FolderTabsRow(f: Folders) {
                 "Rename section", prefs.tabName(tab),
                 "The usual name is ${FolderTabs.DEFAULTS[tab]}. Folders inside keep their own names.", "Rename",
             ) { name -> f.organizer.updatePrefs { it.copy(tabNames = it.tabNames + (tab to name)) } }
-        }, box = 36.dp, glyph = 17.dp)
+        }, box = tabHeight, glyph = 17.dp)
     }
 }
 
@@ -679,7 +697,7 @@ private fun CustomList(f: Folders) {
                 actions = listOf(
                     MenuAction("Play", SkyIcon.Play) { f.play(videosOf(keys)); f.hub.endFolderSelection() },
                     // Folders you made yourself are removed rather than hidden.
-                    MenuAction("Hide", SkyIcon.Close, enabled = !ownChosen) {
+                    MenuAction("Hide", SkyIcon.RemoveCircle, enabled = !ownChosen) {
                         f.organizer.hideMatch(keys.filter { it.startsWith("match:") }.map { it.removePrefix("match:") })
                         f.hub.endFolderSelection()
                     },
@@ -718,11 +736,14 @@ private fun CustomList(f: Folders) {
                         },
                     ),
                 )
-                ViewButton(page, actors = true, videos = false)
                 SkyMenuButton(
                     SkyIcon.MoreVert, "Folder options",
-                    layoutActions(f) + listOfNotNull(
-                        if (hiddenCount > 0) MenuAction("Show hidden folders ($hiddenCount)", SkyIcon.Refresh) { f.organizer.showAllMatch() } else null,
+                    pageMenu(
+                        selectAction(enabled = allKeys.isNotEmpty()) { f.hub.startSelecting(page) },
+                        viewAction(page, actors = true, videos = false),
+                        layoutActions(f) + listOfNotNull(
+                            if (hiddenCount > 0) MenuAction("Show hidden folders ($hiddenCount)", SkyIcon.Refresh) { f.organizer.showAllMatch() } else null,
+                        ),
                     ),
                 )
             }
@@ -811,11 +832,14 @@ private fun MatchPage(f: Folders) {
         } else {
             FolderHeader(
                 folder.name, plural(all.size, "video"), { f.go { matchId = null } },
-                more = layoutActions(f),
-                primary = { SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play) },
+                more = pageMenu(
+                    selectAction(enabled = videos.isNotEmpty()) { f.hub.startSelecting(page) },
+                    viewAction(page, actors = false, videos = true),
+                    layoutActions(f),
+                ),
+                primary = { PlayIconButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty()) },
             ) {
                 FolderSearchField(f.hub, search, "Search here")
-                ViewButton(page, actors = false, videos = true)
             }
         }
         TileGrid(
@@ -984,7 +1008,7 @@ private fun OwnPage(f: Folders) {
                     onSelectAll = { f.hub.folderPage = page; f.hub.folderKeys = selectable.toSet() },
                     actions = f.selectionButtons(names, { videosOf(keys) }) {},
                     confirm = names.firstOrNull { it.startsWith("Take out") }?.let { label ->
-                        MenuAction(label, SkyIcon.Close) {
+                        MenuAction(label, SkyIcon.RemoveCircle) {
                             f.organizer.takeOutOfOwn(folder.id, keys.filter { it.startsWith("dir:") }.map { it.removePrefix("dir:") }, pathsOf(keys))
                             f.hub.endFolderSelection()
                         }
@@ -1015,17 +1039,20 @@ private fun OwnPage(f: Folders) {
                             iconOnly = true,
                         ),
                     ),
-                    more = listOfNotNull(
-                        MenuAction("Add or remove files/folders…", SkyIcon.FolderAdd) { f.chooseOwn(folder) },
-                        if (singles.isEmpty()) null else MenuAction(
-                            if (folder.grouped) "Show single videos one by one" else "Group single videos into folders by name",
-                            if (folder.grouped) SkyIcon.Queue else SkyIcon.Grid,
-                        ) { f.organizer.setOwnGrouped(folder.id, !folder.grouped) },
-                    ) + ((if (folder.grouped) sortActions(f) else emptyList()) + layoutActions(f)).asGroup(),
-                    primary = { SkyButton("Play all", { f.play(everything) }, enabled = everything.isNotEmpty(), icon = SkyIcon.Play) },
+                    more = pageMenu(
+                        selectAction(enabled = tiles.isNotEmpty()) { f.hub.startSelecting(page) },
+                        folderViewAction(page, folders = children.isNotEmpty() || folder.folders.isNotEmpty() || (folder.grouped && actors.isNotEmpty()), videos = !folder.grouped && singles.isNotEmpty()),
+                        listOfNotNull(
+                            MenuAction("Add or remove files/folders…", SkyIcon.FolderAdd) { f.chooseOwn(folder) },
+                            if (singles.isEmpty()) null else MenuAction(
+                                if (folder.grouped) "Show single videos one by one" else "Group single videos into folders by name",
+                                if (folder.grouped) SkyIcon.Queue else SkyIcon.Grid,
+                            ) { f.organizer.setOwnGrouped(folder.id, !folder.grouped) },
+                        ) + ((if (folder.grouped) sortActions(f) else emptyList()) + layoutActions(f)).asGroup(),
+                    ),
+                    primary = { PlayIconButton("Play all", { f.play(everything) }, enabled = everything.isNotEmpty()) },
                 ) {
                     FolderSearchField(f.hub, search, "Search here")
-                    FolderViewButton(page, folders = children.isNotEmpty() || folder.folders.isNotEmpty() || (folder.grouped && actors.isNotEmpty()), videos = !folder.grouped && singles.isNotEmpty())
                 }
             }
             if (folder.isEmpty && children.isEmpty()) {
@@ -1128,8 +1155,14 @@ private fun VirtualList(f: Folders) {
                         },
                     ),
                 )
-                ViewButton(page, actors = true, videos = false)
-                SkyMenuButton(SkyIcon.MoreVert, "Folder options", layoutActions(f))
+                SkyMenuButton(
+                    SkyIcon.MoreVert, "Folder options",
+                    pageMenu(
+                        selectAction(enabled = sets.isNotEmpty()) { f.hub.startSelecting(page) },
+                        viewAction(page, actors = true, videos = false),
+                        layoutActions(f),
+                    ),
+                )
             }
         }
         if (sets.isEmpty() && f.query.isEmpty()) {
@@ -1300,7 +1333,7 @@ private fun SetPage(f: Folders) {
                         f.hideActors(set.id, keys.filter { it.startsWith("group:") }.map { it.removePrefix("group:") })
                         f.hub.endFolderSelection()
                     },
-                    confirm = if ("Take out" !in names) null else MenuAction("Take out", SkyIcon.Close) {
+                    confirm = if ("Take out" !in names) null else MenuAction("Take out", SkyIcon.RemoveCircle) {
                         val removeDirs = keys.filter { it.startsWith("direct:") }.map { it.removePrefix("direct:") }.toSet()
                         val removeFiles = keys.filter { it.startsWith("file:") }.map { it.removePrefix("file:") }.toSet()
                         if (removeDirs.isNotEmpty() || removeFiles.isNotEmpty()) f.organizer.setDirectSetMembers(set.id,
@@ -1342,11 +1375,14 @@ private fun SetPage(f: Folders) {
                             MenuAction("Show hidden actors (${set.hidden.size})", SkyIcon.Refresh) { f.organizer.restoreSubfolders(set.id) },
                         ),
                     ),
-                    more = sortActions(f) + layoutActions(f),
-                    primary = { SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play) },
+                    more = pageMenu(
+                        selectAction(enabled = tiles.isNotEmpty()) { f.hub.startSelecting(page) },
+                        folderViewAction(page, folders = children.isNotEmpty() || directFolders.isNotEmpty() || actors.isNotEmpty(), videos = directSingles.isNotEmpty()),
+                        sortActions(f) + layoutActions(f),
+                    ),
+                    primary = { PlayIconButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty()) },
                 ) {
                     FolderSearchField(f.hub, search, "Search here")
-                    FolderViewButton(page, folders = children.isNotEmpty() || directFolders.isNotEmpty() || actors.isNotEmpty(), videos = directSingles.isNotEmpty())
                 }
                 if (set.folders.isNotEmpty()) {
                     ReadsFromRow(set.folders, onRemove = { path ->
@@ -1462,11 +1498,14 @@ private fun PhysicalFolderPage(f: Folders, path: String, onBack: () -> Unit, onO
             val subtitle = "${plural(content?.first?.size ?: 0, "folder")} · ${plural(everything.size, "video")}"
             FolderHeader(
                 name, subtitle, onBack,
-                more = layoutActions(f),
-                primary = { SkyButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty(), icon = SkyIcon.Play) },
+                more = pageMenu(
+                    selectAction(enabled = tiles.isNotEmpty()) { f.hub.startSelecting(page) },
+                    folderViewAction(page, folders = content?.first.orEmpty().isNotEmpty(), videos = content?.second.orEmpty().isNotEmpty()),
+                    layoutActions(f),
+                ),
+                primary = { PlayIconButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty()) },
             ) {
                 FolderSearchField(f.hub, search, "Search here")
-                FolderViewButton(page, folders = content?.first.orEmpty().isNotEmpty(), videos = content?.second.orEmpty().isNotEmpty())
             }
         }
         TileGrid(
@@ -1513,5 +1552,5 @@ private fun FolderDialogsHost(f: Folders) {
  * hides every folder keeps Folder pictures); a page with nothing in it yet offers both.
  */
 @Composable
-private fun FolderViewButton(page: String, folders: Boolean, videos: Boolean) =
-    ViewButton(page, actors = folders || !videos, videos = videos || !folders)
+private fun folderViewAction(page: String, folders: Boolean, videos: Boolean): MenuAction =
+    viewAction(page, actors = folders || !videos, videos = videos || !folders)

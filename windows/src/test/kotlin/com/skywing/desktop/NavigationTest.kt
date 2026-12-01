@@ -1,12 +1,17 @@
 package com.skywing.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -97,6 +102,20 @@ class NavigationTest {
         assertEquals(1, wentBack)
     }
 
+    // Small batch polish, review item 4 (owner's yes, 2026-12-01): with two panes Esc goes back through the Settings
+    // pages opened, then the first page, and only then leaves Settings.
+    @Test fun escInTwoPaneSettingsGoesBackThroughThePagesThenLeaves() {
+        val nav = SettingsNavigation().apply { openPage("Appearance"); openPage("Playback") }
+        val settings = { nav.back(listShown = true) }
+        assertTrue(back(SETTINGS, settings = settings))
+        assertEquals("Appearance", nav.open)
+        assertTrue(back(SETTINGS, settings = settings))
+        assertEquals(null, nav.open, "the first page, which two panes show unasked")
+        assertEquals(0, wentBack, "still in Settings")
+        assertTrue(back(SETTINGS, settings = settings))
+        assertEquals(1, wentBack, "nothing before: Settings is left for the page before it")
+    }
+
     @Test fun backOnFoldersTriesTheFolderFirst() {
         assertTrue(back("Folders", folders = { true }))
         assertEquals(0, wentBack)
@@ -113,6 +132,65 @@ class NavigationTest {
     @Test fun backWithNoPreviousPageDoesNothing() {
         assertFalse(back("Home", previous = "Home"))
         assertEquals(0, wentBack)
+    }
+
+    // Small batch (owner, 2026-12-01: "there should be back button to go back in pages"): Back on screen, greyed only
+    // when it has nowhere to go.
+    @Test fun theBackArrowIsGreyOnlyWhenBackHasNowhereToGo() {
+        assertFalse(shellCanGoBack("Home", previous = "Home", folderDepth = false, picking = false))
+        assertTrue(shellCanGoBack("Home", previous = "Videos", folderDepth = false, picking = false))
+        assertTrue(shellCanGoBack("Home", previous = "Home", folderDepth = false, picking = true))
+        assertTrue(shellCanGoBack(NOW_PLAYING, previous = NOW_PLAYING, folderDepth = false, picking = false))
+        // Back from the player leaves the page before as this page: a folder opened inside still has somewhere to go.
+        assertFalse(shellCanGoBack("Folders", previous = "Folders", folderDepth = false, picking = false))
+        assertTrue(shellCanGoBack("Folders", previous = "Folders", folderDepth = true, picking = false))
+        // Files and Settings may have a level of their own open: the arrow stays on there.
+        assertTrue(shellCanGoBack("Files", previous = "Files", folderDepth = false, picking = false))
+        assertTrue(shellCanGoBack(SETTINGS, previous = SETTINGS, folderDepth = false, picking = false))
+    }
+
+    @Test fun theRailsBackArrowDoesWhatEscDoesWideAndFolded() {
+        var wide by mutableStateOf(true)
+        var pressed = 0
+        compose.setContent { NavRail(wide = wide, selected = "Videos", nowPlaying = null, onSelect = {}, onTogglePause = {}, canGoBack = true, onBack = { pressed++ }) }
+        compose.onNodeWithText(GO_BACK).assertIsEnabled().performClick()
+        wide = false
+        compose.waitForIdle()
+        compose.onNodeWithText(GO_BACK).assertIsEnabled().performClick()
+        assertEquals(2, pressed)
+    }
+
+    @Test fun theBackArrowIsGreyWhenThereIsNowhereToGo() {
+        compose.setContent { NavRail(wide = true, selected = "Home", nowPlaying = null, onSelect = {}, onTogglePause = {}, canGoBack = false, onBack = {}) }
+        compose.onNodeWithText(GO_BACK).assertIsNotEnabled()
+    }
+
+    @Test fun theTopTabsStartWithTheBackArrow() {
+        var pressed = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalAdaptive provides Adaptive(680.dp, InputMode.Touch)) {
+                TopTabs(selected = "Videos", nowPlaying = null, onSelect = {}, canGoBack = true, onBack = { pressed++ })
+            }
+        }
+        compose.onNodeWithText(GO_BACK).performClick()
+        assertEquals(1, pressed)
+        val back = compose.onNodeWithText(GO_BACK).fetchSemanticsNode().boundsInRoot
+        val home = compose.onNodeWithText("Home").fetchSemanticsNode().boundsInRoot
+        assertTrue(back.right <= home.left, "Go back comes before the tabs")
+    }
+
+    @Test fun aFolderOpenIsSomewhereToGoBackTo() {
+        val hub = HubState()
+        assertFalse(hub.canNavigateBack())
+        hub.ownId = "own-1"
+        assertTrue(hub.canNavigateBack())
+        hub.ownId = null
+        hub.tab = 1
+        hub.setId = "set-1"
+        assertTrue(hub.canNavigateBack())
+        hub.setId = null
+        hub.folderPage = "page"
+        assertTrue(hub.canNavigateBack())
     }
 
     @Test fun altLeftIsBackAndOtherLeftsAreNot() {
