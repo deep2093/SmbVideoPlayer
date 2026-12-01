@@ -16,7 +16,9 @@ import com.skywing.desktop.network.SmbConnector
 import com.skywing.desktop.network.SmbFailure
 import com.skywing.desktop.network.checkDrive
 import com.skywing.desktop.network.connectedVia
+import com.skywing.desktop.network.driveChoices
 import com.skywing.desktop.network.sourceIdFor
+import com.skywing.desktop.network.videosToForget
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -24,7 +26,11 @@ import java.util.prefs.Preferences
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -79,12 +85,15 @@ class DriveActionsTest {
     private var rememberAnswer: () -> Remembered = { Remembered.Saved }
     private val scanned = mutableListOf<Pair<String, String>>()
     private var scanAnswer: String? = null
+    /** Runs as a scan starts; a test can hold the scan there. */
+    private var scanGate: suspend () -> Unit = {}
 
     private val actions = DriveActions(
         profiles = profiles,
         forget = forget,
         remember = { targets, user, _ -> remembered += targets to user; rememberAnswer() },
         scan = { root, name ->
+            scanGate()
             scanned += root to name
             if (scanAnswer == null) index.replaceSource("SMB:" + name.lowercase(), "SMB", name, listOf(FoundVideo(File("$root\\Movies\\new.mp4"), 1, 1)))
             scanAnswer
@@ -294,6 +303,117 @@ class DriveActionsTest {
         assertEquals(listOf(listOf("192.0.2.250", "192.0.2.249") to "test-user"), remembered)
         assertTrue(password.all { it == '\u0000' })
         assertEquals(listOf("192.0.2.249"), ShareHosts.othersOf("192.0.2.250"))
+    }
+
+    // Fix round 1, finding 1: a drive saved at another address of the same server shares its sign-in.
+    private val nearAddress = """\\192.0.2.249\Media"""
+
+    private fun twoAddressesOneServer() {
+        seed(drive("USB", usb, alternate = "192.0.2.249"), "a.mp4")
+        seed(drive("Media", nearAddress), "m.mp4")
+        listOf("192.0.2.250", "192.0.2.249").forEach { api.entries[it] = FakeSmb.Entry("test-user", "SkyWing") }
+    }
+
+    @Test fun removingADriveKeepsTheOtherAddressDrivesPassword() = runBlocking {
+        twoAddressesOneServer()
+        connector.connect("192.0.2.249", null, "test-user", "pa55".toCharArray())
+
+        assertEquals("USB was removed.", actions.remove("USB", playing = null))
+
+        assertTrue("192.0.2.249" in api.entries, "Media still signs in at 192.0.2.249")
+        assertTrue("""\\192.0.2.249\IPC$""" !in api.cancelled, "Media's connection stays")
+        assertEquals(listOf("192.0.2.250"), api.deleted)
+        assertEquals(listOf("Media" to SignInKind.PASSWORD), profiles.load().map { it.name to it.signIn })
+    }
+
+    @Test fun aPlainRenameLeavesPasswordsAlone() = runBlocking {
+        val old = drive("USB", usb, SignInKind.WINDOWS, alternate = "192.0.2.249")
+        profiles.save(old)
+        profiles.save(drive("Media", nearAddress))
+        listOf("192.0.2.250", "192.0.2.249").forEach { api.entries[it] = FakeSmb.Entry("test-user", "SkyWing") }
+
+        assertEquals("Films was saved.", actions.edit(old, AddDriveRequest(old.copy(name = "Films"), null, null)))
+
+        assertTrue(api.deleted.isEmpty(), "the sign-in didn't change, so no password goes")
+        assertEquals(mapOf("Films" to SignInKind.WINDOWS, "Media" to SignInKind.PASSWORD), profiles.load().associate { it.name to it.signIn })
+    }
+
+    @Test fun anEditedSignInReachesTheOtherAddressDrive() = runBlocking {
+        twoAddressesOneServer()
+        val old = profiles.load().first { it.name == "USB" }
+
+        assertEquals("USB was saved.", actions.edit(old, AddDriveRequest(old.copy(signIn = SignInKind.GUEST), null, null)))
+
+        assertEquals(mapOf("USB" to SignInKind.GUEST, "Media" to SignInKind.GUEST), profiles.load().associate { it.name to it.signIn })
+        assertEquals(setOf("192.0.2.250", "192.0.2.249"), api.deleted.toSet(), "no drive on the server uses a password now")
+    }
+
+    // Fix round 1, finding 2: one change to the drives at a time, for as long as the app runs.
+    @Test fun aRemoveWhileAnAddIsStillScanningIsRefused() = runBlocking {
+        val scanning = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        scanGate = {
+            scanning.complete(Unit)
+            release.await()
+        }
+        val adding = async(Dispatchers.IO) { actions.add(drive("USB", usb), null, null, playing = null) }
+        scanning.await()
+
+        assertEquals("Adding USB…", actions.running.value)
+        assertEquals("Another change to your drives is still running. Try again when it's done.", actions.remove("USB", playing = null))
+        assertEquals(listOf("USB"), names())
+
+        release.complete(Unit)
+        assertEquals("USB was added.", adding.await())
+        assertEquals(1, under(usb).size, "the scan's videos are in")
+        assertNull(actions.running.value)
+        assertEquals("USB was removed.", actions.remove("USB", playing = null))
+        assertTrue(under(usb).isEmpty(), "nothing writes them back")
+    }
+
+    // Fix round 1, finding 3: Remove and Replace forget only the drive they name.
+    @Test fun removingAHostOnlyDriveForgetsNoShareData() = runBlocking {
+        seed(drive("USB", usb), "a.mp4")
+        val nas = drive("NAS", """\\192.0.2.250""", SignInKind.WINDOWS)
+        profiles.save(nas)
+        val all = profiles.load()
+
+        assertEquals(0, videosToForget(nas, all, index.load()), "the confirm counts nothing")
+        assertEquals(listOf(ReplaceChoice("USB", usb, 1), ReplaceChoice("NAS", nas.primaryAddress, 0)), driveChoices(all, index.load()))
+        assertEquals("Router was saved.", actions.edit(nas, AddDriveRequest(nas.copy(name = "Router"), null, null)))
+        assertTrue(under(usb).all { it.sourceId == "SMB:usb" && it.sourceName == "USB" }, "renaming it renames no other drive's videos")
+        actions.edit(profiles.load().first { it.name == "Router" }, AddDriveRequest(nas, null, null))
+        assertEquals("NAS was removed.", actions.remove("NAS", playing = null))
+
+        assertEquals(listOf("USB"), names())
+        assertEquals(1, under(usb).size)
+        assertEquals(1, history.load().size)
+        assertEquals(1, watched.load().size)
+
+        profiles.save(nas)
+        assertEquals("Media replaced NAS.", actions.add(drive("Media", media), null, ReplaceChoice("NAS", nas.primaryAddress, 0), playing = null))
+        assertEquals(setOf("USB", "Media"), names().toSet())
+        assertEquals(1, under(usb).size)
+    }
+
+    @Test fun removingOneOfTwoDrivesOnAShareKeepsTheShareData() = runBlocking {
+        val movies = """\\192.0.2.250\Movies"""
+        seed(drive("Movies", movies), "a.mp4")
+        val films = drive("Films", "$movies\\Sub")
+        profiles.save(films)
+        val all = profiles.load()
+
+        assertEquals(0, videosToForget(films, all, index.load()))
+        assertEquals(0, videosToForget(all.first { it.name == "Movies" }, all, index.load()), "the other drive on the share stays too")
+        assertEquals("Films was removed.", actions.remove("Films", playing = null))
+
+        assertEquals(listOf("Movies"), names())
+        assertEquals(1, under(movies).size)
+        assertEquals(1, history.load().size)
+
+        assertEquals(1, videosToForget(profiles.load().single(), profiles.load(), index.load()), "alone on its share, it forgets its videos")
+        assertEquals("Movies was removed.", actions.remove("Movies", playing = null))
+        assertTrue(under(movies).isEmpty())
     }
 
     // Today the source id comes from the name: a new drive never takes another drive's videos by sharing it.

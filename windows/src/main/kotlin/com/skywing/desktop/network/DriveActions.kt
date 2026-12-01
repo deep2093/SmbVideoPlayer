@@ -10,14 +10,26 @@ import com.skywing.desktop.WindowsShareProfile
 import com.skywing.desktop.WindowsShareProfileStore
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+
+/** What the page says when a change to the drives is asked for while another one runs. */
+internal const val DRIVES_BUSY = "Another change to your drives is still running. Try again when it's done."
 
 /**
  * What the Network shares page does to saved drives (design 5.2–5.5; rulings R17–R19): add one (Keep or Replace),
- * remove one, and save an Edit. Each call runs off the screen thread and answers with the page's message; nothing
- * it calls ends in a crash. A password handed in is cleared once used, whatever happens.
+ * remove one, save an Edit, and update an opened drive in the library. Each call runs off the screen thread and
+ * answers with the page's message; nothing it calls ends in a crash. A password handed in is cleared once used,
+ * whatever happens.
+ *
+ * One change runs at a time, for as long as the app runs (Main makes this once): a change asked for meanwhile is
+ * refused with [DRIVES_BUSY], whichever page asks. [running] says what runs; [changes] goes up when one ends.
  *
  * [scan] is today's Add to library of the whole share (null when done, else its problem); [signOut] collects a
  * server's addresses before [forget] clears them; [index] is the library, for a rename.
@@ -31,91 +43,134 @@ internal class DriveActions(
     private val index: WindowsMediaIndex? = null,
     private val othersOf: (String) -> List<String> = ShareHosts::othersOf,
 ) {
+    private val busy = AtomicBoolean(false)
+    private val runningNow = MutableStateFlow<String?>(null)
+    private val changesNow = MutableStateFlow(0)
+
+    /** What runs now ("Adding USB…"), or null. */
+    val running: StateFlow<String?> = runningNow.asStateFlow()
+
+    /** Goes up each time an add, replace, remove, edit or library update ends, so a page reads the drives again. */
+    val changes: StateFlow<Int> = changesNow.asStateFlow()
+
     /**
      * Adds [drive]: Keep saves it, remembers [signIn] and scans it in; Replace first forgets [replacing] (refused while
      * its video is [playing]; a forget that stops adds nothing). A drive that can't be scanned stays saved.
      */
     suspend fun add(drive: WindowsShareProfile, signIn: Pair<String, CharArray>?, replacing: ReplaceChoice?, playing: File?): String =
-        withContext(Dispatchers.IO) {
-            try {
-                var signedOut: String? = null
-                if (replacing != null) {
-                    val oldRoot = rootOf(replacing.address)
-                    forget.blockedBy(playing, oldRoot, replacing.name)?.let { return@withContext it }
-                    val gone = forgetDrive(oldRoot, replacing.name, nextHost = ShareHosts.hostOf(drive.primaryAddress))
-                    if (gone.stop != null) return@withContext gone.stop
-                    signedOut = gone.note
-                }
-                val host = ShareHosts.hostOf(drive.primaryAddress) ?: return@withContext ADDRESS_HELP
-                val all = profiles.save(drive)
-                registerServer(host, all)
-                val note = signIn?.let { rememberSignIn(host, serverTargets(host, all, othersOf), it) }
-                val done = scanned(rootOf(drive.primaryAddress), drive.name)
-                    ?: if (replacing != null) "${drive.name} replaced ${replacing.name}." else "${drive.name} was added."
-                listOfNotNull(done, signedOut, note).joinToString(" ")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                e.message ?: "SkyWing couldn't save ${drive.name}."
-            } finally {
-                signIn?.second?.fill('\u0000')
-            }
+        try {
+            alone("Adding ${drive.name}…", DRIVES_BUSY) { withContext(Dispatchers.IO) { addNow(drive, signIn, replacing, playing) } }
+        } finally {
+            signIn?.second?.fill('\u0000')
         }
 
+    private suspend fun addNow(drive: WindowsShareProfile, signIn: Pair<String, CharArray>?, replacing: ReplaceChoice?, playing: File?): String {
+        try {
+            var signedOut: String? = null
+            if (replacing != null) {
+                val all = profiles.load()
+                val old = all.firstOrNull { it.name.equals(replacing.name, ignoreCase = true) }
+                    ?: WindowsShareProfile(replacing.name, replacing.address, "")
+                forget.blockedBy(playing, rootOf(old.primaryAddress), old.name)?.let { return it }
+                // The new drive's addresses stay signed in, whichever server the old one was on.
+                val gone = forgetDrive(old, all, keepFor = addressesOf(drive))
+                if (gone.stop != null) return gone.stop
+                signedOut = gone.note
+            }
+            val host = ShareHosts.hostOf(drive.primaryAddress) ?: return ADDRESS_HELP
+            val all = profiles.save(drive)
+            registerServer(host, all)
+            val note = signIn?.let { rememberSignIn(host, serverTargets(drive, all, othersOf), it) }
+            val done = scanned(rootOf(drive.primaryAddress), drive.name)
+                ?: if (replacing != null) "${drive.name} replaced ${replacing.name}." else "${drive.name} was added."
+            return listOfNotNull(done, signedOut, note).joinToString(" ")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return e.message ?: "SkyWing couldn't save ${drive.name}."
+        }
+    }
+
     /** Forgets the saved drive [name] and everything about it; refused while its video is [playing]. */
-    suspend fun remove(name: String, playing: File?): String = withContext(Dispatchers.IO) {
-        val drive = try {
-            profiles.load().firstOrNull { it.name.equals(name, ignoreCase = true) }
-        } catch (_: Exception) {
-            return@withContext stopText(name)
-        } ?: return@withContext "$name was removed."
-        val root = rootOf(drive.primaryAddress)
-        forget.blockedBy(playing, root, drive.name)?.let { return@withContext it }
-        val gone = forgetDrive(root, drive.name, nextHost = null)
-        gone.stop ?: listOfNotNull("${drive.name} was removed.", gone.note).joinToString(" ")
+    suspend fun remove(name: String, playing: File?): String = alone("Removing $name…", DRIVES_BUSY) {
+        withContext(Dispatchers.IO) {
+            val all = try {
+                profiles.load()
+            } catch (_: Exception) {
+                return@withContext stopText(name)
+            }
+            val drive = all.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: return@withContext "$name was removed."
+            forget.blockedBy(playing, rootOf(drive.primaryAddress), drive.name)?.let { return@withContext it }
+            val gone = forgetDrive(drive, all, keepFor = emptyList())
+            gone.stop ?: listOfNotNull("${drive.name} was removed.", gone.note).joinToString(" ")
+        }
     }
 
     /**
      * Saves an Edit of [old] (design 5.5, R17). The main address stays; a rename keeps the drive's videos (its library
-     * source is renamed in place); a new sign-in kind applies to every saved drive on the server; a new password is
-     * remembered for every address of the server, and a kind without a password drops the one SkyWing saved.
+     * source is renamed in place). One sign-in per server: only a new kind or a newly typed password changes it, and
+     * then for every saved drive on the server (its main host or an other address); a new password is remembered for
+     * every address of the server, and a kind without a password drops the ones SkyWing saved that no drive needs.
      */
-    suspend fun edit(old: WindowsShareProfile, request: AddDriveRequest): String = withContext(Dispatchers.IO) {
-        val signIn = request.signIn
+    suspend fun edit(old: WindowsShareProfile, request: AddDriveRequest): String =
         try {
+            alone("Saving ${request.drive.name.trim()}…", DRIVES_BUSY) { withContext(Dispatchers.IO) { editNow(old, request) } }
+        } finally {
+            request.signIn?.second?.fill('\u0000')
+        }
+
+    private fun editNow(old: WindowsShareProfile, request: AddDriveRequest): String {
+        try {
+            val signIn = request.signIn
             val drive = request.drive.copy(name = request.drive.name.trim(), primaryAddress = old.primaryAddress)
-            val host = ShareHosts.hostOf(old.primaryAddress) ?: return@withContext ADDRESS_HELP
-            if (drive.name != old.name && !renameInLibrary(rootOf(old.primaryAddress), drive.name)) {
-                return@withContext "SkyWing couldn't rename ${old.name} in your library. Try again."
+            val host = ShareHosts.hostOf(old.primaryAddress) ?: return ADDRESS_HELP
+            // A drive that shares its data with another (no share of its own, or another drive on its share) has no source to rename.
+            val ownsData = !forgetsOnlyTheEntry(old, profiles.load())
+            if (drive.name != old.name && ownsData && !renameInLibrary(rootOf(old.primaryAddress), drive.name)) {
+                return "SkyWing couldn't rename ${old.name} in your library. Try again."
             }
+            val signInChanges = drive.signIn != old.signIn || signIn != null
+            val server = addressesOf(drive)
             val all = profiles.change { list ->
                 list.map {
                     when {
                         it.name.equals(old.name, ignoreCase = true) -> drive
-                        sameHost(it, host) -> it.copy(signIn = drive.signIn)
+                        signInChanges && onServer(it, server) -> it.copy(signIn = drive.signIn)
                         else -> it
                     }
                 }
             }
             registerServer(host, all)
-            val targets = serverTargets(host, all, othersOf)
+            val targets = serverTargets(drive, all, othersOf)
             val note = when {
                 signIn != null -> rememberSignIn(host, targets, signIn)
-                drive.signIn != SignInKind.PASSWORD -> forgetPassword(targets)
+                signInChanges && drive.signIn != SignInKind.PASSWORD ->
+                    forgetPassword(targets.filterNot { at -> all.any { it.signIn == SignInKind.PASSWORD && onServer(it, listOf(at)) } })
                 else -> null
             }
-            listOfNotNull("${drive.name} was saved.", note).joinToString(" ")
-        } catch (e: CancellationException) {
-            throw e
+            return listOfNotNull("${drive.name} was saved.", note).joinToString(" ")
         } catch (e: Exception) {
-            e.message ?: "SkyWing couldn't save ${old.name}."
-        } finally {
-            signIn?.second?.fill('\u0000')
+            return e.message ?: "SkyWing couldn't save ${old.name}."
         }
     }
 
-    /** Today's Add to library of the saved drive at [root] as [name]: null when done, else its problem. */
-    suspend fun scanned(root: String, name: String): String? = try {
+    /** Add/Update library of an opened drive: today's scan of the whole share [root] as [name]. Null when done. */
+    suspend fun update(root: String, name: String): String? = alone("Adding this share to your library…", DRIVES_BUSY) { scanned(root, name) }
+
+    /** Runs [block] when no other change runs, saying [doing] meanwhile; else answers [refused] at once. */
+    private suspend fun <T> alone(doing: String, refused: T, block: suspend () -> T): T {
+        if (!busy.compareAndSet(false, true)) return refused
+        runningNow.value = doing
+        try {
+            return block()
+        } finally {
+            runningNow.value = null
+            busy.set(false)
+            changesNow.update { it + 1 }
+        }
+    }
+
+    private suspend fun scanned(root: String, name: String): String? = try {
         scan(root, name)
     } catch (e: CancellationException) {
         throw e
@@ -125,11 +180,19 @@ internal class DriveActions(
 
     private class Gone(val stop: String?, val note: String? = null)
 
-    /** Forgets the drive at [root]; [Gone.stop] is the page's text when it stopped with the drive still saved. */
-    private suspend fun forgetDrive(root: String, name: String, nextHost: String?): Gone {
+    /**
+     * Forgets [drive], one of [all]; [Gone.stop] is the page's text when it stopped with the drive still saved. A
+     * drive that shares its data with another ([forgetsOnlyTheEntry]) loses only its saved entry; [keepFor] are
+     * addresses that stay signed in (the drive Replace adds).
+     */
+    private suspend fun forgetDrive(drive: WindowsShareProfile, all: List<WindowsShareProfile>, keepFor: List<String>): Gone {
         try {
-            signOut?.prepare(root, profiles.load())
-            return when (val result = forget.forget(root, name, nextHost)) {
+            signOut?.prepare(drive, all, keepFor)
+            if (forgetsOnlyTheEntry(drive, all)) {
+                forgetEntry(drive)
+                return Gone(null)
+            }
+            return when (val result = forget.forget(rootOf(drive.primaryAddress), drive.name, keepFor.firstOrNull())) {
                 is ForgetResult.Stopped -> Gone(result.message)
                 is ForgetResult.Done -> Gone(null)
             }
@@ -137,9 +200,22 @@ internal class DriveActions(
             throw e
         } catch (e: Exception) {
             // Signing out comes after the saved drive went: then the drive is forgotten and only that part failed.
-            val stillSaved = runCatching { profiles.load().any { DrivePaths.isUnder(it.primaryAddress, root) } }.getOrDefault(true)
-            return if (stillSaved) Gone(stopText(name)) else Gone(null, e.message)
+            val stillSaved = runCatching { profiles.load().any { it.name.equals(drive.name, ignoreCase = true) } }.getOrDefault(true)
+            return if (stillSaved) Gone(stopText(drive.name)) else Gone(null, e.message)
         }
+    }
+
+    /** Only the saved entry of [drive] goes, then its sign-in where no other drive uses it; its share's data stays. */
+    private fun forgetEntry(drive: WindowsShareProfile) {
+        val remaining = profiles.delete(drive.name)
+        val host = ShareHosts.hostOf(drive.primaryAddress)
+        if (host != null && remaining.none { sameHost(it, host) }) {
+            ShareHosts.register(drive.primaryAddress, "")
+            ShareHosts.remember(host, host)
+        } else if (host != null) {
+            registerServer(host, remaining)
+        }
+        signOut?.signOut(rootOf(drive.primaryAddress), keepServerSignIn = false)
     }
 
     /** The library source(s) of the drive at [root] take [name]; false when the library can't be read now. */
@@ -163,13 +239,13 @@ internal class DriveActions(
     }
 
     private fun forgetPassword(targets: List<String>): String? = try {
-        signOut?.forgetPasswords(targets)
+        if (targets.isNotEmpty()) signOut?.forgetPasswords(targets)
         null
     } catch (e: Exception) {
         e.message
     }
 
-    /** The other addresses of the server [host] are those of every saved drive on it. */
+    /** The other addresses kept for the main host [host] are those of every saved drive with that main host. */
     private fun registerServer(host: String, all: List<WindowsShareProfile>) {
         val onHost = all.filter { sameHost(it, host) }
         val first = onHost.firstOrNull() ?: return
@@ -179,41 +255,81 @@ internal class DriveActions(
     private fun stopText(name: String) = "SkyWing couldn't finish forgetting $name. Try again."
 }
 
-/**
- * Every address Credential Manager may hold the server [host]'s sign-in under (design 5.3, ruling R18): the host, the
- * other addresses of every saved drive on it, and those [othersOf] knows.
- */
-internal fun serverTargets(host: String, profiles: List<WindowsShareProfile>, othersOf: (String) -> List<String>): List<String> =
-    (listOf(host) + profiles.filter { sameHost(it, host) }.flatMap { ShareHosts.parse(it.alternateAddress) } + othersOf(host))
-        .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+/** The addresses of [profile]'s server as the drive knows them: its main host and its other addresses. */
+internal fun addressesOf(profile: WindowsShareProfile): List<String> =
+    (listOfNotNull(ShareHosts.hostOf(profile.primaryAddress)) + ShareHosts.parse(profile.alternateAddress)).distinctBy { it.lowercase() }
+
+/** True when [profile] is on the server reached at one of [addresses]: its main host or an other address (as [SavedDrives.sameServer]). */
+internal fun onServer(profile: WindowsShareProfile, addresses: Collection<String>): Boolean =
+    addressesOf(profile).any { mine -> addresses.any { it.equals(mine, ignoreCase = true) } }
 
 /**
- * Signs out of a drive SkyWing forgets (ruling R18). [prepare] runs before [DriveForget] clears the server's addresses
- * and saved drive; [signOut] is DriveForget's: it cancels SkyWing's own connections to the share on each address and,
- * unless the server's sign-in is kept for another drive, to its `IPC$` too, and deletes the passwords SkyWing saved
- * for every address. Connections and entries SkyWing didn't make stay. Blocks on Windows: call off the screen thread.
+ * Every address Credential Manager may hold [drive]'s server sign-in under (design 5.3, rulings R18 and fix round 1):
+ * the drive's own addresses, those of every saved drive on the same server, and those [othersOf] knows.
+ */
+internal fun serverTargets(drive: WindowsShareProfile, profiles: List<WindowsShareProfile>, othersOf: (String) -> List<String>): List<String> {
+    val addresses = addressesOf(drive)
+    return (addresses + profiles.filter { onServer(it, addresses) }.flatMap(::addressesOf) + addresses.flatMap(othersOf))
+        .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+}
+
+/**
+ * True when forgetting [drive] must take only its saved entry, never its share's data: its address names no share
+ * (`\\nas`), or another of [profiles] is on the same share (`\\h\Movies` next to `\\h\Movies\Sub`).
+ */
+internal fun forgetsOnlyTheEntry(drive: WindowsShareProfile, profiles: List<WindowsShareProfile>): Boolean {
+    val share = shareOf(rootOf(drive.primaryAddress)) ?: return true
+    val server = addressesOf(drive)
+    return profiles.any { other ->
+        !other.name.equals(drive.name, ignoreCase = true) && shareOf(rootOf(other.primaryAddress)).equals(share, ignoreCase = true) && onServer(other, server)
+    }
+}
+
+/** How many library videos Remove or Replace of [drive] forgets: 0 when it forgets only its entry. */
+internal fun videosToForget(drive: WindowsShareProfile, profiles: List<WindowsShareProfile>, entries: List<WindowsMediaEntry>): Int {
+    if (forgetsOnlyTheEntry(drive, profiles)) return 0
+    val root = rootOf(drive.primaryAddress)
+    return entries.count { it.sourceType == "SMB" && DrivePaths.isUnder(it.path, root) }
+}
+
+/** New or replace's choices: every saved drive, with the videos Replace would forget. */
+internal fun driveChoices(profiles: List<WindowsShareProfile>, entries: List<WindowsMediaEntry>): List<ReplaceChoice> =
+    profiles.map { ReplaceChoice(it.name, it.primaryAddress, videosToForget(it, profiles, entries)) }
+
+/**
+ * Signs out of a drive SkyWing forgets (rulings R18 and fix round 1). [prepare] runs before [DriveForget] clears the
+ * server's addresses and saved drive; [signOut] is DriveForget's. It cancels SkyWing's own connections to the share on
+ * each address of the server (unless another saved drive is on that share) and, unless the server's sign-in is kept,
+ * to its `IPC$`, and deletes the passwords SkyWing saved for those addresses. An address that a remaining saved drive
+ * uses (its main host or an other address), or that the drive Replace adds uses, is never signed out. Connections and
+ * entries SkyWing didn't make stay. Blocks on Windows: call off the screen thread.
  */
 internal class DriveSignOut(
     private val connector: SmbConnector,
     private val othersOf: (String) -> List<String> = ShareHosts::othersOf,
 ) {
-    private val pending = ConcurrentHashMap<String, List<String>>()
+    private class Plan(val targets: List<String>, val inUse: List<String>, val remaining: List<WindowsShareProfile>)
 
-    fun prepare(root: String, profiles: List<WindowsShareProfile>) {
-        val host = ShareHosts.hostOf(root) ?: return
-        pending[key(root)] = serverTargets(host, profiles, othersOf)
+    private val pending = ConcurrentHashMap<String, Plan>()
+
+    /** Before [drive], one of [profiles], is forgotten; [keepFor] are addresses that stay signed in. */
+    fun prepare(drive: WindowsShareProfile, profiles: List<WindowsShareProfile>, keepFor: List<String> = emptyList()) {
+        val remaining = profiles.filterNot { it.name.equals(drive.name, ignoreCase = true) }
+        pending[key(rootOf(drive.primaryAddress))] = Plan(serverTargets(drive, profiles, othersOf), remaining.flatMap(::addressesOf) + keepFor, remaining)
     }
 
     /** @throws SmbFailure when Credential Manager won't delete an entry SkyWing saved. */
     fun signOut(root: String, keepServerSignIn: Boolean) {
         val host = ShareHosts.hostOf(root) ?: return
-        val share = root.trim().removePrefix("\\\\").split('\\').getOrNull(1)?.ifEmpty { null }
-        val targets = pending.remove(key(root)) ?: listOf(host)
-        targets.forEach { address ->
-            if (share != null) connector.cancelOwn("\\\\$address\\$share")
-            if (!keepServerSignIn) connector.cancelOwn("\\\\$address\\IPC$")
+        val share = shareOf(root)
+        val plan = pending.remove(key(root)) ?: Plan(listOf(host), emptyList(), emptyList())
+        fun inUse(address: String) = plan.inUse.any { it.equals(address, ignoreCase = true) }
+        plan.targets.forEach { address ->
+            val shareStays = plan.remaining.any { onServer(it, listOf(address)) && shareOf(rootOf(it.primaryAddress)).equals(share, ignoreCase = true) }
+            if (share != null && !shareStays) connector.cancelOwn("\\\\$address\\$share")
+            if (!keepServerSignIn && !inUse(address)) connector.cancelOwn("\\\\$address\\IPC$")
         }
-        if (!keepServerSignIn) connector.forget(targets)
+        if (!keepServerSignIn) plan.targets.filterNot(::inUse).takeIf { it.isNotEmpty() }?.let(connector::forget)
     }
 
     /** Deletes the passwords SkyWing saved for [targets]. @throws SmbFailure as [SmbConnector.forget]. */
@@ -258,6 +374,9 @@ internal fun sourceIdFor(entries: List<WindowsMediaEntry>, root: String, name: S
 
 /** A drive is always a whole share: `\\host\share` of [address], or [address] when it has no share. */
 internal fun rootOf(address: String): String = LibrarySync.shareRootOf(address.trim().trimEnd('\\')) ?: address.trim()
+
+/** The share name of `\\host\share[\…]`, or null when there is none. */
+private fun shareOf(root: String): String? = root.trim().removePrefix("\\\\").split('\\').getOrNull(1)?.ifEmpty { null }
 
 private fun sameHost(profile: WindowsShareProfile, host: String) = ShareHosts.hostOf(profile.primaryAddress).equals(host, ignoreCase = true)
 

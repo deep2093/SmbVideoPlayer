@@ -10,11 +10,12 @@ import com.skywing.desktop.network.DrivePaths
 import com.skywing.desktop.network.DriveStatus
 import com.skywing.desktop.network.FoundDriveRow
 import com.skywing.desktop.network.SavedDriveRow
-import com.skywing.desktop.network.SavedDrives
 import com.skywing.desktop.network.SmbConnector
 import com.skywing.desktop.network.checkDrive
+import com.skywing.desktop.network.driveChoices
 import com.skywing.desktop.network.removeConfirm
 import com.skywing.desktop.network.rootOf
+import com.skywing.desktop.network.videosToForget
 import com.skywing.desktop.ui.theme.SkyRadius
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -305,8 +307,10 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
     var listing by remember { mutableStateOf(WindowsShareBrowser.Listing(emptyList(), false)) }
     var message by remember { mutableStateOf(NETWORK_HINT) }
     var loading by remember { mutableStateOf(false) }
-    // An add, replace, remove or edit is running: one at a time.
-    var working by remember { mutableStateOf(false) }
+    // The change to the drives running now, whichever visit to the page started it (one at a time, for the app's life).
+    val running by drives.running.collectAsState()
+    val changes by drives.changes.collectAsState()
+    val working = running != null
     var dialog by remember { mutableStateOf<AddDriveDialogState?>(null) }
     // The drive Remove asks about, with its videos in the library.
     var removing by remember { mutableStateOf<Pair<WindowsShareProfile, Int>?>(null) }
@@ -316,11 +320,30 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
     // The folder or video Delete asks about; the list reads the folder again once it is gone (library.revision).
     var deleting by remember { mutableStateOf<File?>(null) }
 
-    LaunchedEffect(drives) {
-        profiles = withContext(Dispatchers.IO) {
-            runCatching { drives.profiles.adoptLibraryDrives(library.store.load()) }
-                .recoverCatching { drives.profiles.load() }.getOrDefault(emptyList())
+    // At page start the drives are read once with the library's never-saved drives adopted, then again whenever a
+    // change to them ends, even one started on an earlier visit.
+    var adopted by remember { mutableStateOf(false) }
+    LaunchedEffect(drives, changes) {
+        val now = withContext(Dispatchers.IO) {
+            runCatching { if (adopted) drives.profiles.load() else drives.profiles.adoptLibraryDrives(library.store.load()) }
+                .recoverCatching { drives.profiles.load() }.getOrNull()
+        } ?: profiles.orEmpty()
+        adopted = true
+        profiles = now
+        // A removed drive's folders close; a renamed one keeps its folders under its new name.
+        val shown = opened
+        if (shown != null) {
+            val still = now.firstOrNull { it.primaryAddress.equals(shown.primaryAddress, ignoreCase = true) }
+            if (still == null) {
+                opened = null
+                root = null
+                directory = null
+            } else opened = still
         }
+        val names = now.map { it.name.lowercase() }.toSet()
+        statuses.keys.filterNot { it in names }.forEach { statuses.remove(it) }
+    }
+    LaunchedEffect(drives) {
         mapped = withContext(Dispatchers.IO) { runCatching(foundOnThisPc).getOrDefault(emptyList()) }
     }
 
@@ -411,58 +434,35 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
 
     /**
      * Runs an add, replace, remove or edit on [work], so leaving the page doesn't stop it half-way; its answer is the
-     * page's message. Afterwards the drives, the library and the history are read again. False when one already runs.
+     * page's message (DriveActions refuses one while another runs). Afterwards the library and the history are read
+     * again; the drives are read again when [DriveActions.changes] goes up.
      */
-    fun act(doing: String, action: suspend () -> String): Boolean {
-        if (working) {
-            message = "Another change to your drives is still running. Try again when it's done."
-            return false
-        }
-        working = true
-        message = doing
+    fun act(action: suspend () -> String) {
         work.launch {
             try {
                 message = action()
-                val now = withContext(Dispatchers.IO) { runCatching { drives.profiles.load() }.getOrNull() } ?: profiles.orEmpty()
-                profiles = now
-                // A removed drive's folders close; a renamed one keeps its folders under its new name.
-                val shown = opened
-                if (shown != null) {
-                    val still = now.firstOrNull { it.primaryAddress.equals(shown.primaryAddress, ignoreCase = true) }
-                    if (still == null) closeDrive() else opened = still
-                }
-                val names = now.map { it.name.lowercase() }.toSet()
-                statuses.keys.filterNot { it in names }.forEach { statuses.remove(it) }
             } finally {
-                working = false
                 library.changed()
                 onHistoryChanged()
             }
         }
-        return true
     }
 
     /** Adds, or replaces with, what the dialog handed over; the password in it is cleared once used, whatever happens. */
-    fun add(request: AddDriveRequest) {
-        val started = act("Adding ${request.drive.name}…") {
-            try {
-                drives.add(request.drive, request.signIn, request.replacing, nowPlaying())
-            } finally {
-                request.signIn?.second?.fill('\u0000')
-            }
+    fun add(request: AddDriveRequest) = act {
+        try {
+            drives.add(request.drive, request.signIn, request.replacing, nowPlaying())
+        } finally {
+            request.signIn?.second?.fill('\u0000')
         }
-        if (!started) request.signIn?.second?.fill('\u0000')
     }
 
-    fun save(old: WindowsShareProfile, request: AddDriveRequest) {
-        val started = act("Saving ${request.drive.name}…") {
-            try {
-                drives.edit(old, request)
-            } finally {
-                request.signIn?.second?.fill('\u0000')
-            }
+    fun save(old: WindowsShareProfile, request: AddDriveRequest) = act {
+        try {
+            drives.edit(old, request)
+        } finally {
+            request.signIn?.second?.fill('\u0000')
         }
-        if (!started) request.signIn?.second?.fill('\u0000')
     }
 
     /**
@@ -474,7 +474,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         if (working || dialog != null) return
         val entries = library.all
         scope.launch {
-            val choices = if (editing != null) emptyList() else withContext(Dispatchers.Default) { SavedDrives.replaceChoices(saved, entries) }
+            val choices = if (editing != null) emptyList() else withContext(Dispatchers.Default) { driveChoices(saved, entries) }
             fun named(name: String) = saved.firstOrNull { it.name.equals(name, ignoreCase = true) }
             dialog = AddDriveDialogState(
                 scope, connector, saved, choices,
@@ -499,14 +499,13 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         }
     }
 
-    /** Remove asks first, with the drive's videos in the library (counted off the screen thread). */
+    /** Remove asks first, with the videos it would forget (counted off the screen thread). */
     fun askRemove(drive: WindowsShareProfile) {
+        val saved = profiles ?: return
         if (working) return
         val entries = library.all
         scope.launch {
-            val driveRoot = rootOf(drive.primaryAddress)
-            val videos = withContext(Dispatchers.Default) { entries.count { it.sourceType == "SMB" && DrivePaths.isUnder(it.path, driveRoot) } }
-            removing = drive to videos
+            removing = drive to withContext(Dispatchers.Default) { videosToForget(drive, saved, entries) }
         }
     }
 
@@ -532,7 +531,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         val folder = directory
         if (share == null || folder == null) {
             SkyButton(ADD_DRIVE, { showDialog() }, enabled = !working && profiles != null, icon = SkyIcon.Add)
-            Text(message, color = LocalSkyTheme.current.muted, style = MaterialTheme.typography.bodySmall,
+            Text(running ?: message, color = LocalSkyTheme.current.muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             val saved = profiles
             val found = if (saved == null) emptyList() else DriveLetters.unsaved(mapped, saved, ShareHosts::othersOf)
@@ -564,7 +563,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
             }
         }
         if (share != null && folder != null) {
-            StatusLine(message)
+            StatusLine(running ?: message)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 // In a folder: up one folder; at the drive's top: back to the drives.
                 SkyIconButton(SkyIcon.Back, if (folder == share) "Back to network drives" else "Up one folder", {
@@ -580,11 +579,11 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
                 SkyButton(if (inLibrary) "Update library" else "Add to library", {
                     if (drive != null && driveRoot != null) {
                         loading = true
-                        message = "Adding this share to your library…"
                         scope.launch {
                             try {
-                                // The whole share, saved under the main address whichever address answered (design 5.2).
-                                val problem = drives.scanned(driveRoot, drive.name)
+                                // The whole share, saved under the main address whichever address answered (design 5.2);
+                                // refused while another change to the drives runs.
+                                val problem = drives.update(driveRoot, drive.name)
                                 library.changed()
                                 message = problem ?: withContext(Dispatchers.IO) {
                                     val videos = library.store.load().count { it.sourceType == "SMB" && DrivePaths.isUnder(it.path, driveRoot) }
@@ -637,7 +636,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         val (title, text) = removeConfirm(drive.name, videos)
         DriveConfirmDialog(title, text, "Remove", onConfirm = {
             removing = null
-            act("Removing ${drive.name}…") { drives.remove(drive.name, nowPlaying()) }
+            act { drives.remove(drive.name, nowPlaying()) }
         }, onCancel = { removing = null })
     }
 }

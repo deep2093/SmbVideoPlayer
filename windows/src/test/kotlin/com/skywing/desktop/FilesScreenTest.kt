@@ -2,7 +2,9 @@ package com.skywing.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,6 +20,11 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 
 /** Files and drives (M3 review): one name for the page, and a folder chosen on Home or Videos is added here at once. */
 @OptIn(ExperimentalTestApi::class)
@@ -101,7 +108,7 @@ class FilesScreenTest {
         parent.flush()
     }
 
-    private fun drives(library: LibraryModel) = DriveActions(
+    private fun drives(library: LibraryModel, scan: suspend (String, String) -> String? = { _, _ -> null }) = DriveActions(
         profiles = profiles,
         forget = DriveForget(
             index = library.store,
@@ -113,18 +120,48 @@ class FilesScreenTest {
             folders = { true }, views = {}, profiles = profiles, signOut = { _, _ -> },
         ),
         remember = { _, _, _ -> Remembered.Saved },
-        scan = { _, _ -> null },
+        scan = scan,
     )
 
     /** Files and drives on its Network shares part, with [found] as the letters Windows maps. */
-    private fun networkPage(found: List<Pair<Char, String>> = emptyList()) {
-        val library = library()
+    private fun networkPage(found: List<Pair<Char, String>> = emptyList(), library: LibraryModel = library(), drives: DriveActions = drives(library)) {
         compose.setContent {
             CompositionLocalProvider(LocalLibraryViews provides views) {
-                FilesScreen(library, { _, _ -> }, {}, folderStore = store(), drives = drives(library), foundOnThisPc = { found })
+                FilesScreen(library, { _, _ -> }, {}, folderStore = store(), drives = drives, foundOnThisPc = { found })
             }
         }
         compose.onNodeWithText("Network shares").performClick()
+    }
+
+    // Fix round 1, finding 2: the one-at-a-time state outlives the page, and the page reads the drives when a change ends.
+    @Test fun thePageSeesADriveChangeThatFinishedWhileAway() {
+        val library = library()
+        val scanning = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val drives = drives(library) { _, _ ->
+            scanning.complete(Unit)
+            release.await()
+            null
+        }
+        // An add started on an earlier visit to the page, still scanning the share.
+        val adding = CoroutineScope(Dispatchers.IO).async {
+            drives.add(WindowsShareProfile("USB", """\\192.0.2.250\USB""", "", SignInKind.PASSWORD), null, null, playing = null)
+        }
+        runBlocking { scanning.await() }
+        networkPage(library = library, drives = drives)
+
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Adding USB…")).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("USB")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Remove").assertIsNotEnabled()
+        compose.onNodeWithText("Add network drive").assertIsNotEnabled()
+
+        release.complete(Unit)
+        assertEquals("USB was added.", runBlocking { adding.await() })
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Remove") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+
+        // A remove that ends while the page shows: its row goes without the page starting again.
+        assertEquals("USB was removed.", runBlocking { drives.remove("USB", playing = null) })
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("USB")).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test fun theNetworkPageHasAnAddButtonAndNoBoxes() {
