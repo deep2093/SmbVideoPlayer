@@ -16,6 +16,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.rememberDialogState
+import java.io.File
 
 /** Why a video could not be played. */
 internal data class PlaybackProblem(val title: String, val detail: String)
@@ -42,3 +43,29 @@ internal fun PlaybackProblemDialog(problem: PlaybackProblem, onClose: () -> Unit
         }
     }
 }
+
+/**
+ * Shown while a video's drive is being reached (M4 item 4), when that takes longer than [PlayChecks.NOTICE_MS]. A
+ * separate window like [PlaybackProblemDialog], so it shows above the video. Cancel, Esc or closing it stops waiting,
+ * and the video then doesn't open.
+ */
+@Composable
+internal fun ConnectingDialog(video: File, onCancel: () -> Unit) {
+    val theme = LocalSkyTheme.current
+    DialogWindow(onCloseRequest = onCancel, title = CONNECTING,
+        state = rememberDialogState(width = 460.dp, height = 220.dp), resizable = false,
+        onKeyEvent = { event ->
+            val cancel = event.type == KeyEventType.KeyUp && event.key == Key.Escape
+            if (cancel) onCancel()
+            cancel
+        }) {
+        Column(Modifier.fillMaxSize().background(theme.background).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(CONNECTING, color = theme.ink, style = MaterialTheme.typography.titleMedium)
+            Text("Looking for " + video.name + " on its drive.", color = theme.ink)
+            SkyButton("Cancel", onCancel, primary = false)
+        }
+    }
+}
+
+private const val CONNECTING = "Connecting to drive…"

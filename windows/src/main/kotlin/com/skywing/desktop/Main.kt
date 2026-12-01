@@ -473,15 +473,9 @@ private fun SkyWingDesktopShell(
         onDispose { Toolkit.getDefaultToolkit().removeAWTEventListener(listener) }
     }
 
-    fun openVideo(file: File, queuedFiles: List<File> = listOf(file), resumePosition: Double? = null,
-        autoNext: Boolean? = null) {
-        if (closing) return
-        if (!file.isFile) {
-            message = "File not available: " + file.name
-            playbackProblem = PlaybackProblem("Video not available", file.name + " can’t be found. It may have been moved " +
-                "or renamed, or the drive or network share it is on is offline.")
-            return
-        }
+    val currentClosing by rememberUpdatedState(closing)
+    // Opens a video the check before playing found (openVideo below).
+    fun startVideo(file: File, queuedFiles: List<File>, resumePosition: Double?, autoNext: Boolean?) {
         currentFile?.let { earlier ->
             val previousPosition = embedded.playbackPosition() ?: 0.0
             val previousDuration = embedded.playbackDuration() ?: 0.0
@@ -514,8 +508,34 @@ private fun SkyWingDesktopShell(
             }
         }
     }
+    // Every way of playing comes here (M4 item 4). Whether the video is there is found off the screen thread, a network
+    // drive's port first and its other addresses too (PlayCheck.kt); a drive that doesn't answer is named.
+    val playChecks = remember(playbackScope) { PlayChecks(playbackScope) }
+    fun openVideo(file: File, queuedFiles: List<File> = listOf(file), resumePosition: Double? = null,
+        autoNext: Boolean? = null) {
+        if (closing) return
+        playChecks.start(file, queuedFiles) { found ->
+            if (currentClosing) return@start
+            when (found) {
+                is PlayCheck.Ready -> startVideo(found.file, found.queue, resumePosition, autoNext)
+                is PlayCheck.Missing -> {
+                    message = "File not available: " + file.name
+                    playbackProblem = PlaybackProblem("Video not available", file.name + " can’t be found. It may have " +
+                        "been moved or renamed, or the drive or network share it is on is offline.")
+                }
+                is PlayCheck.NoAnswer -> {
+                    message = "Drive not answering: " + found.drive
+                    playbackProblem = PlaybackProblem("Video not available", file.name + " can’t be reached: the network " +
+                        "drive " + found.drive + " didn’t answer. Check that it’s switched on and on the same network as " +
+                        "this PC.")
+                }
+            }
+        }
+    }
     /** Stops the video, keeps where it was for Continue watching, and goes back to the page it was played from. */
     fun stopPlayback() {
+        // A video still being checked (Next on a slow drive, say) doesn't open after Stop.
+        playChecks.cancel()
         val file = currentFile ?: return
         val position = embedded.playbackPosition() ?: 0.0
         val length = embedded.playbackDuration() ?: 0.0
@@ -633,7 +653,8 @@ private fun SkyWingDesktopShell(
             if (!isActive) return@LaunchedEffect
             QueueAdvance.afterEnd(
                 index, size, auto,
-                sameOpen = openCount == opened,
+                // A video still being checked counts as opened: the end of this one doesn't replace it.
+                sameOpen = openCount == opened && !playChecks.pending,
                 sameFile = currentFile == file,
                 onPlayerPage = selected == NOW_PLAYING,
             )?.let(::openQueueAt)
@@ -678,7 +699,6 @@ private fun SkyWingDesktopShell(
     val currentSection by rememberUpdatedState(selected)
     val currentFullscreen by rememberUpdatedState(fullscreen)
     val currentFullscreenChange by rememberUpdatedState(onFullscreenChange)
-    val currentClosing by rememberUpdatedState(closing)
     // AWT dispatch works regardless of whether Compose controls or Canvas own focus.
     DisposableEffect(awtWindow, embedded) {
         val manager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
@@ -759,21 +779,8 @@ private fun SkyWingDesktopShell(
         }
     }
 
-    // A video on a network drive whose address stopped answering is tried again through the drive's other addresses.
-    fun playQueue(file: File, files: List<File>, autoNext: Boolean) {
-        if (ShareHosts.hostOf(file.path) == null) {
-            openVideo(file, files, autoNext = autoNext)
-        } else {
-            playbackScope.launch {
-                val again = withContext(Dispatchers.IO) {
-                    if (file.isFile) false
-                    else ShareHosts.hostOf(ShareHosts.canonical(file.path))?.let { ShareHosts.resolve(it) } != null
-                }
-                fun reach(f: File) = if (again) File(ShareHosts.reachable(ShareHosts.canonical(f.path))) else f
-                openVideo(reach(file), files.map(::reach), autoNext = autoNext)
-            }
-        }
-    }
+    // A drive whose address stopped answering is tried through its other addresses by the check in openVideo.
+    fun playQueue(file: File, files: List<File>, autoNext: Boolean) = openVideo(file, files, autoNext = autoNext)
     // Plain disk writes: off the screen thread, and a failed one never reaches the UI.
     val setWatched: (List<File>, Boolean) -> Unit = { files, watched ->
         // The whole selection at once: one read and one write of each store, and one revision.
@@ -951,6 +958,7 @@ private fun SkyWingDesktopShell(
         }
         // The dialogs follow the same input mode: bigger targets after a touch.
         playbackProblem?.let { PlaybackProblemDialog(it) { playbackProblem = null } }
+        playChecks.waiting?.takeIf { !closing }?.let { ConnectingDialog(it) { playChecks.cancel() } }
         closeGuard?.asking?.let { loading ->
             // The count goes on while the question is open.
             CloseWhileLoadingDialog(portraits.progress ?: loading, onKeepOpen = closeGuard::answered) { closeGuard.answered(); onCloseAnyway() }

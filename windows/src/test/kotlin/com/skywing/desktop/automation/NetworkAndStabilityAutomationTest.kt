@@ -13,6 +13,7 @@ import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -69,7 +70,7 @@ class NetworkAndStabilityAutomationTest {
             // M3: cards are push buttons named by their title.
             app.activate("Film", PlayerControls.BUTTON)
             app.find("Video not available", PlayerControls.LABEL)
-            app.waitUntil("the reason to name the video") { s -> s.nodes.any { it.roleName == PlayerControls.LABEL && it.name.startsWith(File(GONE_FILE).name + " can’t be found") } }
+            app.waitUntil("the reason to name the video") { s -> s.nodes.any { it.roleName == PlayerControls.LABEL && it.name.startsWith(File(GONE_FILE).name + " can’t be reached") } }
             app.activate("OK", PlayerControls.BUTTON)
             app.waitUntil("the message to close") { s -> s.nodes.none { ControlQuery.matches(it, "Video not available", PlayerControls.LABEL) } }
             assertTrue(app.isAbsent("Seek", PlayerControls.LABEL), "a video on an unreachable share does not open a broken player")
@@ -78,6 +79,37 @@ class NetworkAndStabilityAutomationTest {
             app.close()
             assertEquals(true, app.exitedGracefully)
         }
+
+    /**
+     * M4 item 4. A drive address that doesn't answer made Windows wait about 21 s before it gave up on the file, and
+     * SkyWing asked on the screen thread, so the window froze and then said only "can't be found". The video comes the
+     * way a double-click on it does while SkyWing is open (a second start hands it over), once the window is up. The
+     * address is a documentation one (TEST-NET-1) that never answers, a new one each run so that Windows' memory of
+     * an earlier failed attempt can't hide the wait. SkyWing only reads; nothing is written anywhere.
+     */
+    @Test
+    fun aVideoOnADriveThatDoesNotAnswerIsNamedQuicklyAndSkyWingStaysUsable() {
+        val drive = """\\192.0.2.${Random.nextInt(1, 255)}\Videos"""
+        SkyWingTestApp.launch("smb-no-answer").use { app ->
+            app.activate("Videos", PlayerControls.TAB)
+            app.waitUntil("Videos to open") { s -> ControlQuery.single(s.nodes, "Videos", PlayerControls.TAB).selected }
+            assertEquals(0, app.startAgain(listOf("""$drive\Film.mp4""")), "the second start exits once it has handed over")
+            val handedOver = System.nanoTime()
+            app.find("Video not available", PlayerControls.LABEL, timeoutMs = NO_ANSWER_LIMIT_MS)
+            // A frozen window answers no accessibility query, so a late answer here is the freeze itself.
+            val waitedMs = (System.nanoTime() - handedOver) / 1_000_000
+            assertTrue(waitedMs < NO_ANSWER_LIMIT_MS, "the message came $waitedMs ms after the hand-over")
+            app.waitUntil("the message to name the drive", timeoutMs = 2_000) { s ->
+                s.nodes.any { it.roleName == PlayerControls.LABEL && drive in it.name }
+            }
+            app.activate("OK", PlayerControls.BUTTON)
+            app.waitUntil("the message to close") { s -> s.nodes.none { ControlQuery.matches(it, "Video not available", PlayerControls.LABEL) } }
+            app.activate("Home", PlayerControls.TAB)
+            app.waitUntil("Home to open") { s -> ControlQuery.single(s.nodes, "Home", PlayerControls.TAB).selected }
+            app.close()
+            assertEquals(true, app.exitedGracefully)
+        }
+    }
 
     @Test
     fun repeatedPlaybackAndNavigationKeepMemoryBoundedAndExitCleanly() =
@@ -174,6 +206,8 @@ class NetworkAndStabilityAutomationTest {
         private const val GONE_ID = "smb-test-gone"
         private const val GONE_NAME = "Test share (gone)"
         private const val GONE_FILE = """\\skywing-test-share.invalid\Videos\Film.mp4"""
+        /** The drive check gives up after 2.5 s per address; Windows on its own took about 21 s. */
+        private const val NO_ANSWER_LIMIT_MS = 8_000L
         private lateinit var media: File
         private lateinit var mp4: File
         private lateinit var mkv: File
