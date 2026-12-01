@@ -4,6 +4,62 @@ Updated 2026-12-01, at the end of the "next build" phase (Parts 1–3 and the sm
 the Android app (`app/`) is not covered here. Earlier milestone results: `windows/docs/modernise/M0-RESULTS.md` to
 `M2-RESULTS.md`. The milestone order, brief and prompts: `windows/docs/modernise/`.
 
+## How each phase runs (owner, 2026-12-01)
+
+Every phase starts in its own new session, to save tokens. A session works on one phase and never starts the next.
+
+1. **Start.** A new session in the phase's worktree, with the short prompt below. It reads `CLAUDE.md`, this file and
+   the phase's prompt file in `windows/docs/modernise/prompts/`, and loads only the skills, documents and files the
+   phase needs: no repo-wide scans, no redoing finished work. This file and the code are the source of truth; where a
+   prompt file disagrees with this file, the prompt file is out of date.
+2. **Work.** Discuss before building, test first, one item at a time, under the rules below.
+3. **End.** When the owner asks to finalise: run the tests `windows/TESTING-POLICY.md` asks for (a full verify at a
+   phase's end), write the milestone's `windows/docs/modernise/Mx-RESULTS.md`, update this file, commit if the
+   required tests pass (no push without "push"), and give the owner the next phase's start prompt. Keep this file
+   short: the finished phase shrinks to its row in "Where things stand", and the other sections describe only the
+   latest phase and the next one.
+4. **A big phase** (the modernise README sizes some at 3–5 sessions) may end a session part-way with the same handover;
+   "Exact starting point" then names the next part.
+
+Start prompt (fill in the phase and its prompt file):
+
+> Phase: <name>. Read CLAUDE.md, docs/PRODUCTION_PROGRESS.md and windows/docs/modernise/prompts/<file>. Continue this
+> phase only, following "How each phase runs" and "Exact starting point" in PRODUCTION_PROGRESS.md.
+
+## Owner rules for every phase
+
+- Ask before building any new feature, fix or experiment; one question at a time, with a recommendation.
+- A failing test before each fix or feature. Test with `windows/tools/verify.ps1` as `windows/TESTING-POLICY.md` says;
+  a skipped mandatory test is never a pass.
+- Change only `windows/` and `docs/`; `app/` (Android) only after the owner's yes. Never touch
+  `codex/adaptive-motion-interpolation`. Never merge to `main`.
+- Commit messages start with the phase ("M4:", "M5:" …). No push and no PR until the owner says "push"; then a draft PR
+  on top of the previous one, with Auto-fix on. No force-push, no history rewrite.
+- Never write to the owner's network drives or shares, and never keep a drive awake with polling.
+- Public repo: no real addresses, hostnames, user paths, personal or media names, or keys in code, docs, commits or PR
+  text.
+- Keep the MSI upgrade identity, per-file settings, native payload hashes and legal notices. Don't change the installed
+  SkyWing, install or uninstall software, or change Windows security settings.
+- Handheld checks run on the OneXPlayer 3 (the Claw is gone; older prompt files still name it).
+- Reports to the owner in plain, easy words.
+
+## Phases left before beta
+
+The owner picks the next phase at each handover. The default is this order (the modernise README allows M4–M6 in any
+order and M8–M10 by priority).
+
+| Phase | Prompt file | Notes |
+|---|---|---|
+| M4 network drives | `04-M4-network-drive.md` | next; see below |
+| M5 handhelds | `05-M5-handhelds.md` | OneXPlayer 3 only |
+| M6 the new player | `06-M6-player.md` | |
+| M7 tests, release, licences | `07-M7-tests-release-licences.md` | squashing or merging old PRs needs the owner |
+| M8 Android parity and backup | `08-M8-android-parity.md` | Android changes need the owner's yes |
+| M9 daily-use features | `09-M9-daily-use-features.md` | phone sync touches Android: ask first |
+| M10 extras | `10-M10-extras.md` | the signing account and winget need the owner |
+| Smart names (Part 4) | — | an experiment, at the end of the last phase |
+| Polish before beta | — | the list under "Unresolved and deferred" |
+
 ## Where things stand
 
 Nothing is merged into `main`. Each open PR is a draft whose base is the PR before it, so they form one stack (older
@@ -108,9 +164,6 @@ drafts #9–#13 sit below #15).
      (regression test with an unreachable address first).
   5. A share that moved to a new address keeps its history, pictures, folders and settings (Change address, and an
      offer when a new share matches an old one by path, size and date, from folder listings only).
-- Working rules: discuss before building anything new; a failing test before each fix or feature; test with
-  `verify.ps1` as `windows/TESTING-POLICY.md` says; never write to the owner's network drives or keep one awake; no push
-  or PR until the owner says "push"; commit messages start with "M4:".
 - Practical notes: never run two Gradle runs in one worktree at once. A fresh worktree has no staged libmpv: put the
   pinned one in `windows/build/native-resources/windows` (see `TESTING-POLICY.md` and `FULLSCREEN-REGRESSION.md`) and
   check its hash before the full verify. Some files are stored with CRLF line endings in the index
