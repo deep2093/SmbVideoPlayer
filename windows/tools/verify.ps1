@@ -100,7 +100,7 @@ $rules = @(
                  "$pkg.automation.ActorAutomationTest") }
     @{ Area = 'SMB / network shares'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(ShareHosts|WindowsShareBrowser|WindowsShareProfileStore|FilesScreen)\.kt$'
-       Tests = @("$pkg.WindowsShareBrowserTest", "$pkg.PortSettingsTest", "$pkg.automation.NetworkAndStabilityAutomationTest") }
+       Tests = @("$pkg.WindowsShareBrowserTest", "$pkg.PortSettingsTest", "$pkg.automation.NetworkAndStabilityAutomationTest", "$pkg.automation.AddDriveAutomationTest") }
     @{ Area = 'Settings'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(SettingsScreen|ArtworkSettingsPage)\.kt$'
        Tests = @("$pkg.HubBackNavigationTest", "$pkg.SettingsLibraryPageTest", "$pkg.automation.SkyWingAutomationTest", "$pkg.automation.LibraryAutomationTest") }
