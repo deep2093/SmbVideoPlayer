@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import java.io.File
 import java.nio.file.Path
+import java.util.Locale
 
 /**
  * How much of a video, in percent, counts as watched to the end (small batch polish, owner 2026-12-01: "played fully
@@ -52,6 +53,18 @@ internal class WindowsWatchedStore(path: Path = libraryFile("watched.json")) {
         val marks = all() ?: return
         val paths = files.mapTo(HashSet()) { markKey(it.absolutePath) }
         if (marks.any { it.first in paths }) write(marks.filterNot { it.first in paths })
+    }
+
+    /**
+     * Files every mark under [fromRoot] under [toRoot] instead (a copy joined to its old share, M4 item 5); where both
+     * roots mark one video, the later mark is kept.
+     */
+    fun carryOver(fromRoot: String, toRoot: String): Unit = synchronized(lock) {
+        val marks = all() ?: return
+        val to = toRoot.trim().trimEnd('\\', '/').lowercase(Locale.ROOT)
+        val moved = marks.map { (path, at) -> (ShareMoves.restAfter(path, fromRoot)?.let { to + it.lowercase(Locale.ROOT) } ?: path) to at }
+        if (moved == marks) return
+        write(moved.groupBy { it.first }.values.map { same -> same.maxBy { it.second } })
     }
 
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {

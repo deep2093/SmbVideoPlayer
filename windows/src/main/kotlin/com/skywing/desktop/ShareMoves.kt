@@ -132,7 +132,7 @@ internal object ShareMoves {
             .maxByOrNull { root(it.first).length }
 
     /** What follows [root] in [path] ("" or "\…"), or null when [path] isn't [root] or under it. */
-    private fun restAfter(path: String, root: String): String? {
+    fun restAfter(path: String, root: String): String? {
         val r = clean(root)
         val p = path.trim()
         if (r.isEmpty() || !p.regionMatches(0, r, 0, r.length, ignoreCase = true)) return null
