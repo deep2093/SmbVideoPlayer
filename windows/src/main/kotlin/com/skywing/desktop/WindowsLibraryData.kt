@@ -90,6 +90,19 @@ internal class WindowsMediaIndex(private val testIndexPath: Path? = null) {
         return all.size - kept.size
     }
 
+    /**
+     * Gives every entry of [oldId] the source id [newId] and name [newName]; paths stay. False, and nothing written,
+     * when [oldId] has no entries, [newId] is already a source, or the index couldn't be read.
+     */
+    @Synchronized
+    fun renameSource(oldId: String, newId: String, newName: String): Boolean {
+        val current = load()
+        if (notice == UNREADABLE || !writable) return false
+        if (current.none { it.sourceId == oldId } || current.any { it.sourceId == newId }) return false
+        save(current.map { if (it.sourceId == oldId) it.copy(sourceId = newId, sourceName = newName) else it })
+        return true
+    }
+
     /** Updates the library immediately after the underlying video file is renamed. */
     @Synchronized
     fun renamePath(old: String, new: String, file: File) {
