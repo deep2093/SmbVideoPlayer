@@ -152,16 +152,20 @@ internal class SettingsNavigation {
     private val visited = mutableStateListOf<String?>()
 
     fun openPage(title: String) {
-        if (title != open) visited += open
+        // Two panes show the first page unasked (open is null), so choosing its row adds nothing to go back to.
+        if (title != (open ?: FIRST_PAGE)) visited += open
         open = title
         part = null
         target = null
     }
 
-    /** What the page's Back arrow is called, for where it goes; null when it goes nowhere (no arrow). */
-    fun backLabel(listShown: Boolean, leaveTo: String?): String? = when {
+    /**
+     * What the page's Back arrow is called, for where it goes; null when it goes nowhere (no arrow). [shown] is the page
+     * the arrow sits on: with one pane a page still sliding out after Back keeps its arrow.
+     */
+    fun backLabel(listShown: Boolean, leaveTo: String?, shown: String? = open): String? = when {
         part != null -> "Back to ${open ?: FIRST_PAGE}"
-        !listShown -> if (open != null) "Back to Settings" else null
+        !listShown -> if (shown != null) "Back to Settings" else null
         visited.isNotEmpty() -> "Back to ${visited.last() ?: FIRST_PAGE}"
         else -> leaveTo?.let { "Back to $it" }
     }
@@ -386,8 +390,11 @@ internal fun SettingsBackRow(
     shown: String? = nav.open ?: FIRST_PAGE.takeIf { twoPanes },
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        nav.backLabel(listShown = twoPanes, leaveTo = leaveTo)?.let { label ->
-            SkyIconButton(SkyIcon.Back, label, { if (!nav.back(listShown = twoPanes)) onLeave() })
+        nav.backLabel(listShown = twoPanes, leaveTo = leaveTo, shown = shown)?.let { label ->
+            SkyIconButton(SkyIcon.Back, label, {
+                // One pane: a page sliding out after Back is no longer the open page, and its arrow does nothing.
+                if ((twoPanes || shown == nav.open) && !nav.back(listShown = twoPanes)) onLeave()
+            })
         }
         SettingsBreadcrumb(nav, twoPanes = twoPanes, shown = shown)
     }

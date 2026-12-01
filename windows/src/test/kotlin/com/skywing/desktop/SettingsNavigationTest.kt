@@ -52,6 +52,18 @@ class SettingsNavigationTest {
         assertFalse(nav.back(listShown = true))
     }
 
+    // Review fix (owner's yes, 2026-12-01): two panes show the first page unasked, so choosing its row adds nothing to
+    // go back to; a Back that stayed on the same page looked dead.
+    @Test fun choosingTheFirstPagesRowAddsNothingToGoBackTo() {
+        val nav = SettingsNavigation()
+        nav.openPage(first)
+        assertNull(nav.backLabel(listShown = true, leaveTo = null), "no arrow back to the page already shown")
+        assertFalse(nav.back(listShown = true), "Back leaves Settings instead of staying on the same page")
+        nav.openPage("Appearance")
+        assertTrue(nav.back(listShown = true))
+        assertEquals(first, nav.open)
+    }
+
     @Test fun theArrowIsNamedForWhereItGoes() {
         val nav = SettingsNavigation()
         assertEquals("Back to Home", nav.backLabel(listShown = true, leaveTo = "Home"))

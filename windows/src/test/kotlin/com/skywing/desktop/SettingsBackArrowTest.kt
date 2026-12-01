@@ -39,6 +39,18 @@ class SettingsBackArrowTest {
         compose.onNodeWithText("Back to Home").assertExists()
     }
 
+    // Review fix (owner's yes, 2026-12-01): with one pane Back clears the page at once and the page slides out after it.
+    // Its arrow stays through the slide, and a press during it does nothing (it must not leave Settings).
+    @Test fun onePanesArrowStaysWhileThePageSlidesOut() {
+        val nav = SettingsNavigation()
+        compose.setContent { SettingsBackRow(nav, twoPanes = false, leaveTo = "Home", onLeave = { left++ }, shown = "Playback") }
+        compose.waitForIdle()
+        compose.onNodeWithText("Back to Settings").performClick()
+        compose.waitForIdle()
+        assertEquals(0, left, "a press during the slide stays in Settings")
+        assertNull(nav.open)
+    }
+
     @Test fun withNowhereToGoThereIsNoArrow() {
         row(SettingsNavigation(), leaveTo = null)
         compose.onNodeWithText("Back to Home").assertDoesNotExist()
