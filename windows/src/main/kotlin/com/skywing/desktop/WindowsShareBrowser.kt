@@ -42,12 +42,13 @@ internal class WindowsShareBrowser {
 
     data class ScanResult(val files: List<FoundVideo>, val truncated: Boolean)
 
-    suspend fun scan(root: Path, directory: Path = root, limit: Int = 20_000): ScanResult = withContext(Dispatchers.IO) {
+    /** The videos under [directory]; a folder [skip] accepts (another moved share's place, M4 item 5) isn't entered. */
+    suspend fun scan(root: Path, directory: Path = root, limit: Int = 20_000, skip: (Path) -> Boolean = { false }): ScanResult = withContext(Dispatchers.IO) {
         val safeDirectory = directory.normalize()
         require(safeDirectory.startsWith(root)) { "Folder is outside the selected share" }
         require(Files.isDirectory(safeDirectory)) { "Network folder is unavailable" }
         val files = LinkedHashMap<String, FoundVideo>()
-        val truncated = VideoFiles.walk(safeDirectory, files, limit)
+        val truncated = VideoFiles.walk(safeDirectory, files, limit, skip)
         ScanResult(files.values.sortedBy { it.file.name.lowercase() }, truncated)
     }
 }

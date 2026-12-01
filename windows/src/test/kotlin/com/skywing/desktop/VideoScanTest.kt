@@ -42,6 +42,15 @@ class VideoScanTest {
         assertEquals(0, result.unavailableFolders)
     }
 
+    /** M4 item 5: a scan doesn't enter a folder that is another share's place, so its videos aren't listed twice. */
+    @Test fun aFolderItIsToldToSkipIsNotEntered() {
+        video("a.mp4", 1, 1_650_000_000_000L)
+        video("Other/b.mp4", 2, 1_650_000_000_000L)
+        val found = LinkedHashMap<String, FoundVideo>()
+        VideoFiles.walk(folder, found, 100, skip = { it.fileName.toString() == "Other" })
+        assertEquals(listOf("a.mp4"), found.values.map { it.file.name })
+    }
+
     @Test fun aShareScanFindsTheSameVideosAndStopsAtTheLimit() = runBlocking {
         (1..5).forEach { video("show/episode $it.mkv", it, 1_650_000_000_000L + it) }
 

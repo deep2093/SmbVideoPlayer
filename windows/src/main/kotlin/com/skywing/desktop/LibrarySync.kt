@@ -115,17 +115,20 @@ internal class LibrarySync(private val library: LibraryModel) {
         val sources = library.store.load().filter { it.sourceType == "SMB" }.groupBy { it.sourceId }
         for ((sourceId, entries) in sources) {
             val name = entries.first().sourceName
+            // The share's key: where its videos are filed. A share that moved is scanned at its place (M4 item 5).
             val root = shareRootOf(entries.first().path) ?: continue
+            val place = ShareMoves.placeOf(root)
             current = name
             try {
-                val host = ShareHosts.hostOf(root) ?: continue
+                val host = ShareHosts.hostOf(place) ?: continue
                 val answering = ShareHosts.resolve(host)
                 if (answering == null) {
                     found += ScanProblem(name, "Not reachable; the previous list was kept")
                     continue
                 }
-                val share = browser.shareRoot(ShareHosts.withHost(root, answering))
-                val result = browser.scan(share, share)
+                val share = browser.shareRoot(ShareHosts.withHost(place, answering))
+                // Another moved share's place inside this one is that share's, so it isn't listed twice.
+                val result = browser.scan(share, share, skip = { ShareMoves.isOtherPlace(ShareHosts.mainAddress(it.toString()), root) })
                 if (result.files.isEmpty()) {
                     found += ScanProblem(name, "No videos found; the previous list was kept in case the share is empty by mistake")
                     continue
