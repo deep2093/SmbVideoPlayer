@@ -144,7 +144,7 @@ loading on every screen with a close popup, and Reset SkyWing.
 - [ ] Layout pictures: rail wide and folded, the loading line, the Settings search open and closed, and both popups. Taken at 680, 1024, 1280 and 1440 dp and maximised, in Graphite and Paper. Fix what's off.
 - [ ] Frame times switching sections on the large library, before (`3c8b201`) and after.
 - [ ] Full verify `verify.ps1 -Mode full -AllowDesktopFocus` with the installed SkyWing closed.
-- [ ] Report in `E:\Projects\Skywing Player\batch-acceptance\REPORT.md`, plain words, with the OneXPlayer checks.
+- [ ] Report in the acceptance folder outside the repository (`batch-acceptance\REPORT.md`), plain words, with the OneXPlayer checks.
 
 ## Add-ons (owner, later on 2026-12-01; run before Task 6's review, pictures and verify)
 
