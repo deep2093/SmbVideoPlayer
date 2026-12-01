@@ -26,6 +26,12 @@ internal data class CredentialRead(val code: Int, val user: String?, val comment
  * clearing it to the caller.
  */
 internal interface SmbApi {
+    /**
+     * NetUseGetInfo level 0 on this PC; NetApiBufferFree frees Windows' buffer. 0 when Windows already has a
+     * connection to [remote], whoever made it; 2250 when it has none; another Windows error code when it can't tell.
+     */
+    fun findConnection(remote: String): Int
+
     /** WNetAddConnection2W, CONNECT_TEMPORARY, no drive letter. A null [user] or [password] lets Windows choose. */
     fun addConnection(remote: String, user: String?, password: CharArray?): Int
 
@@ -134,6 +140,7 @@ internal object WindowsSmbApi : SmbApi {
     @Suppress("FunctionName")
     private interface Netapi32 : StdCallLibrary {
         fun NetShareEnum(server: WString, level: Int, buffer: PointerByReference, preferredMax: Int, read: IntByReference, total: IntByReference, resume: IntByReference): Int
+        fun NetUseGetInfo(server: WString?, useName: WString, level: Int, buffer: PointerByReference): Int
         fun NetApiBufferFree(buffer: Pointer): Int
     }
 
@@ -157,6 +164,17 @@ internal object WindowsSmbApi : SmbApi {
     private const val MAX_PREFERRED_LENGTH = -1
     private const val CRED_TYPE_DOMAIN_PASSWORD = 2
     private const val CRED_PERSIST_LOCAL_MACHINE = 2
+
+    override fun findConnection(remote: String): Int {
+        val api = netapi ?: return ERROR_NOT_SUPPORTED
+        val buffer = PointerByReference()
+        try {
+            // Only whether it exists matters: the USE_INFO_0 itself isn't read.
+            return api.NetUseGetInfo(null, WString(remote), 0, buffer)
+        } finally {
+            buffer.value?.let { api.NetApiBufferFree(it) }
+        }
+    }
 
     override fun addConnection(remote: String, user: String?, password: CharArray?): Int {
         val api = mpr ?: return ERROR_NOT_SUPPORTED

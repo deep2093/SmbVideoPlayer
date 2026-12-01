@@ -48,10 +48,15 @@ internal class SmbConnector(private val api: SmbApi = WindowsSmbApi) {
      * Windows allows one account per server (1219): then the connections this connector made to that server are
      * cancelled and the sign-in is tried once more; a connection SkyWing didn't make is never cancelled. For 1208 the
      * network provider's own code is the answer. [password] is cleared when this returns, whatever happens.
+     *
+     * Windows answers 0 for a connection it already has (Explorer's `\\host\IPC$`, one the user made), and cancelling
+     * a remote name cancels every connection to it; so a connection that was there before, or that Windows can't say
+     * about, never becomes this connector's own.
      */
     fun connect(host: String, share: String?, user: String?, password: CharArray?): Connected {
         val remote = "\\\\$host\\${share ?: "IPC$"}"
         try {
+            val existed = own[key(remote)] == null && api.findConnection(remote) != ERROR_NOT_CONNECTED
             var code = attempt(remote, user, password)
             if (code == ERROR_SESSION_CREDENTIAL_CONFLICT) {
                 val prefix = "\\\\${host.lowercase()}\\"
@@ -59,7 +64,7 @@ internal class SmbConnector(private val api: SmbApi = WindowsSmbApi) {
                 code = attempt(remote, user, password)
             }
             if (code != NO_ERROR) return Connected.Failed(code, SmbErrors.message(code))
-            own[key(remote)] = remote
+            if (!existed) own[key(remote)] = remote
             return Connected.Ok
         } finally {
             password?.fill('\u0000')

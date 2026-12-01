@@ -36,14 +36,21 @@ class SmbConnectorTest {
         val written = mutableListOf<String>()
         val deleted = mutableListOf<String>()
 
+        /** The connections Windows has, whoever made them; [checkFails] is NetUseGetInfo's answer when it can't tell. */
+        val connections = sortedSetOf(String.CASE_INSENSITIVE_ORDER)
+        var checkFails: Int? = null
+
+        override fun findConnection(remote: String): Int = checkFails ?: if (remote in connections) 0 else NOT_CONNECTED
+
         override fun addConnection(remote: String, user: String?, password: CharArray?): Int {
             attempts += Attempt(remote, user, password?.copyOf())
             failWith?.let { throw it }
-            return answers.removeFirstOrNull() ?: 0
+            return (answers.removeFirstOrNull() ?: 0).also { if (it == 0) connections += remote }
         }
 
         override fun cancelConnection(remote: String): Int {
             cancelled += remote
+            connections.remove(remote)
             return 0
         }
 
@@ -102,6 +109,40 @@ class SmbConnectorTest {
         assertEquals(2, api.cancelled.size)
         connector.cancelOwn("\\\\198.51.100.5\\media\\")
         assertEquals("\\\\198.51.100.5\\Media", api.cancelled.last())
+    }
+
+    @Test
+    fun aConnectionThatAlreadyExistedIsNeverCancelled() {
+        // Explorer's connection from browsing the server, and one the user made: Windows answers 0 for both.
+        api.connections += "\\\\192.0.2.10\\IPC$"
+        api.connections += "\\\\192.0.2.10\\Videos"
+        assertEquals(Connected.Ok, connector.connect("192.0.2.10", null, null, null))
+        assertEquals(Connected.Ok, connector.connect("192.0.2.10", "Videos", null, null))
+        connector.cancelOwn("\\\\192.0.2.10\\IPC$")
+        connector.cancelOwn("\\\\192.0.2.10\\Videos")
+        assertEquals(emptyList(), api.cancelled)
+
+        // A second account on that server: the 1219 path leaves them alone too.
+        api.answers += listOf(1219, 1219)
+        assertEquals(
+            Connected.Failed(1219, SmbErrors.message(1219)),
+            connector.connect("192.0.2.10", "Music", "test-user", "secret-one".toCharArray()),
+        )
+        assertEquals(emptyList(), api.cancelled)
+
+        // When Windows can't say whether it has the connection, it isn't SkyWing's either.
+        api.checkFails = 5
+        assertEquals(Connected.Ok, connector.connect("198.51.100.5", "Media", null, null))
+        connector.cancelOwn("\\\\198.51.100.5\\Media")
+        assertEquals(emptyList(), api.cancelled)
+        api.checkFails = null
+
+        // A connection SkyWing made stays its own when it signs in to it again.
+        assertEquals(Connected.Ok, connector.connect("192.0.2.10", "Photos", null, null))
+        assertEquals(Connected.Ok, connector.connect("192.0.2.10", "Photos", null, null))
+        connector.cancelOwn("\\\\192.0.2.10\\Photos")
+        assertEquals(listOf("\\\\192.0.2.10\\Photos"), api.cancelled)
+        assertEquals(setOf("\\\\192.0.2.10\\IPC$", "\\\\192.0.2.10\\Videos", "\\\\198.51.100.5\\Media"), api.connections.toSet())
     }
 
     @Test
@@ -235,5 +276,6 @@ class SmbConnectorTest {
 
     private companion object {
         const val NOT_FOUND = 1168
+        const val NOT_CONNECTED = 2250
     }
 }

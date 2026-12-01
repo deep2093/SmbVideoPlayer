@@ -32,6 +32,8 @@ class SmbLoopbackTest {
     @Test
     fun aWrongPasswordToThisPcIs1326() {
         val before = uses()
+        // With a connection there already, Windows answers 1219 and the retry would be a second failed sign-in.
+        assumeTrue("This PC already had a connection to $LOOPBACK_IPC", !hasLoopbackIpc(before))
         val connector = SmbConnector()
         val password = madeUpPassword()
         val result = try {
@@ -123,7 +125,7 @@ class SmbLoopbackTest {
             if (!optedIn()) return
             val before = uses()
             // A connection to \\localhost\IPC$ that was there before isn't the test's to touch.
-            if (before.any { it.second == LOOPBACK_IPC.lowercase() }) return
+            if (hasLoopbackIpc(before)) return
             guest = runCatching {
                 val api = Recording(WindowsSmbApi)
                 val connector = SmbConnector(api)
@@ -143,6 +145,8 @@ class SmbLoopbackTest {
         }
 
         private fun uses(): Set<Pair<String?, String>> = NetUses.list().map { it.local to it.remote.lowercase() }.toSet()
+
+        private fun hasLoopbackIpc(uses: Set<Pair<String?, String>>) = uses.any { it.second == LOOPBACK_IPC.lowercase() }
 
         private fun describe(result: Connected): String = when (result) {
             Connected.Ok -> "connected (and cancelled again)"
