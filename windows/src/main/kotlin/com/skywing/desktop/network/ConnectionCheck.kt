@@ -27,8 +27,8 @@ internal data class CheckReport(val steps: List<CheckStep>, val advice: String?)
 internal class ConnectionCheck(
     private val network: () -> NetworkInfo,
     private val port: (String) -> Long?,
-    private val signIn: () -> Connected,
-    private val shares: () -> Result<List<String>>,
+    private val signIn: (address: String) -> Connected,
+    private val shares: (address: String) -> Result<List<String>>,
 ) {
     fun run(addresses: List<String>): CheckReport {
         val steps = mutableListOf<CheckStep>()
@@ -37,7 +37,9 @@ internal class ConnectionCheck(
             steps += CheckStep("Network", false, "no IPv4 address")
             return CheckReport(steps, "This PC isn't on a network.")
         }
-        steps += CheckStep("Network", true, "${net.kind} ${net.ipv4}")
+        val subnet = if (net.prefix != null) "${net.ipv4}/${net.prefix}" else net.ipv4
+        val profile = when (net.public) { true -> "Public"; false -> "Private"; null -> "profile unknown" }
+        steps += CheckStep("Network", true, "${net.kind} $subnet, $profile, ${if (net.vpn) "VPN on" else "no VPN"}")
 
         val times = addresses.map { it to port(it) }
         times.forEach { (address, ms) ->
@@ -46,7 +48,7 @@ internal class ConnectionCheck(
         val answered = times.firstOrNull { it.second != null }?.first
         if (answered == null) return CheckReport(steps, portAdvice(net, addresses))
 
-        val signed = signIn()
+        val signed = signIn(answered)
         if (signed is Connected.Failed) {
             val message = SmbErrors.message(signed.code)
             steps += CheckStep("Sign in", false, message ?: "cancelled")
@@ -54,8 +56,15 @@ internal class ConnectionCheck(
         }
         steps += CheckStep("Sign in", true, "signed in to $answered")
 
-        val list = shares().getOrNull()
-        if (list.isNullOrEmpty()) {
+        val result = shares(answered)
+        val failure = result.exceptionOrNull()
+        if (failure != null) {
+            val why = (failure as? SmbFailure)?.let { SmbErrors.message(it.code) } ?: failure.message ?: "the share list could not be read"
+            steps += CheckStep("Shares", false, why)
+            return CheckReport(steps, why)
+        }
+        val list = result.getOrNull().orEmpty()
+        if (list.isEmpty()) {
             steps += CheckStep("Shares", false, "none found")
             return CheckReport(steps, NO_SHARES)
         }
@@ -104,7 +113,37 @@ internal class ConnectionCheck(
 private const val SMB_PORT = 445
 private const val PROBE_TIMEOUT_MS = 2500
 private const val PROFILE_TIMEOUT_S = 5L
-private val VPN_LIKE = Regex("vpn|tap-|tun|wireguard|wintun|ppp|openvpn|anyconnect|nordlynx|tailscale|zerotier", RegexOption.IGNORE_CASE)
+private val VPN_NAME = Regex("vpn|wireguard|wintun|openvpn|tap-windows|\btap\b|anyconnect|nordlynx|tailscale|zerotier|globalprotect|fortinet|pulse secure", RegexOption.IGNORE_CASE)
+private val NOT_A_VPN = Regex("teredo|6to4|isatap|tunneling pseudo", RegexOption.IGNORE_CASE)
+private val VIRTUAL_NAME = Regex("vethernet|hyper-v|wsl|vmware|virtualbox|loopback", RegexOption.IGNORE_CASE)
+
+/** One network adapter as [currentNetwork] reads it; [ipv4] is null when it has none. */
+internal data class Adapter(val name: String, val displayName: String, val ipv4: String?, val prefix: Int?, val up: Boolean, val loopback: Boolean) {
+    private val label get() = "$displayName $name"
+    val virtual get() = VIRTUAL_NAME.containsMatchIn(label)
+    val vpnLike get() = VPN_NAME.containsMatchIn(label) && !NOT_A_VPN.containsMatchIn(label)
+
+    /** "Wi-Fi", "Ethernet", or "network" (a virtual switch is never called Ethernet). */
+    fun kind(): String = when {
+        virtual -> "network"
+        Regex("wi-?fi|wireless|wlan", RegexOption.IGNORE_CASE).containsMatchIn(displayName) -> "Wi-Fi"
+        Regex("ethernet", RegexOption.IGNORE_CASE).containsMatchIn(displayName) -> "Ethernet"
+        else -> "network"
+    }
+}
+
+/**
+ * The adapter that is the PC's own network: the one whose IPv4 is [outgoing] (what Windows would use to reach the
+ * drive), else the first up, non-loopback, non-virtual, non-VPN adapter with an IPv4. Null when there is none.
+ */
+internal fun pickAdapter(adapters: List<Adapter>, outgoing: String?): Adapter? {
+    val usable = adapters.filter { it.up && !it.loopback && it.ipv4 != null }
+    return usable.firstOrNull { outgoing != null && it.ipv4 == outgoing && !it.vpnLike }
+        ?: usable.firstOrNull { !it.virtual && !it.vpnLike }
+}
+
+/** A VPN is on when an up adapter with an IPv4 looks like one; Windows' own tunnels (Teredo, 6to4, ISATAP) never count. */
+internal fun isVpn(adapters: List<Adapter>): Boolean = adapters.any { it.up && it.ipv4 != null && it.vpnLike }
 
 /** Milliseconds to open TCP 445 on [host], or null when nothing answers within 2.5 s. Blocks: call off the screen thread. */
 internal fun probeSmbPort(host: String): Long? {
@@ -117,32 +156,37 @@ internal fun probeSmbPort(host: String): Long? {
     }
 }
 
-/**
- * The PC's network as far as it can be told; never throws, unknowns are null. Runs `Get-NetConnectionProfile` with a
- * 5 s limit (the process is killed after that), so call it off the screen thread.
- */
-internal fun currentNetwork(): NetworkInfo = try {
-    val adapters = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-        .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
-    fun label(nic: NetworkInterface) = nic.displayName.orEmpty() + " " + nic.name.orEmpty()
-    val chosen = adapters
-        .filterNot { VPN_LIKE.containsMatchIn(label(it)) }
-        .firstNotNullOfOrNull { nic ->
-            nic.interfaceAddresses.firstOrNull { it.address is Inet4Address && !it.address.isLinkLocalAddress }
-                ?.let { nic to it }
-        }
-    val name = chosen?.first?.displayName.orEmpty()
-    val kind = when {
-        Regex("wi-?fi|wireless|wlan", RegexOption.IGNORE_CASE).containsMatchIn(name) -> "Wi-Fi"
-        Regex("ethernet", RegexOption.IGNORE_CASE).containsMatchIn(name) -> "Ethernet"
-        else -> "network"
+/** The local IPv4 Windows would use to reach [target]; connecting a UDP socket sends nothing. Null when unknown. */
+private fun routeAddress(target: String): String? = try {
+    java.net.DatagramSocket().use {
+        it.connect(java.net.InetAddress.getByName(target), SMB_PORT)
+        (it.localAddress as? Inet4Address)?.hostAddress?.takeIf { a -> a != "0.0.0.0" }
     }
+} catch (_: Exception) {
+    null
+}
+
+/**
+ * The PC's network as far as it can be told; never throws, unknowns are null. The adapter is the one Windows would
+ * use to reach [target] when that is an IPv4 number, else the one for the default route. Runs
+ * `Get-NetConnectionProfile` with a 5 s limit (the process is killed after that), so call it off the screen thread.
+ */
+internal fun currentNetwork(target: String? = null): NetworkInfo = try {
+    val adapters = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().mapNotNull { nic ->
+        runCatching {
+            val v4 = nic.interfaceAddresses.firstOrNull { it.address is Inet4Address && !it.address.isLinkLocalAddress }
+            Adapter(nic.name.orEmpty(), nic.displayName.orEmpty(), v4?.address?.hostAddress, v4?.networkPrefixLength?.toInt(), nic.isUp, nic.isLoopback)
+        }.getOrNull()
+    }
+    val isNumber = target != null && Regex("""\d{1,3}(\.\d{1,3}){3}""").matches(target.trim())
+    val outgoing = (if (isNumber) routeAddress(target!!.trim()) else null) ?: routeAddress("203.0.113.1")
+    val chosen = pickAdapter(adapters, outgoing)
     NetworkInfo(
-        kind = kind,
-        ipv4 = chosen?.second?.address?.hostAddress,
-        prefix = chosen?.second?.networkPrefixLength?.toInt(),
+        kind = chosen?.kind() ?: "network",
+        ipv4 = chosen?.ipv4,
+        prefix = chosen?.prefix,
         public = publicProfile(),
-        vpn = adapters.any { VPN_LIKE.containsMatchIn(label(it)) },
+        vpn = isVpn(adapters),
     )
 } catch (_: Exception) {
     NetworkInfo("network", null, null, null, false)
