@@ -8,8 +8,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * M4 item 5: after a share moved or was joined, only that share is updated, and the update doesn't count as the last
- * full sync. The shares are on `.invalid` hosts, which never answer; the index is a temporary file.
+ * M4: an update of one share scans only that share and doesn't count as the last full sync, and a sync never brings
+ * back a share removed while it scanned. The shares are on `.invalid` hosts, which never answer; the index is a
+ * temporary file.
  */
 class LibrarySyncTest {
     private val folder = Files.createTempDirectory("skywing-library-sync-")
@@ -19,7 +20,7 @@ class LibrarySyncTest {
         folder.toFile().deleteRecursively()
     }
 
-    /** Review I1: a sync that scanned a share the owner joined meanwhile doesn't bring the copy back. */
+    /** Review I1: a sync that scanned a share removed meanwhile (Remove or Replace) doesn't bring its videos back. */
     @Test
     fun aShareRemovedDuringAScanIsNotBroughtBack() {
         val index = WindowsMediaIndex(folder.resolve("media-index.bin"))
