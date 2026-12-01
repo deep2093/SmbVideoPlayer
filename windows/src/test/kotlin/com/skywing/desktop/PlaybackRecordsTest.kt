@@ -35,6 +35,38 @@ class PlaybackRecordsTest {
         assertTrue(records.history.load().isEmpty())
     }
 
+    // Review fix (owner's yes, 2026-12-01): records an older rule kept (its last 30 s) past 90% count as watched now,
+    // hidden or not, and leave the history, as playing to 90% does; a record under 90% stays as it was.
+    @Test fun oldRecordsPastNinetyPercentAreMarkedWatched() {
+        fun record(name: String, position: Double, hidden: Boolean = false) = com.google.gson.JsonObject().apply {
+            addProperty("path", ShareHosts.canonical(video(name).absolutePath))
+            addProperty("position", position)
+            addProperty("duration", 1000.0)
+            addProperty("updated", clock)
+            if (hidden) addProperty("hidden", true)
+        }
+        val file = folder.resolve("history.json")
+        Files.writeString(file, com.google.gson.JsonObject().apply {
+            addProperty("version", 1)
+            add("records", com.google.gson.JsonArray().apply {
+                add(record("Late.mkv", 950.0))
+                add(record("Removed.mkv", 920.0, hidden = true))
+                add(record("Half.mkv", 500.0))
+            })
+        }.toString())
+        val records = records()
+        val before = records.revision.value
+
+        records.settleFinished()
+
+        assertEquals(setOf(key("Late.mkv"), key("Removed.mkv")), records.watched.load())
+        assertEquals(listOf(500.0), records.history.load().map { it.position })
+        assertFalse(Files.readString(file).let { "Late.mkv" in it || "Removed.mkv" in it }, "gone from the file too")
+        assertTrue(records.revision.value > before, "the pages read the marks again")
+        records.settleFinished()
+        assertEquals(listOf(500.0), records.history.load().map { it.position }, "a second time changes nothing")
+    }
+
     @Test fun stoppingMidwayKeepsResumeOnly() {
         val records = records()
         records.save(video("Clip.mkv"), 300.0, 1000.0)

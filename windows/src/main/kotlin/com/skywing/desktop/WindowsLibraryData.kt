@@ -330,6 +330,21 @@ internal class WindowsPlaybackHistoryStore(
         write(next.take(MAX_RECORDS))
     }
 
+    /**
+     * The paths of saved records past [WATCHED_PERCENT], hidden or not: an older rule (its last 30 s) kept them, and
+     * [load] no longer shows them.
+     */
+    fun finishedPaths(): List<String> = synchronized(lock) {
+        (all() ?: emptyList()).filter { it.path.isNotBlank() && finishedAt(it.position, it.duration) }.map { it.path }
+    }
+
+    /** Drops the records past [WATCHED_PERCENT] whose path [settled] accepts, with one read and at most one write. */
+    fun dropFinished(settled: (String) -> Boolean): Unit = synchronized(lock) {
+        val records = all() ?: return
+        val kept = records.filterNot { finishedAt(it.position, it.duration) && settled(it.path) }
+        if (kept.size != records.size) write(kept)
+    }
+
     /** Drops this video's resume record. */
     fun forget(file: File) = forget(listOf(file))
 

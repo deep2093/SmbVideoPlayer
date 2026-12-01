@@ -23,6 +23,19 @@ internal class PlaybackRecords(
         bump()
     }
 
+    /**
+     * Marks watched the videos an older rule (the last 30 s) left in the history past 90%, and drops their records, as
+     * playing one to 90% does now (review fix, owner's yes 2026-12-01). A record goes only once its mark is saved.
+     */
+    fun settleFinished() {
+        val finished = history.finishedPaths()
+        if (finished.isEmpty()) return
+        watched.mark(finished.map(::File))
+        val marked = watched.load()
+        history.dropFinished { markKey(File(it).absolutePath) in marked }
+        bump()
+    }
+
     fun started(file: File) {
         newVideos.played(file.absolutePath)
         bump()

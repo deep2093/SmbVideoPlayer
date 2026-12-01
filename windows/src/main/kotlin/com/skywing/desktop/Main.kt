@@ -370,6 +370,11 @@ private fun SkyWingDesktopShell(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { runCatching { if (FolderOrganizerStore().exists()) WindowsCustomFolderStore().clear() } }
     }
+    // Videos an older rule (the last 30 s) left in the history past 90% count as watched now (review fix). A file that
+    // can't be written now is tried again at the next start.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { records.settleFinished() } }
+    }
     // Covers and portraits: one store for the app, and the background portrait lookup after each scan.
     val artwork = remember { ArtworkRepository() }
     val videoRenamer = remember(library, organizer, artwork, records) { VideoRenameService(library, organizer, artwork, records) }
