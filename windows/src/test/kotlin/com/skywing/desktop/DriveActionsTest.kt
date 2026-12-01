@@ -314,6 +314,22 @@ class DriveActionsTest {
         assertEquals(listOf("192.0.2.249"), ShareHosts.othersOf("192.0.2.250"))
     }
 
+    // Final review F2: Remember password off in Edit forgets the password SkyWing saved for the server, never another.
+    @Test fun editWithRememberOffForgetsTheServersSavedPassword() = runBlocking {
+        val old = drive("USB", usb, alternate = "192.0.2.249")
+        profiles.save(old)
+        api.entries["192.0.2.250"] = FakeSmb.Entry("test-user", "SkyWing")
+        api.entries["192.0.2.249"] = FakeSmb.Entry("someone", null)
+        api.entries["198.51.100.5"] = FakeSmb.Entry("test-user", "SkyWing")
+
+        assertEquals("USB was saved.", actions.edit(old, AddDriveRequest(old, null, null, remember = false)))
+
+        assertEquals(listOf("192.0.2.250"), api.deleted)
+        assertTrue("192.0.2.249" in api.entries, "an entry SkyWing didn't write stays")
+        assertTrue("198.51.100.5" in api.entries, "another server's password stays")
+        assertEquals(listOf(SignInKind.PASSWORD), profiles.load().map { it.signIn })
+    }
+
     // Fix round 1, finding 1: a drive saved at another address of the same server shares its sign-in.
     private val nearAddress = """\\192.0.2.249\Media"""
 

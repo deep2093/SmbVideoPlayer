@@ -27,10 +27,16 @@ internal enum class AddStep(val title: String) {
 
 /**
  * What the dialog hands over on Add drive, or Save in Edit (ruling R14): the drive; the user name and a fresh copy of
- * the password, only when Remember password is on for a username-and-password sign-in (else null); and the drive it
- * replaces (null is Add as another drive). Whoever takes it clears the password once it is used.
+ * the password, only when Remember password is on for a username-and-password sign-in (else null); the drive it
+ * replaces (null is Add as another drive); and whether Remember password is on, which [signIn] alone can't tell when no
+ * new password was typed (final review F2). Whoever takes it clears the password once it is used.
  */
-internal class AddDriveRequest(val drive: WindowsShareProfile, val signIn: Pair<String, CharArray>?, val replacing: ReplaceChoice?)
+internal class AddDriveRequest(
+    val drive: WindowsShareProfile,
+    val signIn: Pair<String, CharArray>?,
+    val replacing: ReplaceChoice?,
+    val remember: Boolean = true,
+)
 
 /** The dialog's steps, and the old drive the new one replaces (design 5.2 step 4, design 7). */
 internal class AddDriveFlow(val choices: List<ReplaceChoice>) {
@@ -176,7 +182,19 @@ internal class AddDriveDialogState(
     var user by mutableStateOf("")
     var password by mutableStateOf("")
     var showPassword by mutableStateOf(false)
-    var remember by mutableStateOf(true)
+    private var rememberNow by mutableStateOf(true)
+    private var rememberChosen = false
+
+    /**
+     * Remember password: on for a new drive (design 5.3); in Edit and sign in again it starts as the server's
+     * password is saved by SkyWing (final review F2), until the user sets it.
+     */
+    var remember: Boolean
+        get() = rememberNow
+        set(value) {
+            rememberNow = value
+            rememberChosen = true
+        }
     var domain by mutableStateOf("")
     var domainOpen by mutableStateOf(false)
     var signInNote by mutableStateOf<String?>(null)
@@ -376,7 +394,7 @@ internal class AddDriveDialogState(
             name.trim(), editing?.primaryAddress ?: "\\\\$host\\$chosen", otherHosts(host).joinToString(", "), kind,
         )
         val signIn = if (kind == SignInKind.PASSWORD && remember && password.isNotEmpty()) fullUser(user, domain) to password.toCharArray() else null
-        return AddDriveRequest(drive, signIn, if (editing == null) flow.replacing else null)
+        return AddDriveRequest(drive, signIn, if (editing == null) flow.replacing else null, remember)
     }
 
     private fun add() {
@@ -502,6 +520,7 @@ internal class AddDriveDialogState(
                 null
             }
             savedUser = remembered?.user?.takeIf { it.isNotBlank() }
+            if (editing != null && !rememberChosen) rememberNow = remembered?.bySkyWing == true
             val other = SavedDrives.sameServer(host, profiles.filterNot { editing != null && it.name.equals(editing.name, ignoreCase = true) })
             signInNote = when {
                 other == null -> null

@@ -128,6 +128,7 @@ internal class DriveActions(
      * source is renamed in place). One sign-in per server: only a new kind or a newly typed password changes it, and
      * then for every saved drive on the server (its main host or an other address); a new password is remembered for
      * every address of the server, and a kind without a password drops the ones SkyWing saved that no drive needs.
+     * Remember password off drops the password SkyWing saved for the server (only entries it marked).
      */
     suspend fun edit(old: WindowsShareProfile, request: AddDriveRequest): String =
         try {
@@ -161,6 +162,8 @@ internal class DriveActions(
             val targets = serverTargets(drive, all, othersOf)
             val note = when {
                 signIn != null -> rememberSignIn(host, targets, signIn)
+                // Remember password off: the password SkyWing saved for the server goes, for every drive on it (F2).
+                drive.signIn == SignInKind.PASSWORD && !request.remember -> forgetPassword(targets)
                 signInChanges && drive.signIn != SignInKind.PASSWORD ->
                     forgetPassword(targets.filterNot { at -> all.any { it.signIn == SignInKind.PASSWORD && onServer(it, listOf(at)) } })
                 else -> null

@@ -392,6 +392,37 @@ class AddDriveFlowTest {
         assertNull(request.replacing)
     }
 
+    // Final review F2: in Edit and sign in again, Remember password starts as the server's password is saved.
+    @Test
+    fun editStartsWithRememberOffWhenSkyWingSavedNoPassword() = runTest {
+        windows.credentials["192.0.2.250"] = CredentialRead(0, "someone", null)
+        val usb = WindowsShareProfile("USB", """\\192.0.2.250\USB""", "", SignInKind.PASSWORD)
+        val s = state(profiles = listOf(usb), startAt = AddStep.SIGN_IN, editing = usb)
+        advanceUntilIdle()
+        assertFalse(s.remember, "only a password SkyWing saved starts it ticked")
+        s.user = "test-user"
+        s.password = "pass-1"
+        assertNull(s.request()?.signIn, "the password isn't handed over to be saved")
+        assertEquals(false, s.request()?.remember)
+
+        s.remember = true
+        s.back()
+        s.primary()
+        advanceUntilIdle()
+        assertTrue(s.remember, "going back to Sign in keeps the user's choice")
+    }
+
+    @Test
+    fun editStartsWithRememberOnWhenSkyWingSavedThePassword() = runTest {
+        windows.credentials["192.0.2.250"] = CredentialRead(0, "test-user", "SkyWing")
+        val usb = WindowsShareProfile("USB", """\\192.0.2.250\USB""", "", SignInKind.PASSWORD)
+        val s = state(profiles = listOf(usb), startAt = AddStep.SIGN_IN, editing = usb)
+        advanceUntilIdle()
+        assertTrue(s.remember)
+        s.remember = false
+        assertEquals(false, s.request()?.remember, "unticked, Save asks for the saved password to go")
+    }
+
     @Test
     fun editNamesEveryDriveOnTheSameServer() = runTest {
         val usb = WindowsShareProfile("USB", """\\192.0.2.250\USB""", "", SignInKind.GUEST)
