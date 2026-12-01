@@ -1,7 +1,6 @@
 package com.skywing.desktop
 
 import java.io.File
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,49 +26,6 @@ class PlayCheckTest {
     private val local = File("""C:\Videos\Clip.mp4""")
     private val noFileCheck: (File) -> Boolean = { fail("Windows must not be asked for $it before its drive answers") }
     private val noDrive: (String) -> String? = { fail("a file on this PC has no drive to ask ($it)") }
-
-    // M4 item 5: a share that moved is asked at its place (198.51.100.20), and still filed under its key.
-    private val movedPlace = """\\198.51.100.20\Media\Old"""
-
-    @AfterTest
-    fun forgetMoves() {
-        ShareMoves.use(ShareMoveState())
-    }
-
-    private fun moveDriveToPlace() = ShareMoves.use(ShareMoves.moved(drive, movedPlace, 1L))
-
-    @Test
-    fun aMovedShareIsAskedAtItsPlace() {
-        moveDriveToPlace()
-        val asked = mutableListOf<String>()
-        val reach = VideoReach(mappedShare = { null }, resolve = { asked += it; null }, exists = noFileCheck)
-        assertEquals(PlayCheck.NoAnswer(film, movedPlace), reach.check(film, listOf(film)))
-        assertEquals(listOf("198.51.100.20"), asked)
-    }
-
-    @Test
-    fun aMovedShareThatAnswersPlaysFromItsPlace() {
-        moveDriveToPlace()
-        val checked = mutableListOf<File>()
-        val reach = VideoReach(mappedShare = { null }, resolve = { it }, exists = { checked += it; true })
-        val there = File("""$movedPlace\Film.mp4""")
-        assertEquals(PlayCheck.Ready(there, listOf(there, local)), reach.check(film, listOf(film, local)))
-        assertEquals(listOf(there), checked)
-    }
-
-    @Test
-    fun aMappedLetterOnAMovedShareIsAskedAtThePlace() {
-        moveDriveToPlace()
-        val onLetter = File("""Y:\Film.mp4""")
-        val asked = mutableListOf<String>()
-        val reach = VideoReach(
-            mappedShare = { path -> if (path.startsWith("Y:")) movedPlace + path.substring(2) else null },
-            resolve = { host -> asked += host; null },
-            exists = noFileCheck,
-        )
-        assertEquals(PlayCheck.NoAnswer(onLetter, "Y: ($movedPlace)"), reach.check(onLetter, listOf(onLetter)))
-        assertEquals(listOf("198.51.100.20"), asked)
-    }
 
     @Test
     fun aDriveThatDoesNotAnswerIsNamedWithoutAskingWindowsForTheFile() {

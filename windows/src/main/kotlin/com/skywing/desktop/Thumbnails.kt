@@ -51,8 +51,8 @@ internal object ThumbnailStore {
 
     /**
      * The name (without .jpg) of the picture file kept for the video at [path] with modification time [stamp]. The path
-     * is the one the library keeps ([ShareHosts.canonical]), so a picture keeps its name whichever address or place
-     * the video was read from (M4 item 5).
+     * is the one the library keeps ([ShareHosts.canonical]), so a picture keeps its name whichever address the
+     * video was read from.
      */
     internal fun keyOf(path: String, stamp: Long): String {
         val kept = ShareHosts.canonical(path)

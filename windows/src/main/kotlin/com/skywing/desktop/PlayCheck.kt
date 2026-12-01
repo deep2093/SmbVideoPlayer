@@ -38,21 +38,17 @@ internal class VideoReach(
         val host = share?.let(ShareHosts::hostOf)
         // A file on this PC, or WebDAV (\\server@SSL\…), which isn't SMB: no SMB port to ask, so Windows checks it.
         if (share == null || host == null || '@' in host) return asGiven(file, queue)
-        // Filed under the drive's main address and, for a share that moved (M4 item 5), its key; asked at its place.
         val main = ShareHosts.canonical(share)
-        val place = ShareMoves.placeOf(main)
-        val placeHost = ShareHosts.hostOf(place) ?: host
-        val answered = resolve(placeHost)
-            ?: return PlayCheck.NoAnswer(file, driveName(file.path, ShareMoves.placeOf(shareRoot(main))))
-        // Where the video is read now: the place, under the address that answered.
-        fun reached(f: File): File {
-            val placed = shareOf(f.path)?.let(ShareHosts::canonical)?.let(ShareMoves::placeOf) ?: return f
-            return if (ShareHosts.hostOf(placed).equals(placeHost, ignoreCase = true)) File(ShareHosts.withHost(placed, answered)) else f
+        val mainHost = ShareHosts.hostOf(main) ?: host
+        val answered = resolve(mainHost) ?: return PlayCheck.NoAnswer(file, driveName(file.path, main))
+        if (answered.equals(host, ignoreCase = true)) return asGiven(file, queue)
+        // The drive answered on another of its addresses: the video, and the rest of its queue on that drive, use it.
+        fun moved(f: File): File {
+            val kept = shareOf(f.path)?.let(ShareHosts::canonical) ?: return f
+            return if (ShareHosts.hostOf(kept).equals(mainHost, ignoreCase = true)) File(ShareHosts.withHost(kept, answered)) else f
         }
-        val video = reached(file)
-        if (video.path.equals(share, ignoreCase = true)) return asGiven(file, queue)
-        // Another address answered, or the share moved: the video, and the rest of its queue on that drive, use it.
-        return if (exists(video)) PlayCheck.Ready(video, queue.map(::reached)) else PlayCheck.Missing(file)
+        val video = moved(file)
+        return if (exists(video)) PlayCheck.Ready(video, queue.map(::moved)) else PlayCheck.Missing(file)
     }
 
     private fun asGiven(file: File, queue: List<File>): PlayCheck =
@@ -69,11 +65,9 @@ internal class VideoReach(
         }
     }
 
-    /** `\\host\share` of a network path. */
-    private fun shareRoot(path: String): String = """\\""" + path.removePrefix("""\\""").split('\\').take(2).joinToString("\\")
-
-    /** The drive as the user knows it ([root]: its share, or a moved share's place), after its letter on a mapped one. */
-    private fun driveName(path: String, root: String): String {
+    /** The drive as the user knows it: `\\host\share`, after its letter when the video is on a mapped one. */
+    private fun driveName(path: String, main: String): String {
+        val root = """\\""" + main.removePrefix("""\\""").split('\\').take(2).joinToString("\\")
         val letter = path.trim().removePrefix("""\\?\""").takeIf { it.length >= 2 && it[1] == ':' }?.substring(0, 2)?.uppercase()
         return if (letter != null) "$letter ($root)" else root
     }

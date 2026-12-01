@@ -52,8 +52,8 @@ internal class LibrarySync(private val library: LibraryModel) {
     fun due(now: Long = System.currentTimeMillis()): Boolean = auto && !running && now - lastSuccess >= INTERVAL_MS
 
     /**
-     * Rescans every source, or only the network share [onlySource] (a library source id) after it moved or was joined
-     * (M4 item 5). A one-share update doesn't count as the last full sync.
+     * Rescans every source, or only the network share [onlySource] (a library source id). A one-share update doesn't
+     * count as the last full sync.
      */
     fun refresh(onlySource: String? = null) {
         if (running) return
@@ -119,28 +119,23 @@ internal class LibrarySync(private val library: LibraryModel) {
         val sources = library.store.load().filter { it.sourceType == "SMB" }.groupBy { it.sourceId }
         for ((sourceId, entries) in sources) {
             if (onlySource != null && !sourceId.equals(onlySource, ignoreCase = true)) continue
-            val sourceName = entries.first().sourceName
-            // Shown in the scan's status and problems: a share named by its address shows where it lives now.
-            val name = ShareMoves.placeOf(sourceName)
-            // The share's key: where its videos are filed. A share that moved is scanned at its place (M4 item 5).
+            val name = entries.first().sourceName
             val root = shareRootOf(entries.first().path) ?: continue
-            val place = ShareMoves.placeOf(root)
             current = name
             try {
-                val host = ShareHosts.hostOf(place) ?: continue
+                val host = ShareHosts.hostOf(root) ?: continue
                 val answering = ShareHosts.resolve(host)
                 if (answering == null) {
                     found += ScanProblem(name, "Not reachable; the previous list was kept")
                     continue
                 }
-                val share = browser.shareRoot(ShareHosts.withHost(place, answering))
-                // Another moved share's place inside this one is that share's, so it isn't listed twice (scan's default).
+                val share = browser.shareRoot(ShareHosts.withHost(root, answering))
                 val result = browser.scan(share, share)
                 if (result.files.isEmpty()) {
                     found += ScanProblem(name, "No videos found; the previous list was kept in case the share is empty by mistake")
                     continue
                 }
-                libraryChanged = library.store.replaceSource(sourceId, "SMB", sourceName, result.files, ShareHosts::canonical, if (result.truncated) entries else emptyList(), onlyIfPresent = true) || libraryChanged
+                libraryChanged = library.store.replaceSource(sourceId, "SMB", name, result.files, ShareHosts::canonical, if (result.truncated) entries else emptyList(), onlyIfPresent = true) || libraryChanged
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

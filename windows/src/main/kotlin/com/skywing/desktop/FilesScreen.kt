@@ -259,7 +259,6 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
     onHistoryChanged: () -> Unit) {
     val browser = remember { WindowsShareBrowser() }
     val profileStore = remember { WindowsShareProfileStore() }
-    val moveActions = remember { ShareMoveActions(index = library.store, profiles = profileStore) }
     val scope = rememberCoroutineScope()
     var profileName by remember { mutableStateOf("") }
     var primaryAddress by remember { mutableStateOf("") }
@@ -275,107 +274,6 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
     var mainRoot by remember { mutableStateOf<String?>(null) }
     // The folder or video Delete asks about; the list reads the folder again once it is gone (library.revision).
     var deleting by remember { mutableStateOf<File?>(null) }
-    // The offer or join being asked about (M4 item 5), the opened share it is about, and the saved share being moved.
-    var asking by remember { mutableStateOf<OpenedShare?>(null) }
-    var askingRoot by remember { mutableStateOf("") }
-    var changing by remember { mutableStateOf<WindowsShareProfile?>(null) }
-
-    /** Lists a folder through [answering], the address of its server that answered. */
-    fun listerAt(answering: String): (String) -> List<Listed>? = { folder -> ShareMatch.listFolder(ShareHosts.withHost(folder, answering)) }
-
-    /** The library source of the share filed under [key], or null when none of its videos are in the library. */
-    fun sourceOf(key: String, index: List<WindowsMediaEntry>): String? = index.firstOrNull {
-        it.sourceType == "SMB" && LibrarySync.shareRootOf(it.path)?.equals(key.trim().trimEnd('\\', '/'), ignoreCase = true) == true
-    }?.sourceId
-
-    /** After a move or a join: the saved shares, the library and an update of [source] (the moved share). */
-    fun afterMove(source: String?, done: String) {
-        profiles = runCatching { profileStore.load() }.getOrDefault(profiles)
-        message = done
-        library.changed()
-        onHistoryChanged()
-        source?.let(updateShare)
-    }
-
-    /** Runs a move or a join of the share filed under [key] off the screen thread, then [afterMove]. */
-    fun answer(key: String, done: String, work: () -> String?) {
-        scope.launch {
-            val source = sourceOf(key, withContext(Dispatchers.IO) { library.store.load() })
-            val problem = try {
-                withContext(Dispatchers.IO) { work() }
-            } catch (error: Exception) {
-                error.message ?: "Couldn't change where the share lives."
-            }
-            if (problem != null) message = problem else afterMove(source, done)
-        }
-    }
-
-    fun decline(key: String, root: String) {
-        scope.launch { withContext(Dispatchers.IO) { moveActions.decline(key, root) } }
-    }
-
-    /**
-     * After Open share: whether [opened] is a library share's drive at a new place, a copy of one, or a join to finish
-     * (spec 5.5, 5.5a). Once per share per session, in the background; listed through [answering].
-     */
-    fun checkOpened(opened: String, answering: String) {
-        if (!offeredRoots.add(opened.lowercase())) return
-        scope.launch {
-            val index = withContext(Dispatchers.IO) { library.store.load() }
-            val found = try {
-                withContext(Dispatchers.IO) { ShareOffers.opened(opened, index, listerAt(answering)) }
-            } catch (error: Exception) {
-                // The share is open either way; only the offer is missed.
-                System.err.println("The moved-drive check failed: " + error.javaClass.simpleName)
-                OpenedShare.Nothing
-            }
-            when (found) {
-                is OpenedShare.Offer, is OpenedShare.Join -> {
-                    asking = found
-                    askingRoot = opened
-                }
-                is OpenedShare.FinishJoin -> answer(found.key, "Finished joining " + found.name + ".") {
-                    moveActions.join(found.key, found.name, opened, found.copySourceId)
-                }
-                else -> Unit
-            }
-        }
-    }
-
-    /** Check in Change address: reaches [typed], then looks for a sample of [name]'s videos (filed under [key]) there. */
-    suspend fun checkPlace(name: String, key: String, typed: String): PlaceCheck = withContext(Dispatchers.IO) {
-        val place = typed.trim().trimEnd('\\', '/')
-        fun unreached(line: String) = PlaceCheck(line, reached = false, clears = false)
-        try {
-            ShareMoves.refusal(key, place)?.let { return@withContext unreached(it) }
-            browser.shareRoot(place)
-            val host = ShareHosts.hostOf(place) ?: return@withContext unreached("Enter a network path such as \\\\server\\share")
-            val answering = ShareHosts.resolve(host)
-                ?: return@withContext unreached("$host didn't answer. Check that it's switched on and on the same network as this PC.")
-            if (ShareMatch.listFolder(ShareHosts.withHost(place, answering)) == null) return@withContext unreached("Can't open $place.")
-            ShareOffers.placeCheck(name, key, place, library.store.load(), listerAt(answering))
-        } catch (error: Exception) {
-            unreached(error.message ?: "Can't check $place.")
-        }
-    }
-
-    /** Save in Change address: joins when [typed] is another library share's root (its copy), else moves. */
-    suspend fun savePlace(profile: WindowsShareProfile, key: String, typed: String): String? {
-        val place = typed.trim().trimEnd('\\', '/')
-        return try {
-            val index = withContext(Dispatchers.IO) { library.store.load() }
-            val source = sourceOf(key, index)
-            // The same share Check named ("Save joins them").
-            val copy = ShareOffers.copyAt(place, key, index)
-            val problem = withContext(Dispatchers.IO) {
-                if (copy != null) moveActions.join(key, profile.name, place, copy.first) else moveActions.move(key, place, profile.name)
-            }
-            if (problem == null) afterMove(source, profile.name + " now lives at " + place + ".")
-            problem
-        } catch (error: Exception) {
-            error.message ?: "Couldn't save the new place."
-        }
-    }
 
     fun load(share: Path, folder: Path) {
         if (loading) return
@@ -431,11 +329,6 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
             return
         }
         if (loading) return
-        // A new drive at a moved share's old address would be filed under the moved share (spec 5.7).
-        ShareOffers.refusal(clean, library.all)?.let {
-            message = it
-            return
-        }
         loading = true
         message = "Opening network share…"
         scope.launch {
@@ -456,7 +349,6 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
                     else -> "Connected. " + result.entries.size + " items."
                 }
                 library.changed()
-                checkOpened(clean, answering)
             } catch (error: Exception) {
                 message = (error.message ?: "Cannot open network share") +
                     if (ShareHosts.parse(others).isEmpty()) "" else " (the other addresses did not answer either)"
@@ -495,8 +387,6 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
                         alternateAddress = profile.alternateAddress
                         connect(profile.primaryAddress, profile.alternateAddress)
                     }, icon = SkyIcon.Cloud)
-                    SkyIconButton(SkyIcon.Edit, "Change address of " + profile.name, { changing = profile },
-                        box = 30.dp, glyph = 16.dp, enabled = !loading)
                     SkyIconButton(SkyIcon.Close, "Remove " + profile.name, {
                         try {
                             profiles = profileStore.delete(profile.name)
@@ -523,25 +413,8 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
                     message = "Adding this share to your library…"
                     scope.launch {
                         try {
-                            val sourceName = profileName.ifBlank { mainRoot ?: share.toString() }
-                            // A library share's drive at a new place is offered instead of added twice (spec 5.5).
-                            val opened = mainRoot ?: share.toString()
-                            val answering = ShareHosts.hostOf(share.toString()).orEmpty()
-                            val index = withContext(Dispatchers.IO) { library.store.load() }
-                            when (val first = withContext(Dispatchers.IO) { ShareOffers.beforeAdd(opened, sourceName, index, listerAt(answering)) }) {
-                                is OpenedShare.Refuse -> {
-                                    message = first.message
-                                    return@launch
-                                }
-                                is OpenedShare.Offer, is OpenedShare.Join -> {
-                                    asking = first
-                                    askingRoot = opened
-                                    message = "This share looks like one already in your library."
-                                    return@launch
-                                }
-                                else -> Unit
-                            }
                             val result = browser.scan(share, share)
+                            val sourceName = profileName.ifBlank { mainRoot ?: share.toString() }
                             val sourceId = "SMB:" + sourceName.trim().lowercase()
                             // Saved under the main address, so the library stays the same whichever address answered.
                             withContext(Dispatchers.IO) { library.store.replaceSource(sourceId, "SMB", sourceName, result.files, ShareHosts::canonical) }
@@ -590,33 +463,4 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
     }
     val doomed = deleting
     if (doomed != null && delete != null) DeleteDialog(listOf(doomed), delete) { deleting = null }
-    val askedRoot = askingRoot
-    when (val ask = asking) {
-        is OpenedShare.Offer -> MoveOfferDialog(ask, ShareMoves.placeOf(ask.key), askedRoot, onUse = {
-            asking = null
-            answer(ask.key, ask.name + " now lives at " + askedRoot + ".") { moveActions.move(ask.key, askedRoot, ask.name) }
-        }, onApart = {
-            asking = null
-            decline(ask.key, askedRoot)
-        })
-        is OpenedShare.Join -> JoinDialog(ask, askedRoot, onJoin = {
-            asking = null
-            answer(ask.key, "Joined " + ask.copyName + " to " + ask.name + ".") { moveActions.join(ask.key, ask.name, askedRoot, ask.copySourceId) }
-        }, onApart = {
-            asking = null
-            decline(ask.key, askedRoot)
-        })
-        else -> Unit
-    }
-    changing?.let { profile ->
-        val current = profile.primaryAddress.trim().trimEnd('\\', '/')
-        val key = ShareMoves.keyOfPlace(current) ?: current
-        ChangeAddressDialog(profile.name, current, profile.alternateAddress,
-            onCheck = { typed -> checkPlace(profile.name, key, typed) },
-            onSave = { typed -> savePlace(profile, key, typed) },
-            onClose = { changing = null })
-    }
 }
-
-/** The shares already checked for a moved drive after Open share, once each while SkyWing runs (spec 5.5). */
-private val offeredRoots: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()

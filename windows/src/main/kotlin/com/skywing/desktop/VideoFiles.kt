@@ -21,18 +21,11 @@ internal object VideoFiles {
      * Adds the videos under [start] to [found], keyed by lower-case path (the first one found wins), until it holds
      * [limit]; returns true when it stopped there. Size and time come from the folder listing, so a folder costs one
      * listing, not one more request per file (which over a network drive is a round trip each). Links are not
-     * followed. A folder that can't be read throws, since the videos found under [start] are then incomplete. A folder
-     * below [start] that [skip] accepts isn't entered (another moved share's place, M4 item 5).
+     * followed. A folder that can't be read throws, since the videos found under [start] are then incomplete.
      */
-    fun walk(
-        start: Path, found: MutableMap<String, FoundVideo>, limit: Int, skip: (Path) -> Boolean = { false },
-        checkCancelled: () -> Unit = {},
-    ): Boolean {
+    fun walk(start: Path, found: MutableMap<String, FoundVideo>, limit: Int, checkCancelled: () -> Unit = {}): Boolean {
         var full = false
         Files.walkFileTree(start, object : SimpleFileVisitor<Path>() {
-            override fun preVisitDirectory(dir: Path, attributes: BasicFileAttributes): FileVisitResult =
-                if (dir != start && skip(dir)) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
-
             override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
                 checkCancelled()
                 if (!attributes.isRegularFile || attributes.isSymbolicLink || !isVideo(file.fileName.toString())) return FileVisitResult.CONTINUE

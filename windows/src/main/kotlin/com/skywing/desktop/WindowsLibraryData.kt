@@ -70,7 +70,7 @@ internal class WindowsMediaIndex(private val testIndexPath: Path? = null) {
             WindowsMediaEntry(path, sourceId, sourceType, sourceName, found.size, found.modified)
         }
         val previous = load()
-        // A sync scanned this source while it was taken out (a share joined to another, M4 item 5): it stays out.
+        // A sync scanned this source while it was taken out: it stays out.
         if (onlyIfPresent && previous.none { it.sourceId == sourceId }) return false
         val combined = fresh + preserve.filter { it.sourceId == sourceId && seen.add(it.path.lowercase(Locale.ROOT)) }
         val oldSource = previous.filter { it.sourceId == sourceId }
@@ -375,21 +375,6 @@ internal class WindowsPlaybackHistoryStore(
         val paths = files.map { ShareHosts.canonical(it.absolutePath) }
         fun chosen(record: WindowsWatchRecord) = record.hidden && paths.any { record.path.equals(it, ignoreCase = true) }
         if (records.any(::chosen)) write(records.map { if (chosen(it)) it.copy(hidden = false) else it })
-    }
-
-    /**
-     * Files every record under [fromRoot] under [toRoot] instead (a copy joined to its old share, M4 item 5). Hidden
-     * and finished records move too; where both roots have a record for one video, the later one is kept. False when
-     * the history can't be read now (nothing is moved).
-     */
-    fun carryOver(fromRoot: String, toRoot: String): Boolean = synchronized(lock) {
-        val records = all() ?: return false
-        val to = toRoot.trim().trimEnd('\\', '/')
-        val moved = records.map { record -> ShareMoves.restAfter(record.path, fromRoot)?.let { record.copy(path = to + it) } ?: record }
-        if (moved != records) {
-            write(moved.groupBy { it.path.lowercase(Locale.ROOT) }.values.map { same -> same.maxBy { it.updated } }.sortedByDescending { it.updated })
-        }
-        true
     }
 
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {

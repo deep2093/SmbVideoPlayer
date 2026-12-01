@@ -119,8 +119,6 @@ fun main(args: Array<String>) {
     }
     // Reset everything is done here, as the only SkyWing, before any setting or file is opened.
     SkyWingReset.finishPending()
-    // Where moved network shares live now (M4 item 5), known before a start file plays or the first scan runs.
-    ShareMoves.use(ShareMoveStore().load())
     PerfMonitor.startIfLogging()
     // The recorder starts after the check, so it logs what came before it: Java reaching this code, then the check.
     PerfMonitor.mark("single instance", "main_ms" to PerfMonitor.sinceStart(mainStarted), "check_ms" to checkMs, "alone" to if (instance == null) 1 else 0)

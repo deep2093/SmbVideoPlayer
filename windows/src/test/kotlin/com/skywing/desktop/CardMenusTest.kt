@@ -37,20 +37,6 @@ class CardMenusTest {
         assertEquals(listOf("Folder…", "Virtual folder…"), items.first { it.label == "Add to" }.children.map { it.label })
     }
 
-    /** M4 item 5: Details shows where a moved share's video lives now, not the key it is filed under. */
-    @Test fun detailsShowAMovedVideosPlace() {
-        val key = """\\192.0.2.250\USB"""
-        val place = """\\198.51.100.5\Media\USB1"""
-        val entry = WindowsMediaEntry("""$key\Films\a.mp4""", "SMB:test usb", "SMB", "Test USB", 100, 1)
-        ShareMoves.use(ShareMoves.moved(key, place, 1L))
-        try {
-            val text = kotlinx.coroutines.runBlocking { videoDetailsText(entry, watched = false) }
-            assertEquals("""$place\Films\a.mp4""", text.lines().first())
-        } finally {
-            ShareMoves.use(ShareMoveState())
-        }
-    }
-
     @Test fun eachVideoItemHasItsOwnIcon() {
         val items = menu(half)
         fun icon(label: String) = items.first { it.label == label }.icon
