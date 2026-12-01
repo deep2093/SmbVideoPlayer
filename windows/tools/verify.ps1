@@ -92,21 +92,25 @@ $rules = @(
        Tests = @("$pkg.FolderOrganizerTest", "$pkg.WindowsMediaIndexScaleTest", "$pkg.WindowsMediaIndexSafetyTest", "$pkg.VideoScanTest", "$pkg.HubBackNavigationTest",
                  "$pkg.ThumbnailWorkTest", "$pkg.playback.ThumbnailExtractorNativeTest", "$pkg.automation.LibraryAutomationTest", "$pkg.automation.SkyWingAutomationTest",
                  "$pkg.GridFocusTest", "$pkg.ActorPageTest", "$pkg.ActorCardsTest", "$pkg.CardMenusTest", "$pkg.PageViewsTest", "$pkg.CtrlWheelPageTest",
-                 "$pkg.VideoLengthsTest", "$pkg.PlaybackRecordsTest", "$pkg.automation.ActorAutomationTest") }
+                 "$pkg.VideoLengthsTest", "$pkg.PlaybackRecordsTest", "$pkg.automation.ActorAutomationTest", "$pkg.MappedDrivesTest", "$pkg.DriveStoresTest") }
     @{ Area = 'Actor pages'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(ActorPage|ActorCards|ActorStudio|CardMenus|PageViews|WatchedStore|NewVideos|PlaybackRecords|VideoLengths|QueueAdvance|ExplorerShow)\.kt$'
        Tests = @("$pkg.GridFocusTest", "$pkg.ActorPageTest", "$pkg.ActorCardsTest", "$pkg.CardMenusTest", "$pkg.PageViewsTest", "$pkg.CtrlWheelPageTest",
                  "$pkg.VideoLengthsTest", "$pkg.WatchedStoreTest", "$pkg.NewVideosTest", "$pkg.PlaybackRecordsTest", "$pkg.QueueAdvanceTest",
-                 "$pkg.automation.ActorAutomationTest") }
+                 "$pkg.automation.ActorAutomationTest", "$pkg.DriveStoresTest") }
     @{ Area = 'SMB / network shares'; Escalate = $false
-       Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(ShareHosts|WindowsShareBrowser|WindowsShareProfileStore|FilesScreen)\.kt$'
-       Tests = @("$pkg.WindowsShareBrowserTest", "$pkg.PortSettingsTest", "$pkg.automation.NetworkAndStabilityAutomationTest", "$pkg.automation.AddDriveAutomationTest") }
+       Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(ShareHosts|WindowsShareBrowser|WindowsShareProfileStore|FilesScreen|network/\w+)\.kt$'
+       Tests = @("$pkg.WindowsShareBrowserTest", "$pkg.PortSettingsTest", "$pkg.ShareHostsTest", "$pkg.FilesScreenTest",
+                 "$pkg.AddDriveFlowTest", "$pkg.ConnectionCheckTest", "$pkg.DriveActionsTest", "$pkg.DriveAddressTest", "$pkg.DriveFinderTest",
+                 "$pkg.DriveForgetTest", "$pkg.DriveStoresTest", "$pkg.MappedDrivesTest", "$pkg.ReconnectTest", "$pkg.SavedDrivesTest",
+                 "$pkg.SmbConnectorTest", "$pkg.SmbErrorsTest", "$pkg.SmbStructLayoutTest",
+                 "$pkg.automation.NetworkAndStabilityAutomationTest", "$pkg.automation.AddDriveAutomationTest", "$pkg.automation.SmbLoopbackTest") }
     @{ Area = 'Settings'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(SettingsScreen|ArtworkSettingsPage)\.kt$'
        Tests = @("$pkg.HubBackNavigationTest", "$pkg.SettingsLibraryPageTest", "$pkg.automation.SkyWingAutomationTest", "$pkg.automation.LibraryAutomationTest") }
     @{ Area = 'Artwork / matching'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(artwork/.*|matching/.*|EmbeddedGoogleImages)\.kt$'
-       Tests = @("$pkg.ArtworkTest", "$pkg.matching.PerformerMatcherTest") }
+       Tests = @("$pkg.ArtworkTest", "$pkg.matching.PerformerMatcherTest", "$pkg.DriveStoresTest") }
     @{ Area = 'UI automation framework'; Escalate = $true
        Pattern = 'windows/src/test/(kotlin/com/skywing/desktop/automation/(SkyWingTestApp|AccessBridgeClient|ControlQuery|TestMedia)\.kt|java/.*)$'
        Tests = @() }
