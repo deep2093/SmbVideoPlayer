@@ -1,12 +1,13 @@
 package com.skywing.desktop
 
 import com.skywing.desktop.automation.CredentialProbe
-import com.skywing.desktop.automation.DriveAddress
 import com.skywing.desktop.automation.LongPathFixture
 import com.skywing.desktop.automation.M4Addresses
 import com.skywing.desktop.automation.M4Errors
 import com.skywing.desktop.automation.NetUses
 import com.skywing.desktop.automation.SecretScan
+import com.skywing.desktop.network.DriveAddress
+import com.skywing.desktop.network.SmbErrors
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
@@ -57,8 +58,8 @@ class M4ChecksTest {
         val values = M4Errors.codes.map { it.value }
         assertEquals(values.distinct(), values)
         for (code in listOf(53, 67, 1326, 1272, 1231, 1232, 64, 1219)) assertTrue(code in values, "code $code")
-        assertEquals(M4Errors.Kind.GUEST_BLOCKED, M4Errors.kindOf(1272))
-        assertEquals(M4Errors.Kind.WRONG_SIGN_IN, M4Errors.kindOf(1326))
+        assertEquals(SmbErrors.Kind.GUEST_BLOCKED, M4Errors.kindOf(1272))
+        assertEquals(SmbErrors.Kind.WRONG_SIGN_IN, M4Errors.kindOf(1326))
         assertNull(M4Errors.kindOf(1))
     }
 
