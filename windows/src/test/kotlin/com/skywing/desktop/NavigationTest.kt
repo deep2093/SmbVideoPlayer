@@ -102,6 +102,20 @@ class NavigationTest {
         assertEquals(1, wentBack)
     }
 
+    // Small batch polish, review item 4 (owner's yes, 2026-12-01): with two panes Esc goes back through the Settings
+    // pages opened, then the first page, and only then leaves Settings.
+    @Test fun escInTwoPaneSettingsGoesBackThroughThePagesThenLeaves() {
+        val nav = SettingsNavigation().apply { openPage("Appearance"); openPage("Playback") }
+        val settings = { nav.back(listShown = true) }
+        assertTrue(back(SETTINGS, settings = settings))
+        assertEquals("Appearance", nav.open)
+        assertTrue(back(SETTINGS, settings = settings))
+        assertEquals(null, nav.open, "the first page, which two panes show unasked")
+        assertEquals(0, wentBack, "still in Settings")
+        assertTrue(back(SETTINGS, settings = settings))
+        assertEquals(1, wentBack, "nothing before: Settings is left for the page before it")
+    }
+
     @Test fun backOnFoldersTriesTheFolderFirst() {
         assertTrue(back("Folders", folders = { true }))
         assertEquals(0, wentBack)
