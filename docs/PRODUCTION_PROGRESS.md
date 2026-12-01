@@ -53,7 +53,7 @@ order and M8–M10 by priority).
 | M4 network drives | `04-M4-network-drive.md` | next; see below |
 | M5 handhelds | `05-M5-handhelds.md` | OneXPlayer 3 only |
 | M6 the new player | `06-M6-player.md` | |
-| M7 tests, release, licences | `07-M7-tests-release-licences.md` | squashing or merging old PRs needs the owner |
+| M7 tests, release, licences | `07-M7-tests-release-licences.md` | merges the whole PR stack (#4–#23 and newer), including the gap between #13 and #17; needs the owner |
 | M8 Android parity and backup | `08-M8-android-parity.md` | Android changes need the owner's yes |
 | M9 daily-use features | `09-M9-daily-use-features.md` | phone sync touches Android: ask first |
 | M10 extras | `10-M10-extras.md` | the signing account and winget need the owner |
@@ -64,6 +64,10 @@ order and M8–M10 by priority).
 
 Nothing is merged into `main`. Each open PR is a draft whose base is the PR before it, so they form one stack (older
 drafts #9–#13 sit below #15).
+
+Merging (owner, 2026-12-01): not now. Keep every PR a draft and stack new phases on top; M7 merges the whole stack.
+There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 30 commits that
+`feature/windows-motion-engine` (#13) lacks.
 
 | Work | Branch | PR | State | Last check |
 |---|---|---|---|---|
@@ -156,10 +160,12 @@ drafts #9–#13 sit below #15).
   `feature/windows-m4-network-drive` (not `feature/windows-modern-pc`), and handheld checks run on the OneXPlayer 3.
 - Added to M4 by the owner, in this order:
   1. Replace the real LAN addresses that appear in code, tests and docs with documentation example addresses, in a new
-     commit (no history rewrite).
+     commit (no history rewrite). Done (e489209, 59b91b0). With the owner's yes this also covered `app/`,
+     `WIREGUARD.md` and the design board's sample username, now `test-user`.
   2. Commit the "Found on this PC" plan note (mapped drive letters listed under Network shares; a This PC folder on a
-     mapped letter becomes its share).
-  3. Ask the owner when PRs #17–#23 are ready to merge, and in what order.
+     mapped letter becomes its share). Done (d2232e3).
+  3. Ask the owner when PRs #17–#23 are ready to merge, and in what order. Done (owner, 2026-12-01). Answer: merging
+     waits for M7.
   4. Playing a video from an SMB drive that can't be found hangs the app: it must say why and stay responsive
      (regression test with an unreachable address first).
   5. A share that moved to a new address keeps its history, pictures, folders and settings (Change address, and an
@@ -171,10 +177,9 @@ drafts #9–#13 sit below #15).
 
 ## Exact starting point for M4
 
-1. The M4 worktree (`git worktree list`) is on `feature/windows-m4-network-drive` at 81d9ade: M3 merged, the M4 prep
-   commit 7ccdb50 (error table, address cases, test-only checks) and a plan note. It has two uncommitted edits:
-   `windows/docs/modernise/M4-PREP.md` and the plan (the "Found on this PC" note).
-2. It is still based on M3. With the owner's yes, merge `feature/windows-small-batch` into it (a merge, no history
-   rewrite). That brings Parts 1–3, the small batch and this file.
-3. Then work through the M4 list above, in order, and record M4's results in `windows/docs/modernise/M4-RESULTS.md`
-   and in this file.
+1. The M4 worktree (`git worktree list`) is on `feature/windows-m4-network-drive`. `feature/windows-small-batch` is
+   merged in (a3cdb6b), so the branch has M3, the M4 prep commit 7ccdb50 (error table, address cases, test-only
+   checks), Parts 1–3, the small batch and this file.
+2. Items 1–3 of the M4 list above are done. Nothing on this branch is pushed.
+3. Work continues with item 4 (the missing SMB drive hang), then item 5. Record M4's results in
+   `windows/docs/modernise/M4-RESULTS.md` and in this file.
