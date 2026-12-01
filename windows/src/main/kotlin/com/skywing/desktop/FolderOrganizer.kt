@@ -489,12 +489,17 @@ internal class FolderOrganizerStore(private val testPath: Path? = null) {
  * saved straight away. A change that cannot be made leaves a message in [problem].
  */
 internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> List<WindowsCustomFolder> = { emptyList() }) {
+    /** False when the folders were present at start-up but could not be read: [data] is then empty, not what was saved. */
+    private var startedFromGoodRead = true
     var data by mutableStateOf(loadWithLegacy(legacy))
         private set
     var problem by mutableStateOf<String?>(null)
 
     private fun loadWithLegacy(legacy: () -> List<WindowsCustomFolder>): OrganizerData {
-        if (store.exists()) return store.load()
+        if (store.exists()) return store.read() ?: run {
+            startedFromGoodRead = false
+            store.load()
+        }
         // Custom folders made before this version become Custom folders holding the same videos.
         val older = runCatching(legacy).getOrDefault(emptyList())
         val data = OrganizerData(own = older.map { OwnFolder(newId(), it.name, files = it.paths.distinct()) })
@@ -517,10 +522,11 @@ internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> 
 
     /**
      * Takes everything about the drive at [root] out of the folders (see [OrganizerData.withoutDrive]) and saves.
-     * False, and nothing changed, when the saved folders can't be read now: they must never be saved over then.
+     * False, and nothing changed, when the saved folders can't be read now or could not be read at start-up (then
+     * [data] is empty): they must never be saved over.
      */
     fun forgetDrive(root: String): Boolean {
-        if (store.read() == null) return false
+        if (!startedFromGoodRead || store.read() == null) return false
         return edit { it.withoutDrive(root) }
     }
 

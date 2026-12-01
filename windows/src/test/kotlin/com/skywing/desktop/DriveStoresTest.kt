@@ -300,6 +300,27 @@ class DriveStoresTest {
         assertTrue(damaged.contentEquals(Files.readAllBytes(path)), "nothing was written")
     }
 
+    @Test fun liveOrganizerThatStartedUnreadableChangesNothing() {
+        for (garbled in listOf("folders.bin", "folder-placements.bin")) {
+            val dir = Files.createDirectory(folder.resolve("start-" + garbled.substringBefore('.')))
+            val path = dir.resolve("folders.bin")
+            FolderOrganizerStore(path).save(foldersData())
+            val target = dir.resolve(garbled)
+            val good = Files.readAllBytes(target)
+            Files.write(target, byteArrayOf(1, 2, 3))
+            val organizer = Organizer(FolderOrganizerStore(path))
+            // The file is readable again when the drive is forgotten.
+            Files.write(target, good)
+            val foldersBefore = Files.readAllBytes(path)
+            val placementsBefore = Files.readAllBytes(dir.resolve("folder-placements.bin"))
+
+            assertFalse(organizer.forgetDrive(drive), garbled)
+
+            assertTrue(foldersBefore.contentEquals(Files.readAllBytes(path)), garbled)
+            assertTrue(placementsBefore.contentEquals(Files.readAllBytes(dir.resolve("folder-placements.bin"))), garbled)
+        }
+    }
+
     // ---- Views ----
 
     @Test fun viewsDropTheDrivesPages() {
