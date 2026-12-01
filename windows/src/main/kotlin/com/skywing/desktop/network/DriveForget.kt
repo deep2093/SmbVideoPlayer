@@ -53,6 +53,8 @@ internal class DriveForget(
         val stopped = ForgetResult.Stopped("SkyWing couldn't finish forgetting $name. Try again.")
         // Keys come from the entries' paths and dates, so they are worked out before the entries go.
         val entries = index.load().filter { it.sourceType == "SMB" && DrivePaths.isUnder(it.path, root) }
+        // An index that couldn't be opened reads as empty; going on would drop the saved drive and leave its data.
+        if (index.notice == WindowsMediaIndex.UNREADABLE) return@withContext stopped
         val keys = entries.map { ThumbnailStore.keyOf(it.path, it.modified) }
         val matchIds = matchFolders(root)
 
@@ -75,7 +77,15 @@ internal class DriveForget(
                 (all - here.toSet()).any { ShareHosts.hostOf(it.primaryAddress).equals(host, ignoreCase = true) }
             )
         here.forEach { profiles.delete(it.name) }
-        ShareHosts.register(root, "")
+        val remaining = all - here.toSet()
+        val sameServer = remaining.filter { ShareHosts.hostOf(it.primaryAddress).equals(host, ignoreCase = true) }
+        if (sameServer.isEmpty()) {
+            ShareHosts.register(root, "")
+            if (host != null) ShareHosts.remember(host, host)
+        } else {
+            // The other addresses are kept per server, so the drives still saved on it put theirs back.
+            sameServer.forEach { ShareHosts.register(it.primaryAddress, it.alternateAddress) }
+        }
         signOut(root, keep)
         ForgetResult.Done(entries.size)
     }

@@ -25,6 +25,9 @@ class DriveForgetTest {
 
     @AfterTest fun cleanUp() {
         saved.forEach { runCatching { profiles.delete(it) } }
+        ShareHosts.register(drive, "")
+        ShareHosts.register(near, "")
+        ShareHosts.remember("192.0.2.250", "192.0.2.250")
         folder.toFile().deleteRecursively()
     }
 
@@ -89,7 +92,7 @@ class DriveForgetTest {
         fun lengthOf(root: String, video: String) =
             VideoLengthStore(folder.resolve("lengths.json")).get(ThumbnailStore.keyOf(under(root, video), 1000))
 
-        fun forget() = DriveForget(
+        fun forget(index: WindowsMediaIndex = this.index) = DriveForget(
             index = index, history = history, watched = watched, news = news, lengths = lengths,
             thumbnails = { keys -> order += "thumbnails"; thumbnailKeys += keys; keys.size },
             artwork = { root -> order += "artwork"; artworkRoots += root; 0 },
@@ -252,5 +255,43 @@ class DriveForgetTest {
 
         assertEquals(listOf(ArtworkKeys.matchFolder("m1")), f.artworkKeys)
         assertTrue(f.organizer.matchFolderIdsOn(drive).isEmpty())
+    }
+
+    @Test fun anUnreadableIndexStopsBeforeAnythingGoes() = runBlocking {
+        val f = Fixture()
+        save("USB", drive)
+        val locked = Files.createDirectory(folder.resolve("locked-index.bin"))
+
+        val result = f.forget(WindowsMediaIndex(locked)).forget(drive, "USB")
+
+        assertEquals(ForgetResult.Stopped("SkyWing couldn't finish forgetting USB. Try again."), result)
+        assertTrue("USB" in names())
+        assertTrue(f.order.isEmpty())
+        assertTrue(f.signOuts.isEmpty())
+    }
+
+    @Test fun anotherDriveOnTheServerKeepsItsOtherAddresses() = runBlocking {
+        val f = Fixture()
+        save("USB", drive)
+        saved += "Near"
+        profiles.save(WindowsShareProfile("Near", near, "192.0.2.249"))
+        ShareHosts.register(drive, "192.0.2.248")
+        ShareHosts.register(near, "192.0.2.249")
+
+        f.forget().forget(drive, "USB")
+
+        assertEquals("""\\192.0.2.250\USB2\x""", ShareHosts.canonical("""\\192.0.2.249\USB2\x"""))
+    }
+
+    @Test fun theLastDriveOnAServerClearsItsOtherAddresses() = runBlocking {
+        val f = Fixture()
+        save("USB", drive)
+        ShareHosts.register(drive, "192.0.2.248")
+        ShareHosts.remember("192.0.2.250", "192.0.2.248")
+
+        f.forget().forget(drive, "USB")
+
+        assertEquals("""\\192.0.2.248\USB\x""", ShareHosts.canonical("""\\192.0.2.248\USB\x"""))
+        assertNull(ShareHosts.lastAnswered("192.0.2.250"))
     }
 }
