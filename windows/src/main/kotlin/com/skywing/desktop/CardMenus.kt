@@ -187,5 +187,6 @@ internal suspend fun videoDetailsText(entry: WindowsMediaEntry, watched: Boolean
     val length = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching { ThumbnailStore.lengths.get(ThumbnailStore.keyOf(entry.path, entry.modified)) }.getOrNull()
     }
-    return videoDetails(listOf(entry.path, formatSize(entry.size), entry.sourceName).filter { it.isNotBlank() }, length, watched)
+    // A moved share's video is shown where it lives now (M4 item 5); a share named by its address shows that place too.
+    return videoDetails(listOf(ShareMoves.placeOf(entry.path), formatSize(entry.size), ShareMoves.placeOf(entry.sourceName)).filter { it.isNotBlank() }, length, watched)
 }

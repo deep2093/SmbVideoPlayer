@@ -795,7 +795,7 @@ private fun matchTile(f: Folders, folder: MatchFolder, page: String): FolderTile
             },
             MenuAction("Details", SkyIcon.Info) {
                 f.dialogs.info = folder.name to (
-                    folder.sourcePath?.let { "${plural(videos.size, "indexed video")} in $it. " + if (folder.includeSubfolders) "Includes sub folders." else "This folder only." }
+                    folder.sourcePath?.let { "${plural(videos.size, "indexed video")} in ${ShareMoves.placeOf(it)}. " + if (folder.includeSubfolders) "Includes sub folders." else "This folder only." }
                         ?: "${plural(videos.size, "video")} with '${folder.term}' anywhere in the file name, ignoring case. The list updates by itself."
                     )
             },
@@ -961,7 +961,7 @@ private fun OwnPage(f: Folders) {
                 menu = { listOfNotNull(
                     MenuAction("Open", SkyIcon.Folder) { f.go { drivePath = path } },
                     MenuAction("Play all", SkyIcon.Play, enabled = videos.isNotEmpty()) { f.play(videos) },
-                    MenuAction("Details", SkyIcon.Info) { f.dialogs.info = leafOf(path) to "$path\n${plural(videos.size, "video")}" },
+                    MenuAction("Details", SkyIcon.Info) { f.dialogs.info = leafOf(path) to "${ShareMoves.placeOf(path)}\n${plural(videos.size, "video")}" },
                     f.coverAction(driveCoverKey(path), FolderLogic.originalLabel(leafOf(path)), videos),
                     MenuAction("Take out of this folder", SkyIcon.Close) { f.organizer.takeOutOfOwn(folder.id, listOf(path), emptyList()) },
                 ) },
@@ -1444,7 +1444,7 @@ private fun physicalTile(
             MenuAction("Add to Custom folders", SkyIcon.Add) { f.organizer.addDriveFolders(listOf(path), true) },
             MenuAction("Add to folder…", SkyIcon.Folder) { f.dialogs.filing = false to videos.map { it.path } },
             f.coverAction(driveCoverKey(path), title, videos),
-            MenuAction("Details", SkyIcon.Info) { f.dialogs.info = leafOf(path) to "$path\n${plural(videos.size, "video")}" },
+            MenuAction("Details", SkyIcon.Info) { f.dialogs.info = leafOf(path) to "${ShareMoves.placeOf(path)}\n${plural(videos.size, "video")}" },
         ) },
         selected = f.hub.ticked(page, key),
         onSelect = { f.hub.toggleFolder(page, key) },

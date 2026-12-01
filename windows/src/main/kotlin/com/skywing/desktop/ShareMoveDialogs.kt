@@ -159,7 +159,8 @@ private fun MoveDialog(title: String, size: DpSize, onDismiss: () -> Unit, conte
             if (dismiss) onDismiss()
             dismiss
         }) {
-        Column(Modifier.fillMaxSize().background(theme.background).verticalScroll(rememberScrollState()).padding(24.dp),
+        val scroll = rememberScrollState()
+        Column(Modifier.fillMaxSize().background(theme.background).fingerScroll(scroll).verticalScroll(scroll).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(title, color = theme.ink, style = MaterialTheme.typography.titleMedium)
             content()

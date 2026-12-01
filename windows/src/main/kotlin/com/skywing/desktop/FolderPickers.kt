@@ -81,7 +81,7 @@ internal fun DrivePicker(
                         val here = current ?: return@SkyIconButton
                         current = if (roots.any { it.equals(here, ignoreCase = true) }) null else File(here).parent
                     }, enabled = current != null)
-                    Text(current ?: "Your folders and shares", color = theme.ink, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(current?.let(ShareMoves::placeOf) ?: "Your folders and shares", color = theme.ink, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box(Modifier.fillMaxWidth().height(380.dp).skyPanel(RoundedCornerShape(SkyRadius.panel)).padding(6.dp)) {
                     val shown = contents
@@ -95,7 +95,8 @@ internal fun DrivePicker(
                                 val inherited = inTickedFolder(path)
                                 PickRow(
                                     icon = SkyIcon.Folder,
-                                    name = if (current == null) path else dir.name,
+                                    // A moved share is listed where it lives now (M4 item 5); it is still opened by its key.
+                                    name = if (current == null) ShareMoves.placeOf(path) else dir.name,
                                     checked = inherited || path.lowercase() in folders,
                                     enabled = !inherited,
                                     onCheck = { tick -> folders = if (tick) folders + (path.lowercase() to path) else folders - path.lowercase() },

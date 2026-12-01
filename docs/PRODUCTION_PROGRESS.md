@@ -172,7 +172,18 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
      "Connecting to drive…" with Cancel after 0.4 s; the message names a drive that didn't answer. Focused verify
      PASS 943/0/0; the full verify waits for the phase's end.
   5. A share that moved to a new address keeps its history, pictures, folders and settings (Change address, and an
-     offer when a new share matches an old one by path, size and date, from folder listings only).
+     offer when a new share matches an old one by path, size and date, from folder listings only). Done (design
+     68add11, plan 00bcdd6, code from 6771356 to "Moved shares show their place"): approach A, a hidden key. The library keeps filing a moved share
+     under its first `\\server\share` (its key); `share-moves.json` in the library folder says where it lives now (its
+     place, which may be a folder), and every play, scan and picture goes there; Details and the drive list show the
+     place. Three ways in: **Change address…** (the pencil beside each saved share's Remove; Check lists a few folders
+     at the new place, Save moves it, or joins it when the new place is another library share), an **offer** after
+     Open share or before Add to library when a share's videos match an old one (names, sizes and dates of up to 12
+     sample videos from at most 12 folder listings; at least 3 and 80% found), and a **join** for a drive already
+     added again under a new name (its history and watched marks are carried over, the newer one kept; the copy
+     leaves the library and Network shares). A new drive at a moved share's old address is refused; "Keep them apart"
+     is remembered. Nothing is written to a share and no video is opened. Focused verify for every item 5 file PASS
+     1012/0/0 (2026-12-01 17:41; the verdict is INCOMPLETE only because `Main.kt` changed, so full mode is due).
 - Practical notes: never run two Gradle runs in one worktree at once. A fresh worktree has no staged libmpv: put the
   pinned one in `windows/build/native-resources/windows` (see `TESTING-POLICY.md` and `FULLSCREEN-REGRESSION.md`) and
   check its hash before the full verify (m4-work has it, copied from batch-work, hash checked 2026-12-01). Some files are stored with CRLF line endings in the index
@@ -183,11 +194,18 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
 1. The M4 worktree (`git worktree list`) is on `feature/windows-m4-network-drive`. `feature/windows-small-batch` is
    merged in (a3cdb6b), so the branch has M3, the M4 prep commit 7ccdb50 (error table, address cases, test-only
    checks), Parts 1–3, the small batch and this file.
-2. Items 1–4 of the M4 list above are done. Nothing on this branch is pushed.
-3. Work continues with item 5 (ask the owner first). Record M4's results in `windows/docs/modernise/M4-RESULTS.md`
-   and in this file.
-4. Before the phase ends: the full verify (`Main.kt` changed in item 4), and the owner's hand checks for item 4 on
-   the laptop: play from a switched-off drive (from a card, Continue watching, Next in full screen) and see the
-   message name the drive; press Cancel or Esc on "Connecting to drive…"; then check that keyboard shortcuts, full
-   screen exit and Alt+Tab still work. Not covered: a drive that drops while a video plays, and a drive that answers
-   only on the old NetBIOS port 139 (the check asks port 445).
+2. Items 1–5 of the M4 list above are done. Nothing on this branch is pushed.
+3. Next: record M4's results in `windows/docs/modernise/M4-RESULTS.md` and in this file. Any other item of the M4
+   prompt (the Add network drive dialog and the rest) waits for the owner's yes.
+4. Before the phase ends: the full verify (`Main.kt` changed in items 4 and 5), and the owner's hand checks on the
+   laptop.
+   - Item 4: play from a switched-off drive (from a card, Continue watching, Next in full screen) and see the
+     message name the drive; press Cancel or Esc on "Connecting to drive…"; then check that keyboard shortcuts, full
+     screen exit and Alt+Tab still work. Not covered: a drive that drops while a video plays, and a drive that
+     answers only on the old NetBIOS port 139 (the check asks port 445).
+   - Item 5: on a saved share, Change address to its other address, Check, Save, then play a video and look at
+     Continue watching, watched marks and pictures; change it back. Open a share at a new place and answer the offer
+     (try Keep them apart once: it isn't offered again). On the owner's re-added copy, answer the join and check
+     that history from both is there and the copy is gone from Network shares and the library. Then type the old
+     address in Open share and see it refused. The dialogs were not seen on screen by automation: look at them at
+     100% and 200% scaling, with the keyboard only (Tab, Esc).

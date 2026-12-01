@@ -119,7 +119,9 @@ internal class LibrarySync(private val library: LibraryModel) {
         val sources = library.store.load().filter { it.sourceType == "SMB" }.groupBy { it.sourceId }
         for ((sourceId, entries) in sources) {
             if (onlySource != null && !sourceId.equals(onlySource, ignoreCase = true)) continue
-            val name = entries.first().sourceName
+            val sourceName = entries.first().sourceName
+            // Shown in the scan's status and problems: a share named by its address shows where it lives now.
+            val name = ShareMoves.placeOf(sourceName)
             // The share's key: where its videos are filed. A share that moved is scanned at its place (M4 item 5).
             val root = shareRootOf(entries.first().path) ?: continue
             val place = ShareMoves.placeOf(root)
@@ -138,7 +140,7 @@ internal class LibrarySync(private val library: LibraryModel) {
                     found += ScanProblem(name, "No videos found; the previous list was kept in case the share is empty by mistake")
                     continue
                 }
-                libraryChanged = library.store.replaceSource(sourceId, "SMB", name, result.files, ShareHosts::canonical, if (result.truncated) entries else emptyList()) || libraryChanged
+                libraryChanged = library.store.replaceSource(sourceId, "SMB", sourceName, result.files, ShareHosts::canonical, if (result.truncated) entries else emptyList()) || libraryChanged
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
