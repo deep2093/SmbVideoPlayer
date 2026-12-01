@@ -49,6 +49,10 @@ class DriveActionsTest {
         val cancelled = mutableListOf<String>()
         val deleted = mutableListOf<String>()
         var listing = ShareListing(0, emptyList())
+        /** Runs as an entry is about to be deleted. */
+        var whenDeleting: (String) -> Unit = {}
+        /** What Credential Manager answers a delete with; null deletes. */
+        var deleteAnswer: Int? = null
 
         override fun findConnection(remote: String): Int = if (remote in connections) 0 else 2250
         override fun addConnection(remote: String, user: String?, password: CharArray?): Int = 0.also { connections += remote }
@@ -59,7 +63,11 @@ class DriveActionsTest {
             entries[target]?.let { CredentialRead(0, it.user, it.comment) } ?: CredentialRead(1168, null, null)
         override fun writeCredential(target: String, user: String, password: CharArray, comment: String): Int =
             0.also { entries[target] = Entry(user, comment) }
-        override fun deleteCredential(target: String): Int = if (entries.remove(target) != null) 0.also { deleted += target } else 1168
+        override fun deleteCredential(target: String): Int {
+            whenDeleting(target)
+            deleteAnswer?.let { return it }
+            return if (entries.remove(target) != null) 0.also { deleted += target } else 1168
+        }
     }
 
     private val folder: Path = Files.createTempDirectory("skywing-drive-actions")
@@ -460,6 +468,32 @@ class DriveActionsTest {
         assertTrue(history.load().none { it.path.startsWith(usb) })
         assertTrue(watched.load().none { it.startsWith(usb.lowercase()) })
         assertTrue(news.snapshot().firstSeen.keys.none { it.startsWith(usb.lowercase()) })
+    }
+
+    // Final review F3: a drive leaves the list only after SkyWing signed out of it, a share as well as a host alone.
+    @Test fun aDriveIsStillListedWhileSkyWingSignsOutOfIt() = runBlocking {
+        seed(drive("USB", usb), "a.mp4")
+        profiles.save(drive("NAS", """\\198.51.100.5""", SignInKind.WINDOWS))
+        listOf("192.0.2.250", "198.51.100.5").forEach { api.entries[it] = FakeSmb.Entry("test-user", "SkyWing") }
+        val listed = mutableListOf<Pair<String, List<String>>>()
+        api.whenDeleting = { target -> listed += target to names() }
+
+        assertEquals("USB was removed.", actions.remove("USB", playing = null))
+        assertEquals("NAS was removed.", actions.remove("NAS", playing = null))
+
+        assertEquals(listOf("192.0.2.250" to listOf("USB", "NAS"), "198.51.100.5" to listOf("NAS")), listed)
+        assertTrue(names().isEmpty())
+    }
+
+    // R19: a password Credential Manager won't delete doesn't keep the drive listed; it is said on the page.
+    @Test fun aDriveWhosePasswordWontGoIsStillRemovedWithANote() = runBlocking {
+        seed(drive("USB", usb), "a.mp4")
+        api.entries["192.0.2.250"] = FakeSmb.Entry("test-user", "SkyWing")
+        api.deleteAnswer = 5
+
+        assertEquals("USB was removed. " + SmbFailure(5).message, actions.remove("USB", playing = null))
+        assertTrue(names().isEmpty())
+        assertTrue(under(usb).isEmpty())
     }
 
     // Final review F1: a server's other addresses are those of all its saved drives, so one with none wipes nothing.

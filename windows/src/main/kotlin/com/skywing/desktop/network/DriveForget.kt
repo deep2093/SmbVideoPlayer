@@ -10,12 +10,13 @@ import com.skywing.desktop.WindowsShareProfileStore
 import com.skywing.desktop.WindowsWatchedStore
 import com.skywing.desktop.artwork.ArtworkKeys
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal sealed interface ForgetResult {
-    /** The drive is forgotten; [videos] is how many library videos it had. */
-    data class Done(val videos: Int) : ForgetResult
+    /** The drive is forgotten; [videos] is how many library videos it had; [note] is why signing out failed, or null. */
+    data class Done(val videos: Int, val note: String? = null) : ForgetResult
 
     /** A store could not be read now; nothing after it ran and the drive is still saved. */
     data class Stopped(val message: String) : ForgetResult
@@ -41,7 +42,10 @@ internal class DriveForget(
     /** The live library views drop the drive's pages. */
     private val views: suspend (String) -> Unit,
     private val profiles: WindowsShareProfileStore,
-    /** Cancels SkyWing's own connection; deletes the credentials SkyWing wrote unless [keepServerSignIn]. */
+    /**
+     * Cancels SkyWing's own connection; deletes the credentials SkyWing wrote unless [keepServerSignIn]. Runs before
+     * the saved drive goes; what it throws becomes [ForgetResult.Done.note].
+     */
     private val signOut: (root: String, keepServerSignIn: Boolean) -> Unit,
 ) {
     /** Why the drive can't be forgotten now (its video is playing), or null. */
@@ -76,7 +80,18 @@ internal class DriveForget(
             nextHost.equals(host, ignoreCase = true) ||
                 (all - here.toSet()).any { ShareHosts.hostOf(it.primaryAddress).equals(host, ignoreCase = true) }
             )
+        // Signed out first, so if SkyWing stops here the drive is still listed and Remove finishes the job (design 5.4:
+        // the saved drive goes last). A sign-out that fails doesn't keep the drive: it is the page's note (R19).
+        val note = try {
+            signOut(root, keep)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e.message ?: "SkyWing couldn't sign out of $name."
+        }
         here.forEach { profiles.delete(it.name) }
+        // The other addresses are only in memory: they follow the saved drives.
         val remaining = all - here.toSet()
         val sameServer = remaining.filter { ShareHosts.hostOf(it.primaryAddress).equals(host, ignoreCase = true) }
         if (sameServer.isEmpty()) {
@@ -86,7 +101,6 @@ internal class DriveForget(
             // The other addresses are kept per server, so the drives still saved on it put all theirs back together.
             registerServer(host, sameServer)
         }
-        signOut(root, keep)
-        ForgetResult.Done(entries.size)
+        ForgetResult.Done(entries.size, note)
     }
 }

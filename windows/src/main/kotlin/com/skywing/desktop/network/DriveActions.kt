@@ -205,25 +205,31 @@ internal class DriveActions(
     private suspend fun forgetDrive(drive: WindowsShareProfile, all: List<WindowsShareProfile>, keepFor: List<String>): Gone {
         try {
             signOut?.prepare(drive, all, keepFor)
-            if (forgetsOnlyTheEntry(drive, all)) {
-                forgetEntry(drive)
-                return Gone(null)
-            }
+            if (forgetsOnlyTheEntry(drive, all)) return Gone(null, forgetEntry(drive))
             return when (val result = forget.forget(rootOf(drive.primaryAddress), drive.name, keepFor.firstOrNull())) {
                 is ForgetResult.Stopped -> Gone(result.message)
-                is ForgetResult.Done -> Gone(null)
+                is ForgetResult.Done -> Gone(null, result.note)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Signing out comes after the saved drive went: then the drive is forgotten and only that part failed.
+            // Signing out fails into a note before the saved drive goes; whatever else failed, a drive still listed is a stop.
             val stillSaved = runCatching { profiles.load().any { it.name.equals(drive.name, ignoreCase = true) } }.getOrDefault(true)
             return if (stillSaved) Gone(stopText(drive.name)) else Gone(null, e.message)
         }
     }
 
-    /** Only the saved entry of [drive] goes, then its sign-in where no other drive uses it; its share's data stays. */
-    private fun forgetEntry(drive: WindowsShareProfile) {
+    /**
+     * Only the saved entry of [drive] goes, after its sign-in where no other drive uses it; its share's data stays.
+     * Returns why signing out failed, or null: as in [DriveForget], the saved entry goes last, and anyway.
+     */
+    private fun forgetEntry(drive: WindowsShareProfile): String? {
+        val note = try {
+            signOut?.signOut(rootOf(drive.primaryAddress), keepServerSignIn = false)
+            null
+        } catch (e: Exception) {
+            e.message ?: "SkyWing couldn't sign out of ${drive.name}."
+        }
         val remaining = profiles.delete(drive.name)
         val host = ShareHosts.hostOf(drive.primaryAddress)
         if (host != null && remaining.none { sameHost(it, host) }) {
@@ -232,7 +238,7 @@ internal class DriveActions(
         } else if (host != null) {
             registerServer(host, remaining)
         }
-        signOut?.signOut(rootOf(drive.primaryAddress), keepServerSignIn = false)
+        return note
     }
 
     /** The library source(s) of the drive at [root] take [name]; false when the library can't be read now. */

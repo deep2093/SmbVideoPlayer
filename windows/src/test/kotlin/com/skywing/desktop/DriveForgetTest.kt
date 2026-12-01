@@ -3,6 +3,7 @@ package com.skywing.desktop
 import com.skywing.desktop.artwork.ArtworkKeys
 import com.skywing.desktop.network.DriveForget
 import com.skywing.desktop.network.ForgetResult
+import com.skywing.desktop.network.SmbFailure
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -57,6 +58,9 @@ class DriveForgetTest {
         val artworkKeys = mutableListOf<String>()
         val viewRoots = mutableListOf<String>()
         val signOuts = mutableListOf<Pair<String, Boolean>>()
+        /** The saved drives as each sign-out found them. */
+        val listedAtSignOut = mutableListOf<List<String>>()
+        var signOutFailure: Exception? = null
         val order = mutableListOf<String>()
         var foldersAnswer = true
 
@@ -101,7 +105,12 @@ class DriveForgetTest {
             folders = { root -> order += "folders"; foldersAnswer && organizer.forgetDrive(root) },
             views = { root -> order += "views"; viewRoots += root },
             profiles = profiles,
-            signOut = { root, keep -> order += "signOut"; signOuts += root to keep },
+            signOut = { root, keep ->
+                order += "signOut"
+                signOuts += root to keep
+                listedAtSignOut += names()
+                signOutFailure?.let { throw it }
+            },
         )
     }
 
@@ -189,6 +198,30 @@ class DriveForgetTest {
         assertNull(f.lengthOf(drive, "a.mp4"))
         assertFalse("USB" in names())
         assertEquals(1, f.signOuts.size)
+    }
+
+    // Final review F3: the saved drive goes last (design 5.4), after the sign-out, so a stop in between leaves it listed.
+    @Test fun theSavedDriveIsStillListedWhileItSignsOut() = runBlocking {
+        val f = Fixture()
+        save("USB", drive)
+
+        f.forget().forget(drive, "USB")
+
+        assertEquals(listOf(listOf("USB")), f.listedAtSignOut)
+        assertFalse("USB" in names())
+    }
+
+    // R19: a sign-out that fails doesn't trap the drive in the list; the failure is the page's note, never a crash.
+    @Test fun aFailedSignOutStillForgetsTheDriveWithANote() = runBlocking {
+        val f = Fixture()
+        save("USB", drive)
+        f.signOutFailure = SmbFailure(5)
+
+        val result = f.forget().forget(drive, "USB")
+
+        assertEquals(ForgetResult.Done(2, SmbFailure(5).message), result)
+        assertFalse("USB" in names())
+        assertTrue(f.entries(drive).isEmpty())
     }
 
     @Test fun theServerSignInStaysWhileAnotherDriveUsesIt() = runBlocking {
