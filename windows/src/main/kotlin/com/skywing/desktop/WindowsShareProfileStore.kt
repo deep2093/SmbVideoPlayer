@@ -62,6 +62,15 @@ internal class WindowsShareProfileStore(node: String = "smb-share-profiles") {
         return profiles
     }
 
+    /** Writes what [edit] makes of the saved drives, in one write (Edit: a rename and a server's new sign-in kind). */
+    @Synchronized
+    fun change(edit: (List<WindowsShareProfile>) -> List<WindowsShareProfile>): List<WindowsShareProfile> {
+        val profiles = edit(load())
+        require(profiles.size <= MAX_PROFILES) { "You can save up to " + MAX_PROFILES + " share profiles" }
+        write(profiles)
+        return profiles
+    }
+
     @Synchronized
     fun delete(name: String): List<WindowsShareProfile> {
         val profiles = load().filterNot { it.name == name }

@@ -384,9 +384,9 @@ private fun GuestNote() {
     }
 }
 
-/** Check connection's report, as it will be copied, with Copy report. */
+/** Check connection's report, as it will be copied, with Copy report (here and on a saved drive's row). */
 @Composable
-private fun Report(report: CheckReport) {
+internal fun Report(report: CheckReport) {
     val c = LocalSkyTheme.current.colors
     val shape = RoundedCornerShape(SkyRadius.control)
     val text = report.text()

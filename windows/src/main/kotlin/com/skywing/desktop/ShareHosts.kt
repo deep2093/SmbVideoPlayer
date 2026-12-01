@@ -62,6 +62,9 @@ internal object ShareHosts {
         if (list.isEmpty()) others.remove(main) else others[main] = list
     }
 
+    /** The other addresses registered for the server [mainHost], without the main one. Never blocks. */
+    fun othersOf(mainHost: String): List<String> = others[mainHost.trim().lowercase()].orEmpty()
+
     /** The address that answered last for [mainHost]. */
     fun lastAnswered(mainHost: String): String? = answered[mainHost.lowercase()]
 

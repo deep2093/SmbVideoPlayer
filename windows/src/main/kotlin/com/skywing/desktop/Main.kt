@@ -88,6 +88,11 @@ import com.skywing.desktop.artwork.ArtworkKeys
 import com.skywing.desktop.artwork.ArtworkRepository
 import com.skywing.desktop.artwork.LookupTarget
 import com.skywing.desktop.artwork.PortraitLookup
+import com.skywing.desktop.network.DriveActions
+import com.skywing.desktop.network.DriveForget
+import com.skywing.desktop.network.DriveSignOut
+import com.skywing.desktop.network.SmbConnector
+import com.skywing.desktop.network.scanDrive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
@@ -416,6 +421,23 @@ private fun SkyWingDesktopShell(
             }
         }
         if (switched > 0) library.changed()
+    }
+    // Network drives: one sign-in connector for the app, so Remove and Replace know the connections SkyWing made.
+    val smb = remember { SmbConnector() }
+    val drives = remember(library, records, organizer, libraryViews, artwork, smb) {
+        val profiles = WindowsShareProfileStore()
+        val signOut = DriveSignOut(smb)
+        val forget = DriveForget(
+            index = library.store, history = records.history, watched = records.watched, news = records.newVideos,
+            lengths = ThumbnailStore.lengths, thumbnails = ThumbnailStore::forget,
+            artwork = artwork::clearUnder, clearArtwork = { keys -> artwork.clear(keys) },
+            matchFolders = organizer::matchFolderIdsOn,
+            // The folders and page views are Compose state: they change on the screen thread.
+            folders = { root -> withContext(Dispatchers.Main) { organizer.forgetDrive(root) } },
+            views = { root -> withContext(Dispatchers.Main) { libraryViews.forgetDrive(root) } },
+            profiles = profiles, signOut = signOut::signOut,
+        )
+        DriveActions(profiles, forget, smb::remember, { root, name -> scanDrive(library.store, root, name) }, signOut, library.store)
     }
     // Folders opens on the tab used last (Virtual folders the first time).
     val hub = rememberHub(libraryViews)
@@ -876,7 +898,8 @@ private fun SkyWingDesktopShell(
                                     onShowInContinue = showInContinue, onDelete = askDelete)
                                 "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
                                     onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete,
-                                    updateShare = { sync.refresh(it) }, onHistoryChanged = { historyRevision++ }) { filesBack.value = it }
+                                    onHistoryChanged = { historyRevision++ }, drives = drives, connector = smb,
+                                    nowPlaying = { currentFile }, background = playbackScope) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
                                     smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow,
                                     openPage = settingsPage, onPageOpened = { settingsPage = null },

@@ -6,8 +6,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.skywing.desktop.network.DriveActions
+import com.skywing.desktop.network.DriveForget
+import com.skywing.desktop.network.Remembered
+import com.skywing.desktop.network.WINDOWS_SIGN_IN
 import java.io.File
 import java.nio.file.Files
+import java.util.prefs.Preferences
 import org.junit.Rule
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -84,6 +89,82 @@ class FilesScreenTest {
             listOf("Show in File Explorer", "Remove from SkyWing", "Delete folder…"),
             localFolderMenu("D:\\Videos", {}, {}).map { it.label },
         )
+    }
+
+    /** The saved drives in a unique test node; the stores in the temporary folder; Windows never called. */
+    private val nodeName = "test-files-screen-" + System.nanoTime()
+    private val profiles = WindowsShareProfileStore(nodeName)
+
+    @AfterTest fun dropTestDrives() {
+        val parent = Preferences.userNodeForPackage(WindowsShareProfileStore::class.java)
+        if (parent.nodeExists(nodeName)) parent.node(nodeName).removeNode()
+        parent.flush()
+    }
+
+    private fun drives(library: LibraryModel) = DriveActions(
+        profiles = profiles,
+        forget = DriveForget(
+            index = library.store,
+            history = WindowsPlaybackHistoryStore(folder.resolve("history.json"), legacy = { null }),
+            watched = WindowsWatchedStore(folder.resolve("watched.json")),
+            news = NewVideoStore(folder.resolve("new-videos.json")),
+            lengths = VideoLengthStore(folder.resolve("lengths.json")),
+            thumbnails = { it.size }, artwork = { 0 }, clearArtwork = {}, matchFolders = { emptyList() },
+            folders = { true }, views = {}, profiles = profiles, signOut = { _, _ -> },
+        ),
+        remember = { _, _, _ -> Remembered.Saved },
+        scan = { _, _ -> null },
+    )
+
+    /** Files and drives on its Network shares part, with [found] as the letters Windows maps. */
+    private fun networkPage(found: List<Pair<Char, String>> = emptyList()) {
+        val library = library()
+        compose.setContent {
+            CompositionLocalProvider(LocalLibraryViews provides views) {
+                FilesScreen(library, { _, _ -> }, {}, folderStore = store(), drives = drives(library), foundOnThisPc = { found })
+            }
+        }
+        compose.onNodeWithText("Network shares").performClick()
+    }
+
+    @Test fun theNetworkPageHasAnAddButtonAndNoBoxes() {
+        networkPage()
+
+        compose.onNodeWithText("Add network drive").assertExists()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("No network drives yet.", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        // The three unlabelled boxes of before, and their Open share and Save, are gone.
+        compose.onNodeWithText("Name (for example Home server)").assertDoesNotExist()
+        compose.onNodeWithText("\\\\server\\share").assertDoesNotExist()
+        compose.onNodeWithText("Other addresses, e.g. 192.0.2.249").assertDoesNotExist()
+        compose.onNodeWithText("Open share").assertDoesNotExist()
+    }
+
+    @Test fun aSavedDriveHasItsFourButtons() {
+        profiles.save(WindowsShareProfile("USB", """\\192.0.2.250\USB""", "", SignInKind.PASSWORD))
+        networkPage()
+
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("USB")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("""\\192.0.2.250\USB""").assertExists()
+        listOf("Open", "Edit", "Check connection", "Remove").forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithText(WINDOWS_SIGN_IN).assertDoesNotExist()
+    }
+
+    @Test fun aWindowsSignInDriveSaysSo() {
+        profiles.save(WindowsShareProfile("Media", """\\198.51.100.5\Media""", ""))
+        networkPage()
+
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Media")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Uses this PC's Windows sign-in").assertExists()
+    }
+
+    @Test fun aLetterWindowsMapsIsFoundOnThisPc() {
+        profiles.save(WindowsShareProfile("Media", """\\198.51.100.5\Media""", ""))
+        networkPage(found = listOf('Y' to """\\192.0.2.250\USB""", 'Z' to """\\198.51.100.5\Media"""))
+
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Found on this PC")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("""Y: on \\192.0.2.250\USB""").assertExists()
+        compose.onNodeWithText("Add Y:").assertExists()
+        compose.onNodeWithText("Add Z:").assertDoesNotExist()
     }
 
     @Test fun aShareEntryHasOpenRenameAndDelete() {
