@@ -55,6 +55,8 @@ internal fun FilesScreen(library: LibraryModel, onPlay: (File, List<File>) -> Un
     delete: (suspend (List<File>) -> Unit)? = null,
     /** Updates one network share of the library (a source id) after it moved or was joined (M4 item 5). */
     updateShare: (String) -> Unit = {},
+    /** Reads history and watched marks again, after a join carried a copy's over (M4 item 5). */
+    onHistoryChanged: () -> Unit = {},
     registerBack: (((() -> Boolean)?) -> Unit) = {}) {
     // Always opens on This PC, where a pending folder is added (it only comes from another page).
     var section by remember { mutableStateOf(0) }
@@ -65,7 +67,7 @@ internal fun FilesScreen(library: LibraryModel, onPlay: (File, List<File>) -> Un
         PageTitle("Files and drives", "Add the places your videos are kept")
         SkyChipBar(listOf("This PC", "Network shares"), section, { section = it })
         if (section == 0) LocalSources(library, store, pendingFolder, onPendingTaken, delete)
-        else NetworkSources(library, onPlay, onRename, registerBack, delete, updateShare)
+        else NetworkSources(library, onPlay, onRename, registerBack, delete, updateShare, onHistoryChanged)
     }
 }
 
@@ -253,7 +255,8 @@ private fun LocalSources(library: LibraryModel, store: LocalFolderStore, pending
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> Unit, onRename: (File) -> Unit,
-    registerBack: (((() -> Boolean)?) -> Unit), delete: (suspend (List<File>) -> Unit)?, updateShare: (String) -> Unit) {
+    registerBack: (((() -> Boolean)?) -> Unit), delete: (suspend (List<File>) -> Unit)?, updateShare: (String) -> Unit,
+    onHistoryChanged: () -> Unit) {
     val browser = remember { WindowsShareBrowser() }
     val profileStore = remember { WindowsShareProfileStore() }
     val moveActions = remember { ShareMoveActions(index = library.store, profiles = profileStore) }
@@ -290,6 +293,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         profiles = runCatching { profileStore.load() }.getOrDefault(profiles)
         message = done
         library.changed()
+        onHistoryChanged()
         source?.let(updateShare)
     }
 
@@ -361,12 +365,10 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         return try {
             val index = withContext(Dispatchers.IO) { library.store.load() }
             val source = sourceOf(key, index)
-            val copy = index.firstOrNull {
-                it.sourceType == "SMB" && !it.sourceId.equals(source, ignoreCase = true) &&
-                    LibrarySync.shareRootOf(it.path)?.equals(place, ignoreCase = true) == true
-            }
+            // The same share Check named ("Save joins them").
+            val copy = ShareOffers.copyAt(place, key, index)
             val problem = withContext(Dispatchers.IO) {
-                if (copy != null) moveActions.join(key, profile.name, place, copy.sourceId) else moveActions.move(key, place, profile.name)
+                if (copy != null) moveActions.join(key, profile.name, place, copy.first) else moveActions.move(key, place, profile.name)
             }
             if (problem == null) afterMove(source, profile.name + " now lives at " + place + ".")
             problem

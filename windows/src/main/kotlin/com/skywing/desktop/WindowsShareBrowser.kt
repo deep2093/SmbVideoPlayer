@@ -42,13 +42,24 @@ internal class WindowsShareBrowser {
 
     data class ScanResult(val files: List<FoundVideo>, val truncated: Boolean)
 
-    /** The videos under [directory]; a folder [skip] accepts (another moved share's place, M4 item 5) isn't entered. */
-    suspend fun scan(root: Path, directory: Path = root, limit: Int = 20_000, skip: (Path) -> Boolean = { false }): ScanResult = withContext(Dispatchers.IO) {
+    /**
+     * The videos under [directory]; a folder [skip] accepts isn't entered. By default that is where another moved share
+     * lives (M4 item 5, spec 5.2), so every scan, from a sync or from Add or Update library, lists it once only.
+     */
+    suspend fun scan(root: Path, directory: Path = root, limit: Int = 20_000, skip: ((Path) -> Boolean)? = null): ScanResult = withContext(Dispatchers.IO) {
         val safeDirectory = directory.normalize()
         require(safeDirectory.startsWith(root)) { "Folder is outside the selected share" }
         require(Files.isDirectory(safeDirectory)) { "Network folder is unavailable" }
         val files = LinkedHashMap<String, FoundVideo>()
-        val truncated = VideoFiles.walk(safeDirectory, files, limit, skip)
+        val truncated = VideoFiles.walk(safeDirectory, files, limit, skip ?: otherPlaces(root))
         ScanResult(files.values.sortedBy { it.file.name.lowercase() }, truncated)
+    }
+
+    companion object {
+        /** Folders under [root] that are where a share other than [root]'s own (its key) lives now. */
+        fun otherPlaces(root: Path): (Path) -> Boolean {
+            val key = ShareHosts.canonical(root.toString())
+            return { ShareMoves.isOtherPlace(ShareHosts.mainAddress(it.toString()), key) }
+        }
     }
 }

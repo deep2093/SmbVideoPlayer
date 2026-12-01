@@ -51,6 +51,18 @@ class VideoScanTest {
         assertEquals(listOf("a.mp4"), found.values.map { it.file.name })
     }
 
+    /** M4 item 5 review C1: every share scan (Add or Update library too) leaves out where another moved share lives. */
+    @Test fun aShareScanSkipsWhereAnotherMovedShareLives() = runBlocking {
+        video("a.mp4", 1, 1_650_000_000_000L)
+        video("USB1/b.mp4", 2, 1_650_000_000_000L)
+        ShareMoves.use(ShareMoves.moved("""\\192.0.2.250\USB""", folder.resolve("USB1").toString(), 1L))
+        try {
+            assertEquals(listOf("a.mp4"), WindowsShareBrowser().scan(folder, folder).files.map { it.file.name })
+        } finally {
+            ShareMoves.use(ShareMoveState())
+        }
+    }
+
     @Test fun aShareScanFindsTheSameVideosAndStopsAtTheLimit() = runBlocking {
         (1..5).forEach { video("show/episode $it.mkv", it, 1_650_000_000_000L + it) }
 

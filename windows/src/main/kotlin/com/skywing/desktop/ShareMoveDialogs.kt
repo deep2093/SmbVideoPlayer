@@ -65,6 +65,13 @@ internal fun ChangeAddressDialog(
         if (result != null && result.reached && !result.clears) {
             Text("Few videos match. Save only if this is the same drive.", color = theme.colors.warning, style = MaterialTheme.typography.bodySmall)
         }
+        if (result?.joins != null) {
+            Text(
+                "${result.joins} is in your library at this place. Save joins them: $name keeps its history, pictures, " +
+                    "folders and settings, and ${result.joins} leaves the library.",
+                color = theme.colors.warning, style = MaterialTheme.typography.bodySmall,
+            )
+        }
         if (otherAddresses.isNotBlank() && serverChanged(current, place)) {
             Text("Other addresses were for the old server.", color = theme.muted, style = MaterialTheme.typography.bodySmall)
         }

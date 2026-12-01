@@ -57,14 +57,14 @@ internal class WindowsWatchedStore(path: Path = libraryFile("watched.json")) {
 
     /**
      * Files every mark under [fromRoot] under [toRoot] instead (a copy joined to its old share, M4 item 5); where both
-     * roots mark one video, the later mark is kept.
+     * roots mark one video, the later mark is kept. False when the marks can't be read now (nothing is moved).
      */
-    fun carryOver(fromRoot: String, toRoot: String): Unit = synchronized(lock) {
-        val marks = all() ?: return
+    fun carryOver(fromRoot: String, toRoot: String): Boolean = synchronized(lock) {
+        val marks = all() ?: return false
         val to = toRoot.trim().trimEnd('\\', '/').lowercase(Locale.ROOT)
         val moved = marks.map { (path, at) -> (ShareMoves.restAfter(path, fromRoot)?.let { to + it.lowercase(Locale.ROOT) } ?: path) to at }
-        if (moved == marks) return
-        write(moved.groupBy { it.first }.values.map { same -> same.maxBy { it.second } })
+        if (moved != marks) write(moved.groupBy { it.first }.values.map { same -> same.maxBy { it.second } })
+        true
     }
 
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {

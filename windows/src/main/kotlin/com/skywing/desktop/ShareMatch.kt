@@ -1,8 +1,11 @@
 package com.skywing.desktop
 
+import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
-import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import kotlin.math.abs
 
@@ -76,16 +79,24 @@ internal object ShareMatch {
         return MatchResult(found, sampled.size)
     }
 
-    /** The files in [folder] from its listing (no file is opened), or null when it can't be listed. */
+    /**
+     * The files in [folder] from its listing, or null when it can't be listed. No file is opened or asked about: one
+     * level of a file-tree walk hands over the attributes the Windows listing already carries (the JDK's walker uses
+     * them; `Files.readAttributes` on a listed path would ask the drive again for every file), as [VideoFiles.walk] does.
+     */
     fun listFolder(folder: String): List<Listed>? = try {
-        Files.newDirectoryStream(Paths.get(folder)).use { stream ->
-            stream.mapNotNull { path ->
-                // On Windows a listed path carries the listing's attributes, so this asks the drive nothing more.
-                val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                if (!attributes.isRegularFile) null
-                else Listed(path.fileName.toString(), attributes.size(), attributes.lastModifiedTime().toMillis())
+        val start = Paths.get(folder)
+        val found = ArrayList<Listed>()
+        Files.walkFileTree(start, emptySet(), 1, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (attrs.isRegularFile) found += Listed(file.fileName.toString(), attrs.size(), attrs.lastModifiedTime().toMillis())
+                return FileVisitResult.CONTINUE
             }
-        }
+
+            // One entry that can't be read leaves the rest; a folder that can't be listed fails the whole listing.
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = if (file == start) throw exc else FileVisitResult.CONTINUE
+        })
+        found
     } catch (_: Exception) {
         // A folder that is missing, can't be read, or whose drive went away: its videos count as not found.
         null

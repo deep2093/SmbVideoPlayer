@@ -18,13 +18,19 @@ internal class ShareMoveStore(path: Path = libraryFile("share-moves.json")) {
     private val file = JsonFile(path)
 
     /** The saved state. A missing file means no moves; so does a broken one, which [JsonFile] moves aside. */
-    fun load(): ShareMoveState = synchronized(file.lock) {
+    fun load(): ShareMoveState = read() ?: ShareMoveState().also {
+        System.err.println("The list of moved drives can't be read now; no moves are used until it can")
+    }
+
+    /** The saved state, or null when the file can't be read now. */
+    fun read(): ShareMoveState? = synchronized(file.lock) {
         when (val read = file.read()) {
             is JsonFile.Read.Found -> runCatching { stateOf(read.root) }.getOrElse {
                 System.err.println("The list of moved drives could not be read; no moves are used")
                 ShareMoveState()
             }
-            JsonFile.Read.Missing, JsonFile.Read.Locked -> ShareMoveState()
+            JsonFile.Read.Missing -> ShareMoveState()
+            JsonFile.Read.Locked -> null
         }
     }
 

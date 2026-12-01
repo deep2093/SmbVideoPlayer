@@ -21,6 +21,8 @@ class ShareMoveActionsTest {
     private val oldName = "Test old share"
     private val copyName = "Test copy share"
     private val copySourceId = "SMB:" + copyName.lowercase()
+    private val mediaName = "Test media share"
+    private val other = ShareMove("""\\192.0.2.9\Other""", """\\203.0.113.7\Other""", 1L)
 
     private val moveStore = ShareMoveStore(folder.resolve("share-moves.json"))
     private val index = WindowsMediaIndex(folder.resolve("media-index.bin"))
@@ -31,7 +33,7 @@ class ShareMoveActionsTest {
 
     @AfterTest
     fun cleanUp() {
-        listOf(oldName, copyName).forEach { profiles.delete(it) }
+        listOf(oldName, copyName, mediaName).forEach { profiles.delete(it) }
         ShareMoves.use(ShareMoveState())
         listOf(key, place, """\\192.0.2.250\Media""").forEach { ShareHosts.register(it, "") }
         folder.toFile().deleteRecursively()
@@ -79,9 +81,11 @@ class ShareMoveActionsTest {
 
     @Test
     fun aRefusedMoveWritesNothing() {
-        ShareMoves.use(ShareMoves.moved("""\\192.0.2.9\Other""", place, 1L))
+        val taken = ShareMoves.moved("""\\192.0.2.9\Other""", place, 1L)
+        moveStore.save(taken)
+        ShareMoves.use(taken)
         assertNotNull(actions.move(key, place, oldName))
-        assertTrue(moveStore.load().moves.isEmpty())
+        assertEquals(taken.moves, moveStore.load().moves)
         assertNull(profile(oldName))
     }
 
@@ -122,6 +126,56 @@ class ShareMoveActionsTest {
         assertEquals(listOf("""$key\a.mp4""".lowercase()), history.load().map { it.path.lowercase() })
         assertTrue(index.load().none { it.sourceId == copySourceId })
         assertEquals(listOf(ShareMove(key, place, 7L)), moveStore.load().moves)
+    }
+
+    /** Review I3: a share moved onto a server another saved share is on takes that server's other addresses. */
+    @Test
+    fun aMoveOntoAServerWithOtherAddressesKeepsThem() {
+        profiles.save(WindowsShareProfile(mediaName, place, "198.51.100.6"))
+        profiles.save(WindowsShareProfile(oldName, key, "192.0.2.249"))
+        assertNull(actions.move(key, """$place\USB1""", oldName))
+        assertEquals("198.51.100.6", profile(oldName)?.alternateAddress)
+    }
+
+    /** Review I2: moves the session couldn't read at start (an empty ShareMoves) are never written over. */
+    @Test
+    fun aMoveKeepsMovesItCouldNotReadAtStart() {
+        moveStore.save(ShareMoveState(moves = listOf(other)))
+        assertNull(actions.move(key, place, oldName))
+        assertEquals(setOf(other, ShareMove(key, place, 7L)), moveStore.load().moves.toSet())
+        assertEquals(other.place, ShareMoves.moveOf(other.key)?.place)
+    }
+
+    @Test
+    fun aDeclineKeepsMovesItCouldNotReadAtStart() {
+        moveStore.save(ShareMoveState(moves = listOf(other)))
+        actions.decline(key, place)
+        assertEquals(listOf(other), moveStore.load().moves)
+    }
+
+    /** Review M1: a "no" that can't be written holds until SkyWing closes, and nothing is thrown at the dialog. */
+    @Test
+    fun aDeclineThatCannotBeWrittenStillHolds() {
+        moveStore.save(ShareMoveState())
+        val file = folder.resolve("share-moves.json").toFile()
+        file.setReadOnly()
+        try {
+            actions.decline(key, place)
+            assertTrue(ShareMoves.isDeclined(key, place))
+        } finally {
+            file.setWritable(true)
+        }
+    }
+
+    /** Review I6: a join whose history can't be read stops before the copy is removed, so opening it again finishes. */
+    @Test
+    fun aJoinWhoseHistoryCannotBeReadKeepsTheCopy() {
+        index.replaceSource(copySourceId, "SMB", copyName, listOf(FoundVideo(File("""$place\a.mp4"""), 1, 1)))
+        profiles.save(WindowsShareProfile(copyName, place, ""))
+        Files.createDirectories(folder.resolve("history.json"))
+        assertNotNull(actions.join(key, oldName, place, copySourceId))
+        assertTrue(index.load().any { it.sourceId == copySourceId })
+        assertNotNull(profile(copyName))
     }
 
     @Test

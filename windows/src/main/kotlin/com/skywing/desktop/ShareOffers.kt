@@ -20,7 +20,7 @@ internal sealed interface OpenedShare {
  * What Check in Change address found: the [line] to show, whether the new place was [reached] (Save needs it) and
  * whether the match [clears] the bar (else "Few videos match" shows).
  */
-internal data class PlaceCheck(val line: String, val reached: Boolean, val clears: Boolean)
+internal data class PlaceCheck(val line: String, val reached: Boolean, val clears: Boolean, val joins: String? = null)
 
 /**
  * Decides what an opened share, or one about to be added to the library, leads to. [opened] and [beforeAdd] list a
@@ -75,8 +75,10 @@ internal object ShareOffers {
         val found = opened(root, index, list)
         if (found is OpenedShare.Offer || found is OpenedShare.Join) return found
         val sourceId = "SMB:" + name.trim().lowercase()
-        val sameName = sharesOf(index).firstOrNull { it.sourceId.equals(sourceId, ignoreCase = true) && !sameRoot(it.root, root) }
-            ?: return OpenedShare.Nothing
+        // A share opened at one of its own folders is the same share (Update library), not one elsewhere.
+        val sameName = sharesOf(index).firstOrNull {
+            it.sourceId.equals(sourceId, ignoreCase = true) && !sameRoot(it.root, root) && ShareMoves.restAfter(root, it.root) == null
+        } ?: return OpenedShare.Nothing
         return OpenedShare.Refuse(
             "A share named " + sameName.name + " is already in the library at " + ShareMoves.placeOf(sameName.root) +
                 ". Use another name, or Change address if it's the same drive.",
@@ -88,12 +90,17 @@ internal object ShareOffers {
      * under [key] in [index], are at [place].
      */
     fun placeCheck(name: String, key: String, place: String, index: List<WindowsMediaEntry>, list: (String) -> List<Listed>?): PlaceCheck {
+        val joins = copyAt(place, key, index)?.second
         val entries = index.filter { it.sourceType == "SMB" && ShareMoves.restAfter(it.path, key)?.isNotEmpty() == true }
-        if (entries.size < MIN_VIDEOS) return PlaceCheck("$name has too few videos to compare.", reached = true, clears = false)
+        if (entries.size < MIN_VIDEOS) return PlaceCheck("$name has too few videos to compare.", reached = true, clears = false, joins = joins)
         val result = ShareMatch.check(entries, key, place, list)
         val line = if (result.found == 0) "None of $name's videos were found there." else "${result.found} of ${result.sampled} sample videos found there."
-        return PlaceCheck(line, reached = true, clears = result.clears)
+        return PlaceCheck(line, reached = true, clears = result.clears, joins = joins)
     }
+
+    /** The library share (source id to name) whose root is [place], other than the one filed under [key]: Save joins it. */
+    fun copyAt(place: String, key: String, index: List<WindowsMediaEntry>): Pair<String, String>? =
+        sharesOf(index).firstOrNull { sameRoot(it.root, place) && !sameRoot(it.root, key) }?.let { it.sourceId to it.name }
 
     /**
      * The share among [candidates] that best clears the bar at [root]: up to [MAX_SHARES] are checked, the same share

@@ -127,6 +127,23 @@ class ShareOffersTest {
         assertEquals(PlaceCheck("Old USB has too few videos to compare.", reached = true, clears = false), ShareOffers.placeCheck("Old USB", key, place, old, noListing))
     }
 
+    /** Review I7: Check says when Save would join another library share, before the owner saves. */
+    @Test
+    fun aCheckAtAnotherLibraryShareSaysSaveJoinsThem() {
+        val old = share(key, "Old USB")
+        val copy = share(place, "New USB")
+        assertEquals("New USB", ShareOffers.placeCheck("Old USB", key, place, old + copy, lister(old, key, place)).joins)
+        assertNull(ShareOffers.placeCheck("Old USB", key, place, old, lister(old, key, place)).joins)
+        assertEquals("SMB:new usb" to "New USB", ShareOffers.copyAt(place, key, old + copy))
+    }
+
+    /** Review M7: Update library on a share opened at one of its own folders isn't refused as a same-named share. */
+    @Test
+    fun updatingAShareOpenedAtAFolderOfItIsNotRefused() {
+        val films = share(key, "Films")
+        assertEquals(OpenedShare.Nothing, ShareOffers.beforeAdd("""$key\Films""", "Films", films) { emptyList() })
+    }
+
     @Test
     fun aShareWithTheSameShareNameIsTriedFirst() {
         val others = (1..6).flatMap { share("""\\192.0.2.${it + 10}\Disk$it""", "Disk $it") }

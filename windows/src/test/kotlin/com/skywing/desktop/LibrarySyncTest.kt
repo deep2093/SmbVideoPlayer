@@ -19,6 +19,17 @@ class LibrarySyncTest {
         folder.toFile().deleteRecursively()
     }
 
+    /** Review I1: a sync that scanned a share the owner joined meanwhile doesn't bring the copy back. */
+    @Test
+    fun aShareRemovedDuringAScanIsNotBroughtBack() {
+        val index = WindowsMediaIndex(folder.resolve("media-index.bin"))
+        val videos = listOf(FoundVideo(File("""\\share-a.invalid\Videos\a.mp4"""), 1, 1))
+        index.replaceSource("SMB:test share a", "SMB", "Test share A", videos)
+        index.removeWhere { it.sourceId == "SMB:test share a" }
+        assertEquals(false, index.replaceSource("SMB:test share a", "SMB", "Test share A", videos, onlyIfPresent = true))
+        assertTrue(index.load().isEmpty())
+    }
+
     @Test
     fun aOneShareUpdateScansOnlyThatShare() {
         val index = WindowsMediaIndex(folder.resolve("media-index.bin"))

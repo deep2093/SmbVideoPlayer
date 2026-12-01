@@ -105,6 +105,22 @@ class ShareMatchTest {
         assertTrue(folders.containsAll(listOf("B", "C", "D", "E")), "sampled folders: $folders")
     }
 
+    /** A listing gives each file's name, size and date, leaves sub-folders out, and is null for a missing folder. */
+    @Test
+    fun aListingGivesFilesWithTheirSizesAndDates() {
+        val folder = java.nio.file.Files.createTempDirectory("skywing-listing-")
+        try {
+            val file = folder.resolve("a.mp4")
+            java.nio.file.Files.write(file, ByteArray(3))
+            file.toFile().setLastModified(date)
+            java.nio.file.Files.createDirectories(folder.resolve("Sub"))
+            assertEquals(listOf(Listed("a.mp4", 3, date)), ShareMatch.listFolder(folder.toString()))
+            kotlin.test.assertNull(ShareMatch.listFolder(folder.resolve("Missing").toString()))
+        } finally {
+            folder.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun aFolderThatCannotBeListedCountsAsNotFound() {
         val entries = listOf(entry("""A\1.mp4"""), entry("""A\2.mp4"""), entry("""A\3.mp4"""), entry("""B\4.mp4"""), entry("""B\5.mp4"""), entry("""B\6.mp4"""))

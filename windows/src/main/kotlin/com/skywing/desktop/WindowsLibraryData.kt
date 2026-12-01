@@ -60,7 +60,7 @@ internal class WindowsMediaIndex(private val testIndexPath: Path? = null) {
     fun load(): List<WindowsMediaEntry> = entries ?: read().also { entries = it }
 
     @Synchronized
-    fun replaceSource(sourceId: String, sourceType: String, sourceName: String, files: List<FoundVideo>, keep: (String) -> String = { it }, preserve: List<WindowsMediaEntry> = emptyList()): Boolean {
+    fun replaceSource(sourceId: String, sourceType: String, sourceName: String, files: List<FoundVideo>, keep: (String) -> String = { it }, preserve: List<WindowsMediaEntry> = emptyList(), onlyIfPresent: Boolean = false): Boolean {
         require(sourceType == "PC" || sourceType == "SMB")
         val seen = HashSet<String>()
         val fresh = files.mapNotNull { found ->
@@ -70,6 +70,8 @@ internal class WindowsMediaIndex(private val testIndexPath: Path? = null) {
             WindowsMediaEntry(path, sourceId, sourceType, sourceName, found.size, found.modified)
         }
         val previous = load()
+        // A sync scanned this source while it was taken out (a share joined to another, M4 item 5): it stays out.
+        if (onlyIfPresent && previous.none { it.sourceId == sourceId }) return false
         val combined = fresh + preserve.filter { it.sourceId == sourceId && seen.add(it.path.lowercase(Locale.ROOT)) }
         val oldSource = previous.filter { it.sourceId == sourceId }
         if (oldSource.size == combined.size && oldSource.associateBy { it.path.lowercase(Locale.ROOT) } == combined.associateBy { it.path.lowercase(Locale.ROOT) }) return false
@@ -377,14 +379,17 @@ internal class WindowsPlaybackHistoryStore(
 
     /**
      * Files every record under [fromRoot] under [toRoot] instead (a copy joined to its old share, M4 item 5). Hidden
-     * and finished records move too; where both roots have a record for one video, the later one is kept.
+     * and finished records move too; where both roots have a record for one video, the later one is kept. False when
+     * the history can't be read now (nothing is moved).
      */
-    fun carryOver(fromRoot: String, toRoot: String): Unit = synchronized(lock) {
-        val records = all() ?: return
+    fun carryOver(fromRoot: String, toRoot: String): Boolean = synchronized(lock) {
+        val records = all() ?: return false
         val to = toRoot.trim().trimEnd('\\', '/')
         val moved = records.map { record -> ShareMoves.restAfter(record.path, fromRoot)?.let { record.copy(path = to + it) } ?: record }
-        if (moved == records) return
-        write(moved.groupBy { it.path.lowercase(Locale.ROOT) }.values.map { same -> same.maxBy { it.updated } }.sortedByDescending { it.updated })
+        if (moved != records) {
+            write(moved.groupBy { it.path.lowercase(Locale.ROOT) }.values.map { same -> same.maxBy { it.updated } }.sortedByDescending { it.updated })
+        }
+        true
     }
 
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {

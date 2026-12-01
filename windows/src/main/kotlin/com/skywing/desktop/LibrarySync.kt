@@ -134,13 +134,13 @@ internal class LibrarySync(private val library: LibraryModel) {
                     continue
                 }
                 val share = browser.shareRoot(ShareHosts.withHost(place, answering))
-                // Another moved share's place inside this one is that share's, so it isn't listed twice.
-                val result = browser.scan(share, share, skip = { ShareMoves.isOtherPlace(ShareHosts.mainAddress(it.toString()), root) })
+                // Another moved share's place inside this one is that share's, so it isn't listed twice (scan's default).
+                val result = browser.scan(share, share)
                 if (result.files.isEmpty()) {
                     found += ScanProblem(name, "No videos found; the previous list was kept in case the share is empty by mistake")
                     continue
                 }
-                libraryChanged = library.store.replaceSource(sourceId, "SMB", sourceName, result.files, ShareHosts::canonical, if (result.truncated) entries else emptyList()) || libraryChanged
+                libraryChanged = library.store.replaceSource(sourceId, "SMB", sourceName, result.files, ShareHosts::canonical, if (result.truncated) entries else emptyList(), onlyIfPresent = true) || libraryChanged
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
