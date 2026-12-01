@@ -150,7 +150,7 @@ class AddDriveAutomationTest {
             // The one guest sign-in of this run.
             dialog.press("Sign in and continue")
             app.waitUntil("an answer to the guest sign-in", timeoutMs = SIGN_IN_TIMEOUT_MS) { s ->
-                reachedChooseShare = s.nodes.any { it.roleName in FIELDS && it.description == "Drive name" }
+                reachedChooseShare = s.nodes.any(::isDriveName)
                 said = plainAnswer(s)
                 reachedChooseShare || said != null
             }
@@ -224,20 +224,20 @@ class AddDriveAutomationTest {
             app.activate(label, BUTTON)
         }
 
-        /** Leaves the dialog as a user does (Back to Where, then Cancel): SkyWing did not close while it was still open. */
+        /**
+         * Leaves the dialog as a person does, one step at a time, each step waited for: Back from Choose share to Sign
+         * in, Back to Where, then Cancel there. The dialog is document-modal, so while it shows AWT drops a close
+         * request to SkyWing's main window (`ModalEventFilter`); a person closes the dialog first, and so does the test.
+         */
         fun leave() {
-            repeat(4) {
-                app.waitUntil("Back or Cancel") { s -> s.nodes.any { (ControlQuery.matches(it, "Back", BUTTON) || ControlQuery.matches(it, "Cancel", BUTTON)) && it.enabled } }
-                if (app.withScreen { s -> s.nodes.any { ControlQuery.matches(it, "Cancel", BUTTON) } }) {
-                    press("Cancel")
-                    waitClosed()
-                    return
-                }
+            if (app.withScreen { s -> s.nodes.any(::isDriveName) }) {
                 press("Back")
-                // The step changes at once but a snapshot taken now may still show the old one (Back is gone at Where).
-                Thread.sleep(800)
+                app.waitUntil("Sign in again") { s -> s.nodes.none(::isDriveName) && s.nodes.any { ControlQuery.matches(it, "Guest (no password)", TAB) } }
             }
-            throw AssertionError("The dialog could not be left with Back and Cancel")
+            press("Back")
+            app.waitUntil("Where again") { s -> s.nodes.any { it.roleName in FIELDS && it.description == "Drive address" } }
+            press("Cancel")
+            waitClosed()
         }
 
         fun untick(label: String) {
@@ -267,6 +267,9 @@ class AddDriveAutomationTest {
 
         /** The connections of this PC as lower-case names, sorted. Only ever compared, never printed. */
         fun connections(): List<String> = NetUses.list().map { it.remote.lowercase() }.sorted()
+
+        /** The Drive name field, which only Choose share has. */
+        fun isDriveName(node: JabNode): Boolean = node.roleName in FIELDS && node.description == "Drive name"
 
         /** A line on screen that is one of the plain answers, or null. */
         fun plainAnswer(screen: Screen): String? =
@@ -309,7 +312,7 @@ class AddDriveAutomationTest {
                 }
                 val stayed = app.withScreen { s ->
                     s.nodes.any { ControlQuery.matches(it, "Sign in and continue", BUTTON) } &&
-                        s.nodes.none { it.roleName in FIELDS && it.description == "Drive name" }
+                        s.nodes.none(::isDriveName)
                 }
                 dialog.leave()
                 app.close(keepData = true)
