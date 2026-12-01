@@ -207,15 +207,37 @@ class AddDriveAutomationTest {
             }
         }
 
-        /** Focuses the empty field with this label through its accessible click and posts [text] to the dialog's window. */
+        /**
+         * Focuses the empty field with this label through its accessible click, posts [text] to the dialog's window and
+         * waits for the field to hold it. The hidden Password field is checked with Show password ([proveTyped]).
+         */
         fun type(label: String, text: String) {
             app.waitUntil("the '$label' field") { s -> s.nodes.count { it.roleName in FIELDS && it.description == label && it.name.isEmpty() } == 1 }
             val role = app.withScreen { s -> s.nodes.single { it.roleName in FIELDS && it.description == label && it.name.isEmpty() }.roleName }
             app.activate(label, role)
             app.waitUntil("'$label' to have focus") { s -> s.nodes.any { it.roleName == role && it.description == label && "focused" in it.states } }
             Win32.postText(window(), text)
-            // A hidden field may keep an empty name; its text is proven by the button that needs it being enabled.
-            if (role == "text") app.waitUntil("'$label' to hold what was typed") { s -> s.nodes.any { it.roleName == role && it.description == label && it.name.isNotEmpty() } } else Thread.sleep(500)
+            if (label == PASSWORD) proveTyped(text)
+            else app.waitUntil("'$label' to hold what was typed") { s -> s.nodes.any { it.roleName == role && it.description == label && it.name.isNotEmpty() } }
+        }
+
+        /**
+         * Shows the password with Show password, waits until the field holds exactly [secret], then hides it again: a
+         * dropped key can't leave a password scan clean for the wrong reason. [secret] goes into no message, and this
+         * wait keeps no accessibility tree (it reports lengths only).
+         */
+        private fun proveTyped(secret: String) {
+            app.activate(SHOW_PASSWORD, CHECK_BOX)
+            app.waitUntil("the password to show") { s -> ControlQuery.single(s.nodes, SHOW_PASSWORD, CHECK_BOX).checked }
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (true) {
+                check(app.isRunning) { "SkyWing exited while the typed password was checked" }
+                val shown = app.withScreen { s -> s.nodes.filter { it.roleName in FIELDS && it.description == PASSWORD }.map { it.name } }
+                if (shown.singleOrNull() == secret) break
+                if (System.nanoTime() > deadline) throw AssertionError("The Password field shows ${shown.map { it.length }} characters, not the ${secret.length} typed")
+                Thread.sleep(150)
+            }
+            untick(SHOW_PASSWORD)
         }
 
         /** Waits for the button to be enabled, then presses it once. */
@@ -253,6 +275,8 @@ class AddDriveAutomationTest {
         const val BUTTON = "push button"
         const val TAB = "page tab"
         const val CHECK_BOX = "check box"
+        const val PASSWORD = "Password"
+        const val SHOW_PASSWORD = "Show password"
         /** A text field is "text", a hidden one may arrive as "password text". */
         val FIELDS = setOf("text", "password text")
         const val LOOPBACK_HOST = "localhost"
