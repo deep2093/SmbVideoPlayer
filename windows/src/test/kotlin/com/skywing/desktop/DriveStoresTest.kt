@@ -230,6 +230,20 @@ class DriveStoresTest {
         assertEquals(set.directFiles, reloaded.directFiles)
     }
 
+    @Test fun handFiledVideosOnTheDriveAreForgotten() {
+        val data = foldersData().copy(
+            assignments = mapOf(
+                under(drive, "a.mp4").lowercase() to "Group",
+                under(near, "n.mp4").lowercase() to "Group",
+                under(other, "o.mp4").lowercase() to "Other",
+            ),
+        )
+
+        val result = data.withoutDrive(drive)
+
+        assertEquals(mapOf(under(near, "n.mp4").lowercase() to "Group", under(other, "o.mp4").lowercase() to "Other"), result.assignments)
+    }
+
     @Test fun aMatchFolderOnTheDriveGoes() {
         val result = foldersData().withoutDrive(drive)
 

@@ -140,6 +140,7 @@ internal data class OrganizerData(
         return copy(
             own = own.map { it.copy(folders = off(it.folders), files = off(it.files)) },
             match = match.filterNot { it.sourcePath?.let(::on) == true },
+            assignments = assignments.filterKeys { !on(it) },
             sets = sets.map {
                 it.copy(
                     folders = off(it.folders), files = off(it.files),
