@@ -1,8 +1,8 @@
 # SkyWing Windows: production progress and handover
 
-Updated 2026-12-01, at the end of the "next build" phase (Parts 1–3 and the small batch). Windows app only (`windows/`);
-the Android app (`app/`) is not covered here. Earlier milestone results: `windows/docs/modernise/M0-RESULTS.md` to
-`M2-RESULTS.md`. The milestone order, brief and prompts: `windows/docs/modernise/`.
+Updated 2026-12-02, at the end of M4 (network drives). Windows app only (`windows/`); the Android app (`app/`) is not
+covered here. Earlier milestone results: `windows/docs/modernise/M0-RESULTS.md` to `M2-RESULTS.md` and
+`M4-RESULTS.md`. The milestone order, brief and prompts: `windows/docs/modernise/`.
 
 ## How each phase runs (owner, 2026-12-01)
 
@@ -50,8 +50,8 @@ order and M8–M10 by priority).
 
 | Phase | Prompt file | Notes |
 |---|---|---|
-| M4 network drives | `04-M4-network-drive.md` | next; see below |
-| M5 handhelds | `05-M5-handhelds.md` | OneXPlayer 3 only |
+| M4 network drives | `04-M4-network-drive.md` | done, awaiting the owner's hand checks; see `M4-RESULTS.md` |
+| M5 handhelds | `05-M5-handhelds.md` | next; OneXPlayer 3 only |
 | M6 the new player | `06-M6-player.md` | |
 | M7 tests, release, licences | `07-M7-tests-release-licences.md` | merges the whole PR stack (#4–#23 and newer), including the gap between #13 and #17; needs the owner |
 | M8 Android parity and backup | `08-M8-android-parity.md` | Android changes need the owner's yes |
@@ -79,24 +79,38 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
 | Next build, Part 1 | `feature/windows-next-build-part1` | #20 | draft, head d6c568e | full 721/0 at 37936ab; later fixes focused PASS |
 | Next build, Part 2 | `feature/windows-next-build-part2` | #21 | draft, head 6656c9c | full PASS 833/0/0 |
 | Next build, Part 3 | `feature/windows-next-build-part3` | #22 | draft, head 3c8b201 | full PASS 872/0/0 |
-| Small batch | `feature/windows-small-batch` | #23 | draft, this commit | full PASS 954/0/0 at 036de3b; CI `windows-x64` pass |
+| Small batch | `feature/windows-small-batch` | #23 | draft, head 2b270ee | full PASS 954/0/0 at 036de3b; CI `windows-x64` pass |
+| M4 network drives | `feature/windows-m4-network-drive` | none yet (not pushed) | local, on top of the small batch | full PASS 1173/0/0 at 89c7cde (2026-12-02); `M4-RESULTS.md` |
 
-## This phase: completed
+## This phase: M4 network drives, completed
 
-- **Part 1:** keys, Home and Files fixes, cards, actor pages (bigger photos, sliding titles), virtual folders, a Continue
-  watching row with arrows, Delete… on videos and drive folders, selection bars, dragging the Folders tabs.
-- **Part 2:** one menu style for every menu, a View menu, toolbars that fit (search is a button that slides open), a
-  large Review matches window, selecting several Continue watching cards, a finger hold that selects a card.
-- **Part 3:** new themes with a contrast test (`ThemeContrastTest`), Settings in groups with a breadcrumb and search,
-  Artwork settings in parts, a Keyboard shortcuts page built from the same key list the player uses.
-- **Small batch** (design `docs/superpowers/specs/2026-12-01-small-batch-design.md`, plan
-  `docs/superpowers/plans/2026-12-01-small-batch.md`): one Fold menu switch with a 0.2 s glide; pages and Settings pages
-  fade in; Settings and shortcuts search are icons; artwork loading shows in the menu and closing asks first; Settings ›
-  Help › Reset SkyWing (pictures only, or everything and restart); finger scrolling everywhere; a Back arrow on screen;
-  Play and Shuffle as icons; icon-only selection bars; watched at 90%; Settings Back arrow in both layouts; one corner
-  system; a portrait lookup timing log.
+Design `docs/superpowers/specs/2026-12-02-m4-add-network-drive-design.md` (6412bd2), plan
+`docs/superpowers/plans/2026-12-02-m4-add-network-drive.md` (2114855), report `windows/docs/modernise/M4-RESULTS.md`
+(what changed, tests, hand checks, 61 decisions made during the build, 91 deferred minors).
 
-### Implementation decisions (keep them)
+- **Items 1–4 of the owner's list:** example addresses instead of real ones (e489209, 59b91b0); the "Found on this PC"
+  note (d2232e3); merging waits for M7 (owner, 2026-12-01); playing from a drive that can't be found no longer hangs
+  (674c3dc).
+- **Item 5 (moved drives) was built, then replaced** by the owner's later design: Replace or Keep both. Its code (Change
+  address, the "moved drive" offer, join, `share-moves.json`) was removed in Task 1.
+- **The Add network drive dialog** (Where, Sign in, Choose share, New or replace): Windows sign-in, Guest, or Username
+  and password; Find drives; Other addresses; Check connection with a plain report; Edit; Remove; Replace (the old
+  drive and all its data go, after a confirmation that counts them) or Keep both; "Found on this PC" with "Add Y:".
+- **Passwords** go only into Windows Credential Manager, in entries SkyWing marks as its own. SkyWing never deletes an
+  entry it didn't write, and never cancels a connection it didn't make.
+- **At start** SkyWing reconnects saved drives once in the background; a drive that needs signing in says so, and Open
+  or Check connection opens the dialog at Sign in.
+- **Long paths** (over 260 characters) scan, play, get pictures and keep their place.
+- **Tests:** full verify PASS at 89c7cde, 1173 tests, 0 failed, 0 skipped, 132 classes (24 min); the dialog's automation
+  test 5/5, the loopback sign-in test 4/4, the long-path test 7/7; isolation clean. A whole-branch review and one fix
+  wave (F1–F9, 565d9e4..89c7cde) came before it.
+- **Tool notes:** (a) a focused `verify.ps1` run with `-Base` set before a commit that deleted test classes still maps
+  those classes and reports them as "did not run", so it says FAIL although every existing test passed; the full run is
+  binding then. (b) A focused run after a change to `windows/src/main/kotlin/com/skywing/desktop/network/*.kt` also
+  runs `SmbLoopbackTest`, which makes the owner-approved loopback actions (one failed sign-in as `test-user`, one guest
+  sign-in, one temporary Credential Manager entry for `skywing-m4-test.invalid`, deleted again).
+
+### Standing decisions from earlier phases (keep them)
 
 - **Watched = 90% played** (`WATCHED_PERCENT` and `finishedAt` in `WatchedStore.kt`). Continue watching and Resume use
   the same rule. Android counts its last 10 s, so the two apps differ here. At startup `PlaybackRecords.settleFinished`
@@ -117,29 +131,12 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
 - **Sort by** keeps the direction you chose when the sort changes (confirmed by the owner).
 - **Folders tab switch:** the pencil is a tab's height and the row is centred, so the selected tab's box has even gaps.
 
-### Files and dependencies
-
-- Small batch: 66 files against 3c8b201 (about 3,100 lines added, 380 removed). New: `CloseGuard.kt`,
-  `FingerScroll.kt`, `HeldName.kt`, `SkyWingReset.kt`, and the tests `ArtworkLoadingTest`, `CornerSystemTest`,
-  `FingerHoldNameTest`, `FingerScrollTest`, `NavigationRailTest`, `PageButtonsTest`, `PortraitLookupTimingTest`,
-  `SelectionBarIconsTest`, `SettingsBackArrowTest`, `SkyWingResetTest`. Most changed: `SkyUi.kt`, `SettingsScreen.kt`,
-  `Navigation.kt`, `FoldersScreen.kt`, `VideoViews.kt`, `Main.kt`, `WatchedStore.kt`, `PlaybackRecords.kt`,
-  `WindowsLibraryData.kt`, `ui/theme/Tokens.kt`.
-- No new libraries in this phase. `windows/gradle.properties` gives the Kotlin compile 2 GB (Part 2, a CI
-  out-of-memory fix). Native payloads (libmpv, motion files), their hashes, legal notices and the MSI upgrade identity
-  are unchanged. No change under `app/`.
-
-### Tests
-
-- Full verify (`windows/tools/verify.ps1 -Mode full -AllowDesktopFocus`) at 036de3b: **PASS**, 954 tests, 0 failed,
-  0 skipped (898 unit and screen, 27 native player, 29 automation of the real app), plus 16 build-tool tests. The
-  commits after it change documents only.
-- CI `windows-x64` on PR #23: pass.
-- Checked by hand on the handheld (OneXPlayer 3) by the owner: OK.
-- Not certified by CI: HDR, VRR and GPU behaviour.
-
 ### Unresolved and deferred
 
+- **M4:** 91 small points are listed in `M4-RESULTS.md` section 8 (none blocks the phase). Not built, by decision: spec
+  5.2's "a This PC folder on a mapped drive letter becomes that whole share" ("Add Y:" gives the same result); Keep and
+  Replace on a real share are not automated (hand checks); a reconnect can't cancel a connection SkyWing made in an
+  earlier run.
 - **Polish before beta (owner, 2026-12-01):** the finger-hold name popup is not kept inside the window at its top edge;
   the Videos selection bar works out the watched state on every redraw; Ctrl+F with one pane keeps the Back history;
   no layout pictures with the menu folded; a finger tap that stops a gliding list also opens the card under it (the
@@ -153,64 +150,34 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
 - **Later phases:** the smart-names experiment (Part 4) moves to the end of the last phase, before beta. Ideas for after
   the phases wait for beta testing.
 
-## Context for the next phase: M4, network drives
+## Context for the next phase: M5, handhelds
 
-- Brief: `windows/docs/modernise/prompts/04-M4-network-drive.md`, `windows/docs/modernise/M4-PREP.md` and section 7 of
-  `windows/docs/modernise/SkyWing-PC-modernise-plan.md`. Two lines of the M4 prompt are out of date: work on
-  `feature/windows-m4-network-drive` (not `feature/windows-modern-pc`), and handheld checks run on the OneXPlayer 3.
-- Added to M4 by the owner, in this order:
-  1. Replace the real LAN addresses that appear in code, tests and docs with documentation example addresses, in a new
-     commit (no history rewrite). Done (e489209, 59b91b0). With the owner's yes this also covered `app/`,
-     `WIREGUARD.md` and the design board's sample username, now `test-user`.
-  2. Commit the "Found on this PC" plan note (mapped drive letters listed under Network shares; a This PC folder on a
-     mapped letter becomes its share). Done (d2232e3).
-  3. Ask the owner when PRs #17–#23 are ready to merge, and in what order. Done (owner, 2026-12-01). Answer: merging
-     waits for M7.
-  4. Playing a video from an SMB drive that can't be found hangs the app: it must say why and stay responsive
-     (regression test with an unreachable address first). Done (674c3dc): every way of playing goes through one check
-     off the screen thread (`PlayCheck.kt`), the drive's SMB port first (2.5 s per address, other addresses too);
-     "Connecting to drive…" with Cancel after 0.4 s; the message names a drive that didn't answer. Focused verify
-     PASS 943/0/0; the full verify waits for the phase's end.
-  5. A share that moved to a new address keeps its history, pictures, folders and settings (Change address, and an
-     offer when a new share matches an old one by path, size and date, from folder listings only). Done (design
-     68add11, plan 00bcdd6, code from 6771356 to "Moved shares show their place"): approach A, a hidden key. The library keeps filing a moved share
-     under its first `\\server\share` (its key); `share-moves.json` in the library folder says where it lives now (its
-     place, which may be a folder), and every play, scan and picture goes there; Details and the drive list show the
-     place. Three ways in: **Change address…** (the pencil beside each saved share's Remove; Check lists a few folders
-     at the new place, Save moves it, or joins it when the new place is another library share), an **offer** after
-     Open share or before Add to library when a share's videos match an old one (names, sizes and dates of up to 12
-     sample videos from at most 12 folder listings; at least 3 and 80% found), and a **join** for a drive already
-     added again under a new name (its history and watched marks are carried over, the newer one kept; the copy
-     leaves the library and Network shares). A new drive at a moved share's old address is refused; "Keep them apart"
-     is remembered. Nothing is written to a share and no video is opened. A whole-branch review found 1 critical and 7
-     important problems, all fixed with tests first (9eece05): Add and Update library now skip another moved share's
-     place; a running sync can't bring a joined copy back; a moves file that couldn't be read at start is never written
-     over; a share moved onto a server keeps that server's other addresses; a join whose history can't be read keeps
-     the copy; Change address says when Save would join another share; listings no longer ask the drive about each
-     file. 14 small points wait for later (moved-share notes outside the repo). Full verify PASS 1046/0/0
-     (2026-12-01 18:10, 24 min).
+- Brief: `windows/docs/modernise/prompts/05-M5-handhelds.md` and, in `windows/docs/modernise/SkyWing-PC-modernise-plan.md`,
+  sections 8.1–8.3 and 6.6, and findings B14 and B26. Two lines of the M5 prompt are out of date: work on a new branch
+  made from the M4 branch (not `feature/windows-modern-pc`), and handheld checks run on the OneXPlayer 3 only.
+- The owner decides M5's scope at the start of the session; don't build before asking (owner rule).
 - Practical notes: never run two Gradle runs in one worktree at once. A fresh worktree has no staged libmpv: put the
   pinned one in `windows/build/native-resources/windows` (see `TESTING-POLICY.md` and `FULLSCREEN-REGRESSION.md`) and
-  check its hash before the full verify (m4-work has it, copied from batch-work, hash checked 2026-12-01). Some files are stored with CRLF line endings in the index
+  check its hash before the full verify (`m4-work` has it). Some files are stored with CRLF line endings in the index
   (`git ls-files --eol`); keep them that way.
 
-## Exact starting point for M4
+## Exact starting point for M5
 
-1. The M4 worktree (`git worktree list`) is on `feature/windows-m4-network-drive`. `feature/windows-small-batch` is
-   merged in (a3cdb6b), so the branch has M3, the M4 prep commit 7ccdb50 (error table, address cases, test-only
-   checks), Parts 1–3, the small batch and this file.
-2. Items 1–5 of the M4 list above are done. Nothing on this branch is pushed.
-3. Next: record M4's results in `windows/docs/modernise/M4-RESULTS.md` and in this file. Any other item of the M4
-   prompt (the Add network drive dialog and the rest) waits for the owner's yes.
-4. Before the phase ends: the owner's hand checks on the laptop (the full verify passed after items 4 and 5, 1046/0/0
-   on 2026-12-01; run it again after any later code change).
-   - Item 4: play from a switched-off drive (from a card, Continue watching, Next in full screen) and see the
-     message name the drive; press Cancel or Esc on "Connecting to drive…"; then check that keyboard shortcuts, full
-     screen exit and Alt+Tab still work. Not covered: a drive that drops while a video plays, and a drive that
-     answers only on the old NetBIOS port 139 (the check asks port 445).
-   - Item 5: on a saved share, Change address to its other address, Check, Save, then play a video and look at
-     Continue watching, watched marks and pictures; change it back. Open a share at a new place and answer the offer
-     (try Keep them apart once: it isn't offered again). On the owner's re-added copy, answer the join and check
-     that history from both is there and the copy is gone from Network shares and the library. Then type the old
-     address in Open share and see it refused. The dialogs were not seen on screen by automation: look at them at
-     100% and 200% scaling, with the keyboard only (Tab, Esc).
+1. Worktree `m4-work` (`git worktree list`), branch `feature/windows-m4-network-drive`. Its head is the commit
+   "M4: Add network drive results and handover", on top of 89c7cde (the verified code). That commit changes documents
+   only, so the full verify at 89c7cde still stands. The working tree is clean.
+2. Nothing on this branch is pushed, and there is no M4 PR. PRs stay drafts until M7; pushing needs the owner's
+   "push" (then a draft PR on top of #23 with Auto-fix on).
+3. For M5, make a new branch from this commit (name it with the owner, for example `feature/windows-m5-handhelds`) and
+   a new worktree if the owner wants one. Don't start M5 work before the owner confirms the phase and its scope.
+4. Open for the owner (hand checks from `M4-RESULTS.md` section 4, none yet done): on this PC, the dialog at each size,
+   100–200% scaling, keyboard order, NVDA, all themes and over a playing video; Remember password in Edit and sign in
+   again; reconnect at start; long-path videos (and smoothing on one); item 4's play from a switched-off drive. On a real
+   NAS: add, Keep, Replace (including keeping the old name and the taken-name message), Remove, other addresses, guest,
+   and a NAS that falls back to guest. On the OneXPlayer 3: the dialog and Network shares by touch, reconnect after
+   sleep, long-path videos. Any code change after 89c7cde needs a new full verify.
+
+## Start prompt for the next session (M5)
+
+> Phase: M5 handhelds. Read CLAUDE.md, docs/PRODUCTION_PROGRESS.md and windows/docs/modernise/prompts/05-M5-handhelds.md.
+> Continue this phase only, following "How each phase runs" and "Exact starting point" in PRODUCTION_PROGRESS.md.
