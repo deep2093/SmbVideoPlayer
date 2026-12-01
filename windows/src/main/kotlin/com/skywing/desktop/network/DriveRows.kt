@@ -37,8 +37,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/** What a saved drive's row says after Check connection (or a reconnect): its dot, its line, and the check's report. */
-internal data class DriveStatus(val connected: Boolean, val text: String, val report: CheckReport? = null)
+/**
+ * What a saved drive's row says after Check connection (or a reconnect): its dot, its line, and the check's report.
+ * [needsSignIn]: the check's sign-in was wrong or missing ([Reconnect.asksToSignIn]), so the page also opens the dialog
+ * at Sign in for the drive, as Open does.
+ */
+internal data class DriveStatus(val connected: Boolean, val text: String, val report: CheckReport? = null, val needsSignIn: Boolean = false)
 
 /** "Connected via 192.0.2.249 · Wi-Fi": the kind only when it is Wi-Fi or Ethernet. */
 internal fun connectedVia(address: String, kind: String): String =
@@ -50,7 +54,8 @@ internal fun foundName(letter: Char, share: String): String = "$letter: on $shar
 /**
  * Check connection on a saved drive's row (design 5.6): the network, port 445 on every address, the sign-in the drive
  * uses (guest, or what Windows holds for it) and the share list. Blocks on the network, so it runs on the IO threads;
- * leaving the page stops it before its next call to Windows.
+ * leaving the page stops it before its next call to Windows. A wrong or missing sign-in also sets
+ * [DriveStatus.needsSignIn] (design 5.3).
  */
 internal suspend fun checkDrive(
     drive: WindowsShareProfile,
@@ -63,6 +68,7 @@ internal suspend fun checkDrive(
     val addresses = (listOf(target.host) + ShareHosts.parse(drive.alternateAddress) + othersOf(target.host)).distinctBy { it.lowercase() }
     var kind = ""
     var answered: String? = null
+    var signedIn: Connected? = null
     val report = ConnectionCheck(
         network = { network(target.host).also { kind = it.kind } },
         port = { at ->
@@ -72,8 +78,9 @@ internal suspend fun checkDrive(
         signIn = { at ->
             ensureActive()
             answered = at
-            if (drive.signIn == SignInKind.GUEST) connector.connect(at, target.share, "guest", CharArray(0))
+            val result = if (drive.signIn == SignInKind.GUEST) connector.connect(at, target.share, "guest", CharArray(0))
             else connector.connect(at, target.share, null, null)
+            result.also { signedIn = it }
         },
         shares = { at ->
             ensureActive()
@@ -82,7 +89,7 @@ internal suspend fun checkDrive(
     ).run(addresses)
     // The last step is the one that failed, unless all passed (an address that didn't answer isn't a failure on its own).
     val ok = report.steps.lastOrNull()?.ok == true
-    DriveStatus(ok, if (ok) connectedVia(answered ?: target.host, kind) else NOT_CONNECTED, report)
+    DriveStatus(ok, if (ok) connectedVia(answered ?: target.host, kind) else NOT_CONNECTED, report, needsSignIn = Reconnect.asksToSignIn(signedIn))
 }
 
 /**

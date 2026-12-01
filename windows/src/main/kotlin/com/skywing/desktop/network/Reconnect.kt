@@ -111,7 +111,14 @@ internal object Reconnect {
         val target = DriveAddresses.parse(drive.primaryAddress) ?: return false
         val server = addressesOf(drive) + othersOf(target.host) + address
         if (server.any(connector::signedInTo)) return false
-        val result = connector.connect(address, target.share, null, null)
-        return result is Connected.Failed && SmbErrors.kindOf(result.code) == SmbErrors.Kind.WRONG_SIGN_IN
+        return asksToSignIn(connector.connect(address, target.share, null, null))
     }
+
+    /**
+     * True when Windows answered a sign-in with a wrong or missing one (86, 1326, 1244 = ERROR_NOT_AUTHENTICATED: the
+     * username or password is wrong, or there is none). Then Open and Check connection open the dialog at Sign in for
+     * the drive (design 5.3, R15).
+     */
+    fun asksToSignIn(signIn: Connected?): Boolean =
+        signIn is Connected.Failed && SmbErrors.kindOf(signIn.code) == SmbErrors.Kind.WRONG_SIGN_IN
 }

@@ -527,7 +527,11 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         checking[key] = true
         scope.launch {
             try {
-                checkDrive(drive, connector)?.let { drives.showStatus(drive.name, it) }
+                checkDrive(drive, connector)?.let { status ->
+                    drives.showStatus(drive.name, status)
+                    // A wrong or missing sign-in also opens the dialog at Sign in, as Open does (design 5.3).
+                    if (status.needsSignIn) signInAgain(drive)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

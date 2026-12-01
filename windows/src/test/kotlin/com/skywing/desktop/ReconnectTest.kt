@@ -3,11 +3,13 @@ package com.skywing.desktop
 import com.skywing.desktop.network.Connected
 import com.skywing.desktop.network.CredentialRead
 import com.skywing.desktop.network.DriveStatus
+import com.skywing.desktop.network.NetworkInfo
 import com.skywing.desktop.network.Reconnect
 import com.skywing.desktop.network.ShareListing
 import com.skywing.desktop.network.SmbApi
 import com.skywing.desktop.network.SmbConnector
 import com.skywing.desktop.network.SmbErrors
+import com.skywing.desktop.network.checkDrive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -157,5 +159,27 @@ class ReconnectTest {
 
         assertFalse(Reconnect.needsSignInToOpen(usb, "192.0.2.250", connector))
         assertEquals(emptyList(), api.attempts)
+    }
+
+    // Controller ruling (design 5.3): Check connection whose sign-in step is wrong or missing still shows its result and
+    // also opens the dialog at Sign in for the drive, decided by the same code as Open. The page opens the dialog when
+    // the status says so; a dialog window isn't opened here.
+    @Test fun checkConnectionThatNeedsSignInOpensTheDialog() {
+        val ethernet = NetworkInfo("Ethernet", "192.0.2.10", 24, public = false, vpn = false)
+        fun check(drive: WindowsShareProfile, code: Int): DriveStatus = runBlocking {
+            checkDrive(drive, SmbConnector(FakeSmb().apply { answer = code }), { emptyList() }, { ethernet }, { 3L })
+        } ?: fail("${drive.primaryAddress} is an address")
+
+        listOf(86, 1326, 1244).forEach { code ->
+            val status = check(usb, code)
+            assertTrue(status.needsSignIn, "error $code")
+            assertFalse(status.connected, "error $code")
+            assertEquals("Sign in", status.report?.steps?.last()?.name, "the check's result still shows (error $code)")
+            assertTrue(Reconnect.asksToSignIn(Connected.Failed(code, SmbErrors.message(code))), "Open asks on the same codes (error $code)")
+        }
+        // A drive of any sign-in kind: the dialog at Sign in is where its sign-in is changed.
+        assertTrue(check(shared, 1326).needsSignIn)
+        // Another failure, or a sign-in that worked (here the share list is empty), opens nothing.
+        listOf(0, 5, 53, 1231, 1272).forEach { code -> assertFalse(check(usb, code).needsSignIn, "error $code") }
     }
 }
