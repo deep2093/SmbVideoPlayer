@@ -1,6 +1,7 @@
 package com.skywing.desktop
 
 import com.skywing.desktop.ui.theme.SkyRadius
+import com.skywing.desktop.ui.adaptive.LocalAdaptive
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -544,7 +545,14 @@ private fun FolderTabsRow(f: Folders) {
     }
     val gap = with(LocalDensity.current) { TAB_GAP.toPx() }
     val animate = LocalAnimationEffects.current
-    Row(Modifier.skyPanel(RoundedCornerShape(SkyRadius.card)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(TAB_GAP)) {
+    // The pencil is as tall as a tab and the row is centred, so the selected tab's box has the same gap all round
+    // (owner, 2026-12-01: "not aligned to the original box properly").
+    val tabHeight = LocalAdaptive.current.minTarget - 8.dp
+    Row(
+        Modifier.skyPanel(RoundedCornerShape(SkyRadius.card)).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TAB_GAP),
+    ) {
         order.forEach { tab -> key(tab) {
             val held = dragging
             val dragged = held == tab
@@ -587,7 +595,7 @@ private fun FolderTabsRow(f: Folders) {
                 "Rename section", prefs.tabName(tab),
                 "The usual name is ${FolderTabs.DEFAULTS[tab]}. Folders inside keep their own names.", "Rename",
             ) { name -> f.organizer.updatePrefs { it.copy(tabNames = it.tabNames + (tab to name)) } }
-        }, box = 36.dp, glyph = 17.dp)
+        }, box = tabHeight, glyph = 17.dp)
     }
 }
 
