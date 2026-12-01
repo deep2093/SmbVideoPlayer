@@ -1,9 +1,7 @@
 package com.skywing.desktop.network
 
 import com.skywing.desktop.ShareHosts
-import com.skywing.desktop.WindowsMediaEntry
 import com.skywing.desktop.WindowsShareProfile
-import java.util.Locale
 
 /** One saved drive Replace could remove, with how many library videos it has. */
 internal data class ReplaceChoice(val name: String, val address: String, val videos: Int)
@@ -35,14 +33,6 @@ internal object SavedDrives {
         profiles.firstOrNull { profile ->
             (listOfNotNull(hostOf(profile)) + ShareHosts.parse(profile.alternateAddress)).any { it.equals(host.trim(), ignoreCase = true) }
         }
-
-    /** One choice per saved drive, with the videos it has in the library (0 when it isn't in the library). */
-    fun replaceChoices(profiles: List<WindowsShareProfile>, index: List<WindowsMediaEntry>): List<ReplaceChoice> {
-        val network = index.filter { it.sourceType == "SMB" }
-        return profiles.map { profile ->
-            ReplaceChoice(profile.name, profile.primaryAddress, network.count { DrivePaths.isUnder(it.path, profile.primaryAddress) })
-        }
-    }
 
     private fun hostOf(profile: WindowsShareProfile): String? =
         ShareHosts.hostOf(profile.primaryAddress) ?: profile.primaryAddress.trim().takeIf { it.isNotEmpty() }

@@ -1,6 +1,5 @@
 package com.skywing.desktop
 
-import com.skywing.desktop.network.ReplaceChoice
 import com.skywing.desktop.network.SavedDrives
 import java.io.File
 import java.nio.file.Files
@@ -15,7 +14,7 @@ import kotlin.test.assertTrue
 
 /**
  * M4: saved drives keep their sign-in kind, library-only drives become saved drives, and the dialog's rules
- * (already a drive, name taken, same server, Replace choices). The drives live in a unique test preferences node and
+ * (already a drive, name taken, same server). The drives live in a unique test preferences node and
  * the library in a temporary folder. Documentation addresses only.
  */
 class SavedDrivesTest {
@@ -141,23 +140,6 @@ class SavedDrivesTest {
         assertEquals(films, SavedDrives.sameServer("192.0.2.248", profiles))
         assertEquals(shows, SavedDrives.sameServer("198.51.100.5", profiles))
         assertNull(SavedDrives.sameServer("203.0.113.1", profiles))
-    }
-
-    @Test fun replaceChoicesCountVideos() {
-        val profiles = listOf(drive("Films", """\\192.0.2.10\Movies"""), drive("Empty", """\\192.0.2.20\Shows"""))
-        val index = listOf(
-            entry("""\\192.0.2.10\Movies\a.mkv""", "SMB:films", "Films"),
-            entry("""\\192.0.2.10\movies\sub\b.mkv""", "SMB:films", "Films"),
-            entry("""\\192.0.2.10\Movies2\c.mkv""", "SMB:other", "Other"),
-            WindowsMediaEntry("""C:\Movies\d.mkv""", "PC:m", "PC", "M", 1, 2),
-        )
-        assertEquals(
-            listOf(
-                ReplaceChoice("Films", """\\192.0.2.10\Movies""", 2),
-                ReplaceChoice("Empty", """\\192.0.2.20\Shows""", 0),
-            ),
-            SavedDrives.replaceChoices(profiles, index),
-        )
     }
 
     @Test fun renamingASourceKeepsItsVideos() {
