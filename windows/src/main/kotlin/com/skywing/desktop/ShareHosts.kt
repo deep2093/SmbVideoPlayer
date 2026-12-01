@@ -70,17 +70,27 @@ internal object ShareHosts {
         else answered[mainHost.lowercase()] = address
     }
 
-    /** Where to read [path] now: under the address that answered when the main one did not. Never blocks. */
+    /**
+     * Where to read [path] now: at the place of a share that moved ([ShareMoves], M4 item 5), then under the address
+     * that answered when the main one did not. Never blocks.
+     */
     fun reachable(path: String): String {
-        val host = hostOf(path) ?: return path
-        val active = answered[host.lowercase()] ?: return path
-        return withHost(path, active)
+        val placed = ShareMoves.placeOf(path)
+        val host = hostOf(placed) ?: return placed
+        val active = answered[host.lowercase()] ?: return placed
+        return withHost(placed, active)
     }
 
-    /** [path] as the library keeps it: under the main address, even when it was read through another one. */
-    fun canonical(path: String): String {
+    /**
+     * [path] as the library keeps it: under the main address, even when it was read through another one, and under
+     * the key of a share that moved ([ShareMoves], M4 item 5).
+     */
+    fun canonical(path: String): String = ShareMoves.keyOf(mainAddress(path))
+
+    /** [path] under its server's main address (a mapped drive letter as its share), without the share moves. */
+    fun mainAddress(path: String): String {
         // A mapped drive letter shows a share the library keeps under its own address (B29).
-        NetworkPaths.uncOf(path)?.let { return canonical(it) }
+        NetworkPaths.uncOf(path)?.let { return mainAddress(it) }
         val host = hostOf(path) ?: return path
         val main = answered.entries.firstOrNull { it.value.equals(host, ignoreCase = true) }?.key
             ?: others.entries.firstOrNull { (_, list) -> list.any { it.equals(host, ignoreCase = true) } }?.key

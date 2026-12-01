@@ -49,9 +49,14 @@ internal object ThumbnailStore {
         PerfMonitor.gauge("Thumbnails at once") { workers().toLong() }
     }
 
-    /** The name (without .jpg) of the picture file kept for the video at [path] with modification time [stamp]. */
+    /**
+     * The name (without .jpg) of the picture file kept for the video at [path] with modification time [stamp]. The path
+     * is the one the library keeps ([ShareHosts.canonical]), so a picture keeps its name whichever address or place
+     * the video was read from (M4 item 5).
+     */
     internal fun keyOf(path: String, stamp: Long): String {
-        val digest = MessageDigest.getInstance("SHA-1").digest((path.lowercase() + "|" + stamp).toByteArray(Charsets.UTF_8))
+        val kept = ShareHosts.canonical(path)
+        val digest = MessageDigest.getInstance("SHA-1").digest((kept.lowercase() + "|" + stamp).toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 

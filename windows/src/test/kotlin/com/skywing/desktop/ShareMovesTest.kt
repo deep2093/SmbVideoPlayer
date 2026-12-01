@@ -20,6 +20,8 @@ class ShareMovesTest {
     @AfterTest
     fun forgetMoves() {
         ShareMoves.use(ShareMoveState())
+        ShareHosts.remember("198.51.100.5", "198.51.100.5")
+        ShareHosts.register("""\\198.51.100.5\Media""", "")
     }
 
     private fun moveKeyToPlace() = ShareMoves.use(ShareMoves.moved(key, place, 1L))
@@ -106,6 +108,30 @@ class ShareMovesTest {
         assertTrue(ShareMoves.isOtherPlace(place, """\\203.0.113.4\X"""))
         assertFalse(ShareMoves.isOtherPlace(place, key))
         assertFalse(ShareMoves.isOtherPlace("""\\198.51.100.5\Media""", """\\203.0.113.4\X"""))
+    }
+
+    @Test
+    fun aMovedShareIsReachedThroughThePlacesOtherAddress() {
+        moveKeyToPlace()
+        ShareHosts.register("""\\198.51.100.5\Media""", "198.51.100.6")
+        ShareHosts.remember("198.51.100.5", "198.51.100.6")
+        val reached = ShareHosts.reachable("""$key\Films\a.mp4""")
+        assertEquals("""\\198.51.100.6\Media\USB1\Films\a.mp4""", reached)
+        assertEquals("""$key\Films\a.mp4""", ShareHosts.canonical(reached))
+    }
+
+    @Test
+    fun thumbnailsOfAMovedVideoKeepTheirName() {
+        moveKeyToPlace()
+        assertEquals(ThumbnailStore.keyOf("""$key\Films\a.mp4""", 7L), ThumbnailStore.keyOf("""$place\Films\a.mp4""", 7L))
+    }
+
+    @Test
+    fun pathsOfAShareThatDidNotMoveAreUnchanged() {
+        moveKeyToPlace()
+        val other = """\\203.0.113.4\X\a.mp4"""
+        assertEquals(other, ShareHosts.reachable(other))
+        assertEquals(other, ShareHosts.canonical(other))
     }
 
     @Test
