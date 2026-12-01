@@ -113,7 +113,7 @@ internal class ConnectionCheck(
 private const val SMB_PORT = 445
 private const val PROBE_TIMEOUT_MS = 2500
 private const val PROFILE_TIMEOUT_S = 5L
-private val VPN_NAME = Regex("vpn|wireguard|wintun|openvpn|tap-windows|\btap\b|anyconnect|nordlynx|tailscale|zerotier|globalprotect|fortinet|pulse secure", RegexOption.IGNORE_CASE)
+private val VPN_NAME = Regex("""vpn|wireguard|wintun|openvpn|tap-windows|\btap\b|anyconnect|nordlynx|tailscale|zerotier|globalprotect|fortinet|pulse secure""", RegexOption.IGNORE_CASE)
 private val NOT_A_VPN = Regex("teredo|6to4|isatap|tunneling pseudo", RegexOption.IGNORE_CASE)
 private val VIRTUAL_NAME = Regex("vethernet|hyper-v|wsl|vmware|virtualbox|loopback", RegexOption.IGNORE_CASE)
 

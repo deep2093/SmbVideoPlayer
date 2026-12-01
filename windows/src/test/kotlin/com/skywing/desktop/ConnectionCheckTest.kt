@@ -183,6 +183,13 @@ class ConnectionCheckTest {
         assertFalse(isVpn(listOf(adapter("wg0", "WireGuard Tunnel", null))))
     }
 
+    // Final review F5: "\b" in a plain string is a backspace, so a TAP adapter never counted as a VPN.
+    @Test
+    fun aTapAdapterIsAVpn() {
+        assertTrue(isVpn(listOf(adapter("net7", "TAP-Win32 Adapter OAS", "198.51.100.3"))))
+        assertFalse(isVpn(listOf(adapter("net8", "Desktop Adapter", "198.51.100.4"))), "tap inside a word isn't a TAP adapter")
+    }
+
     @Test
     fun aShareListingThatFailsSaysWhy() {
         val coded = check(shares = { _ -> Result.failure(SmbFailure(5)) }).run(listOf("192.0.2.20"))
