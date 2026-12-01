@@ -172,5 +172,6 @@ private const val OPEN = "Open"
 private const val EDIT = "Edit"
 private const val CHECK = "Check connection"
 private const val REMOVE = "Remove"
-private const val NOT_CONNECTED = "Not connected"
+/** A saved drive's line when Check connection or the reconnect at start didn't connect it. */
+internal const val NOT_CONNECTED = "Not connected"
 private const val CHECKING_DRIVE = "Checking the connection…"

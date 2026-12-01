@@ -7,8 +7,8 @@ import com.skywing.desktop.network.AddStep
 import com.skywing.desktop.network.DriveActions
 import com.skywing.desktop.network.DriveConfirmDialog
 import com.skywing.desktop.network.DrivePaths
-import com.skywing.desktop.network.DriveStatus
 import com.skywing.desktop.network.FoundDriveRow
+import com.skywing.desktop.network.Reconnect
 import com.skywing.desktop.network.SavedDriveRow
 import com.skywing.desktop.network.SmbConnector
 import com.skywing.desktop.network.checkDrive
@@ -314,8 +314,9 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
     var dialog by remember { mutableStateOf<AddDriveDialogState?>(null) }
     // The drive Remove asks about, with its videos in the library.
     var removing by remember { mutableStateOf<Pair<WindowsShareProfile, Int>?>(null) }
-    // Each drive's line after Check connection, and the drives being checked, by name in lower case.
-    val statuses = remember { mutableStateMapOf<String, DriveStatus>() }
+    // Each drive's line after Check connection or the reconnect at start (kept for the app's life), and the drives being
+    // checked, by name in lower case.
+    val statuses by drives.statuses.collectAsState()
     val checking = remember { mutableStateMapOf<String, Boolean>() }
     // The folder or video Delete asks about; the list reads the folder again once it is gone (library.revision).
     var deleting by remember { mutableStateOf<File?>(null) }
@@ -340,8 +341,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
                 directory = null
             } else opened = still
         }
-        val names = now.map { it.name.lowercase() }.toSet()
-        statuses.keys.filterNot { it in names }.forEach { statuses.remove(it) }
+        drives.keepStatuses(now.map { it.name })
     }
     LaunchedEffect(drives) {
         mapped = withContext(Dispatchers.IO) { runCatching(foundOnThisPc).getOrDefault(emptyList()) }
@@ -390,10 +390,15 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         if (share != null && folder != null && !loading) load(share, folder)
     }
 
+    // Open asks to sign in again through the dialog, which is set up further down (showDialog).
+    var signInAgain: (WindowsShareProfile) -> Unit = {}
+
     /**
      * Opens the saved [drive]. When its server does not answer on the SMB port, its other addresses are tried (for
      * example 192.0.2.249 when 192.0.2.250 is down) and the one that answered is remembered. The library keeps the
-     * main address either way, like Other addresses on Android.
+     * main address either way, like Other addresses on Android. A drive that signs in with a username and password and
+     * that SkyWing isn't signed in to signs in first, with what Windows remembers; when that sign-in is wrong or
+     * missing, the dialog opens at Sign in for it instead (design 5.3, R15).
      */
     fun open(drive: WindowsShareProfile) {
         if (loading) return
@@ -404,7 +409,13 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         scope.launch {
             try {
                 requireNotNull(host) { "Enter a network path such as \\\\server\\share" }
-                val answering = withContext(Dispatchers.IO) { ShareHosts.resolve(host) } ?: host
+                val answered = withContext(Dispatchers.IO) { ShareHosts.resolve(host) }
+                if (answered != null && withContext(Dispatchers.IO) { Reconnect.needsSignInToOpen(drive, answered, connector) }) {
+                    message = "Sign in to ${drive.name} again."
+                    signInAgain(drive)
+                    return@launch
+                }
+                val answering = answered ?: host
                 val share = browser.shareRoot(ShareHosts.withHost(main, answering))
                 val result = browser.list(share, share)
                 opened = drive
@@ -498,6 +509,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
             )
         }
     }
+    signInAgain = { showDialog(AddStep.SIGN_IN, editing = it) }
 
     /** Remove asks first, with the videos it would forget (counted off the screen thread). */
     fun askRemove(drive: WindowsShareProfile) {
@@ -515,7 +527,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         checking[key] = true
         scope.launch {
             try {
-                checkDrive(drive, connector)?.let { statuses[key] = it }
+                checkDrive(drive, connector)?.let { drives.showStatus(drive.name, it) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

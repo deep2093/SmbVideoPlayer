@@ -10,8 +10,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.skywing.desktop.network.DriveActions
 import com.skywing.desktop.network.DriveForget
+import com.skywing.desktop.network.DriveStatus
 import com.skywing.desktop.network.Remembered
 import com.skywing.desktop.network.WINDOWS_SIGN_IN
+import com.skywing.desktop.network.connectedVia
 import java.io.File
 import java.nio.file.Files
 import java.util.prefs.Preferences
@@ -202,6 +204,21 @@ class FilesScreenTest {
         compose.onNodeWithText("""Y: on \\192.0.2.250\USB""").assertExists()
         compose.onNodeWithText("Add Y:").assertExists()
         compose.onNodeWithText("Add Z:").assertDoesNotExist()
+    }
+
+    // Task 10: the reconnect at start writes the rows' status before the page is ever opened; the page reads it.
+    @Test fun aStatusFromTheReconnectShowsOnTheDrivesRow() {
+        profiles.save(WindowsShareProfile("USB", """\\192.0.2.250\USB""", "", SignInKind.PASSWORD))
+        val library = library()
+        val drives = drives(library)
+        drives.showStatus("USB", DriveStatus(true, connectedVia("192.0.2.250", "Ethernet")))
+        networkPage(library = library, drives = drives)
+
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Connected via 192.0.2.250 · Ethernet")).fetchSemanticsNodes().isNotEmpty() }
+        // One that comes while the page shows replaces it.
+        drives.showStatus("USB", DriveStatus(false, "Not connected"))
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Not connected")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Connected via 192.0.2.250 · Ethernet").assertDoesNotExist()
     }
 
     @Test fun aShareEntryHasOpenRenameAndDelete() {

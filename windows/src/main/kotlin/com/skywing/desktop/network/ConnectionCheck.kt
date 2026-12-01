@@ -169,9 +169,10 @@ private fun routeAddress(target: String): String? = try {
 /**
  * The PC's network as far as it can be told; never throws, unknowns are null. The adapter is the one Windows would
  * use to reach [target] when that is an IPv4 number, else the one for the default route. Runs
- * `Get-NetConnectionProfile` with a 5 s limit (the process is killed after that), so call it off the screen thread.
+ * `Get-NetConnectionProfile` with a 5 s limit (the process is killed after that), so call it off the screen thread;
+ * [public] replaces that run when only the adapter is wanted (the reconnect at start passes `{ null }`).
  */
-internal fun currentNetwork(target: String? = null): NetworkInfo = try {
+internal fun currentNetwork(target: String? = null, public: () -> Boolean? = ::publicProfile): NetworkInfo = try {
     val adapters = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().mapNotNull { nic ->
         runCatching {
             val v4 = nic.interfaceAddresses.firstOrNull { it.address is Inet4Address && !it.address.isLinkLocalAddress }
@@ -185,7 +186,7 @@ internal fun currentNetwork(target: String? = null): NetworkInfo = try {
         kind = chosen?.kind() ?: "network",
         ipv4 = chosen?.ipv4,
         prefix = chosen?.prefix,
-        public = publicProfile(),
+        public = public(),
         vpn = isVpn(adapters),
     )
 } catch (_: Exception) {

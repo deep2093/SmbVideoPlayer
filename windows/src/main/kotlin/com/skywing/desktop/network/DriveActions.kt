@@ -53,6 +53,23 @@ internal class DriveActions(
     /** Goes up each time an add, replace, remove, edit or library update ends, so a page reads the drives again. */
     val changes: StateFlow<Int> = changesNow.asStateFlow()
 
+    private val statusesNow = MutableStateFlow<Map<String, DriveStatus>>(emptyMap())
+
+    /**
+     * Each saved drive's row status, by its name in lower case: written by Check connection and by the reconnect at
+     * start (Main), so it lasts as long as the app and the page only reads it.
+     */
+    val statuses: StateFlow<Map<String, DriveStatus>> = statusesNow.asStateFlow()
+
+    /** Shows [status] on the row of the saved drive [name]. */
+    fun showStatus(name: String, status: DriveStatus) = statusesNow.update { it + (name.lowercase() to status) }
+
+    /** Drops the status of every drive not among [names] (one removed or renamed since). */
+    fun keepStatuses(names: Collection<String>) {
+        val kept = names.mapTo(HashSet()) { it.lowercase() }
+        statusesNow.update { now -> now.filterKeys { it in kept } }
+    }
+
     /**
      * Adds [drive]: Keep saves it, remembers [signIn] and scans it in; Replace first forgets [replacing] (refused while
      * its video is [playing]; a forget that stops adds nothing). A drive that can't be scanned stays saved.

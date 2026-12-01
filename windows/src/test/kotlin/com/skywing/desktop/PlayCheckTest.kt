@@ -1,5 +1,6 @@
 package com.skywing.desktop
 
+import com.skywing.desktop.network.Reconnect
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -168,5 +169,56 @@ class PlayCheckTest {
         advanceUntilIdle()
         assertNull(checks.waiting)
         assertEquals(emptyList(), answers)
+    }
+
+    // M4 Task 10 (design 5.3): a username-and-password drive SkyWing isn't signed in to says so when one of its videos
+    // is played. Only looked up once the drive answered and the file couldn't be read; never a call to the drive.
+    private fun saved(kind: SignInKind) = WindowsShareProfile("Home server", drive, "", kind)
+
+    private fun signInFor(drives: List<WindowsShareProfile>, signedInTo: (String) -> Boolean, asked: MutableList<String> = mutableListOf()) =
+        { root: String -> asked += root; Reconnect.signInNeeded(root, drives, signedInTo) { emptyList() } }
+
+    @Test
+    fun aPasswordDriveThatIsNotSignedInSaysSignIn() {
+        val asked = mutableListOf<String>()
+        val reach = VideoReach(mappedShare = { null }, resolve = { it }, exists = { false },
+            needsSignIn = signInFor(listOf(saved(SignInKind.PASSWORD)), { false }, asked))
+        assertEquals(PlayCheck.SignIn(film, "Home server"), reach.check(film, listOf(film)))
+        assertEquals(listOf(drive), asked)
+    }
+
+    @Test
+    fun aWindowsSignInDriveIsNotAsked() {
+        val notAsked: (String) -> Boolean = { fail("a drive that has no password of its own is never asked to sign in ($it)") }
+        listOf(SignInKind.WINDOWS, SignInKind.GUEST).forEach { kind ->
+            val reach = VideoReach(mappedShare = { null }, resolve = { it }, exists = { false }, needsSignIn = signInFor(listOf(saved(kind)), notAsked))
+            assertEquals(PlayCheck.Missing(film), reach.check(film, listOf(film)), "$kind")
+        }
+    }
+
+    @Test
+    fun aPasswordDriveSkyWingIsSignedInToIsMissing() {
+        val reach = VideoReach(mappedShare = { null }, resolve = { it }, exists = { false },
+            needsSignIn = signInFor(listOf(saved(SignInKind.PASSWORD)), { it == main }))
+        assertEquals(PlayCheck.Missing(film), reach.check(film, listOf(film)))
+    }
+
+    @Test
+    fun aDriveReachedOnAnotherAddressIsLookedUpByItsMainAddress() {
+        val asked = mutableListOf<String>()
+        val reach = VideoReach(mappedShare = { null }, resolve = { "198.51.100.11" }, exists = { false },
+            needsSignIn = signInFor(listOf(saved(SignInKind.PASSWORD)), { false }, asked))
+        assertEquals(PlayCheck.SignIn(film, "Home server"), reach.check(film, listOf(film)))
+        assertEquals(listOf(drive), asked)
+    }
+
+    @Test
+    fun theSignInIsLookedUpOnlyWhenADriveThatAnsweredCantGiveTheFile() {
+        val never: (String) -> String? = { fail("the sign-in is looked up only after the drive answered and the file isn't there ($it)") }
+        assertEquals(PlayCheck.NoAnswer(film, drive), VideoReach({ null }, { null }, noFileCheck, never).check(film, listOf(film)))
+        assertEquals(PlayCheck.Ready(film, listOf(film)), VideoReach({ null }, { it }, { true }, never).check(film, listOf(film)))
+        assertEquals(PlayCheck.Missing(local), VideoReach({ null }, noDrive, { false }, never).check(local, listOf(local)))
+        val dav = File("""\\files.invalid@SSL\DavWWWRoot\Film.mp4""")
+        assertEquals(PlayCheck.Missing(dav), VideoReach({ null }, noDrive, { false }, never).check(dav, listOf(dav)))
     }
 }

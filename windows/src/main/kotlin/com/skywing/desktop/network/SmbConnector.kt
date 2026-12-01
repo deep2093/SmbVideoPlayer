@@ -37,6 +37,9 @@ internal class SmbConnector(private val api: SmbApi = WindowsSmbApi) {
     /** The connections this connector made, by their name in lower case, with the name they were made with. */
     private val own = ConcurrentHashMap<String, String>()
 
+    /** Every connection a sign-in through this connector answered Ok for (its own, and those Windows already had), in lower case. */
+    private val signedIn = ConcurrentHashMap.newKeySet<String>()
+
     /**
      * Signs in to `\\host\share` for this Windows session (CONNECT_TEMPORARY, no drive letter), or to `\\host\IPC$`
      * when [share] is null, to list the server's shares.
@@ -65,6 +68,7 @@ internal class SmbConnector(private val api: SmbApi = WindowsSmbApi) {
             }
             if (code != NO_ERROR) return Connected.Failed(code, SmbErrors.message(code))
             if (!existed) own[key(remote)] = remote
+            signedIn += key(remote)
             return Connected.Ok
         } finally {
             password?.fill('\u0000')
@@ -85,7 +89,20 @@ internal class SmbConnector(private val api: SmbApi = WindowsSmbApi) {
         val key = key(remote)
         val name = own[key] ?: return
         val code = api.cancelConnection(name)
-        if (code == NO_ERROR || code == ERROR_NOT_CONNECTED) own.remove(key)
+        if (code == NO_ERROR || code == ERROR_NOT_CONNECTED) {
+            own.remove(key)
+            signedIn.remove(key)
+        }
+    }
+
+    /**
+     * True when a sign-in through this connector to a share (or `IPC$`) on [host] answered Ok and that connection
+     * wasn't cancelled since. Windows keeps one sign-in per server, so the server's other shares use it too. A lookup:
+     * never blocks, never asks Windows.
+     */
+    fun signedInTo(host: String): Boolean {
+        val prefix = "\\\\${host.trim().lowercase()}\\"
+        return signedIn.any { it.startsWith(prefix) }
     }
 
     /** The disk shares of [host] that people open: no printers, no IPC, no admin or hidden shares (names ending in "$"). */

@@ -91,7 +91,9 @@ import com.skywing.desktop.artwork.PortraitLookup
 import com.skywing.desktop.network.DriveActions
 import com.skywing.desktop.network.DriveForget
 import com.skywing.desktop.network.DriveSignOut
+import com.skywing.desktop.network.Reconnect
 import com.skywing.desktop.network.SmbConnector
+import com.skywing.desktop.network.currentNetwork
 import com.skywing.desktop.network.scanDrive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -411,17 +413,6 @@ private fun SkyWingDesktopShell(
     LaunchedEffect(library.all) {
         if (library.revision > 0 && library.all.isNotEmpty()) portraits.start(forced = false) { lookupTargets(library.all, organizer.data) }
     }
-    // Saved network shares: learn their other addresses, and find the one that answers if the main one is down.
-    LaunchedEffect(Unit) {
-        val switched = withContext(Dispatchers.IO) {
-            runCatching { WindowsShareProfileStore().load() }.getOrDefault(emptyList()).count { profile ->
-                ShareHosts.register(profile.primaryAddress, profile.alternateAddress)
-                val host = ShareHosts.hostOf(profile.primaryAddress) ?: return@count false
-                ShareHosts.parse(profile.alternateAddress).isNotEmpty() && ShareHosts.resolve(host)?.equals(host, ignoreCase = true) == false
-            }
-        }
-        if (switched > 0) library.changed()
-    }
     // Network drives: one sign-in connector for the app, so Remove and Replace know the connections SkyWing made.
     val smb = remember { SmbConnector() }
     val drives = remember(library, records, organizer, libraryViews, artwork, smb) {
@@ -438,6 +429,24 @@ private fun SkyWingDesktopShell(
             profiles = profiles, signOut = signOut::signOut,
         )
         DriveActions(profiles, forget, smb::remember, { root, name -> scanDrive(library.store, root, name) }, signOut, library.store)
+    }
+    // Saved network shares: learn their other addresses, and find the one that answers if the main one is down. Then,
+    // once per start and in the background, sign in again to those that use a username and password, with what Windows
+    // remembers (design 5.3); a drive that doesn't answer, or whose sign-in fails, says nothing until it is used.
+    LaunchedEffect(Unit) {
+        val saved = withContext(Dispatchers.IO) { runCatching { WindowsShareProfileStore().load() }.getOrDefault(emptyList()) }
+        val switched = withContext(Dispatchers.IO) {
+            saved.count { profile ->
+                ShareHosts.register(profile.primaryAddress, profile.alternateAddress)
+                val host = ShareHosts.hostOf(profile.primaryAddress) ?: return@count false
+                ShareHosts.parse(profile.alternateAddress).isNotEmpty() && ShareHosts.resolve(host)?.equals(host, ignoreCase = true) == false
+            }
+        }
+        if (switched > 0) library.changed()
+        val signedIn = Reconnect.all(saved, connect = { drive -> Reconnect.connect(drive, smb) })
+        // The rows show it: "Connected via <address> · Wi-Fi", or Not connected.
+        withContext(Dispatchers.IO) { Reconnect.statuses(saved, signedIn) { address -> currentNetwork(address) { null }.kind } }
+            .forEach { (name, status) -> drives.showStatus(name, status) }
     }
     // Folders opens on the tab used last (Virtual folders the first time).
     val hub = rememberHub(libraryViews)
@@ -531,8 +540,19 @@ private fun SkyWingDesktopShell(
         }
     }
     // Every way of playing comes here (M4 item 4). Whether the video is there is found off the screen thread, a network
-    // drive's port first and its other addresses too (PlayCheck.kt); a drive that doesn't answer is named.
-    val playChecks = remember(playbackScope) { PlayChecks(playbackScope) }
+    // drive's port first and its other addresses too (PlayCheck.kt); a drive that doesn't answer is named. A drive that
+    // answered but signs in with a password SkyWing doesn't hold now is named too: a lookup, never a call to the drive.
+    val currentDrives by rememberUpdatedState(drives)
+    val playChecks = remember(playbackScope) {
+        PlayChecks(playbackScope) { file, queue ->
+            withContext(Dispatchers.IO) {
+                VideoReach(needsSignIn = { root ->
+                    val saved = runCatching { currentDrives.profiles.load() }.getOrDefault(emptyList())
+                    Reconnect.signInNeeded(root, saved, smb::signedInTo)
+                }).check(file, queue)
+            }
+        }
+    }
     fun openVideo(file: File, queuedFiles: List<File> = listOf(file), resumePosition: Double? = null,
         autoNext: Boolean? = null) {
         if (closing) return
@@ -550,6 +570,11 @@ private fun SkyWingDesktopShell(
                     playbackProblem = PlaybackProblem("Video not available", file.name + " can’t be reached: the network " +
                         "drive " + found.drive + " didn’t answer. Check that it’s switched on and on the same network as " +
                         "this PC.")
+                }
+                is PlayCheck.SignIn -> {
+                    message = "Sign in needed: " + found.drive
+                    playbackProblem = PlaybackProblem("Video not available", file.name + " can’t be reached: the network " +
+                        "drive " + found.drive + " needs its sign-in. Sign in to " + found.drive + " again in Network shares.")
                 }
             }
         }

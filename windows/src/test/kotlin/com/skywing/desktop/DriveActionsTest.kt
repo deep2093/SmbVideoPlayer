@@ -460,4 +460,16 @@ class DriveActionsTest {
         assertTrue(watched.load().none { it.startsWith(usb.lowercase()) })
         assertTrue(news.snapshot().firstSeen.keys.none { it.startsWith(usb.lowercase()) })
     }
+
+    // Task 10: the rows' status lives as long as the app (the reconnect at start and Check connection both write it), by
+    // name in lower case; a drive that's gone (removed or renamed) loses its status.
+    @Test fun aRowStatusOutlivesThePageAndGoesWithItsDrive() {
+        val connected = DriveStatus(true, connectedVia("192.0.2.250", "Ethernet"))
+        actions.showStatus("USB", connected)
+        actions.showStatus("Media", DriveStatus(false, "Not connected"))
+        assertEquals(connected, actions.statuses.value["usb"])
+
+        actions.keepStatuses(listOf("usb"))
+        assertEquals(mapOf("usb" to connected), actions.statuses.value)
+    }
 }
