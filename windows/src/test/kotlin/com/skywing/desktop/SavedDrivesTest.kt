@@ -178,4 +178,19 @@ class SavedDrivesTest {
         assertFalse(index.renameSource("SMB:new", "SMB:other", "Other"), "the new id already exists")
         assertEquals(after, index.load())
     }
+
+    @Test fun aSavedDriveWithAFolderIsThatShare() {
+        val profiles = listOf(drive("Films", """\\192.0.2.250\Movies\Sub""", alternate = "192.0.2.249"))
+        assertEquals("Films", SavedDrives.alreadyADrive("""\\192.0.2.250\Movies""", profiles, none))
+        assertEquals("Films", SavedDrives.alreadyADrive("""\\192.0.2.250\movies\""", profiles, none))
+        assertEquals("Films", SavedDrives.alreadyADrive("""\\192.0.2.249\Movies""", profiles, none), "the other-address rule too")
+        assertNull(SavedDrives.alreadyADrive("""\\192.0.2.250\Shows""", profiles, none))
+    }
+
+    @Test fun aLibraryDriveUnderASavedFolderIsNotAdopted() {
+        store.save(drive("Films", """\\192.0.2.250\Movies\Sub"""))
+        val index = listOf(entry("""\\192.0.2.250\Movies\Sub\a.mkv""", "SMB:films", "Films"))
+        assertEquals(1, store.adoptLibraryDrives(index).size)
+        assertEquals(1, store.load().size)
+    }
 }

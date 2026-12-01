@@ -16,13 +16,13 @@ internal object SavedDrives {
      */
     fun alreadyADrive(root: String, profiles: List<WindowsShareProfile>, othersOf: (String) -> List<String>): String? {
         val host = ShareHosts.hostOf(root) ?: return null
-        val share = shareOf(root)
+        val share = shareOf(root) ?: return null
         return profiles.firstOrNull { profile ->
-            if (DrivePaths.isUnder(root, profile.primaryAddress) && shareOf(profile.primaryAddress) != null) return@firstOrNull true
+            // A drive is its \\host\share: a folder typed after the share in an old address doesn't matter.
             val driveShare = shareOf(profile.primaryAddress) ?: return@firstOrNull false
-            if (share == null || !share.equals(driveShare, ignoreCase = true)) return@firstOrNull false
             val driveHost = hostOf(profile) ?: return@firstOrNull false
-            (ShareHosts.parse(profile.alternateAddress) + othersOf(driveHost)).any { it.equals(host, ignoreCase = true) }
+            if (!share.equals(driveShare, ignoreCase = true)) return@firstOrNull false
+            (listOf(driveHost) + ShareHosts.parse(profile.alternateAddress) + othersOf(driveHost)).any { it.equals(host, ignoreCase = true) }
         }?.name
     }
 
