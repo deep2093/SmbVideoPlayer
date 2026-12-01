@@ -31,6 +31,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -86,12 +87,15 @@ import java.awt.datatransfer.StringSelection
  * The Add network drive dialog (design 5.2, board AddDrive.png): Where, Sign in, Choose share and, when SkyWing already
  * has a drive, New or replace. A separate window like `PlaybackProblemDialog`, so it shows above the video. [state]
  * decides everything and does the network work off the screen thread; this only draws it. Esc and the window's ✕
- * close it ([onClose]); with a Replace choice, Add drive first asks in [DriveConfirmDialog].
+ * close it ([onClose]); with a Replace choice, Add drive first asks in [DriveConfirmDialog]. The state's work starts
+ * when the dialog shows and stops when it goes, whatever scope the state was given.
  */
 @Composable
 internal fun AddNetworkDriveDialog(state: AddDriveDialogState, onClose: () -> Unit) {
     val theme = LocalSkyTheme.current
     val size = remember { fitted(DpSize(600.dp, 680.dp)) }
+    LaunchedEffect(state) { state.start() }
+    DisposableEffect(state) { onDispose { state.close() } }
     DialogWindow(
         onCloseRequest = onClose,
         title = state.title,

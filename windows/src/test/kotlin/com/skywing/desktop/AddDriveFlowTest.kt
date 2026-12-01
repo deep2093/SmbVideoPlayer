@@ -40,10 +40,20 @@ import com.skywing.desktop.network.replaceLabel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
+import java.util.Collections
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,29 +74,56 @@ class AddDriveFlowTest {
     /** One sign-in as the connector made it: the password as it was when Windows got it. */
     private data class Attempt(val remote: String, val user: String?, val password: String?)
 
+    /** Holds one sign-in inside Windows until [open]: the test acts while it runs. */
+    private class Gate {
+        val entered = CountDownLatch(1)
+        val opened = CountDownLatch(1)
+
+        suspend fun awaitEntered() = assertTrue(withContext(Dispatchers.IO) { entered.await(5, TimeUnit.SECONDS) }, "the sign-in never started")
+
+        fun open() = opened.countDown()
+    }
+
     /** Windows as the dialog's connector sees it. The dialog never writes or deletes a credential. */
     private class FakeWindows : SmbApi {
         val answers = ArrayDeque<Int>()
         var listing = ShareListing(0, listOf(NetShare("USB", 0), NetShare("Media", 0)))
-        val attempts = mutableListOf<Attempt>()
-        val passed = mutableListOf<CharArray>()
+        val attempts: MutableList<Attempt> = Collections.synchronizedList(mutableListOf())
+        val passed: MutableList<CharArray> = Collections.synchronizedList(mutableListOf())
+        val listed: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val credentials = mutableMapOf<String, CredentialRead>()
+        val reads = AtomicInteger()
+
+        /** Each sign-in from now on waits at the next gate, in order. */
+        private val gates = ConcurrentLinkedQueue<Gate>()
+
+        fun gate(): Gate = Gate().also { gates += it }
 
         override fun findConnection(remote: String): Int = 2250
 
         override fun addConnection(remote: String, user: String?, password: CharArray?): Int {
             attempts += Attempt(remote, user, password?.let { String(it) })
             password?.let { passed += it }
-            return answers.removeFirstOrNull() ?: 0
+            gates.poll()?.let {
+                it.entered.countDown()
+                it.opened.await(5, TimeUnit.SECONDS)
+            }
+            return synchronized(answers) { answers.removeFirstOrNull() } ?: 0
         }
 
         override fun cancelConnection(remote: String): Int = 0
 
         override fun lastProviderError(): Int = 0
 
-        override fun shares(host: String): ShareListing = listing
+        override fun shares(host: String): ShareListing {
+            listed += host
+            return listing
+        }
 
-        override fun readCredential(target: String): CredentialRead = credentials[target] ?: CredentialRead(1168, null, null)
+        override fun readCredential(target: String): CredentialRead {
+            reads.incrementAndGet()
+            return credentials[target] ?: CredentialRead(1168, null, null)
+        }
 
         override fun writeCredential(target: String, user: String, password: CharArray, comment: String): Int =
             error("the dialog never writes a credential")
@@ -112,12 +149,15 @@ class AddDriveFlowTest {
         address: String = editing?.primaryAddress.orEmpty(),
         signIn: SignInKind = editing?.signIn ?: SignInKind.PASSWORD,
         find: suspend (List<String>) -> List<String> = { emptyList() },
+        io: CoroutineContext = EmptyCoroutineContext,
     ) = AddDriveDialogState(
         scope, SmbConnector(windows), profiles, choices,
         onAdd = { added += it }, onOpen = { opened += it }, onEdit = { edited += it },
         startAt = startAt, editing = editing, address = address, signIn = signIn,
-        io = EmptyCoroutineContext, network = { wifi }, port = { 12L }, find = find,
+        io = io, network = { wifi }, port = { 12L }, find = find,
     )
+
+    /** As the dialog does it: built, then started once it shows. */
 
     private fun TestScope.state(
         profiles: List<WindowsShareProfile> = emptyList(),
@@ -127,7 +167,15 @@ class AddDriveFlowTest {
         address: String = editing?.primaryAddress.orEmpty(),
         signIn: SignInKind = editing?.signIn ?: SignInKind.PASSWORD,
         find: suspend (List<String>) -> List<String> = { emptyList() },
-    ) = state(scope = this, profiles, choices, startAt, editing, address, signIn, find)
+        start: Boolean = true,
+    ) = state(scope = this, profiles, choices, startAt, editing, address, signIn, find).also { if (start) it.start() }
+
+    /** The one coroutine [action] launches on this scope. */
+    private fun CoroutineScope.launchedBy(action: () -> Unit): Job {
+        val before = coroutineContext.job.children.toSet()
+        action()
+        return (coroutineContext.job.children.toSet() - before).single()
+    }
 
     // --- The steps -------------------------------------------------------------------------------------------------
 
@@ -423,6 +471,116 @@ class AddDriveFlowTest {
         s.pickFound("192.0.2.250")
         assertEquals("192.0.2.250", s.address)
         assertTrue(s.canGoOn)
+    }
+
+    // --- Closing and going back while Windows works -------------------------------------------------------------------
+
+    @Test
+    fun closingMidSignInListsNoShares() = runBlocking {
+        val gate = windows.gate()
+        val s = state(this, startAt = AddStep.SIGN_IN, address = "192.0.2.250", signIn = SignInKind.GUEST, io = Dispatchers.IO)
+        val signIn = launchedBy { s.primary() }
+        gate.awaitEntered()
+        s.close()
+        gate.open()
+        signIn.join()
+        assertEquals(emptyList(), windows.listed, "no share listing after the dialog closed")
+        assertEquals(AddStep.SIGN_IN, s.step)
+        assertNull(s.message)
+        assertNull(s.progress)
+        assertTrue(added.isEmpty())
+
+        // Check connection closed while it signs in: no share listing either.
+        val checkGate = windows.gate()
+        val c = state(this, startAt = AddStep.SIGN_IN, address = "192.0.2.250", signIn = SignInKind.GUEST, io = Dispatchers.IO)
+        val check = launchedBy { c.check() }
+        checkGate.awaitEntered()
+        c.close()
+        checkGate.open()
+        check.join()
+        assertEquals(emptyList(), windows.listed)
+        assertNull(c.report)
+        assertNull(c.progress)
+    }
+
+    @Test
+    fun backMidSignInDropsTheAnswer() = runBlocking {
+        val first = windows.gate()
+        val second = windows.gate()
+        val s = state(this, startAt = AddStep.SIGN_IN, address = "192.0.2.250", signIn = SignInKind.GUEST, io = Dispatchers.IO)
+        val dropped = launchedBy { s.primary() }
+        first.awaitEntered()
+        s.back()
+        assertEquals(AddStep.WHERE, s.step)
+        assertNull(s.progress)
+        s.primary()
+        assertEquals(AddStep.SIGN_IN, s.step)
+        val signIn = launchedBy { s.primary() }
+        second.awaitEntered()
+        assertEquals("Signing in…", s.progress)
+
+        first.open()
+        dropped.join()
+        assertEquals(emptyList(), windows.listed, "the dropped sign-in lists no shares")
+        assertEquals(AddStep.SIGN_IN, s.step)
+        assertEquals("Signing in…", s.progress, "the dropped answer leaves the newer sign-in running")
+        assertNull(s.message)
+
+        second.open()
+        signIn.join()
+        assertEquals(listOf("192.0.2.250"), windows.listed)
+        assertEquals(AddStep.CHOOSE_SHARE, s.step)
+        assertNull(s.progress)
+    }
+
+    @Test
+    fun aClosedDialogIgnoresEverything() = runTest {
+        val built = state(startAt = AddStep.SIGN_IN, address = "192.0.2.250", start = false)
+        advanceUntilIdle()
+        assertEquals(0, windows.reads.get(), "building the state launches nothing")
+        built.close()
+        built.start()
+        advanceUntilIdle()
+        assertEquals(0, windows.reads.get(), "a closed dialog doesn't start")
+
+        var finds = 0
+        val s = state(
+            choices = listOf(usbChoice), startAt = AddStep.CHOOSE_SHARE, address = """\\192.0.2.249\USB2""",
+            signIn = SignInKind.WINDOWS, find = { finds++; emptyList() },
+        )
+        s.primary()
+        s.choose(usbChoice)
+        s.primary()
+        assertEquals(usbChoice, s.confirming)
+        s.close()
+        s.confirmReplace()
+        s.primary()
+        s.cancelReplace()
+        s.back()
+        s.choose(null)
+        s.editName("Other")
+        s.pickShare("Media")
+        s.chooseKind(SignInKind.GUEST)
+        s.pickFound("192.0.2.5")
+        s.findDrives()
+        s.check()
+        s.openDrive()
+        s.editDrive()
+        s.start()
+        advanceUntilIdle()
+        assertTrue(added.isEmpty(), "nothing is handed over after closing")
+        assertEquals(AddStep.NEW_OR_REPLACE, s.step)
+        assertEquals(usbChoice, s.confirming)
+        assertEquals(usbChoice, s.flow.replacing)
+        assertEquals("USB2", s.name)
+        assertEquals("USB2", s.share)
+        assertEquals(SignInKind.WINDOWS, s.kind)
+        assertEquals("""\\192.0.2.249\USB2""", s.address)
+        assertEquals(0, finds)
+        assertTrue(windows.attempts.isEmpty())
+        assertEquals(0, windows.reads.get())
+        assertNull(s.progress)
+        assertNull(s.report)
     }
 
     // --- Names and keys ------------------------------------------------------------------------------------------

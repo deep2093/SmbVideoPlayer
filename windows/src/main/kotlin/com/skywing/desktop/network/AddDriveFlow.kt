@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -126,6 +127,9 @@ private const val FAILED = "SkyWing couldn't reach the drive."
  * Check connection and Find drives run only when pressed. Nothing is written to Credential Manager here: Add drive
  * hands an [AddDriveRequest] to [onAdd], which saves the drive (and closes the dialog); Cancel leaves nothing behind.
  *
+ * Building it launches nothing: [start] begins the first step's work once the dialog shows, and [close] stops all of
+ * it when the dialog goes; after [close] every call is ignored and [onAdd] is never called.
+ *
  * [startAt] is [AddStep.WHERE] for a new drive, [AddStep.CHOOSE_SHARE] for a drive Windows has mapped ("Add Y:", with
  * [signIn] Windows sign-in and [address] its `\\server\share`), and [AddStep.SIGN_IN] for Edit and for signing in again.
  * In Edit ([editing]) the main address and the share are fixed, the name and Other addresses can change, there is no
@@ -207,6 +211,8 @@ internal class AddDriveDialogState(
     private var work: Job? = null
     private var lookup: Job? = null
     private var runs = 0
+    private var started = false
+    private var closed = false
 
     /** Set once the request is handed over, so a second click doesn't add the drive twice. */
     private var handedOver = false
@@ -214,7 +220,6 @@ internal class AddDriveDialogState(
     init {
         val typed = target?.share
         if (typed != null && (startAt == AddStep.CHOOSE_SHARE || editing != null)) showShares(listOf(typed), typed)
-        if (startAt == AddStep.SIGN_IN) enterSignIn()
     }
 
     /** The drive's address: the edited drive's own, else what was typed; null while it isn't an address. */
@@ -265,9 +270,25 @@ internal class AddDriveDialogState(
             else -> "Add drive"
         }
 
+    /** Once the dialog shows: starts what its first step needs (Sign in reads what Credential Manager remembers). */
+    fun start() {
+        if (closed || started) return
+        started = true
+        if (step == AddStep.SIGN_IN) enterSignIn()
+    }
+
+    /**
+     * The dialog went: what runs is cancelled and its answer dropped (a sign-in that Windows is still doing lists no
+     * shares afterwards), and every later call does nothing.
+     */
+    fun close() {
+        closed = true
+        stopWork()
+    }
+
     /** The step's main button: Continue, Sign in and continue, Add drive or Save. */
     fun primary() {
-        if (!canGoOn) return
+        if (closed || !canGoOn) return
         when (step) {
             AddStep.WHERE -> go(AddStep.SIGN_IN)
             AddStep.SIGN_IN -> signIn()
@@ -278,6 +299,7 @@ internal class AddDriveDialogState(
 
     /** Back a step; what was running for this step is dropped. */
     fun back() {
+        if (closed) return
         flow.before(step)?.let(::go)
     }
 
@@ -294,48 +316,55 @@ internal class AddDriveDialogState(
     }
 
     fun pickFound(found: String) {
+        if (closed) return
         address = found
         message = null
     }
 
     fun chooseKind(choice: SignInKind) {
+        if (closed) return
         kind = choice
         kindChosen = true
         message = null
     }
 
     fun pickShare(chosen: String) {
-        if (editing != null) return
+        if (closed || editing != null) return
         share = chosen
         if (!nameEdited) name = chosen
     }
 
     fun editName(text: String) {
+        if (closed) return
         name = text
         nameEdited = true
     }
 
     fun choose(choice: ReplaceChoice?) {
+        if (closed) return
         flow.replacing = choice
     }
 
     fun openDrive() {
+        if (closed) return
         (problem as? ShareProblem.AlreadyADrive)?.let { onOpen(it.name) }
     }
 
     fun editDrive() {
+        if (closed) return
         (problem as? ShareProblem.AlreadyADrive)?.let { onEdit(it.name) }
     }
 
     /** Replace in the confirm: hands the request over. */
     fun confirmReplace() {
-        if (confirming == null || handedOver) return
+        if (closed || confirming == null || handedOver) return
         confirming = null
         handOver()
     }
 
     /** Cancel in the confirm: back to New or replace, nothing handed over. */
     fun cancelReplace() {
+        if (closed) return
         confirming = null
     }
 
@@ -356,6 +385,7 @@ internal class AddDriveDialogState(
     }
 
     private fun handOver() {
+        if (closed) return
         val request = request() ?: return
         handedOver = true
         onAdd(request)
@@ -363,7 +393,7 @@ internal class AddDriveDialogState(
 
     /** Find drives: port 445 on this PC's own /24. */
     fun findDrives() {
-        if (busy || editing != null) return
+        if (closed || busy || editing != null) return
         found = emptyList()
         foundNote = null
         run(FINDING) {
@@ -382,17 +412,27 @@ internal class AddDriveDialogState(
     /** Check connection on the Sign in step (design 5.6): the report never holds the user name or password. */
     fun check() {
         val target = target ?: return
-        if (!canCheck) return
+        if (closed || !canCheck) return
         val credentials = credentialSource()
         val addresses = listOf(target.host) + otherHosts(target.host)
         report = null
         run(CHECKING) {
             report = withContext(io) {
+                // Back or closing stops the check before its next call to Windows or the network.
                 ConnectionCheck(
                     network = { network(target.host) },
-                    port = port,
-                    signIn = { at -> credentials().let { (who, secret) -> connector.connect(at, target.share, who, secret) } },
-                    shares = connector::listShares,
+                    port = { at ->
+                        ensureActive()
+                        port(at)
+                    },
+                    signIn = { at ->
+                        ensureActive()
+                        credentials().let { (who, secret) -> connector.connect(at, target.share, who, secret) }
+                    },
+                    shares = { at ->
+                        ensureActive()
+                        connector.listShares(at)
+                    },
                 ).run(addresses)
             }
         }
@@ -409,7 +449,11 @@ internal class AddDriveDialogState(
                 val (who, secret) = credentials()
                 when (val signed = connector.connect(target.host, typed, who, secret)) {
                     is Connected.Failed -> Listed.Failed(signed.message)
-                    Connected.Ok -> if (fixed) Listed.Shares(listOfNotNull(typed)) else listing(target.host, typed)
+                    Connected.Ok -> {
+                        // Back or closing while Windows signed in: no share listing after it.
+                        ensureActive()
+                        if (fixed) Listed.Shares(listOfNotNull(typed)) else listing(target.host, typed)
+                    }
                 }
             }
             when (listed) {
@@ -446,6 +490,7 @@ internal class AddDriveDialogState(
 
     /** Reads what Credential Manager remembers for the server (this PC only, no network) for the notes and the user name. */
     private fun enterSignIn() {
+        if (closed) return
         val host = target?.host ?: return
         lookup?.cancel()
         lookup = scope.launch {
@@ -496,7 +541,7 @@ internal class AddDriveDialogState(
 
     /** Runs [block] on [scope] while [progress] says [doing]; one at a time, and a newer step drops its answer. */
     private fun run(doing: String, block: suspend () -> Unit) {
-        if (busy) return
+        if (closed || busy) return
         val token = ++runs
         message = null
         progress = doing
