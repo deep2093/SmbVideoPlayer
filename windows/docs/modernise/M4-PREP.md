@@ -29,6 +29,8 @@ names from the board `design/png/AddDrive.png`, as the contract for the M4 code 
   "Remember password", "Domain or workgroup" (under Advanced).
 - Buttons: "Back", "Check connection", "Sign in and continue", then "Copy report" on the check's result.
 - Saved drive rows: "Open", "Edit", "Remove".
+- Found on this PC (added 25 November, plan 7.2): the group "Found on this PC", each row named by its letter and share
+  ("Y: on \\server\share"), and its button "Add Y:".
 
 The board's sample username is a person's name: tests and screenshots use `test-user` instead.
 

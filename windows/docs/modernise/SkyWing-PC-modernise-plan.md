@@ -673,6 +673,22 @@ Reference screens built with these tokens, in the handover folder: `design/png/`
    - The name defaults to the share name and can be renamed later.
 - **Saved drives** show as rows: name, address, a status dot (Connected via `.249` · Wi-Fi), and buttons **Open**, **Edit**, **Remove**.
 
+*Added 25 November (owner):* **a drive already mapped in Windows needs no typing.**
+- **Found on this PC:** Network shares lists every drive letter Windows has mapped (connected or only remembered) that
+  isn't a saved drive yet, as "Y: → `\\server\share`" with an **Add** button. The list comes from Windows' own records
+  (`WNetGetConnectionW` per letter, as `NetworkPaths` does for B29): the drive isn't contacted, and nothing checks it in
+  the background. It is read when Network shares opens and again with Refresh.
+- **Add** saves the drive under its share address (`\\server\share`), not the letter, so the library, covers and history
+  stay the same if the letter changes or goes away. Windows already holds its password, so Add skips the Sign in step
+  and opens Choose share at that share (its folders). Only when opening it fails with a sign-in error does SkyWing show
+  the Sign in step.
+- **A folder picked on a mapped letter under This PC** is added as that share and folder (`DriveLetters.uncOf`), with
+  the message "Y: is a network drive, so this folder was added under Network shares.", instead of today's refusal.
+- **Test:** `DriveLetters` with a fake lookup: a mapped letter is listed once with its share, a saved drive isn't
+  listed again, a remembered but disconnected mapping is still listed, a local letter never is, and a This PC folder on
+  a mapped letter becomes `\\server\share\folder`. The M4 runner checks the names in `M4-PREP.md` on this PC's real
+  mapped drives and prints counts only.
+
 ### 7.3 Implementation (`network/SmbConnector.kt`)
 ```kotlin
 // JNA: mpr.dll and advapi32.dll. Verify struct layouts against the Windows SDK.
