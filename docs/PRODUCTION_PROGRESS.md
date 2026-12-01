@@ -167,12 +167,15 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
   3. Ask the owner when PRs #17–#23 are ready to merge, and in what order. Done (owner, 2026-12-01). Answer: merging
      waits for M7.
   4. Playing a video from an SMB drive that can't be found hangs the app: it must say why and stay responsive
-     (regression test with an unreachable address first).
+     (regression test with an unreachable address first). Done (674c3dc): every way of playing goes through one check
+     off the screen thread (`PlayCheck.kt`), the drive's SMB port first (2.5 s per address, other addresses too);
+     "Connecting to drive…" with Cancel after 0.4 s; the message names a drive that didn't answer. Focused verify
+     PASS 943/0/0; the full verify waits for the phase's end.
   5. A share that moved to a new address keeps its history, pictures, folders and settings (Change address, and an
      offer when a new share matches an old one by path, size and date, from folder listings only).
 - Practical notes: never run two Gradle runs in one worktree at once. A fresh worktree has no staged libmpv: put the
   pinned one in `windows/build/native-resources/windows` (see `TESTING-POLICY.md` and `FULLSCREEN-REGRESSION.md`) and
-  check its hash before the full verify. Some files are stored with CRLF line endings in the index
+  check its hash before the full verify (m4-work has it, copied from batch-work, hash checked 2026-12-01). Some files are stored with CRLF line endings in the index
   (`git ls-files --eol`); keep them that way.
 
 ## Exact starting point for M4
@@ -180,6 +183,11 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
 1. The M4 worktree (`git worktree list`) is on `feature/windows-m4-network-drive`. `feature/windows-small-batch` is
    merged in (a3cdb6b), so the branch has M3, the M4 prep commit 7ccdb50 (error table, address cases, test-only
    checks), Parts 1–3, the small batch and this file.
-2. Items 1–3 of the M4 list above are done. Nothing on this branch is pushed.
-3. Work continues with item 4 (the missing SMB drive hang), then item 5. Record M4's results in
-   `windows/docs/modernise/M4-RESULTS.md` and in this file.
+2. Items 1–4 of the M4 list above are done. Nothing on this branch is pushed.
+3. Work continues with item 5 (ask the owner first). Record M4's results in `windows/docs/modernise/M4-RESULTS.md`
+   and in this file.
+4. Before the phase ends: the full verify (`Main.kt` changed in item 4), and the owner's hand checks for item 4 on
+   the laptop: play from a switched-off drive (from a card, Continue watching, Next in full screen) and see the
+   message name the drive; press Cancel or Esc on "Connecting to drive…"; then check that keyboard shortcuts, full
+   screen exit and Alt+Tab still work. Not covered: a drive that drops while a video plays, and a drive that answers
+   only on the old NetBIOS port 139 (the check asks port 445).
