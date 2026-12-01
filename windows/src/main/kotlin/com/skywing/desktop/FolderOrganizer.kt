@@ -530,6 +530,10 @@ internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> 
         return edit { it.withoutDrive(root) }
     }
 
+    /** The ids of the match folders reading from the drive at [root], so their covers can go with the drive. */
+    fun matchFolderIdsOn(root: String): List<String> =
+        data.match.filter { it.sourcePath?.let { path -> DrivePaths.isUnder(path, root) } == true }.map { it.id }
+
     private fun named(name: String): String? = FolderLogic.cleanName(name).also {
         if (it == null) problem = "Enter a folder name without slashes (up to 100 characters)."
     }
