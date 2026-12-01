@@ -222,7 +222,7 @@ class FolderOrganizerTest {
     }
 
     @Test fun otherAddressesAreTriedAndPathsKeepTheMainAddress() {
-        assertEquals(listOf("192.168.71.249", "nas"), ShareHosts.parse("192.168.71.249, \\\\nas\\videos ; 192.168.71.249"))
+        assertEquals(listOf("192.0.2.249", "nas"), ShareHosts.parse("192.0.2.249, \\\\nas\\videos ; 192.0.2.249"))
         assertEquals(listOf("b", "a", "c"), ShareHosts.order("a", listOf("b", "c"), "B"))
 
         // Something listens on a local port for the "other address"; the main one points at a closed port.

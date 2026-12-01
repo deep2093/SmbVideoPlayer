@@ -17,7 +17,7 @@ class PortSettingsTest {
     }
 
     @Test fun sharesAreRescannedFromTheirRoot() {
-        assertEquals("""\\192.168.71.249\g""", LibrarySync.shareRootOf("""\\192.168.71.249\g\1\a.mp4"""))
+        assertEquals("""\\192.0.2.249\g""", LibrarySync.shareRootOf("""\\192.0.2.249\g\1\a.mp4"""))
         assertNull(LibrarySync.shareRootOf("""C:\Videos\a.mp4"""))
         assertNull(LibrarySync.shareRootOf("""\\server"""))
         assertEquals("never", LibrarySync.ago(0))

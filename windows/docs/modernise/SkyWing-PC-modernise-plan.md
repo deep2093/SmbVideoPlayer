@@ -664,7 +664,7 @@ Reference screens built with these tokens, in the handover folder: `design/png/`
 
 ### 7.2 New flow (a dialog with 3 short steps)
 1. **Where is it?**
-   - One field: "Drive address". It accepts `192.168.71.250`, `\\192.168.71.250\USB`, `smb://…` or a computer name. A **Find drives** button checks the local network for drives (port 445 on the current subnet, user-triggered only, like Android's `LanDiscovery`) and lists what answers.
+   - One field: "Drive address". It accepts `192.0.2.250`, `\\192.0.2.250\USB`, `smb://…` or a computer name. A **Find drives** button checks the local network for drives (port 445 on the current subnet, user-triggered only, like Android's `LanDiscovery`) and lists what answers.
    - "Other addresses (optional)" sits under an **Advanced** expander, with the help text "If your router sometimes gives the drive a different address".
 2. **Sign in:**
    - Choices: **Guest (no password)** or **Username and password**.
@@ -737,7 +737,7 @@ A **Check connection** button on each saved drive runs, in order:
 3. Sign-in result.
 4. Share list.
 
-It shows the first failing step with one suggestion, e.g. "Your Wi-Fi is on 192.168.68.x but the drive is on 192.168.71.x. They're on different networks (often a guest Wi-Fi)." Include this in a copyable report.
+It shows the first failing step with one suggestion, e.g. "Your Wi-Fi is on 198.51.100.x but the drive is on 192.0.2.x. They're on different networks (often a guest Wi-Fi)." Include this in a copyable report.
 
 ---
 

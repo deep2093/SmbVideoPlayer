@@ -314,7 +314,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
 
     /**
      * Opens [main] (\\server\share). When its server does not answer on the SMB port, the [others] addresses are
-     * tried (for example 192.168.71.249 when 192.168.71.250 is down) and the one that answered is remembered. The
+     * tried (for example 192.0.2.249 when 192.0.2.250 is down) and the one that answered is remembered. The
      * library keeps the main address either way, like Other addresses on Android.
      */
     fun connect(main: String, others: String) {
@@ -357,7 +357,7 @@ private fun NetworkSources(library: LibraryModel, onPlay: (File, List<File>) -> 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             SkyField(profileName, { profileName = it }, "Name (for example Home server)", Modifier.width(220.dp))
             SkyField(primaryAddress, { primaryAddress = it }, "\\\\server\\share", Modifier.weight(1f))
-            SkyField(alternateAddress, { alternateAddress = it }, "Other addresses, e.g. 192.168.71.249", Modifier.weight(1f))
+            SkyField(alternateAddress, { alternateAddress = it }, "Other addresses, e.g. 192.0.2.249", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SkyButton("Open share", { connect(primaryAddress, alternateAddress) }, enabled = !loading, icon = SkyIcon.Cloud)
