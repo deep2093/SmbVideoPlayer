@@ -110,6 +110,24 @@ class ShareOffersTest {
     }
 
     @Test
+    fun aCheckCountsTheSampleFoundThere() {
+        val old = share(key, "Old USB")
+        assertEquals(PlaceCheck("5 of 5 sample videos found there.", reached = true, clears = true), ShareOffers.placeCheck("Old USB", key, place, old, lister(old, key, place)))
+    }
+
+    @Test
+    fun aCheckWithNoneFoundSaysSo() {
+        val old = share(key, "Old USB")
+        assertEquals(PlaceCheck("None of Old USB's videos were found there.", reached = true, clears = false), ShareOffers.placeCheck("Old USB", key, place, old) { emptyList() })
+    }
+
+    @Test
+    fun aShareWithTooFewVideosIsNotCompared() {
+        val old = share(key, "Old USB", count = 2)
+        assertEquals(PlaceCheck("Old USB has too few videos to compare.", reached = true, clears = false), ShareOffers.placeCheck("Old USB", key, place, old, noListing))
+    }
+
+    @Test
     fun aShareWithTheSameShareNameIsTriedFirst() {
         val others = (1..6).flatMap { share("""\\192.0.2.${it + 10}\Disk$it""", "Disk $it") }
         val usb = share(key, "Old USB", count = 3)

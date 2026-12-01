@@ -877,7 +877,8 @@ private fun SkyWingDesktopShell(
                                     onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue,
                                     onShowInContinue = showInContinue, onDelete = askDelete)
                                 "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
-                                    onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete) { filesBack.value = it }
+                                    onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete,
+                                    updateShare = { sync.refresh(it) }) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
                                     smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow,
                                     openPage = settingsPage, onPageOpened = { settingsPage = null },

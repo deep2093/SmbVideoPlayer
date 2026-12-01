@@ -17,6 +17,12 @@ internal sealed interface OpenedShare {
 }
 
 /**
+ * What Check in Change address found: the [line] to show, whether the new place was [reached] (Save needs it) and
+ * whether the match [clears] the bar (else "Few videos match" shows).
+ */
+internal data class PlaceCheck(val line: String, val reached: Boolean, val clears: Boolean)
+
+/**
  * Decides what an opened share, or one about to be added to the library, leads to. [opened] and [beforeAdd] list a
  * few folders through `list` (blocking; call them off the UI thread). Nothing is written here.
  */
@@ -75,6 +81,18 @@ internal object ShareOffers {
             "A share named " + sameName.name + " is already in the library at " + ShareMoves.placeOf(sameName.root) +
                 ". Use another name, or Change address if it's the same drive.",
         )
+    }
+
+    /**
+     * Check in Change address (spec 5.4), once [place] was reached: how many of a sample of [name]'s videos, filed
+     * under [key] in [index], are at [place].
+     */
+    fun placeCheck(name: String, key: String, place: String, index: List<WindowsMediaEntry>, list: (String) -> List<Listed>?): PlaceCheck {
+        val entries = index.filter { it.sourceType == "SMB" && ShareMoves.restAfter(it.path, key)?.isNotEmpty() == true }
+        if (entries.size < MIN_VIDEOS) return PlaceCheck("$name has too few videos to compare.", reached = true, clears = false)
+        val result = ShareMatch.check(entries, key, place, list)
+        val line = if (result.found == 0) "None of $name's videos were found there." else "${result.found} of ${result.sampled} sample videos found there."
+        return PlaceCheck(line, reached = true, clears = result.clears)
     }
 
     /**
