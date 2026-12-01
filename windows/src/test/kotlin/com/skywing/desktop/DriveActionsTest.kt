@@ -27,6 +27,7 @@ import java.util.prefs.Preferences
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
@@ -101,10 +102,13 @@ class DriveActionsTest {
         profiles = profiles,
         forget = forget,
         remember = { targets, user, _ -> remembered += targets to user; rememberAnswer() },
-        scan = { root, name ->
+        // As scanDrive: the videos go under the source id sourceIdFor gives the drive.
+        scan = { root, name, retired ->
             scanGate()
             scanned += root to name
-            if (scanAnswer == null) index.replaceSource("SMB:" + name.lowercase(), "SMB", name, listOf(FoundVideo(File("$root\\Movies\\new.mp4"), 1, 1)))
+            if (scanAnswer == null) {
+                index.replaceSource(sourceIdFor(index.load(), root, name, retired), "SMB", name, listOf(FoundVideo(File("$root\\Movies\\new.mp4"), 1, 1)))
+            }
             scanAnswer
         },
         signOut = signOut,
@@ -119,7 +123,7 @@ class DriveActionsTest {
         val parent = Preferences.userNodeForPackage(WindowsShareProfileStore::class.java)
         if (parent.nodeExists(nodeName)) parent.node(nodeName).removeNode()
         parent.flush()
-        listOf(usb, usb2, media).forEach { ShareHosts.register(it, "") }
+        listOf(usb, usb2, media, usbMoved).forEach { ShareHosts.register(it, "") }
         ShareHosts.remember("192.0.2.250", "192.0.2.250")
         folder.toFile().deleteRecursively()
     }
@@ -484,6 +488,61 @@ class DriveActionsTest {
         assertTrue(history.load().none { it.path.startsWith(usb) })
         assertTrue(watched.load().none { it.startsWith(usb.lowercase()) })
         assertTrue(news.snapshot().firstSeen.keys.none { it.startsWith(usb.lowercase()) })
+    }
+
+    // Final review F4: Replace's main use, the same share at a new address, keeps the old drive's name and none of its data.
+    private val usbMoved = """\\192.0.2.251\USB"""
+
+    @Test fun replaceKeepsTheOldDrivesNameAndNoneOfItsData() = runBlocking {
+        seed(drive("USB", usb, alternate = "192.0.2.249"), "a.mp4", "b.mp4")
+        ShareHosts.register(usb, "192.0.2.249")
+        actions.showStatus("USB", DriveStatus(true, connectedVia("192.0.2.250", "Wi-Fi")))
+        val oldIds = under(usb).map { it.sourceId }.toSet()
+
+        assertEquals("USB replaced USB.", actions.add(drive("USB", usbMoved), null, ReplaceChoice("USB", usb, 2), playing = null))
+
+        assertEquals(listOf(drive("USB", usbMoved)), profiles.load())
+        assertTrue(under(usb).isEmpty())
+        assertTrue(history.load().isEmpty())
+        assertTrue(watched.load().isEmpty())
+        assertTrue(news.snapshot().firstSeen.isEmpty())
+        assertTrue(ShareHosts.othersOf("192.0.2.250").isEmpty())
+        assertNull(actions.statuses.value["usb"], "the old drive's row status isn't the new drive's")
+        assertEquals(1, under(usbMoved).size)
+        assertTrue(under(usbMoved).none { it.sourceId in oldIds }, "the new drive's videos never take the old drive's library source")
+        // A sync that scanned the old drive before Replace can't bring its videos back under the reused name.
+        val stale = listOf(FoundVideo(video(usb, "a.mp4"), 10, 1000))
+        oldIds.forEach { assertFalse(index.replaceSource(it, "SMB", "USB", stale, onlyIfPresent = true)) }
+        assertTrue(under(usb).isEmpty())
+        assertEquals(1, under(usbMoved).size)
+    }
+
+    @Test fun keepWithATakenNameIsRefused() = runBlocking {
+        seed(drive("USB", usb), "a.mp4")
+
+        assertEquals("There's already a drive called USB. Choose another name.", actions.add(drive("usb", media), null, null, playing = null))
+
+        assertEquals(listOf(drive("USB", usb)), profiles.load())
+        assertTrue(scanned.isEmpty())
+    }
+
+    @Test fun replacingAnotherDriveWithATakenNameIsRefused() = runBlocking {
+        seed(drive("USB", usb), "a.mp4")
+        seed(drive("Media", media), "m.mp4")
+
+        assertEquals(
+            "There's already a drive called USB. Choose another name.",
+            actions.add(drive("USB", usbMoved), null, ReplaceChoice("Media", media, 1), playing = null),
+        )
+
+        assertEquals(setOf("USB", "Media"), names().toSet())
+        assertEquals(1, under(media).size, "nothing of Media was forgotten")
+        assertTrue(scanned.isEmpty())
+    }
+
+    @Test fun aReplacedDrivesLibrarySourceIsNeverReused() {
+        assertEquals("SMB:usb (2)", sourceIdFor(emptyList(), usbMoved, "USB", retired = setOf("SMB:usb")))
+        assertEquals("SMB:usb", sourceIdFor(emptyList(), usbMoved, "USB"))
     }
 
     // Final review F3: a drive leaves the list only after SkyWing signed out of it, a share as well as a host alone.

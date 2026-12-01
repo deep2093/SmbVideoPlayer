@@ -110,7 +110,7 @@ class FilesScreenTest {
         parent.flush()
     }
 
-    private fun drives(library: LibraryModel, scan: suspend (String, String) -> String? = { _, _ -> null }) = DriveActions(
+    private fun drives(library: LibraryModel, scan: suspend (String, String, Set<String>) -> String? = { _, _, _ -> null }) = DriveActions(
         profiles = profiles,
         forget = DriveForget(
             index = library.store,
@@ -140,7 +140,7 @@ class FilesScreenTest {
         val library = library()
         val scanning = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val drives = drives(library) { _, _ ->
+        val drives = drives(library) { _, _, _ ->
             scanning.complete(Unit)
             release.await()
             null

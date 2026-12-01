@@ -9,7 +9,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -336,6 +338,67 @@ class AddDriveFlowTest {
         s.editName("Media")
         assertNull(s.problem)
         assertTrue(s.canGoOn)
+    }
+
+    // Final review F4: a taken name is asked about at New or replace, where Replace of that very drive may keep it.
+    private val takenUsb = "There's already a drive called USB. Choose another name."
+
+    private fun TestScope.replacingUsbAtANewAddress() = state(
+        profiles = listOf(WindowsShareProfile("USB", """\\192.0.2.250\USB""", ""), WindowsShareProfile("Media", """\\198.51.100.5\Media""", "")),
+        choices = listOf(usbChoice, mediaChoice), startAt = AddStep.CHOOSE_SHARE, address = """\\192.0.2.251\USB""", signIn = SignInKind.WINDOWS,
+    )
+
+    @Test
+    fun replaceMayKeepTheReplacedDrivesName() = runTest {
+        val s = replacingUsbAtANewAddress()
+        assertEquals("USB", s.name)
+        assertNull(s.problem, "the name is asked about at New or replace")
+        s.primary()
+        assertEquals(AddStep.NEW_OR_REPLACE, s.step)
+        assertEquals(takenUsb, s.problem?.text, "Add as another drive can't take USB's name")
+        assertFalse(s.canGoOn)
+        s.primary()
+        assertTrue(added.isEmpty())
+        s.choose(mediaChoice)
+        assertEquals(takenUsb, s.problem?.text, "nor can Replace of another drive")
+        assertFalse(s.canGoOn)
+        s.choose(usbChoice)
+        assertNull(s.problem)
+        s.primary()
+        assertEquals(usbChoice, s.confirming)
+        s.confirmReplace()
+        val request = added.single()
+        assertEquals(WindowsShareProfile("USB", """\\192.0.2.251\USB""", "", SignInKind.WINDOWS), request.drive)
+        assertEquals(usbChoice, request.replacing)
+    }
+
+    @Test
+    fun backFromNewOrReplaceChangesATakenName() = runTest {
+        val s = replacingUsbAtANewAddress()
+        s.primary()
+        s.back()
+        assertEquals(AddStep.CHOOSE_SHARE, s.step)
+        s.editName("USB 2")
+        s.primary()
+        assertNull(s.problem)
+        s.primary()
+        assertEquals("USB 2", added.single().drive.name)
+        assertNull(added.single().replacing)
+    }
+
+    @Test
+    fun newOrReplaceSaysWhenTheNameIsTaken() {
+        val s = state(
+            CoroutineScope(Dispatchers.Unconfined), profiles = listOf(WindowsShareProfile("USB", """\\192.0.2.250\USB""", "")),
+            choices = listOf(usbChoice), startAt = AddStep.CHOOSE_SHARE, address = """\\192.0.2.251\USB""", signIn = SignInKind.WINDOWS,
+        )
+        s.primary()
+        compose.setContent { AddDriveContent(s, onClose = {}) }
+        compose.onNodeWithText(takenUsb).assertExists()
+        compose.onNode(named("Add drive")).assertIsNotEnabled()
+        compose.onNode(named("Replace USB")).performClick()
+        compose.onNodeWithText(takenUsb).assertDoesNotExist()
+        compose.onNode(named("Add drive")).assertIsEnabled()
     }
 
     // --- Where the dialog starts (R15) -------------------------------------------------------------------------------

@@ -90,7 +90,8 @@ internal sealed interface ShareProblem {
 
 /**
  * What stops `root` (`\\host\share`) named [name] from being added: already a drive, or a taken name. In Edit the
- * edited drive is neither (its share is fixed and it may keep its own name).
+ * edited drive is neither (its share is fixed and it may keep its own name). The name of the drive [replacing] removes
+ * is free (final review F4: Replace keeps the old drive's name); [checkName] false leaves the name for a later step.
  */
 internal fun shareProblem(
     root: String,
@@ -98,12 +99,19 @@ internal fun shareProblem(
     profiles: List<WindowsShareProfile>,
     othersOf: (String) -> List<String>,
     editing: WindowsShareProfile?,
+    replacing: ReplaceChoice? = null,
+    checkName: Boolean = true,
 ): ShareProblem? {
     val others = if (editing == null) profiles else profiles.filterNot { it.name.equals(editing.name, ignoreCase = true) }
     if (editing == null) SavedDrives.alreadyADrive(root, others, othersOf)?.let { return ShareProblem.AlreadyADrive(it) }
-    if (!SavedDrives.nameTaken(name, others)) return null
-    return ShareProblem.NameTaken(others.first { SavedDrives.nameTaken(name, listOf(it)) }.name.trim())
+    if (!checkName) return null
+    return takenName(name, others, replacing)?.let(ShareProblem::NameTaken)
 }
+
+/** The saved drive's name [name] takes (spaces and case don't matter), or null; the drive [replacing] removes doesn't count. */
+internal fun takenName(name: String, profiles: List<WindowsShareProfile>, replacing: ReplaceChoice?): String? =
+    profiles.firstOrNull { SavedDrives.nameTaken(name, listOf(it)) && !(replacing != null && it.name.equals(replacing.name, ignoreCase = true)) }
+        ?.name?.trim()
 
 /** What the Sign in step says when [drive], on the same server, already signs in there (design 5.3: one sign-in per server). */
 internal fun sameServerNote(drive: WindowsShareProfile, user: String?): String? = when (drive.signIn) {
@@ -258,20 +266,25 @@ internal class AddDriveDialogState(
     private val signInReady: Boolean
         get() = kind != SignInKind.PASSWORD || (user.isNotBlank() && (password.isNotEmpty() || reusesSavedSignIn))
 
-    /** Why the chosen share and name can't be added; null when they can. */
+    /**
+     * Why the chosen share and name can't be added; null when they can. When New or replace follows Choose share, a
+     * taken name is asked about there: Replace of the drive that has the name may keep it (final review F4).
+     */
     val problem: ShareProblem?
         get() {
             val host = target?.host ?: return null
             val chosen = share ?: return null
-            return shareProblem("\\\\$host\\$chosen", name, profiles, othersOf, editing)
+            val nameLater = step != AddStep.NEW_OR_REPLACE && AddStep.NEW_OR_REPLACE in flow.steps
+            return shareProblem("\\\\$host\\$chosen", name, profiles, othersOf, editing, flow.replacing, checkName = !nameLater)
         }
 
     /** Whether the step's main button works now. */
     val canGoOn: Boolean
         get() = !busy && !handedOver && target != null && when (step) {
-            AddStep.WHERE, AddStep.NEW_OR_REPLACE -> true
+            AddStep.WHERE -> true
             AddStep.SIGN_IN -> signInReady
             AddStep.CHOOSE_SHARE -> share != null && name.isNotBlank() && problem == null
+            AddStep.NEW_OR_REPLACE -> problem == null
         }
 
     val canCheck: Boolean get() = !busy && target != null && signInReady
@@ -403,7 +416,8 @@ internal class AddDriveDialogState(
     }
 
     private fun handOver() {
-        if (closed) return
+        // The choice may have changed since Add drive asked: a taken name is still never handed over.
+        if (closed || problem != null) return
         val request = request() ?: return
         handedOver = true
         onAdd(request)

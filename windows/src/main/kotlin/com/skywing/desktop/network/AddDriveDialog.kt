@@ -310,6 +310,8 @@ private fun ReplaceStep(state: AddDriveDialogState, first: FocusRequester) {
             Choice(replaceLabel(choice), choiceDetail(choice), state.flow.replacing == choice) { state.choose(choice) }
         }
     }
+    // A taken name is asked about here, where Replace of that drive may keep it; Back changes the name.
+    (state.problem as? ShareProblem.NameTaken)?.let { Said(it.text, c.danger) }
 }
 
 /** The drive being added, as the board's card: its address, the other addresses it also tries, and Change. */

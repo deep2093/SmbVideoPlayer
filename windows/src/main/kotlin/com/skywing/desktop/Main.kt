@@ -429,7 +429,7 @@ private fun SkyWingDesktopShell(
             views = { root -> withContext(Dispatchers.Main) { libraryViews.forgetDrive(root) } },
             profiles = profiles, signOut = signOut::signOut,
         )
-        DriveActions(profiles, forget, smb::remember, { root, name -> scanDrive(library.store, root, name) }, signOut, library.store)
+        DriveActions(profiles, forget, smb::remember, { root, name, retired -> scanDrive(library.store, root, name, retired) }, signOut, library.store)
     }
     // Saved network shares: learn their other addresses, and find the one that answers if the main one is down. Then,
     // once per start and in the background, sign in again to those that use a username and password, with what Windows

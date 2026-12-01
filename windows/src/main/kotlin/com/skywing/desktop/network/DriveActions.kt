@@ -31,14 +31,15 @@ internal const val DRIVES_BUSY = "Another change to your drives is still running
  * One change runs at a time, for as long as the app runs (Main makes this once): a change asked for meanwhile is
  * refused with [DRIVES_BUSY], whichever page asks. [running] says what runs; [changes] goes up when one ends.
  *
- * [scan] is today's Add to library of the whole share (null when done, else its problem); [signOut] collects a
- * server's addresses before [forget] clears them; [index] is the library, for a rename.
+ * [scan] is today's Add to library of the whole share, never under one of the library source ids it is given (null
+ * when done, else its problem); [signOut] collects a server's addresses before [forget] clears them; [index] is the
+ * library, for a rename and for the ids a replaced drive had.
  */
 internal class DriveActions(
     val profiles: WindowsShareProfileStore,
     private val forget: DriveForget,
     private val remember: (targets: List<String>, user: String, password: CharArray) -> Remembered,
-    private val scan: suspend (root: String, name: String) -> String?,
+    private val scan: suspend (root: String, name: String, retired: Set<String>) -> String?,
     private val signOut: DriveSignOut? = null,
     private val index: WindowsMediaIndex? = null,
     private val othersOf: (String) -> List<String> = ShareHosts::othersOf,
@@ -83,22 +84,30 @@ internal class DriveActions(
 
     private suspend fun addNow(drive: WindowsShareProfile, signIn: Pair<String, CharArray>?, replacing: ReplaceChoice?, playing: File?): String {
         try {
+            val saved = profiles.load()
+            // Saving under a taken name would silently replace that drive; only the drive Replace removes gives up its name.
+            takenName(drive.name, saved, replacing)?.let { return ShareProblem.NameTaken(it).text }
             var signedOut: String? = null
+            var retired = emptySet<String>()
             if (replacing != null) {
-                val all = profiles.load()
-                val old = all.firstOrNull { it.name.equals(replacing.name, ignoreCase = true) }
+                val old = saved.firstOrNull { it.name.equals(replacing.name, ignoreCase = true) }
                     ?: WindowsShareProfile(replacing.name, replacing.address, "")
                 forget.blockedBy(playing, rootOf(old.primaryAddress), old.name)?.let { return it }
+                // The new drive never takes a library source the old one had, even under its name: a sync that scanned
+                // the old drive (replaceSource onlyIfPresent) then can't put the old videos back (final review F4).
+                retired = sourceIdsUnder(rootOf(old.primaryAddress))
                 // The new drive's addresses stay signed in, whichever server the old one was on.
-                val gone = forgetDrive(old, all, keepFor = addressesOf(drive))
+                val gone = forgetDrive(old, saved, keepFor = addressesOf(drive))
                 if (gone.stop != null) return gone.stop
                 signedOut = gone.note
+                // Nothing of the old drive is shown on the new drive's row, under a reused name either.
+                statusesNow.update { now -> now - setOf(old.name.lowercase(), drive.name.lowercase()) }
             }
             val host = ShareHosts.hostOf(drive.primaryAddress) ?: return ADDRESS_HELP
             val all = profiles.save(drive)
             registerServer(host, all)
             val note = signIn?.let { rememberSignIn(host, serverTargets(drive, all, othersOf), it) }
-            val done = scanned(rootOf(drive.primaryAddress), drive.name)
+            val done = scanned(rootOf(drive.primaryAddress), drive.name, retired)
                 ?: if (replacing != null) "${drive.name} replaced ${replacing.name}." else "${drive.name} was added."
             return listOfNotNull(done, signedOut, note).joinToString(" ")
         } catch (e: CancellationException) {
@@ -175,7 +184,7 @@ internal class DriveActions(
     }
 
     /** Add/Update library of an opened drive: today's scan of the whole share [root] as [name]. Null when done. */
-    suspend fun update(root: String, name: String): String? = alone("Adding this share to your library…", DRIVES_BUSY) { scanned(root, name) }
+    suspend fun update(root: String, name: String): String? = alone("Adding this share to your library…", DRIVES_BUSY) { scanned(root, name, emptySet()) }
 
     /** Runs [block] when no other change runs, saying [doing] meanwhile; else answers [refused] at once. */
     private suspend fun <T> alone(doing: String, refused: T, block: suspend () -> T): T {
@@ -190,8 +199,8 @@ internal class DriveActions(
         }
     }
 
-    private suspend fun scanned(root: String, name: String): String? = try {
-        scan(root, name)
+    private suspend fun scanned(root: String, name: String, retired: Set<String>): String? = try {
+        scan(root, name, retired)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -243,6 +252,10 @@ internal class DriveActions(
         }
         return note
     }
+
+    /** The library source ids of the videos under [root] (none without a library). */
+    private fun sourceIdsUnder(root: String): Set<String> =
+        index?.load()?.filter { it.sourceType == "SMB" && DrivePaths.isUnder(it.path, root) }?.mapTo(HashSet()) { it.sourceId }.orEmpty()
 
     /** The library source(s) of the drive at [root] take [name]; false when the library can't be read now. */
     private fun renameInLibrary(root: String, name: String): Boolean {
@@ -380,14 +393,20 @@ internal class DriveSignOut(
  * Today's Add to library (design 5.2): scans the whole share [root] through the address that answers and keeps its
  * videos under the main address, as [name]. Null when done, else the problem to show.
  */
-internal suspend fun scanDrive(index: WindowsMediaIndex, root: String, name: String, browser: WindowsShareBrowser = WindowsShareBrowser()): String? = try {
+internal suspend fun scanDrive(
+    index: WindowsMediaIndex,
+    root: String,
+    name: String,
+    retired: Set<String> = emptySet(),
+    browser: WindowsShareBrowser = WindowsShareBrowser(),
+): String? = try {
     val share = rootOf(root)
     val host = ShareHosts.hostOf(share) ?: throw IllegalArgumentException(ADDRESS_HELP)
     val answering = withContext(Dispatchers.IO) { ShareHosts.resolve(host) } ?: host
     val path = browser.shareRoot(ShareHosts.withHost(share, answering))
     val result = browser.scan(path, path)
     withContext(Dispatchers.IO) {
-        index.replaceSource(sourceIdFor(index.load(), share, name), "SMB", name.trim(), result.files, ShareHosts::canonical)
+        index.replaceSource(sourceIdFor(index.load(), share, name, retired), "SMB", name.trim(), result.files, ShareHosts::canonical)
     }
     null
 } catch (e: CancellationException) {
@@ -398,12 +417,13 @@ internal suspend fun scanDrive(index: WindowsMediaIndex, root: String, name: Str
 
 /**
  * The library source id of the drive [name] at [root]: the one its videos already have, else `SMB:<name>`, made
- * different from every other source's so one drive never takes another's videos.
+ * different from every other source's so one drive never takes another's videos, and from every [retired] one (the
+ * sources of the drive it replaces).
  */
-internal fun sourceIdFor(entries: List<WindowsMediaEntry>, root: String, name: String): String {
+internal fun sourceIdFor(entries: List<WindowsMediaEntry>, root: String, name: String, retired: Set<String> = emptySet()): String {
     entries.firstOrNull { it.sourceType == "SMB" && DrivePaths.isUnder(it.path, root) }?.let { return it.sourceId }
     val base = SOURCE_PREFIX + name.trim().lowercase()
-    val taken = entries.mapTo(HashSet()) { it.sourceId.lowercase() }
+    val taken = entries.mapTo(HashSet()) { it.sourceId.lowercase() } + retired.map { it.lowercase() }
     var id = base
     var number = 2
     while (id.lowercase() in taken) id = "$base (${number++})"
