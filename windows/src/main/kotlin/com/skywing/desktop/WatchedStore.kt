@@ -2,6 +2,7 @@ package com.skywing.desktop
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.skywing.desktop.network.DrivePaths
 import java.io.File
 import java.nio.file.Path
 
@@ -52,6 +53,14 @@ internal class WindowsWatchedStore(path: Path = libraryFile("watched.json")) {
         val marks = all() ?: return
         val paths = files.mapTo(HashSet()) { markKey(it.absolutePath) }
         if (marks.any { it.first in paths }) write(marks.filterNot { it.first in paths })
+    }
+
+    /** Takes off every mark under [root], with one read and at most one write. False, and nothing written, when the file can't be read now. */
+    fun forgetUnder(root: String): Boolean = synchronized(lock) {
+        val marks = all() ?: return false
+        val kept = marks.filterNot { DrivePaths.isUnder(it.first, root) }
+        if (kept.size != marks.size) write(kept)
+        true
     }
 
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {

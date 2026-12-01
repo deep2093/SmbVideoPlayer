@@ -20,10 +20,14 @@ import kotlinx.coroutines.withContext
  * is made at a time and the background run waits (B24).
  */
 internal object ThumbnailStore {
-    private val directory: File by lazy {
+    private val defaultDirectory: File by lazy {
         val base = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() } ?: System.getProperty("user.home")
         Paths.get(base, "SkyWing", "library", "thumbs").toFile()
     }
+
+    /** A folder for the pictures instead of the library's, for tests. */
+    @Volatile internal var directoryOverride: File? = null
+    private val directory: File get() = directoryOverride ?: defaultDirectory
     /** The length of each video, learned as its picture is made and by [LengthCatchUp]. */
     val lengths = VideoLengthStore()
     /** One for the session, so a video whose length could not be read is not tried again by every scan. */
@@ -163,6 +167,21 @@ internal object ThumbnailStore {
         failureDetails.clear()
         retryAfter.clear()
         return directory.listFiles { f -> f.isFile && f.name.endsWith(".jpg") }?.count { it.delete() } ?: 0
+    }
+
+    /**
+     * Deletes the stored picture `<key>.jpg` of each of [keys] and forgets any failure note kept for them. Returns how
+     * many pictures were deleted.
+     */
+    fun forget(keys: Collection<String>): Int {
+        var deleted = 0
+        keys.forEach { key ->
+            if (File(directory, "$key.jpg").delete()) deleted++
+            failed.remove(key)
+            failureDetails.remove(key)
+            retryAfter.remove(key)
+        }
+        return deleted
     }
 
     /**

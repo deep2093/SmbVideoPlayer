@@ -14,6 +14,7 @@ import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.prefs.Preferences
 import kotlin.math.abs
+import com.skywing.desktop.network.DrivePaths
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 
@@ -375,6 +376,17 @@ internal class WindowsPlaybackHistoryStore(
         val paths = files.map { ShareHosts.canonical(it.absolutePath) }
         fun chosen(record: WindowsWatchRecord) = record.hidden && paths.any { record.path.equals(it, ignoreCase = true) }
         if (records.any(::chosen)) write(records.map { if (chosen(it)) it.copy(hidden = false) else it })
+    }
+
+    /**
+     * Drops every record under [root], hidden and finished ones too, with one read and at most one write. False, and
+     * nothing written, when the file can't be read now.
+     */
+    fun forgetUnder(root: String): Boolean = synchronized(lock) {
+        val records = all() ?: return false
+        val kept = records.filterNot { DrivePaths.isUnder(it.path, root) }
+        if (kept.size != records.size) write(kept)
+        true
     }
 
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.skywing.desktop.ui.adaptive.Adaptive
 import com.skywing.desktop.ui.adaptive.AutoColumns
 import com.google.gson.JsonObject
+import com.skywing.desktop.network.DrivePaths
 import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -56,7 +57,11 @@ internal data class ViewsData(
     val foldersTab: Int = 1,
     /** The Fold menu switch (small batch, owner 2026-12-01): the wide menu shows only its icons, on every page. */
     val foldMenu: Boolean = false,
-)
+) {
+    /** These views without the pages of folders on the drive at [root] (page keys `orig:` + the folder's path in lower case). */
+    fun withoutDrive(root: String): ViewsData =
+        copy(pages = pages.filterKeys { page -> !(page.startsWith("orig:") && DrivePaths.isUnder(page.removePrefix("orig:"), root)) })
+}
 
 /**
  * The views kept on this PC in views.json as
@@ -199,6 +204,12 @@ internal class LibraryViews(private val store: LibraryViewStore, seed: FolderPre
     /** Keeps the Folders tab now shown, so the next start opens on it. */
     fun setFoldersTab(tab: Int) {
         if (tab in FolderTabs.ALL && tab != data.foldersTab) commit(data.copy(foldersTab = tab))
+    }
+
+    /** Forgets the pages of folders on the drive at [root] and saves the views. */
+    fun forgetDrive(root: String) {
+        val next = data.withoutDrive(root)
+        if (next != data) commit(next)
     }
 
     fun reset() = commit(ViewsData())

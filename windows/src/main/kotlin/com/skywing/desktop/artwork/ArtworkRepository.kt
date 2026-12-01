@@ -3,6 +3,7 @@ package com.skywing.desktop.artwork
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.skywing.desktop.network.DrivePaths
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -166,6 +167,19 @@ internal class ArtworkRepository(
         if (removed > 0) changed()
         removed
     }
+
+    /**
+     * Removes the choices stored for videos and drive folders under [root] (keys made by [ArtworkKeys.video] and
+     * [ArtworkKeys.originalFolder]). Returns how many had something.
+     */
+    suspend fun clearUnder(root: String): Int = clear(rows.keys.filter { key ->
+        val path = when {
+            key.startsWith("video:") -> key.removePrefix("video:")
+            key.startsWith("original:") -> key.removePrefix("original:")
+            else -> return@filter false
+        }
+        DrivePaths.isUnder(path, root)
+    })
 
     suspend fun clearAll(): Int = clear(rows.keys.toList())
 
