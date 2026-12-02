@@ -12,12 +12,14 @@ import javax.swing.SwingUtilities
 /**
  * The video a drop plays: the first video file in an Explorer file list, as "Open with" plays it (B37). Folders,
  * other files and files no longer there are passed over; null when there is no video or the list can't be read.
+ * A video on a network drive is passed on unchecked (M4 item 4): a drop is taken on the screen thread, and Windows
+ * took about 21 s to give up on a drive that didn't answer. The check before playing asks off the screen thread.
  */
 internal fun droppedVideo(transferable: Transferable): File? = try {
     if (!transferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) null
     else (transferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*>)
         ?.filterIsInstance<File>()
-        ?.firstOrNull { it.isFile && VideoFiles.isVideo(it.name) }
+        ?.firstOrNull { VideoFiles.isVideo(it.name) && (NetworkPaths.isNetwork(it.path) || it.isFile) }
 } catch (_: Exception) {
     // The source went away, or the list is in a form AWT can't give.
     null

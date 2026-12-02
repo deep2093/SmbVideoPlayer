@@ -1,5 +1,6 @@
 package com.skywing.desktop.playback
 
+import com.skywing.desktop.LongPaths
 import com.skywing.desktop.PerfMonitor
 import com.sun.jna.Library
 import com.sun.jna.Native
@@ -67,7 +68,7 @@ internal object ThumbnailExtractor {
                 !set("ytdl", "no") || !set("vo", "null") || !set("ao", "null") ||
                 !set("pause", "yes") || !set("cache", "no")) return null
             if (native.mpv_initialize(ctx) < 0) return null
-            if (native.mpv_command(ctx, arrayOf("loadfile", video.absolutePath, "replace", null)) < 0) return null
+            if (native.mpv_command(ctx, arrayOf("loadfile", LongPaths.native(video.absolutePath), "replace", null)) < 0) return null
             val value = DoubleByReference()
             val deadline = System.nanoTime() + timeoutMs * 1_000_000
             while (System.nanoTime() < deadline) {
@@ -162,7 +163,7 @@ internal object ThumbnailExtractor {
                 val code = native.mpv_set_property_string(ctx, name, value)
                 if (code < 0) return Grab(null, "mpv option $name: ${error(code)}", false, false, null)
             }
-            val loaded = native.mpv_command(ctx, arrayOf("loadfile", video.absolutePath, "replace", null))
+            val loaded = native.mpv_command(ctx, arrayOf("loadfile", LongPaths.native(video.absolutePath), "replace", null))
             if (loaded < 0) return Grab(null, "mpv loadfile: ${error(loaded)}", false, false, null)
             var failure = "mpv produced no JPEG"
             var gamma: String? = null

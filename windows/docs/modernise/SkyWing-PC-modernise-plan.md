@@ -664,7 +664,7 @@ Reference screens built with these tokens, in the handover folder: `design/png/`
 
 ### 7.2 New flow (a dialog with 3 short steps)
 1. **Where is it?**
-   - One field: "Drive address". It accepts `192.168.71.250`, `\\192.168.71.250\USB`, `smb://…` or a computer name. A **Find drives** button checks the local network for drives (port 445 on the current subnet, user-triggered only, like Android's `LanDiscovery`) and lists what answers.
+   - One field: "Drive address". It accepts `192.0.2.250`, `\\192.0.2.250\USB`, `smb://…` or a computer name. A **Find drives** button checks the local network for drives (port 445 on the current subnet, user-triggered only, like Android's `LanDiscovery`) and lists what answers.
    - "Other addresses (optional)" sits under an **Advanced** expander, with the help text "If your router sometimes gives the drive a different address".
 2. **Sign in:**
    - Choices: **Guest (no password)** or **Username and password**.
@@ -674,6 +674,22 @@ Reference screens built with these tokens, in the handover folder: `design/png/`
    - SkyWing lists the drive's shares (`NetShareEnum`) as cards. Pick one (e.g. "USB"), then optionally choose folders.
    - The name defaults to the share name and can be renamed later.
 - **Saved drives** show as rows: name, address, a status dot (Connected via `.249` · Wi-Fi), and buttons **Open**, **Edit**, **Remove**.
+
+*Added 25 November (owner):* **a drive already mapped in Windows needs no typing.**
+- **Found on this PC:** Network shares lists every drive letter Windows has mapped (connected or only remembered) that
+  isn't a saved drive yet, as "Y: → `\\server\share`" with an **Add** button. The list comes from Windows' own records
+  (`WNetGetConnectionW` per letter, as `NetworkPaths` does for B29): the drive isn't contacted, and nothing checks it in
+  the background. It is read when Network shares opens and again with Refresh.
+- **Add** saves the drive under its share address (`\\server\share`), not the letter, so the library, covers and history
+  stay the same if the letter changes or goes away. Windows already holds its password, so Add skips the Sign in step
+  and opens Choose share at that share (its folders). Only when opening it fails with a sign-in error does SkyWing show
+  the Sign in step.
+- **A folder picked on a mapped letter under This PC** is added as that share and folder (`DriveLetters.uncOf`), with
+  the message "Y: is a network drive, so this folder was added under Network shares.", instead of today's refusal.
+- **Test:** `DriveLetters` with a fake lookup: a mapped letter is listed once with its share, a saved drive isn't
+  listed again, a remembered but disconnected mapping is still listed, a local letter never is, and a This PC folder on
+  a mapped letter becomes `\\server\share\folder`. The M4 runner checks the names in `M4-PREP.md` on this PC's real
+  mapped drives and prints counts only.
 
 ### 7.3 Implementation (`network/SmbConnector.kt`)
 ```kotlin
@@ -721,7 +737,7 @@ A **Check connection** button on each saved drive runs, in order:
 3. Sign-in result.
 4. Share list.
 
-It shows the first failing step with one suggestion, e.g. "Your Wi-Fi is on 192.168.68.x but the drive is on 192.168.71.x. They're on different networks (often a guest Wi-Fi)." Include this in a copyable report.
+It shows the first failing step with one suggestion, e.g. "Your Wi-Fi is on 198.51.100.x but the drive is on 192.0.2.x. They're on different networks (often a guest Wi-Fi)." Include this in a copyable report.
 
 ---
 
@@ -968,8 +984,8 @@ suspend fun animatedFullscreen(owner: Window, area: () -> Rectangle, change: () 
 | Drag to reorder custom folders | Missing | Drag with mouse, long-press-drag with touch, controller: X then D-pad |
 | Hide and unhide videos and folders | Partial | A "Hidden" view in Library settings with Unhide |
 | Backup and restore with ticks (choose what to include) | Missing | Same JSON format as Android (11, item 1), with ticks per part |
-| Scene and movie posters per section, with a review step | Partial | Same review grid and per-section choice as Android |
-| Performer portraits per section | Partial | Same per-section setting |
+| Scene and movie posters per section, with a review step | Partial | Same review grid and per-section choice as Android; ThePornDB posters (11.5) |
+| Performer portraits per section | Partial | Same per-section setting; ThePornDB next to StashDB (11.5) |
 | Lock controls in the player | Missing | Lock button (board "Handheld · Player") |
 | Playback speed menu | Missing | 9.1 |
 | Resume from where I stopped | Yes, but racy | B22 |
@@ -1059,6 +1075,45 @@ Do these after P7, in this order. The first three come first because I'd notice 
 **14. Optional motion component in the installer**
 - An MSI feature "Motion smoothing engine" (VapourSynth, Python, open-svpflow), on by default, so a small install without it is possible. The app hides smoothing with a plain reason when it's missing (the fallback already exists).
 - Keep the MSI upgrade code and the in-place upgrade behaviour. Test: clean install with and without it, and upgrade from the current build keeping the library.
+
+### 11.5 Online artwork: ThePornDB next to StashDB
+
+*Added 26 November (owner).* **When:** right after M4, together with the new actor pages from the clickable mock-up,
+before M5. Not in M3: M3 is the new look and is finished, and this adds internet look-ups, a second key and scene
+matching that reads the videos, which must follow M4's drive rules. It closes the two "Partial" artwork rows in 11.3.
+
+**What the newest Android build does** (branch `claude/android-audit-fixes`, read only):
+- Two providers, each with the user's own key, entered once and stored encrypted: **StashDB**
+  (`https://stashdb.org/graphql`, header `ApiKey`) and **ThePornDB** (`https://theporndb.net/graphql`, its stash-box
+  endpoint, header `Authorization: Bearer`; plus its REST API `https://api.theporndb.net/scenes` and `/movies`). One
+  provider's key is never sent to the other.
+- Performer portraits from either provider ("From StashDB" and "From ThePornDB" in Change cover).
+- Scene pictures for videos: an exact match by file fingerprint (OSHASH or PHASH, many videos in one request), otherwise
+  a title search. Clear matches are applied; the rest wait for review.
+- Movie posters for movie folders: ThePornDB movies, by the folder name first, then by file names. Only an unambiguous
+  match is applied; StashDB scene pictures are the fallback. Settings say which provider is asked first.
+- One review pop-up for unclear portraits, scenes and posters.
+
+**What Windows has today:** StashDB portraits only. The key is encrypted with DPAPI and never logged, pictures are cached
+under `%LOCALAPPDATA%`, a portrait is applied by itself only on one exact name, and Change cover offers StashDB, Google
+Images, this PC, video frames and collages.
+
+**To add:**
+1. ThePornDB as a second provider in Settings › Artwork: its own key (DPAPI, never logged, HTTPS only, no redirects for
+   API calls, never sent to StashDB), Test connection, on or off per provider, and which one is asked first.
+2. Change photo on the actor page (⋯ or right-click › Change photo… › Find online): one search on both providers,
+   each result labelled with where it came from.
+3. Change picture on a video: Film poster (ThePornDB movies) and Scene picture (StashDB or ThePornDB scenes), with
+   16:9, 3:4 and 2:3 crops. The movie poster is the 2:3 picture the Poster view shows.
+4. Scene matching by OSHASH (the file size plus 64 KB from its start and end) runs only when the user asks (a folder's
+   menu or Refresh) or straight after a scan that already reads that folder, never in the background against a sleeping
+   drive. PHASH needs decoded frames, so it stays off for network drives in the first version.
+5. One review list for unclear matches (Settings › Review), like Android.
+6. Only a cleaned name or a fingerprint leaves the PC, never a path, server name or address (as `NameCleaner` does now).
+
+**Tests:** each provider gets only its own header and key; the REST movie answer and AutoMatch with recorded answers (no
+live calls in CI); OSHASH of a small sample file; the 2:3 crop; and no drive read without a user action. A live check
+with the owner's own keys is a manual step on this PC; keys are never printed.
 
 ---
 

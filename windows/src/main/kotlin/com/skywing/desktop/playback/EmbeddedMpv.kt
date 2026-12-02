@@ -1,5 +1,6 @@
 package com.skywing.desktop.playback
 
+import com.skywing.desktop.LongPaths
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
@@ -334,7 +335,8 @@ class EmbeddedMpv(
         // stuck at 0:00. Opening a video means playing it.
         command("set", "pause", "no")
         val start = System.nanoTime()
-        val accepted = command("loadfile", file.absolutePath, "replace")
+        // A path of 260+ characters goes with Windows' long-path prefix; expectedPath keeps the path as SkyWing knows it.
+        val accepted = command("loadfile", LongPaths.native(file.absolutePath), "replace")
         expectedPath = file.absolutePath.takeIf { accepted }
         lastLoadCommandMillis = (System.nanoTime() - start) / 1_000_000
         return accepted
@@ -383,7 +385,7 @@ class EmbeddedMpv(
             engineErrorCount++
             motion.fail("The motion filter failed")
             if (flagProperty("idle-active") == true) expectedPath?.let {
-                command("loadfile", it, "replace", "-1", "start=$lastPosition")
+                command("loadfile", LongPaths.native(it), "replace", "-1", "start=$lastPosition")
             }
         } else if (loadEndedWithError && !motionWasActive && playbackFailure == null) {
             // mpv accepted the file but could not open or decode it (damaged, truncated or unsupported).
@@ -529,7 +531,8 @@ class EmbeddedMpv(
                 testReport = testReport(caps, detail), settings = settings, nextLowerStop = lower,
                 gpuOffer = dedicatedOffer?.takeIf { gpuChoice == GpuChoice.AUTOMATIC }?.let(GpuPolicy::offerLabel))
         val file = expectedPath
-        if (file == null || !file.equals(textProperty("path"), true)) return status("Waiting for the selected video")
+        // mpv's path is the one it was given: with the long-path prefix for a path of 260+ characters.
+        if (file == null || !LongPaths.native(file).equals(textProperty("path"), true)) return status("Waiting for the selected video")
         caps.unavailable(SmoothingMode.MOTION)?.let {
             if (!motion.end()) return status("Could not restore player settings; reopen video")
             return status(it)

@@ -14,6 +14,7 @@ import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.prefs.Preferences
 import kotlin.math.abs
+import com.skywing.desktop.network.DrivePaths
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 
@@ -60,7 +61,7 @@ internal class WindowsMediaIndex(private val testIndexPath: Path? = null) {
     fun load(): List<WindowsMediaEntry> = entries ?: read().also { entries = it }
 
     @Synchronized
-    fun replaceSource(sourceId: String, sourceType: String, sourceName: String, files: List<FoundVideo>, keep: (String) -> String = { it }, preserve: List<WindowsMediaEntry> = emptyList()): Boolean {
+    fun replaceSource(sourceId: String, sourceType: String, sourceName: String, files: List<FoundVideo>, keep: (String) -> String = { it }, preserve: List<WindowsMediaEntry> = emptyList(), onlyIfPresent: Boolean = false): Boolean {
         require(sourceType == "PC" || sourceType == "SMB")
         val seen = HashSet<String>()
         val fresh = files.mapNotNull { found ->
@@ -70,6 +71,8 @@ internal class WindowsMediaIndex(private val testIndexPath: Path? = null) {
             WindowsMediaEntry(path, sourceId, sourceType, sourceName, found.size, found.modified)
         }
         val previous = load()
+        // A sync scanned this source while it was taken out: it stays out.
+        if (onlyIfPresent && previous.none { it.sourceId == sourceId }) return false
         val combined = fresh + preserve.filter { it.sourceId == sourceId && seen.add(it.path.lowercase(Locale.ROOT)) }
         val oldSource = previous.filter { it.sourceId == sourceId }
         if (oldSource.size == combined.size && oldSource.associateBy { it.path.lowercase(Locale.ROOT) } == combined.associateBy { it.path.lowercase(Locale.ROOT) }) return false
@@ -85,6 +88,19 @@ internal class WindowsMediaIndex(private val testIndexPath: Path? = null) {
         val kept = all.filterNot(unwanted)
         if (kept.size != all.size) save(kept)
         return all.size - kept.size
+    }
+
+    /**
+     * Gives every entry of [oldId] the source id [newId] and name [newName]; paths stay. False, and nothing written,
+     * when [oldId] has no entries, [newId] is already a source, or the index couldn't be read.
+     */
+    @Synchronized
+    fun renameSource(oldId: String, newId: String, newName: String): Boolean {
+        val current = load()
+        if (notice == UNREADABLE || !writable) return false
+        if (current.none { it.sourceId == oldId } || current.any { it.sourceId == newId }) return false
+        save(current.map { if (it.sourceId == oldId) it.copy(sourceId = newId, sourceName = newName) else it })
+        return true
     }
 
     /** Updates the library immediately after the underlying video file is renamed. */
@@ -373,6 +389,17 @@ internal class WindowsPlaybackHistoryStore(
         val paths = files.map { ShareHosts.canonical(it.absolutePath) }
         fun chosen(record: WindowsWatchRecord) = record.hidden && paths.any { record.path.equals(it, ignoreCase = true) }
         if (records.any(::chosen)) write(records.map { if (chosen(it)) it.copy(hidden = false) else it })
+    }
+
+    /**
+     * Drops every record under [root], hidden and finished ones too, with one read and at most one write. False, and
+     * nothing written, when the file can't be read now.
+     */
+    fun forgetUnder(root: String): Boolean = synchronized(lock) {
+        val records = all() ?: return false
+        val kept = records.filterNot { DrivePaths.isUnder(it.path, root) }
+        if (kept.size != records.size) write(kept)
+        true
     }
 
     fun renamePath(old: String, new: String): Unit = synchronized(lock) {

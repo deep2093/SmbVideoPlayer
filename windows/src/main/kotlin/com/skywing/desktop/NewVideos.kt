@@ -2,6 +2,7 @@ package com.skywing.desktop
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.skywing.desktop.network.DrivePaths
 import java.nio.file.Path
 import java.util.Locale
 
@@ -81,6 +82,14 @@ internal class NewVideoStore(
         val marks = all() ?: return
         val keys = paths.mapTo(HashSet(), ::markKey)
         if (keys.any { it in marks.firstSeen }) write(NewMarks(marks.firstSeen - keys, marks.opened))
+    }
+
+    /** Drops the new marks under [root], with one read and at most one write. False, and nothing written, when the file can't be read now. */
+    fun forgetUnder(root: String): Boolean = synchronized(lock) {
+        val marks = all() ?: return false
+        val kept = marks.firstSeen.filterKeys { !DrivePaths.isUnder(it, root) }
+        if (kept.size != marks.firstSeen.size) write(NewMarks(kept, marks.opened))
+        true
     }
 
     fun openedActor(key: String): Unit = synchronized(lock) {

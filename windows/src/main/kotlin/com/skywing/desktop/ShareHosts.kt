@@ -6,7 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Several addresses for one network drive, for routers that move the drive between addresses (for example
- * 192.168.71.250 and 192.168.71.249), the same as Other addresses on Android.
+ * 192.0.2.250 and 192.0.2.249), the same as Other addresses on Android.
  *
  * The library always keeps paths under the main address, so covers, folders and history stay attached to it.
  * When the main address does not answer on the SMB port, the other addresses are tried and the one that answered
@@ -25,7 +25,7 @@ internal object ShareHosts {
     /** Main host (lower case) -> the main host as it was typed, used when turning paths back. */
     private val spelling = ConcurrentHashMap<String, String>()
 
-    /** "192.168.71.249, \\192.168.71.248\share" (commas, semicolons, spaces or new lines) -> clean, distinct hosts. */
+    /** "192.0.2.249, \\192.0.2.248\share" (commas, semicolons, spaces or new lines) -> clean, distinct hosts. */
     fun parse(text: String): List<String> = text
         .split(',', ';', ' ', '\n', '\t')
         .map { hostOf(it) ?: it.trim().removePrefix("smb://").substringBefore('/').substringBefore('\\') }
@@ -61,6 +61,9 @@ internal object ShareHosts {
         val list = parse(otherAddresses).filterNot { it.equals(main, ignoreCase = true) }
         if (list.isEmpty()) others.remove(main) else others[main] = list
     }
+
+    /** The other addresses registered for the server [mainHost], without the main one. Never blocks. */
+    fun othersOf(mainHost: String): List<String> = others[mainHost.trim().lowercase()].orEmpty()
 
     /** The address that answered last for [mainHost]. */
     fun lastAnswered(mainHost: String): String? = answered[mainHost.lowercase()]

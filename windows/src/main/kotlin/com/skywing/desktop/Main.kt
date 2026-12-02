@@ -88,6 +88,14 @@ import com.skywing.desktop.artwork.ArtworkKeys
 import com.skywing.desktop.artwork.ArtworkRepository
 import com.skywing.desktop.artwork.LookupTarget
 import com.skywing.desktop.artwork.PortraitLookup
+import com.skywing.desktop.network.DriveActions
+import com.skywing.desktop.network.DriveForget
+import com.skywing.desktop.network.DriveSignOut
+import com.skywing.desktop.network.Reconnect
+import com.skywing.desktop.network.SmbConnector
+import com.skywing.desktop.network.registerServers
+import com.skywing.desktop.network.currentNetwork
+import com.skywing.desktop.network.scanDrive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
@@ -406,16 +414,40 @@ private fun SkyWingDesktopShell(
     LaunchedEffect(library.all) {
         if (library.revision > 0 && library.all.isNotEmpty()) portraits.start(forced = false) { lookupTargets(library.all, organizer.data) }
     }
-    // Saved network shares: learn their other addresses, and find the one that answers if the main one is down.
+    // Network drives: one sign-in connector for the app, so Remove and Replace know the connections SkyWing made.
+    val smb = remember { SmbConnector() }
+    val drives = remember(library, records, organizer, libraryViews, artwork, smb) {
+        val profiles = WindowsShareProfileStore()
+        val signOut = DriveSignOut(smb)
+        val forget = DriveForget(
+            index = library.store, history = records.history, watched = records.watched, news = records.newVideos,
+            lengths = ThumbnailStore.lengths, thumbnails = ThumbnailStore::forget,
+            artwork = artwork::clearUnder, clearArtwork = { keys -> artwork.clear(keys) },
+            matchFolders = organizer::matchFolderIdsOn,
+            // The folders and page views are Compose state: they change on the screen thread.
+            folders = { root -> withContext(Dispatchers.Main) { organizer.forgetDrive(root) } },
+            views = { root -> withContext(Dispatchers.Main) { libraryViews.forgetDrive(root) } },
+            profiles = profiles, signOut = signOut::signOut,
+        )
+        DriveActions(profiles, forget, smb::remember, { root, name, retired -> scanDrive(library.store, root, name, retired) }, signOut, library.store)
+    }
+    // Saved network shares: learn their other addresses, and find the one that answers if the main one is down. Then,
+    // once per start and in the background, sign in again to those that use a username and password, with what Windows
+    // remembers (design 5.3); a drive that doesn't answer, or whose sign-in fails, says nothing until it is used.
     LaunchedEffect(Unit) {
+        val saved = withContext(Dispatchers.IO) { runCatching { WindowsShareProfileStore().load() }.getOrDefault(emptyList()) }
         val switched = withContext(Dispatchers.IO) {
-            runCatching { WindowsShareProfileStore().load() }.getOrDefault(emptyList()).count { profile ->
-                ShareHosts.register(profile.primaryAddress, profile.alternateAddress)
-                val host = ShareHosts.hostOf(profile.primaryAddress) ?: return@count false
-                ShareHosts.parse(profile.alternateAddress).isNotEmpty() && ShareHosts.resolve(host)?.equals(host, ignoreCase = true) == false
+            // One list per server: the other addresses of all its saved drives together.
+            registerServers(saved)
+            saved.mapNotNull { ShareHosts.hostOf(it.primaryAddress) }.distinctBy { it.lowercase() }.count { host ->
+                ShareHosts.othersOf(host).isNotEmpty() && ShareHosts.resolve(host)?.equals(host, ignoreCase = true) == false
             }
         }
         if (switched > 0) library.changed()
+        val signedIn = Reconnect.all(saved, connect = { drive -> Reconnect.connect(drive, smb) })
+        // The rows show it: "Connected via <address> · Wi-Fi", or Not connected.
+        withContext(Dispatchers.IO) { Reconnect.statuses(saved, signedIn) { address -> currentNetwork(address) { null }.kind } }
+            .forEach { (name, status) -> drives.showStatus(name, status) }
     }
     // Folders opens on the tab used last (Virtual folders the first time).
     val hub = rememberHub(libraryViews)
@@ -473,15 +505,9 @@ private fun SkyWingDesktopShell(
         onDispose { Toolkit.getDefaultToolkit().removeAWTEventListener(listener) }
     }
 
-    fun openVideo(file: File, queuedFiles: List<File> = listOf(file), resumePosition: Double? = null,
-        autoNext: Boolean? = null) {
-        if (closing) return
-        if (!file.isFile) {
-            message = "File not available: " + file.name
-            playbackProblem = PlaybackProblem("Video not available", file.name + " can’t be found. It may have been moved " +
-                "or renamed, or the drive or network share it is on is offline.")
-            return
-        }
+    val currentClosing by rememberUpdatedState(closing)
+    // Opens a video the check before playing found (openVideo below).
+    fun startVideo(file: File, queuedFiles: List<File>, resumePosition: Double?, autoNext: Boolean?) {
         currentFile?.let { earlier ->
             val previousPosition = embedded.playbackPosition() ?: 0.0
             val previousDuration = embedded.playbackDuration() ?: 0.0
@@ -514,8 +540,50 @@ private fun SkyWingDesktopShell(
             }
         }
     }
+    // Every way of playing comes here (M4 item 4). Whether the video is there is found off the screen thread, a network
+    // drive's port first and its other addresses too (PlayCheck.kt); a drive that doesn't answer is named. A drive that
+    // answered but signs in with a password SkyWing doesn't hold now is named too: a lookup, never a call to the drive.
+    val currentDrives by rememberUpdatedState(drives)
+    val playChecks = remember(playbackScope) {
+        PlayChecks(playbackScope) { file, queue ->
+            withContext(Dispatchers.IO) {
+                VideoReach(needsSignIn = { root ->
+                    val saved = runCatching { currentDrives.profiles.load() }.getOrDefault(emptyList())
+                    Reconnect.signInNeeded(root, saved, smb::signedInTo)
+                }).check(file, queue)
+            }
+        }
+    }
+    fun openVideo(file: File, queuedFiles: List<File> = listOf(file), resumePosition: Double? = null,
+        autoNext: Boolean? = null) {
+        if (closing) return
+        playChecks.start(file, queuedFiles) { found ->
+            if (currentClosing) return@start
+            when (found) {
+                is PlayCheck.Ready -> startVideo(found.file, found.queue, resumePosition, autoNext)
+                is PlayCheck.Missing -> {
+                    message = "File not available: " + file.name
+                    playbackProblem = PlaybackProblem("Video not available", file.name + " can’t be found. It may have " +
+                        "been moved or renamed, or the drive or network share it is on is offline.")
+                }
+                is PlayCheck.NoAnswer -> {
+                    message = "Drive not answering: " + found.drive
+                    playbackProblem = PlaybackProblem("Video not available", file.name + " can’t be reached: the network " +
+                        "drive " + found.drive + " didn’t answer. Check that it’s switched on and on the same network as " +
+                        "this PC.")
+                }
+                is PlayCheck.SignIn -> {
+                    message = "Sign in needed: " + found.drive
+                    playbackProblem = PlaybackProblem("Video not available", file.name + " can’t be reached: the network " +
+                        "drive " + found.drive + " needs its sign-in. Sign in to " + found.drive + " again in Network shares.")
+                }
+            }
+        }
+    }
     /** Stops the video, keeps where it was for Continue watching, and goes back to the page it was played from. */
     fun stopPlayback() {
+        // A video still being checked (Next on a slow drive, say) doesn't open after Stop.
+        playChecks.cancel()
         val file = currentFile ?: return
         val position = embedded.playbackPosition() ?: 0.0
         val length = embedded.playbackDuration() ?: 0.0
@@ -633,7 +701,8 @@ private fun SkyWingDesktopShell(
             if (!isActive) return@LaunchedEffect
             QueueAdvance.afterEnd(
                 index, size, auto,
-                sameOpen = openCount == opened,
+                // A video still being checked counts as opened: the end of this one doesn't replace it.
+                sameOpen = openCount == opened && !playChecks.pending,
                 sameFile = currentFile == file,
                 onPlayerPage = selected == NOW_PLAYING,
             )?.let(::openQueueAt)
@@ -678,7 +747,6 @@ private fun SkyWingDesktopShell(
     val currentSection by rememberUpdatedState(selected)
     val currentFullscreen by rememberUpdatedState(fullscreen)
     val currentFullscreenChange by rememberUpdatedState(onFullscreenChange)
-    val currentClosing by rememberUpdatedState(closing)
     // AWT dispatch works regardless of whether Compose controls or Canvas own focus.
     DisposableEffect(awtWindow, embedded) {
         val manager = KeyboardFocusManager.getCurrentKeyboardFocusManager()
@@ -759,21 +827,8 @@ private fun SkyWingDesktopShell(
         }
     }
 
-    // A video on a network drive whose address stopped answering is tried again through the drive's other addresses.
-    fun playQueue(file: File, files: List<File>, autoNext: Boolean) {
-        if (ShareHosts.hostOf(file.path) == null) {
-            openVideo(file, files, autoNext = autoNext)
-        } else {
-            playbackScope.launch {
-                val again = withContext(Dispatchers.IO) {
-                    if (file.isFile) false
-                    else ShareHosts.hostOf(ShareHosts.canonical(file.path))?.let { ShareHosts.resolve(it) } != null
-                }
-                fun reach(f: File) = if (again) File(ShareHosts.reachable(ShareHosts.canonical(f.path))) else f
-                openVideo(reach(file), files.map(::reach), autoNext = autoNext)
-            }
-        }
-    }
+    // A drive whose address stopped answering is tried through its other addresses by the check in openVideo.
+    fun playQueue(file: File, files: List<File>, autoNext: Boolean) = openVideo(file, files, autoNext = autoNext)
     // Plain disk writes: off the screen thread, and a failed one never reaches the UI.
     val setWatched: (List<File>, Boolean) -> Unit = { files, watched ->
         // The whole selection at once: one read and one write of each store, and one revision.
@@ -868,7 +923,9 @@ private fun SkyWingDesktopShell(
                                     onSetWatched = setWatched, marks = marks, onHideFromContinue = hideFromContinue,
                                     onShowInContinue = showInContinue, onDelete = askDelete)
                                 "Files" -> FilesScreen(library, playOne, { renameTarget = it }, pendingFolder = pendingFolder,
-                                    onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete) { filesBack.value = it }
+                                    onPendingTaken = { pendingFolder = null }, delete = videoDeleter::delete,
+                                    onHistoryChanged = { historyRevision++ }, drives = drives, connector = smb,
+                                    nowPlaying = { currentFile }, background = playbackScope) { filesBack.value = it }
                                 else -> SettingsScreen(theme, onTheme, library, organizer, portraits, sync,
                                     smoothingMode, smoothingStatus, ::selectSmoothing, { settingsBack.value = it }, onResetWindow,
                                     openPage = settingsPage, onPageOpened = { settingsPage = null },
@@ -951,6 +1008,7 @@ private fun SkyWingDesktopShell(
         }
         // The dialogs follow the same input mode: bigger targets after a touch.
         playbackProblem?.let { PlaybackProblemDialog(it) { playbackProblem = null } }
+        playChecks.waiting?.takeIf { !closing }?.let { ConnectingDialog(it) { playChecks.cancel() } }
         closeGuard?.asking?.let { loading ->
             // The count goes on while the question is open.
             CloseWhileLoadingDialog(portraits.progress ?: loading, onKeepOpen = closeGuard::answered) { closeGuard.answered(); onCloseAnyway() }

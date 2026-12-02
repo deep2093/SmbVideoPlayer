@@ -51,7 +51,11 @@ internal class LibrarySync(private val library: LibraryModel) {
     /** True when automatic sync is on and the last scan is older than the interval. */
     fun due(now: Long = System.currentTimeMillis()): Boolean = auto && !running && now - lastSuccess >= INTERVAL_MS
 
-    fun refresh() {
+    /**
+     * Rescans every source, or only the network share [onlySource] (a library source id). A one-share update doesn't
+     * count as the last full sync.
+     */
+    fun refresh(onlySource: String? = null) {
         if (running) return
         running = true
         libraryChanged = false
@@ -59,9 +63,9 @@ internal class LibrarySync(private val library: LibraryModel) {
         job = scope.launch {
             val found = ArrayList<ScanProblem>()
             try {
-                scanThisPc(found)
-                scanShares(found)
-                finish(if (found.isEmpty()) "Up to date" else "Finished with scan errors", found, success = true)
+                if (onlySource == null) scanThisPc(found)
+                scanShares(found, onlySource)
+                finish(if (found.isEmpty()) "Up to date" else "Finished with scan errors", found, success = onlySource == null)
             } catch (e: CancellationException) {
                 finish("Stopped", found, success = false)
                 throw e
@@ -110,10 +114,11 @@ internal class LibrarySync(private val library: LibraryModel) {
         libraryChanged = library.store.replaceSource("PC", "PC", "This PC", result.files, preserve = preserved) || libraryChanged
     }
 
-    private suspend fun scanShares(found: MutableList<ScanProblem>) {
+    private suspend fun scanShares(found: MutableList<ScanProblem>, onlySource: String?) {
         val browser = WindowsShareBrowser()
         val sources = library.store.load().filter { it.sourceType == "SMB" }.groupBy { it.sourceId }
         for ((sourceId, entries) in sources) {
+            if (onlySource != null && !sourceId.equals(onlySource, ignoreCase = true)) continue
             val name = entries.first().sourceName
             val root = shareRootOf(entries.first().path) ?: continue
             current = name
@@ -130,7 +135,7 @@ internal class LibrarySync(private val library: LibraryModel) {
                     found += ScanProblem(name, "No videos found; the previous list was kept in case the share is empty by mistake")
                     continue
                 }
-                libraryChanged = library.store.replaceSource(sourceId, "SMB", name, result.files, ShareHosts::canonical, if (result.truncated) entries else emptyList()) || libraryChanged
+                libraryChanged = library.store.replaceSource(sourceId, "SMB", name, result.files, ShareHosts::canonical, if (result.truncated) entries else emptyList(), onlyIfPresent = true) || libraryChanged
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

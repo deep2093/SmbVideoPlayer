@@ -17,7 +17,7 @@ The Windows UI follows the Android app: the same four SkyWing glass themes (Sett
 (Folders, Videos, Files, Settings), cover cards with real thumbnails, Custom / Virtual / Original folders, Continue
 watching, selection with Add to folder, Settings pages that slide in, and Android-style player controls under the video.
 Thumbnails are grabbed with a short, windowless libmpv run and cached in `%LOCALAPPDATA%\SkyWing\library\thumbs`.
-Network shares use the current Windows sign-in (no SMB library yet).
+Network drives are added with the Add network drive dialog (Files > Network shares): SkyWing signs in through Windows, as Guest or with a username and password. A password is saved only in Windows Credential Manager, never by SkyWing itself.
 
 See [the full Windows x64 roadmap](../docs/WINDOWS-X64-PROJECT-PLAN.md) for the stages, HDR/Dolby limits and acceptance gates.
 

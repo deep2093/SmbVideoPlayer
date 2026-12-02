@@ -23,7 +23,7 @@ data class SmbSettings(
     val requireEncryption: Boolean = false,
     /**
      * Other addresses of the same server (comma separated), tried when the main one does not answer, for a router
-     * that hands the drive a different address now and then (192.168.71.250 one day, 192.168.71.249 the next).
+     * that hands the drive a different address now and then (192.0.2.250 one day, 192.0.2.249 the next).
      * They are not part of the library's identity, so the same library is used whichever address answers.
      */
     val alternateHosts: String = "",

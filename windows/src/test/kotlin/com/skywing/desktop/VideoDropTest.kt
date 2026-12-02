@@ -45,6 +45,20 @@ class VideoDropTest {
         assertEquals(there, droppedVideo(files(File(folder, "gone.mp4"), there)))
     }
 
+    /**
+     * M4 item 4: a drop is taken on the screen thread, so a video on a network drive is passed on without asking
+     * Windows whether it is there (about 21 s when the drive doesn't answer); the check before playing does that off
+     * the screen thread. A documentation address that never answers.
+     */
+    @Test
+    fun aVideoOnANetworkDriveIsPassedOnWithoutWaitingForTheDrive() {
+        val onDrive = File("""\\192.0.2.${kotlin.random.Random.nextInt(1, 255)}\Videos\Film.mp4""")
+        val started = System.nanoTime()
+        assertEquals(onDrive, droppedVideo(files(file("notes.txt"), onDrive)))
+        val tookMs = (System.nanoTime() - started) / 1_000_000
+        kotlin.test.assertTrue(tookMs < 1_000, "the drop waited $tookMs ms for the drive")
+    }
+
     @Test
     fun withoutAVideoNothingPlays() {
         assertNull(droppedVideo(files(file("notes.txt"), File(folder, "empty folder").apply { mkdirs() })))

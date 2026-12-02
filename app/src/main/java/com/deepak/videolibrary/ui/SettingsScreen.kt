@@ -273,7 +273,7 @@ fun SettingsScreen(vm: LibraryViewModel) {
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Text(
-                                "Tried when the server address doesn't answer, e.g. 192.168.71.249. Separate several with commas.",
+                                "Tried when the server address doesn't answer, e.g. 192.0.2.249. Separate several with commas.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 16.dp),

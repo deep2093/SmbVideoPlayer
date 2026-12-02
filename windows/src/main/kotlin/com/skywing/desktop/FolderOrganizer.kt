@@ -3,6 +3,7 @@ package com.skywing.desktop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.skywing.desktop.network.DrivePaths
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -128,7 +129,28 @@ internal data class OrganizerData(
     /** Videos filed into a named folder by hand (library path in lower case -> folder name). They win over names. */
     val assignments: Map<String, String> = emptyMap(),
     val prefs: FolderPrefs = FolderPrefs(),
-)
+) {
+    /**
+     * This data without what it keeps about the drive at [root]: folders and videos under it leave the Custom and
+     * Virtual folders (the folder itself stays, even empty), and match folders reading from it go.
+     */
+    fun withoutDrive(root: String): OrganizerData {
+        fun on(path: String) = DrivePaths.isUnder(path, root)
+        fun off(paths: List<String>) = paths.filterNot(::on)
+        return copy(
+            own = own.map { it.copy(folders = off(it.folders), files = off(it.files)) },
+            match = match.filterNot { it.sourcePath?.let(::on) == true },
+            assignments = assignments.filterKeys { !on(it) },
+            sets = sets.map {
+                it.copy(
+                    folders = off(it.folders), files = off(it.files),
+                    manualGroups = it.manualGroups.filterKeys { path -> !on(path) },
+                    directFolders = off(it.directFolders), directFiles = off(it.directFiles),
+                )
+            },
+        )
+    }
+}
 
 internal object FolderTabs {
     val ALL = listOf(0, 1)
@@ -302,6 +324,31 @@ internal class FolderOrganizerStore(private val testPath: Path? = null) {
         OrganizerData()
     }
 
+    /**
+     * What the files hold, or null when a file exists but can't be read now (open elsewhere, cut short or in another
+     * format). Unlike [load], which then gives empty data, nothing may be saved over a null result. No file is empty.
+     */
+    @Synchronized
+    fun read(): OrganizerData? = try {
+        if (!Files.exists(path)) OrganizerData()
+        else {
+            val saved = DataInputStream(BufferedInputStream(Files.newInputStream(path))).use { input ->
+                input.mark(8)
+                val readable = input.readInt() == MAGIC && input.readInt() in 1..VERSION
+                input.reset()
+                if (readable) read(input) else null
+            }
+            val placements = loadPlacementsOrNull()
+            if (saved == null || placements == null) null
+            else saved.copy(sets = saved.sets.map { set ->
+                val placement = placements[set.id]
+                set.copy(manualGroups = placement?.manualGroups.orEmpty(), directFolders = placement?.directFolders.orEmpty(), directFiles = placement?.directFiles.orEmpty())
+            })
+        }
+    } catch (_: Exception) {
+        null
+    }
+
     @Synchronized
     fun save(data: OrganizerData) {
         Files.createDirectories(path.parent)
@@ -317,12 +364,15 @@ internal class FolderOrganizerStore(private val testPath: Path? = null) {
 
     private data class SetPlacement(val manualGroups: Map<String, String>, val directFolders: List<String>, val directFiles: List<String>)
 
-    private fun loadPlacements(): Map<String, SetPlacement> = try {
-        if (!Files.isRegularFile(placementsPath)) emptyMap() else
+    private fun loadPlacements(): Map<String, SetPlacement> = loadPlacementsOrNull() ?: emptyMap()
+
+    /** The placements, none when there is no file, or null when the file exists but can't be read. */
+    private fun loadPlacementsOrNull(): Map<String, SetPlacement>? = try {
+        if (!Files.exists(placementsPath)) emptyMap() else
             DataInputStream(BufferedInputStream(Files.newInputStream(placementsPath))).use { input ->
                 val magic = input.readInt()
                 val version = input.readInt()
-                if (magic != PLACEMENTS_MAGIC || version !in 1..2) emptyMap() else
+                if (magic != PLACEMENTS_MAGIC || version !in 1..2) null else
                     buildMap {
                         repeat(input.count()) {
                             val id = input.readUTF()
@@ -331,7 +381,7 @@ internal class FolderOrganizerStore(private val testPath: Path? = null) {
                         }
                     }
             }
-    } catch (_: Exception) { emptyMap() }
+    } catch (_: Exception) { null }
 
     private fun savePlacements(sets: List<VirtualSet>) {
         val temporary = placementsPath.resolveSibling(placementsPath.fileName.toString() + ".tmp")
@@ -439,12 +489,17 @@ internal class FolderOrganizerStore(private val testPath: Path? = null) {
  * saved straight away. A change that cannot be made leaves a message in [problem].
  */
 internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> List<WindowsCustomFolder> = { emptyList() }) {
+    /** False when the folders were present at start-up but could not be read: [data] is then empty, not what was saved. */
+    private var startedFromGoodRead = true
     var data by mutableStateOf(loadWithLegacy(legacy))
         private set
     var problem by mutableStateOf<String?>(null)
 
     private fun loadWithLegacy(legacy: () -> List<WindowsCustomFolder>): OrganizerData {
-        if (store.exists()) return store.load()
+        if (store.exists()) return store.read() ?: run {
+            startedFromGoodRead = false
+            store.load()
+        }
         // Custom folders made before this version become Custom folders holding the same videos.
         val older = runCatching(legacy).getOrDefault(emptyList())
         val data = OrganizerData(own = older.map { OwnFolder(newId(), it.name, files = it.paths.distinct()) })
@@ -464,6 +519,20 @@ internal class Organizer(private val store: FolderOrganizerStore, legacy: () -> 
         problem = error.message ?: "Could not change the folder"
         false
     }
+
+    /**
+     * Takes everything about the drive at [root] out of the folders (see [OrganizerData.withoutDrive]) and saves.
+     * False, and nothing changed, when the saved folders can't be read now or could not be read at start-up (then
+     * [data] is empty): they must never be saved over.
+     */
+    fun forgetDrive(root: String): Boolean {
+        if (!startedFromGoodRead || store.read() == null) return false
+        return edit { it.withoutDrive(root) }
+    }
+
+    /** The ids of the match folders reading from the drive at [root], so their covers can go with the drive. */
+    fun matchFolderIdsOn(root: String): List<String> =
+        data.match.filter { it.sourcePath?.let { path -> DrivePaths.isUnder(path, root) } == true }.map { it.id }
 
     private fun named(name: String): String? = FolderLogic.cleanName(name).also {
         if (it == null) problem = "Enter a folder name without slashes (up to 100 characters)."

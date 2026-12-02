@@ -25,15 +25,30 @@ internal object NetworkPaths {
         fun WNetGetConnectionW(localName: com.sun.jna.WString, remoteName: CharArray, length: com.sun.jna.ptr.IntByReference): Int
     }
 
+    private interface Advapi32 : com.sun.jna.Library {
+        fun RegGetValueW(
+            key: com.sun.jna.Pointer, subKey: com.sun.jna.WString, value: com.sun.jna.WString, flags: Int,
+            type: com.sun.jna.ptr.IntByReference?, data: CharArray, bytes: com.sun.jna.ptr.IntByReference,
+        ): Int
+    }
+
     private val kernel: Kernel32? by lazy { runCatching { com.sun.jna.Native.load("kernel32", Kernel32::class.java) }.getOrNull() }
     private val mpr: Mpr? by lazy { runCatching { com.sun.jna.Native.load("mpr", Mpr::class.java) }.getOrNull() }
+    private val advapi: Advapi32? by lazy { runCatching { com.sun.jna.Native.load("advapi32", Advapi32::class.java) }.getOrNull() }
     private const val DRIVE_REMOTE = 4
+    /** GetDriveTypeW's removable, fixed, CD-ROM and RAM disk: this PC's own. */
+    private val DRIVE_LOCAL = setOf(2, 3, 5, 6)
     private const val NO_ERROR = 0
     private const val ERROR_CONNECTION_UNAVAIL = 1201
+    /** HKEY_CURRENT_USER as Windows defines it: (HKEY)(ULONG_PTR)(LONG)0x80000001, sign-extended on x64. */
+    private val HKEY_CURRENT_USER = com.sun.jna.Pointer(0x80000001L.toInt().toLong())
+    private const val RRF_RT_REG_SZ = 0x2
 
     private val drives = DriveLetters(
         isRemote = { letter -> kernel?.GetDriveTypeW(com.sun.jna.WString("$letter:\\")) == DRIVE_REMOTE },
         shareOf = ::connectionOf,
+        remembered = ::rememberedMappings,
+        isLocal = { letter -> kernel?.GetDriveTypeW(com.sun.jna.WString("$letter:\\")) in DRIVE_LOCAL },
     )
 
     fun isNetwork(path: String): Boolean = drives.isNetwork(path)
@@ -43,6 +58,25 @@ internal object NetworkPaths {
 
     /** [path] on a mapped drive letter, under the share's own address (`\\server\share\…`); null for any other path. */
     fun uncOf(path: String): String? = drives.uncOf(path)
+
+    /** Found on this PC: the letters mapped to a share, connected or remembered (see [DriveLetters.mapped]). Blocks: call off the screen thread. */
+    fun mapped(): List<Pair<Char, String>> = drives.mapped()
+
+    /**
+     * The letters Windows remembers mapping for this user, `HKCU\Network\<letter>\RemotePath`, whether connected now or
+     * not. The registry is only read; the shares aren't contacted.
+     */
+    private fun rememberedMappings(): Map<Char, String> {
+        val api = advapi ?: return emptyMap()
+        return ('A'..'Z').mapNotNull { letter ->
+            val text = CharArray(1024)
+            val bytes = com.sun.jna.ptr.IntByReference(text.size * 2)
+            val result = runCatching {
+                api.RegGetValueW(HKEY_CURRENT_USER, com.sun.jna.WString("Network\\$letter"), com.sun.jna.WString("RemotePath"), RRF_RT_REG_SZ, null, text, bytes)
+            }.getOrNull()
+            if (result != NO_ERROR) null else com.sun.jna.Native.toString(text).takeIf { it.startsWith("\\\\") }?.let { letter to it }
+        }.toMap()
+    }
 
     /** The share a drive letter is mapped to. Windows reads it from its own list; the share itself isn't contacted. */
     private fun connectionOf(letter: Char): String? {
@@ -65,10 +99,34 @@ internal class DriveLetters(
     private val shareOf: (Char) -> String?,
     private val keepMillis: Long = 5_000,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** The letters Windows remembers mapping, connected now or not, as letter (upper case) to share. */
+    private val remembered: () -> Map<Char, String> = { emptyMap() },
+    /** True for a letter that is one of this PC's own disks, sticks or discs. */
+    private val isLocal: (Char) -> Boolean = { false },
 ) {
     private class Known(val network: Boolean, val share: String?, val at: Long)
 
     private val known = java.util.concurrent.ConcurrentHashMap<Char, Known>()
+
+    /**
+     * Found on this PC (design 5.1): every letter mapped to a share, connected ([shareOf]) or only remembered, once
+     * each, as its whole share `\\server\share`; never one of this PC's own disks, and never a share that is already
+     * one of the [saved] drives. Asks Windows afresh about each letter: call it off the screen thread.
+     */
+    fun mapped(saved: List<WindowsShareProfile> = emptyList(), othersOf: (String) -> List<String> = { emptyList() }): List<Pair<Char, String>> {
+        val known = runCatching(remembered).getOrDefault(emptyMap())
+        val found = ('A'..'Z').mapNotNull { letter ->
+            val share = (shareOf(letter) ?: known[letter])?.trim()?.trimEnd('\\')?.let(LibrarySync::shareRootOf)
+            if (share == null || isLocal(letter)) null else letter to share
+        }
+        return unsaved(found, saved, othersOf)
+    }
+
+    companion object {
+        /** [found] without the shares that are already saved drives (the same share, or on one of its other addresses). */
+        fun unsaved(found: List<Pair<Char, String>>, saved: List<WindowsShareProfile>, othersOf: (String) -> List<String>): List<Pair<Char, String>> =
+            found.filter { (_, share) -> com.skywing.desktop.network.SavedDrives.alreadyADrive(share, saved, othersOf) == null }
+    }
 
     fun isNetwork(path: String): Boolean {
         val p = path.trim()

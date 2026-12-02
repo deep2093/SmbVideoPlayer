@@ -65,9 +65,9 @@ $upgradeUuid = 'f40c59ef-e520-4e10-b7a2-b86e7458f923'
 # ---------------------------------------------------------------------------------------------------------------
 $rules = @(
     @{ Area = 'Playback / libmpv'; Escalate = $true
-       Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(playback/(EmbeddedMpv|GpuOverride|GpuAdapters|LocalPlayback|ThumbnailExtractor)\.kt|PlayerPage\.kt|PlaybackProblemDialog\.kt|LocalVideoDropHandler\.kt)$'
+       Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(playback/(EmbeddedMpv|GpuOverride|GpuAdapters|LocalPlayback|ThumbnailExtractor)\.kt|PlayerPage\.kt|PlaybackProblemDialog\.kt|LocalVideoDropHandler\.kt|LongPaths\.kt)$'
        Tests = @("$pkg.playback.EmbeddedPlaybackNativeTest", "$pkg.playback.ThumbnailExtractorNativeTest", "$pkg.playback.GpuAdaptersTest", "$pkg.VideoDropTest",
-                 "$pkg.automation.PlaybackAutomationTest") }
+                 "$pkg.automation.PlaybackAutomationTest", "$pkg.LongPathTest") }
     @{ Area = 'Motion interpolation / smoothing'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(playback/(Motion\w*|Smoothing|SmoothingSize|RecentDrops|WindowsDisplayAdapter)\.kt|SmoothingDialog\.kt)$|windows/tools/(build_motion\.py|open-svpflow-windows\.patch)$'
        Tests = @("$pkg.playback.MotionEngineTest", "$pkg.playback.SmoothingTest", "$pkg.playback.SmoothingSizeTest", "$pkg.playback.MotionNativeTest", "$pkg.automation.MotionAutomationTest") }
@@ -92,21 +92,25 @@ $rules = @(
        Tests = @("$pkg.FolderOrganizerTest", "$pkg.WindowsMediaIndexScaleTest", "$pkg.WindowsMediaIndexSafetyTest", "$pkg.VideoScanTest", "$pkg.HubBackNavigationTest",
                  "$pkg.ThumbnailWorkTest", "$pkg.playback.ThumbnailExtractorNativeTest", "$pkg.automation.LibraryAutomationTest", "$pkg.automation.SkyWingAutomationTest",
                  "$pkg.GridFocusTest", "$pkg.ActorPageTest", "$pkg.ActorCardsTest", "$pkg.CardMenusTest", "$pkg.PageViewsTest", "$pkg.CtrlWheelPageTest",
-                 "$pkg.VideoLengthsTest", "$pkg.PlaybackRecordsTest", "$pkg.automation.ActorAutomationTest") }
+                 "$pkg.VideoLengthsTest", "$pkg.PlaybackRecordsTest", "$pkg.automation.ActorAutomationTest", "$pkg.MappedDrivesTest", "$pkg.DriveStoresTest") }
     @{ Area = 'Actor pages'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(ActorPage|ActorCards|ActorStudio|CardMenus|PageViews|WatchedStore|NewVideos|PlaybackRecords|VideoLengths|QueueAdvance|ExplorerShow)\.kt$'
        Tests = @("$pkg.GridFocusTest", "$pkg.ActorPageTest", "$pkg.ActorCardsTest", "$pkg.CardMenusTest", "$pkg.PageViewsTest", "$pkg.CtrlWheelPageTest",
                  "$pkg.VideoLengthsTest", "$pkg.WatchedStoreTest", "$pkg.NewVideosTest", "$pkg.PlaybackRecordsTest", "$pkg.QueueAdvanceTest",
-                 "$pkg.automation.ActorAutomationTest") }
+                 "$pkg.automation.ActorAutomationTest", "$pkg.DriveStoresTest") }
     @{ Area = 'SMB / network shares'; Escalate = $false
-       Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(ShareHosts|WindowsShareBrowser|WindowsShareProfileStore|FilesScreen)\.kt$'
-       Tests = @("$pkg.WindowsShareBrowserTest", "$pkg.PortSettingsTest", "$pkg.automation.NetworkAndStabilityAutomationTest") }
+       Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(ShareHosts|WindowsShareBrowser|WindowsShareProfileStore|FilesScreen|network/\w+)\.kt$'
+       Tests = @("$pkg.WindowsShareBrowserTest", "$pkg.PortSettingsTest", "$pkg.ShareHostsTest", "$pkg.FilesScreenTest",
+                 "$pkg.AddDriveFlowTest", "$pkg.ConnectionCheckTest", "$pkg.DriveActionsTest", "$pkg.DriveAddressTest", "$pkg.DriveFinderTest",
+                 "$pkg.DriveForgetTest", "$pkg.DriveStoresTest", "$pkg.MappedDrivesTest", "$pkg.ReconnectTest", "$pkg.SavedDrivesTest",
+                 "$pkg.SmbConnectorTest", "$pkg.SmbErrorsTest", "$pkg.SmbStructLayoutTest",
+                 "$pkg.automation.NetworkAndStabilityAutomationTest", "$pkg.automation.AddDriveAutomationTest", "$pkg.automation.SmbLoopbackTest") }
     @{ Area = 'Settings'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(SettingsScreen|ArtworkSettingsPage)\.kt$'
        Tests = @("$pkg.HubBackNavigationTest", "$pkg.SettingsLibraryPageTest", "$pkg.automation.SkyWingAutomationTest", "$pkg.automation.LibraryAutomationTest") }
     @{ Area = 'Artwork / matching'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(artwork/.*|matching/.*|EmbeddedGoogleImages)\.kt$'
-       Tests = @("$pkg.ArtworkTest", "$pkg.matching.PerformerMatcherTest") }
+       Tests = @("$pkg.ArtworkTest", "$pkg.matching.PerformerMatcherTest", "$pkg.DriveStoresTest") }
     @{ Area = 'UI automation framework'; Escalate = $true
        Pattern = 'windows/src/test/(kotlin/com/skywing/desktop/automation/(SkyWingTestApp|AccessBridgeClient|ControlQuery|TestMedia)\.kt|java/.*)$'
        Tests = @() }
@@ -117,8 +121,8 @@ $rules = @(
 # Python build tools have their own unittest suite (windows/tools/test_*.py), run with the system Python.
 $toolTestsPattern = '^windows/tools/[^/]+\.py$'
 # Tests that open windows, go full screen or launch SkyWing. Everything else runs off screen.
-$focusTests = '^com\.skywing\.desktop\.(automation\..*|FullscreenWindowTest|AccessBridgeTreeTest|playback\.EmbeddedPlaybackNativeTest|playback\.MotionNativeTest|playback\.FrameSharingTeardownNativeTest)$'
-$nativeTests = '^com\.skywing\.desktop\.(automation\..*|FullscreenWindowTest|playback\.(EmbeddedPlaybackNativeTest|MotionNativeTest|ThumbnailExtractorNativeTest|FrameSharingTeardownNativeTest))$'
+$focusTests = '^com\.skywing\.desktop\.(automation\..*|FullscreenWindowTest|AccessBridgeTreeTest|LongPathTest|playback\.EmbeddedPlaybackNativeTest|playback\.MotionNativeTest|playback\.FrameSharingTeardownNativeTest)$'
+$nativeTests = '^com\.skywing\.desktop\.(automation\..*|FullscreenWindowTest|LongPathTest|playback\.(EmbeddedPlaybackNativeTest|MotionNativeTest|ThumbnailExtractorNativeTest|FrameSharingTeardownNativeTest))$'
 $ffmpegTests = '^com\.skywing\.desktop\.(automation\.MotionAutomationTest|playback\.(EmbeddedPlaybackNativeTest|MotionNativeTest))$'
 # The display state (refresh, Windows HDR, VRR range) is in the report; on-screen frame times
 # come from windows/tools/bench.ps1 -PresentMon. Neither shows how HDR looks or how smooth playback feels.
@@ -193,7 +197,7 @@ function Select-Tests([string[]]$changed) {
 function Test-Prerequisites([string[]]$tests, [string]$mode, [string]$mpv) {
     $needNative = ($mode -ne 'focused') -or [bool]($tests | Where-Object { $_ -match $nativeTests })
     $needFfmpeg = ($mode -ne 'focused') -or [bool]($tests | Where-Object { $_ -match $ffmpegTests })
-    $needLoopback = ($mode -ne 'focused') -or ($tests -contains "$pkg.automation.NetworkAndStabilityAutomationTest")
+    $needLoopback = ($mode -ne 'focused') -or ($tests -contains "$pkg.automation.NetworkAndStabilityAutomationTest") -or ($tests -contains "$pkg.LongPathTest")
     $checks = @()
     $checks += [pscustomobject]@{ Name = 'Windows x64'; Required = $true; Ok = ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64'); Detail = $env:PROCESSOR_ARCHITECTURE }
     $javaExe = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\java.exe' } else { 'java' }

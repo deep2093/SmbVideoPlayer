@@ -45,6 +45,21 @@ internal class VideoLengthStore(
         dirty = true
     }
 
+    /**
+     * Drops the lengths of [keys] and writes the file at once (with any length waiting to be written). False, and
+     * nothing written, when the file can't be read now.
+     */
+    fun forget(keys: Collection<String>): Boolean = synchronized(lock) {
+        val map = entries() ?: return false
+        var changed = false
+        keys.forEach { if (map.remove(it) != null) changed = true }
+        if (changed || dirty) {
+            dirty = true
+            write()
+        }
+        true
+    }
+
     fun flushIfDue(): Unit = synchronized(lock) {
         if (dirty && (lastWrite == Long.MIN_VALUE || now() - lastWrite >= WRITE_EVERY_MS)) write()
     }
