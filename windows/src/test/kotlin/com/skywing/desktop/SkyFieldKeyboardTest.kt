@@ -222,6 +222,19 @@ class SkyFieldKeyboardTest {
         assertEquals(1, keyboard.calls.count { it == "enter" })
     }
 
+    @Test fun pageSearchEnterCallsOnEnter() {
+        var entered = 0
+        val box = SearchBox().apply { open = true }
+        show {
+            var text by remember { mutableStateOf("") }
+            SearchButton(box, text, { text = it }, "Search here", modifier = Modifier.testTag("box"), onEnter = { entered++ })
+        }
+        compose.onNodeWithTag("box").requestFocus()
+        enter()
+        assertEquals(1, entered)
+        assertEquals(1, keyboard.calls.count { it == "enter" })
+    }
+
     private class RecordingKeyboard : TouchKeyboardControl {
         val calls = mutableListOf<String>()
         override val position: State<ScreenRect?> = mutableStateOf(null)

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import com.skywing.desktop.EnterAction
 import com.skywing.desktop.KeyboardDialogWindow
 import androidx.compose.ui.window.rememberDialogState
 import com.skywing.desktop.ColumnScrollbar
@@ -198,6 +199,9 @@ private fun StepBar(steps: List<AddStep>, current: AddStep) {
 private fun WhereStep(state: AddDriveDialogState, first: FocusRequester) {
     val c = LocalSkyTheme.current.colors
     val editing = state.editing
+    val others = remember { FocusRequester() }
+    // Enter goes on as the main button does (M5 spec 6.4); with the other addresses open, it moves to them first.
+    val goOn = EnterAction.Done(state.canGoOn, state::primary)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Label(ADDRESS)
         if (editing != null) {
@@ -205,7 +209,10 @@ private fun WhereStep(state: AddDriveDialogState, first: FocusRequester) {
             Hint(MAIN_ADDRESS_FIXED)
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SkyField(state.address, { state.address = it }, ADDRESS, Modifier.weight(1f).focusRequester(first))
+                SkyField(
+                    state.address, { state.address = it }, ADDRESS, Modifier.weight(1f).focusRequester(first),
+                    enter = if (state.othersOpen) EnterAction.Next(others) else goOn,
+                )
                 SkyButton(FIND, state::findDrives, enabled = !state.busy, primary = false)
             }
             Hint(state.addressProblem ?: ADDRESS_HELP, if (state.addressProblem != null) c.danger else c.textSecondary)
@@ -225,7 +232,7 @@ private fun WhereStep(state: AddDriveDialogState, first: FocusRequester) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Label(OTHERS)
             val field = if (editing != null) Modifier.fillMaxWidth().focusRequester(first) else Modifier.fillMaxWidth()
-            SkyField(state.others, { state.others = it }, OTHERS, field)
+            SkyField(state.others, { state.others = it }, OTHERS, field.focusRequester(others), enter = goOn)
             Hint(OTHERS_HELP)
         }
     }
@@ -246,17 +253,26 @@ private fun SignInStep(state: AddDriveDialogState, first: FocusRequester) {
         onSelect = { state.chooseKind(if (it == 0) SignInKind.GUEST else SignInKind.PASSWORD) },
     )
     state.signInNote?.let { Hint(it) }
+    val password = remember { FocusRequester() }
+    val domain = remember { FocusRequester() }
+    // Enter: username → password → domain (when Advanced is open), and the last one signs in (M5 spec 6.4).
+    val signIn = EnterAction.Done(state.canGoOn, state::primary)
     if (state.kind == SignInKind.PASSWORD) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Label(USERNAME)
-                SkyField(state.user, { state.user = it }, USERNAME, Modifier.fillMaxWidth().focusRequester(first))
+                SkyField(
+                    state.user, { state.user = it }, USERNAME, Modifier.fillMaxWidth().focusRequester(first),
+                    enter = EnterAction.Next(password),
+                )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Label(PASSWORD)
                 SkyField(
-                    state.password, { state.password = it }, PASSWORD, Modifier.fillMaxWidth(), secret = !state.showPassword,
+                    state.password, { state.password = it }, PASSWORD, Modifier.fillMaxWidth().focusRequester(password),
+                    secret = !state.showPassword,
                     trailing = { ShowPassword(state.showPassword) { state.showPassword = it } },
+                    enter = if (state.domainOpen) EnterAction.Next(domain) else signIn,
                 )
             }
         }
@@ -268,7 +284,7 @@ private fun SignInStep(state: AddDriveDialogState, first: FocusRequester) {
         if (state.domainOpen) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Label(DOMAIN)
-                SkyField(state.domain, { state.domain = it }, DOMAIN, Modifier.fillMaxWidth())
+                SkyField(state.domain, { state.domain = it }, DOMAIN, Modifier.fillMaxWidth().focusRequester(domain), enter = signIn)
             }
         }
     }
@@ -285,7 +301,10 @@ private fun ShareStep(state: AddDriveDialogState, first: FocusRequester) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Label(DRIVE_NAME)
-        SkyField(state.name, state::editName, DRIVE_NAME, Modifier.fillMaxWidth().focusRequester(first))
+        SkyField(
+            state.name, state::editName, DRIVE_NAME, Modifier.fillMaxWidth().focusRequester(first),
+            enter = EnterAction.Done(state.canGoOn, state::primary),
+        )
     }
     when (val problem = state.problem) {
         null -> Unit

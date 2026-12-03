@@ -1052,7 +1052,7 @@ private fun OwnPage(f: Folders) {
                     ),
                     primary = { PlayIconButton("Play all", { f.play(everything) }, enabled = everything.isNotEmpty()) },
                 ) {
-                    FolderSearchField(f.hub, search, "Search here")
+                    FolderSearchField(f.hub, search, "Search here", onEnter = { comeback.refocus.intValue++ })
                 }
             }
             if (folder.isEmpty && children.isEmpty()) {
@@ -1382,7 +1382,7 @@ private fun SetPage(f: Folders) {
                     ),
                     primary = { PlayIconButton("Play all", { f.play(videos) }, enabled = videos.isNotEmpty()) },
                 ) {
-                    FolderSearchField(f.hub, search, "Search here")
+                    FolderSearchField(f.hub, search, "Search here", onEnter = { comeback.refocus.intValue++ })
                 }
                 if (set.folders.isNotEmpty()) {
                     ReadsFromRow(set.folders, onRemove = { path ->

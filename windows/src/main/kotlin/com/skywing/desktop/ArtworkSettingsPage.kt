@@ -315,7 +315,8 @@ private fun OnlineMatching(
         Note(if (hasKey) "A key is saved, encrypted for your Windows account." else "No key saved. Get one from your StashDB account page.")
         SettingAnchor("stashdb-key") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SkyField(typed, { typed = it }, "API key", Modifier.weight(1f), secret = true)
+                // No main button of its own: Enter only closes the touch keyboard (M5 spec 6.4).
+                SkyField(typed, { typed = it }, "API key", Modifier.weight(1f), secret = true, enter = EnterAction.Done(true) {})
                 SkyButton("Save", {
                     hasKey = art.keys.save(typed)
                     onMessage(if (hasKey) "Key saved." else "The key couldn't be saved.")
@@ -327,7 +328,7 @@ private fun OnlineMatching(
         var endpoint by remember { mutableStateOf(s.customEndpoint) }
         Note("Optional: your own StashDB-compatible address (https). Empty uses stashdb.org.")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SkyField(endpoint, { endpoint = it }, "https://…/graphql", Modifier.weight(1f))
+            SkyField(endpoint, { endpoint = it }, "https://…/graphql", Modifier.weight(1f), enter = EnterAction.Done(true) {})
             SkyButton("Use", {
                 val text = endpoint.trim()
                 if (text.isEmpty() || EndpointPolicy.isAllowed(text)) {

@@ -1233,6 +1233,11 @@ internal fun NameDialog(
 ) {
     val theme = LocalSkyTheme.current
     var name by remember(initial) { mutableStateOf(initial) }
+    val canConfirm = name.isNotBlank()
+    val confirm = {
+        onConfirm(name.trim())
+        onDismiss()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.keyboardLift(),
@@ -1243,15 +1248,10 @@ internal fun NameDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (hint != null) Text(hint, color = theme.muted, style = MaterialTheme.typography.bodySmall)
-                SkyField(name, { name = it }, "Name", Modifier.fillMaxWidth())
+                SkyField(name, { name = it }, "Name", Modifier.fillMaxWidth(), enter = EnterAction.Done(canConfirm, confirm))
             }
         },
-        confirmButton = {
-            SkyButton(confirmLabel, onClick = {
-                onConfirm(name.trim())
-                onDismiss()
-            }, enabled = name.isNotBlank())
-        },
+        confirmButton = { SkyButton(confirmLabel, onClick = confirm, enabled = canConfirm) },
         dismissButton = { SkyButton("Cancel", onDismiss, primary = false) },
     )
 }

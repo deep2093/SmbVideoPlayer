@@ -16,7 +16,9 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -682,6 +684,30 @@ class AddDriveFlowTest {
     private fun role(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 
     /** The whole name a screen reader hears is [name]: a field's text, or every text merged into the node (final review F6). */
+    // --- Enter (M5 spec 6.4) ----------------------------------------------------------------------------------------
+
+    @Test
+    fun usernameEnterGoesToPassword() {
+        val s = state(CoroutineScope(Dispatchers.Unconfined), startAt = AddStep.SIGN_IN, address = "192.0.2.250")
+        compose.setContent { AddDriveContent(s, onClose = {}) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Username").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Password").assertIsFocused()
+        assertTrue(windows.attempts.isEmpty(), "Enter in the username doesn't sign in yet")
+    }
+
+    @Test
+    fun passwordEnterSignsInWhenItCan() {
+        val s = state(CoroutineScope(Dispatchers.Unconfined), startAt = AddStep.SIGN_IN, address = "192.0.2.250")
+        s.user = "test-user"
+        s.password = "not-a-secret"
+        compose.setContent { AddDriveContent(s, onClose = {}) }
+        compose.onNodeWithContentDescription("Password").requestFocus().performKeyInput { pressKey(Key.Enter) }
+        compose.waitForIdle()
+        assertEquals(1, windows.attempts.size, "Enter signed in, as Sign in and continue does")
+    }
+
     private fun named(name: String) = SemanticsMatcher("accessible name '$name'") {
         it.config.getOrNull(SemanticsProperties.EditableText)?.text == name ||
             it.config.getOrNull(SemanticsProperties.Text)?.map { text -> text.text } == listOf(name)

@@ -622,8 +622,15 @@ internal fun Modifier.backKeys(goBack: () -> Boolean, onKeyboardBack: () -> Unit
  * Esc clears what is typed and closes it before a second Esc goes back.
  */
 @Composable
-internal fun FolderSearchField(hub: HubState, box: SearchBox, placeholder: String, width: Dp = SEARCH_BOX_WIDTH) {
-    SearchButton(box, hub.query, { hub.query = it }, placeholder, width)
+internal fun FolderSearchField(
+    hub: HubState,
+    box: SearchBox,
+    placeholder: String,
+    width: Dp = SEARCH_BOX_WIDTH,
+    /** After Enter searched: the page's grid gives the first card in view the focus (`FocusComeback.refocus`). */
+    onEnter: () -> Unit = {},
+) {
+    SearchButton(box, hub.query, { hub.query = it }, placeholder, width, onEnter = onEnter)
 }
 
 /** Esc in a search field with [text] clears it and keeps the focus there; in an empty one Esc goes on to [backKeys]. */

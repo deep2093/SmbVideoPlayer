@@ -93,6 +93,8 @@ internal fun SearchButton(
     placeholder: String,
     width: Dp = SEARCH_BOX_WIDTH,
     modifier: Modifier = Modifier,
+    /** After Enter searched (the touch keyboard closes): a page with a grid gives the first card in view the focus. */
+    onEnter: () -> Unit = {},
 ) {
     val animate = LocalAnimationEffects.current
     val current by rememberUpdatedState(text)
@@ -143,6 +145,7 @@ internal fun SearchButton(
                     } else false
                 },
             leading = SkyIcon.Search,
+            enter = EnterAction.Search(onEnter),
         )
     } else {
         SkyIconButton(SkyIcon.Search, placeholder, { box.open() }, modifier.focusRequester(box.button))

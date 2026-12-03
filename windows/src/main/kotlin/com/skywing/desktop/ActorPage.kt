@@ -461,7 +461,7 @@ internal fun ActorPage(
                 if (hub.folderPage == page) {
                     Box(Modifier.onFocusChanged { comeback.focus(SelectionBarFocus, it.hasFocus) }) { VideoSelectionBar(f, page, shown) }
                 } else {
-                    SortBar(hub, page, search, add)
+                    SortBar(hub, page, search, add) { comeback.refocus.intValue++ }
                 }
                 TileGrid(
                     f.videoTiles(shown, page) { info.badges(it) }, grid, f.organizer, page, f.history, f.onPlay, Modifier.weight(1f),
@@ -577,7 +577,7 @@ internal fun LazyMenuButton(description: String, items: () -> List<MenuAction>) 
 
 /** The bar that stays above the grid: Newest / A–Z / Longest, Hide watched, the page's search, View and [add]. */
 @Composable
-private fun SortBar(hub: HubState, page: String, search: SearchBox, add: MenuAction?) {
+private fun SortBar(hub: HubState, page: String, search: SearchBox, add: MenuAction?, onEnter: () -> Unit) {
     val theme = LocalSkyTheme.current
     // One Tab stop (spec 5.10): Tab goes on to the grid; the arrows move along the bar. One line (canvas board 3):
     // when it is short of room, [add] moves into a ⋮.
@@ -593,7 +593,7 @@ private fun SortBar(hub: HubState, page: String, search: SearchBox, add: MenuAct
             },
             optional = listOfNotNull(add?.let { BarButton(it) }),
         ) {
-            FolderSearchField(hub, search, "Search here")
+            FolderSearchField(hub, search, "Search here", onEnter = onEnter)
         }
     }
 }
@@ -642,7 +642,8 @@ private fun ActorList(
             if (searching) {
                 SkyField(
                     query, { query = it }, "Search actors",
-                    Modifier.fillMaxWidth().focusRequester(field).onPreviewKeyEvent { event ->
+                    enter = EnterAction.Search(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(field).onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (event.key) {
                             Key.Enter, Key.NumPadEnter -> {

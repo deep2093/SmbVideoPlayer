@@ -534,7 +534,10 @@ private fun chooseImages(owner: java.awt.Dialog, multiple: Boolean): List<File> 
 @Composable
 private fun SearchRow(query: String, onQuery: (String) -> Unit, choices: List<String>, button: String, enabled: Boolean = true, onSearch: (String) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SkyField(query, onQuery, "Name", Modifier.weight(1f), leading = SkyIcon.Search)
+        SkyField(
+            query, onQuery, "Name", Modifier.weight(1f), leading = SkyIcon.Search,
+            enter = EnterAction.Search { if (enabled && query.isNotBlank()) onSearch(query) },
+        )
         SkyButton(button, { onSearch(query) }, enabled = enabled && query.isNotBlank(), icon = SkyIcon.Search)
     }
     if (choices.size > 1) {

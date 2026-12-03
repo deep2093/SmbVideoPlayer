@@ -64,6 +64,16 @@ internal fun RenameVideoDialog(file: File, rename: suspend (File, String) -> Fil
     var name by remember(file) { mutableStateOf(file.nameWithoutExtension) }
     var error by remember(file) { mutableStateOf<String?>(null) }
     var busy by remember(file) { mutableStateOf(false) }
+    val canRename = !busy && name.isNotBlank() && name.trim() != file.nameWithoutExtension
+    val renameNow = {
+        busy = true
+        scope.launch {
+            try { rename(file, name); onDismiss() }
+            catch (e: Exception) { error = e.message ?: "Could not rename this video." }
+            finally { busy = false }
+        }
+        Unit
+    }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         modifier = Modifier.keyboardLift(),
@@ -72,20 +82,14 @@ internal fun RenameVideoDialog(file: File, rename: suspend (File, String) -> Fil
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("This changes the actual file name. Its video extension stays the same.", style = MaterialTheme.typography.bodySmall)
-                SkyField(name, { name = it; error = null }, "File name", Modifier.fillMaxWidth())
+                SkyField(
+                    name, { name = it; error = null }, "File name", Modifier.fillMaxWidth(),
+                    enter = EnterAction.Done(canRename, renameNow),
+                )
                 error?.let { Text(it, color = theme.accent, style = MaterialTheme.typography.bodySmall) }
             }
         },
-        confirmButton = {
-            SkyButton("Rename", {
-                busy = true
-                scope.launch {
-                    try { rename(file, name); onDismiss() }
-                    catch (e: Exception) { error = e.message ?: "Could not rename this video." }
-                    finally { busy = false }
-                }
-            }, enabled = !busy && name.isNotBlank() && name.trim() != file.nameWithoutExtension)
-        },
+        confirmButton = { SkyButton("Rename", renameNow, enabled = canRename) },
         dismissButton = { SkyButton("Cancel", onDismiss, enabled = !busy, primary = false) },
     )
 }
