@@ -1,0 +1,197 @@
+package com.skywing.desktop.platform
+
+import com.skywing.desktop.platform.FocusCause.FINGER
+import com.skywing.desktop.platform.FocusCause.KEY
+import com.skywing.desktop.platform.FocusCause.MOUSE
+import java.awt.Frame
+import java.util.prefs.Preferences
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+
+/**
+ * The touch keyboard service (spec 6.1–6.2, 6.5): when it opens and closes as boxes get and lose the cursor, the 150 ms
+ * grace between boxes, the poll that runs only while a box has the cursor, and the password scope. Windows is played
+ * back; time is the test's.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TouchKeyboardTest {
+    private val node = Preferences.userRoot().node("com/skywing/desktop/test-touch-" + System.nanoTime())
+    private val main = Frame()
+    private val dialog = Frame()
+
+    @AfterTest fun cleanUp() {
+        node.removeNode()
+        main.dispose()
+        dialog.dispose()
+    }
+
+    private fun TestScope.keyboard(windows: FakeKeyboardWindows, handheld: Boolean = false) = TouchKeyboard(
+        scope = backgroundScope,
+        windows = windows,
+        preferences = KeyboardPreferences(node),
+        handheld = { HandheldFacts(handheld, handheld, handheld, null) },
+        handleOf = { if (it === main) MAIN else DIALOG },
+        focusHandle = { FOCUS },
+        worker = StandardTestDispatcher(testScheduler),
+        opener = KeyboardOpener(windows, now = { 0L }, pause = {}),
+    )
+
+    private val FakeKeyboardWindows.shows get() = calls.count { it == "tryShow" }
+    private val FakeKeyboardWindows.hides get() = calls.count { it == "tryHide" }
+
+    @Test fun aFingerOpensIt() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows)
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        assertEquals(1, windows.shows)
+        advanceTimeBy(250)
+        runCurrent()
+        assertNotNull(keyboard.position.value)
+    }
+
+    @Test fun boxToBoxKeepsItOpen() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows)
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        keyboard.lostCursor()
+        advanceTimeBy(100)
+        keyboard.gotCursor(main, FINGER, secret = true)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(0, windows.hides)
+    }
+
+    @Test fun leavingClosesAfter150ms() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows)
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        keyboard.lostCursor()
+        advanceTimeBy(149)
+        runCurrent()
+        assertEquals(0, windows.hides)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(1, windows.hides)
+        val reads = windows.reads
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(reads, windows.reads, "nothing polls once no box has the cursor")
+    }
+
+    @Test fun pressInTheFocusedBoxReopens() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows)
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        keyboard.enterUsed()
+        runCurrent()
+        assertEquals(1, windows.hides)
+        keyboard.pressedInBox(main, FINGER)
+        runCurrent()
+        assertEquals(2, windows.shows)
+    }
+
+    @Test fun aBoxInAnotherWindowKeepsItAfterTheDialogGoes() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows)
+        keyboard.gotCursor(dialog, FINGER, secret = false)
+        runCurrent()
+        keyboard.windowGone(dialog)
+        advanceTimeBy(100)
+        keyboard.gotCursor(main, KEY, secret = false)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(0, windows.hides)
+
+        val alone = FakeKeyboardWindows()
+        val other = keyboard(alone)
+        other.gotCursor(dialog, FINGER, secret = false)
+        runCurrent()
+        other.windowGone(dialog)
+        advanceTimeBy(150)
+        runCurrent()
+        assertEquals(1, alone.hides)
+    }
+
+    @Test fun windowGoneClosesOnlyOurs() = runTest {
+        val users = FakeKeyboardWindows().apply { open = true }
+        val keyboard = keyboard(users)
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        keyboard.windowGone(main)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(emptyList(), users.calls.filter { it == "tryHide" || it.startsWith("toggle") })
+
+        val ours = FakeKeyboardWindows()
+        val second = keyboard(ours)
+        second.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        second.windowGone(main)
+        advanceTimeBy(150)
+        runCurrent()
+        assertEquals(1, ours.hides)
+    }
+
+    @Test fun neverStopsOpeningButStillClosesOurs() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows)
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        KeyboardPreferences(node).setSetting(KeyboardSetting.NEVER)
+        keyboard.lostCursor()
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        assertEquals(1, windows.shows)
+        keyboard.lostCursor()
+        advanceTimeBy(150)
+        runCurrent()
+        assertEquals(1, windows.hides)
+    }
+
+    @Test fun passwordScopeFollowsTheBox() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows)
+        keyboard.gotCursor(main, FINGER, secret = true)
+        runCurrent()
+        keyboard.secretChanged(false)
+        runCurrent()
+        keyboard.secretChanged(true)
+        runCurrent()
+        keyboard.lostCursor()
+        runCurrent()
+        assertEquals(
+            listOf("scope($FOCUS, true)", "scope($FOCUS, false)", "scope($FOCUS, true)", "scope($FOCUS, false)"),
+            windows.calls.filter { it.startsWith("scope") },
+        )
+    }
+
+    @Test fun mouseOpensOnlyOnAHandheld() = runTest {
+        val laptop = FakeKeyboardWindows()
+        keyboard(laptop, handheld = false).gotCursor(main, MOUSE, secret = false)
+        runCurrent()
+        assertEquals(0, laptop.shows)
+
+        val handheld = FakeKeyboardWindows()
+        keyboard(handheld, handheld = true).gotCursor(main, MOUSE, secret = false)
+        runCurrent()
+        assertEquals(1, handheld.shows)
+    }
+
+    private companion object {
+        const val MAIN = 11L
+        const val DIALOG = 22L
+        const val FOCUS = 77L
+    }
+}
