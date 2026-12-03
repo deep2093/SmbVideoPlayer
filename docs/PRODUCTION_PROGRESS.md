@@ -1,8 +1,8 @@
 # SkyWing Windows: production progress and handover
 
-Updated 2026-12-02, at the end of M4 (network drives). Windows app only (`windows/`); the Android app (`app/`) is not
-covered here. Earlier milestone results: `windows/docs/modernise/M0-RESULTS.md` to `M2-RESULTS.md` and
-`M4-RESULTS.md`. The milestone order, brief and prompts: `windows/docs/modernise/`.
+Updated 2026-12-04, at the end of M5 Part 1 (the touch keyboard). Windows app only (`windows/`); the Android app
+(`app/`) is not covered here. Earlier milestone results: `windows/docs/modernise/M0-RESULTS.md` to `M2-RESULTS.md`,
+`M4-RESULTS.md` and `M5-RESULTS.md` (Part 1 so far). The milestone order, brief and prompts: `windows/docs/modernise/`.
 
 ## How each phase runs (owner, 2026-12-01)
 
@@ -50,8 +50,8 @@ order and M8–M10 by priority).
 
 | Phase | Prompt file | Notes |
 |---|---|---|
-| M4 network drives | `04-M4-network-drive.md` | done, awaiting the owner's hand checks; see `M4-RESULTS.md` |
-| M5 handhelds | `05-M5-handhelds.md` | next; OneXPlayer 3 only |
+| M4 network drives | `04-M4-network-drive.md` | done; owner tested it 2026-12-03; draft PR #24; see `M4-RESULTS.md` |
+| M5 handhelds | `05-M5-handhelds.md` | in progress, OneXPlayer 3 only: Part 1 (touch keyboard) done; Part 2 (game controller) next, then Part 3 (low-end PCs); see `M5-RESULTS.md` |
 | M6 the new player | `06-M6-player.md` | |
 | M7 tests, release, licences | `07-M7-tests-release-licences.md` | merges the whole PR stack (#4–#23 and newer), including the gap between #13 and #17; needs the owner |
 | M8 Android parity and backup | `08-M8-android-parity.md` | Android changes need the owner's yes |
@@ -80,35 +80,53 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
 | Next build, Part 2 | `feature/windows-next-build-part2` | #21 | draft, head 6656c9c | full PASS 833/0/0 |
 | Next build, Part 3 | `feature/windows-next-build-part3` | #22 | draft, head 3c8b201 | full PASS 872/0/0 |
 | Small batch | `feature/windows-small-batch` | #23 | draft, head 2b270ee | full PASS 954/0/0 at 036de3b; CI `windows-x64` pass |
-| M4 network drives | `feature/windows-m4-network-drive` | none yet (not pushed) | local, on top of the small batch | full PASS 1173/0/0 at 89c7cde (2026-12-02); `M4-RESULTS.md` |
+| M4 network drives | `feature/windows-m4-network-drive` | #24 | draft, head 6c87a43 | full PASS 1173/0/0 at 89c7cde (2026-12-02); `M4-RESULTS.md` |
+| M5 handhelds, Part 1 | `feature/windows-m5-handhelds` | none yet (not pushed) | local, on top of M4 (6c87a43) | full PASS 1239/0/0 at 398ac7e (2026-12-04); `M5-RESULTS.md` |
 
-## This phase: M4 network drives, completed
+## This phase: M5 handhelds, Part 1 (the touch keyboard) done
 
-Design `docs/superpowers/specs/2026-12-02-m4-add-network-drive-design.md` (6412bd2), plan
-`docs/superpowers/plans/2026-12-02-m4-add-network-drive.md` (2114855), report `windows/docs/modernise/M4-RESULTS.md`
-(what changed, tests, hand checks, 61 decisions made during the build, 91 deferred minors).
+Scope agreed with the owner (2026-12-03):
 
-- **Items 1–4 of the owner's list:** example addresses instead of real ones (e489209, 59b91b0); the "Found on this PC"
-  note (d2232e3); merging waits for M7 (owner, 2026-12-01); playing from a drive that can't be found no longer hangs
-  (674c3dc).
-- **Item 5 (moved drives) was built, then replaced** by the owner's later design: Replace or Keep both. Its code (Change
-  address, the "moved drive" offer, join, `share-moves.json`) was removed in Task 1.
-- **The Add network drive dialog** (Where, Sign in, Choose share, New or replace): Windows sign-in, Guest, or Username
-  and password; Find drives; Other addresses; Check connection with a plain report; Edit; Remove; Replace (the old
-  drive and all its data go, after a confirmation that counts them) or Keep both; "Found on this PC" with "Add Y:".
-- **Passwords** go only into Windows Credential Manager, in entries SkyWing marks as its own. SkyWing never deletes an
-  entry it didn't write, and never cancels a connection it didn't make.
-- **At start** SkyWing reconnects saved drives once in the background; a drive that needs signing in says so, and Open
-  or Check connection opens the dialog at Sign in.
-- **Long paths** (over 260 characters) scan, play, get pictures and keep their place.
-- **Tests:** full verify PASS at 89c7cde, 1173 tests, 0 failed, 0 skipped, 132 classes (24 min); the dialog's automation
-  test 5/5, the loopback sign-in test 4/4, the long-path test 7/7; isolation clean. A whole-branch review and one fix
-  wave (F1–F9, 565d9e4..89c7cde) came before it.
-- **Tool notes:** (a) a focused `verify.ps1` run with `-Base` set before a commit that deleted test classes still maps
-  those classes and reports them as "did not run", so it says FAIL although every existing test passed; the full run is
-  binding then. (b) A focused run after a change to `windows/src/main/kotlin/com/skywing/desktop/network/*.kt` also
-  runs `SmbLoopbackTest`, which makes the owner-approved loopback actions (one failed sign-in as `test-user`, one guest
-  sign-in, one temporary Credential Manager entry for `skywing-m4-test.invalid`, deleted again).
+- **Part 1:** the touch keyboard.
+- **Part 2:** the game controller, and typing with it.
+- **Part 3:** low-end PCs instead of handhelds.
+  - Full / Balanced / Light from the hardware, the power state and measured smoothness.
+  - Settings › Performance with Automatic / Light / Full and a reason line; Light only makes things cheaper.
+  - One rule replaces `thumbnailWorkers` / `MotionQuality.startFor` / `PictureMemory`.
+  - EcoQoS while minimised and idle, never while playing.
+  - The level and its reason go in the playback report; smoothing turns off below 30% battery.
+
+Player gestures stay in M6.
+
+Part 1 documents: design `docs/superpowers/specs/2026-12-04-m5-touch-keyboard-design.md` (b45468d), plan
+`docs/superpowers/plans/2026-12-04-m5-touch-keyboard.md` (cc99509), report `windows/docs/modernise/M5-RESULTS.md`
+(what changed, tests, 13 hand checks, 25 decisions, 9 deferred minors).
+
+- **When it opens** (owner: "option 2"):
+  - A finger or pen tap on a text box opens Windows' touch keyboard.
+  - A mouse click opens it only on a handheld: touch, tablet posture, and a controller or a screen under 10 inches.
+  - Keys never open it.
+  - Settings › Touch and controller › Show touch keyboard: Automatic / Always / Never.
+- **How it opens** (approach B, from the OneXPlayer check):
+  1. `TryShow` first, confirmed only by the keyboard's position.
+  2. A guarded `ITipInvocation` toggle as the backup.
+  3. The way that worked is remembered.
+  SkyWing only closes a keyboard it opened. All Windows calls run on one thread of its own.
+- **Closes** 150 ms after the last box loses the cursor, when its window or dialog closes, is minimised or loses the
+  focus, on an Enter that searches or submits, and at exit.
+- **Boxes stay visible:**
+  - A box under the floating keyboard scrolls above it.
+  - A docked keyboard gives the page room.
+  - In-window dialogs move up; the Add drive and Change cover windows move up, shrink below their minimum if needed, and
+    go back.
+- **Enter in every box** (Search, Next, Done). Password boxes tell Windows they hold a password.
+- **Tests:** full verify PASS at 398ac7e (2026-12-04, 25 min), 1239 tests, 0 failed, 0 skipped, 140 classes; isolation
+  clean. Before it, a whole-branch review (0 critical, 6 important) and one fix wave (5d763e3..398ac7e), each fix with
+  a test that failed first.
+- **Hand checks open** (none done yet; `M5-RESULTS.md` section 4): every box by finger on the OneXPlayer 3, Add drive
+  above the keyboard and back, Show password, password suggestions, the first tap after a reboot, Always and Never,
+  closing SkyWing with its keyboard open, the log's "documented"/"backup" line; on the laptop, the mouse and keys never
+  open it.
 
 ### Standing decisions from earlier phases (keep them)
 
@@ -133,6 +151,9 @@ Design `docs/superpowers/specs/2026-12-02-m4-add-network-drive-design.md` (6412b
 
 ### Unresolved and deferred
 
+- **M5 Part 1:** 9 small points are listed in `M5-RESULTS.md` section 8 (none blocks the part). The worst: the
+  page room for a docked keyboard redraws the page shell on each frame of its 200 ms animation, and dialog windows
+  don't track the input in use themselves.
 - **M4:** 91 small points are listed in `M4-RESULTS.md` section 8 (none blocks the phase). Not built, by decision: spec
   5.2's "a This PC folder on a mapped drive letter becomes that whole share" ("Add Y:" gives the same result); Keep and
   Replace on a real share are not automated (hand checks); a reconnect can't cancel a connection SkyWing made in an
@@ -150,34 +171,66 @@ Design `docs/superpowers/specs/2026-12-02-m4-add-network-drive-design.md` (6412b
 - **Later phases:** the smart-names experiment (Part 4) moves to the end of the last phase, before beta. Ideas for after
   the phases wait for beta testing.
 
-## Context for the next phase: M5, handhelds
+## Context for the next part: M5 Part 2, the game controller
 
-- Brief: `windows/docs/modernise/prompts/05-M5-handhelds.md` and, in `windows/docs/modernise/SkyWing-PC-modernise-plan.md`,
-  sections 8.1–8.3 and 6.6, and findings B14 and B26. Two lines of the M5 prompt are out of date: work on a new branch
-  made from the M4 branch (not `feature/windows-modern-pc`), and handheld checks run on the OneXPlayer 3 only.
-- The owner decides M5's scope at the start of the session; don't build before asking (owner rule).
-- Practical notes: never run two Gradle runs in one worktree at once. A fresh worktree has no staged libmpv: put the
-  pinned one in `windows/build/native-resources/windows` (see `TESTING-POLICY.md` and `FULLSCREEN-REGRESSION.md`) and
-  check its hash before the full verify (`m4-work` has it). Some files are stored with CRLF line endings in the index
-  (`git ls-files --eol`); keep them that way.
+- **Brief:**
+  - `windows/docs/modernise/prompts/05-M5-handhelds.md`;
+  - in `windows/docs/modernise/SkyWing-PC-modernise-plan.md`: sections 8.1–8.3 and 6.6, and findings B14 and B26;
+  - the scope above.
 
-## Exact starting point for M5
+  Two lines of the M5 prompt are out of date: the branch is `feature/windows-m5-handhelds` (made from M4, not
+  `feature/windows-modern-pc`), and handheld checks run on the OneXPlayer 3 only.
+- **Part 2 is the game controller and typing with it.** Its settings go on the Settings page "Touch and controller",
+  which Part 1 made. Part 1's spec (section 9) names an on-screen keyboard of SkyWing's own as the last fallback, if
+  Windows' backup ever stops working. Discuss Part 2's scope with the owner before building (owner rule); Part 3 comes
+  after it.
+- **What Part 1 gives Part 2:**
+  - `platform/WindowsHandheld.read()` already says whether an XInput controller is connected.
+  - `FocusCause` has KEY / FINGER / MOUSE; a controller would be a new cause.
+  - `SkyField`'s `EnterAction` (Search / Next / Done) is how a box says what its "confirm" does.
+- **Practical notes:**
+  - Never run two Gradle runs in one worktree at once.
+  - A fresh worktree has no staged libmpv: copy the pinned one into `windows/build/native-resources/windows` and check its
+    hash before the full verify. This worktree and `m4-work` have it. See `TESTING-POLICY.md` and
+    `FULLSCREEN-REGRESSION.md`.
+  - Some files are stored with CRLF line endings in the index (`git ls-files --eol`); keep them that way.
+  - **Two `verify.ps1` quirks:**
+    1. A focused run with `-Base` set before a commit that deleted test classes still maps those classes and says FAIL;
+       the full run is binding then.
+    2. A change to `network/*.kt` also runs `SmbLoopbackTest`, with its owner-approved loopback actions: one failed
+       sign-in as `test-user`, one guest sign-in, and one temporary Credential Manager entry for
+       `skywing-m4-test.invalid`, deleted again.
 
-1. Worktree `m4-work` (`git worktree list`), branch `feature/windows-m4-network-drive`. Its head is the commit
-   "M4: Add network drive results and handover", on top of 89c7cde (the verified code). That commit changes documents
-   only, so the full verify at 89c7cde still stands. The working tree is clean.
-2. Nothing on this branch is pushed, and there is no M4 PR. PRs stay drafts until M7; pushing needs the owner's
-   "push" (then a draft PR on top of #23 with Auto-fix on).
-3. For M5, make a new branch from this commit (name it with the owner, for example `feature/windows-m5-handhelds`) and
-   a new worktree if the owner wants one. Don't start M5 work before the owner confirms the phase and its scope.
-4. Open for the owner (hand checks from `M4-RESULTS.md` section 4, none yet done): on this PC, the dialog at each size,
-   100–200% scaling, keyboard order, NVDA, all themes and over a playing video; Remember password in Edit and sign in
-   again; reconnect at start; long-path videos (and smoothing on one); item 4's play from a switched-off drive. On a real
-   NAS: add, Keep, Replace (including keeping the old name and the taken-name message), Remove, other addresses, guest,
-   and a NAS that falls back to guest. On the OneXPlayer 3: the dialog and Network shares by touch, reconnect after
-   sleep, long-path videos. Any code change after 89c7cde needs a new full verify.
+## Exact starting point for M5 Part 2
 
-## Start prompt for the next session (M5)
+1. **Where:** worktree `.claude/worktrees/m5-handhelds-076899` (`git worktree list`), branch
+   `feature/windows-m5-handhelds`, made from the M4 branch at 6c87a43. Its head is the commit
+   "M5: Part 1 results and handover", on top of 398ac7e (the verified code). That commit changes documents only, so the
+   full verify at 398ac7e (1239 tests, 0 failed, 0 skipped) still stands. The working tree is clean.
+2. **Nothing on this branch is pushed**, and there is no M5 PR. PRs stay drafts until M7. Pushing needs the owner's
+   "push"; then open a draft PR on top of #24 (`feature/windows-m4-network-drive`) with Auto-fix on.
+3. **Open for the owner, Part 1** (hand checks from `windows/docs/modernise/M5-RESULTS.md` section 4, none done yet):
+   - on the OneXPlayer 3, by finger: every box opens the keyboard and is never hidden by it; Enter's Search, Next and
+     Done; Add network drive moving above the keyboard and back; Show password; password suggestions off, also after
+     leaving and coming back; the first tap after a reboot; the controller's mouse-mode click; Always and Never; dragging
+     the keyboard; closing SkyWing with the keyboard open; the log's "documented" or "backup" line;
+   - on the laptop: the mouse and hardware keyboard never open it, and Enter works.
 
-> Phase: M5 handhelds. Read CLAUDE.md, docs/PRODUCTION_PROGRESS.md and windows/docs/modernise/prompts/05-M5-handhelds.md.
-> Continue this phase only, following "How each phase runs" and "Exact starting point" in PRODUCTION_PROGRESS.md.
+   To get a build onto the OneXPlayer 3, ask the owner: a local MSI or CI after "push".
+4. **Open for the owner, M4** (hand checks from `M4-RESULTS.md` section 4, none done yet):
+   - on this PC: the dialog at each size, 100–200% scaling, keyboard order, NVDA, all themes and over a playing video;
+     Remember password in Edit and sign in again; reconnect at start; long-path videos (and smoothing on one); item 4's
+     play from a switched-off drive;
+   - on a real NAS: add, Keep, Replace (including keeping the old name and the taken-name message), Remove, other
+     addresses, guest, and a NAS that falls back to guest;
+   - on the OneXPlayer 3: the dialog and Network shares by touch, reconnect after sleep, long-path videos.
+5. **Don't start Part 2 before the owner confirms it and its scope.** Any code change after 398ac7e needs a new full
+   verify.
+
+## Start prompt for the next session (M5 Part 2)
+
+> Phase: M5 handhelds, Part 2 (game controller). Read CLAUDE.md, docs/PRODUCTION_PROGRESS.md,
+> windows/docs/modernise/prompts/05-M5-handhelds.md and windows/docs/modernise/M5-RESULTS.md. Work in the worktree
+> `.claude/worktrees/m5-handhelds-076899` on `feature/windows-m5-handhelds`. Continue Part 2 only, following
+> "How each phase runs" and "Exact starting point for M5 Part 2" in PRODUCTION_PROGRESS.md. Confirm Part 2's scope
+> with the owner before building.
