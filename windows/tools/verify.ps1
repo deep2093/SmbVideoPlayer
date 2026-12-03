@@ -86,7 +86,12 @@ $rules = @(
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(SkyUi|SkyTheme|AdaptiveTheme|SkyIcons|GridSelection)\.kt$'
        Tests = @("$pkg.AccessibilitySemanticsTest", "$pkg.SkyUiLogicTest", "$pkg.AccessBridgeTreeTest", "$pkg.automation.SkyWingAutomationTest",
                  "$pkg.GridFocusTest", "$pkg.ActorPageTest", "$pkg.ActorCardsTest", "$pkg.CardMenusTest", "$pkg.PageViewsTest", "$pkg.CtrlWheelPageTest",
-                 "$pkg.automation.ActorAutomationTest") }
+                 "$pkg.automation.ActorAutomationTest", "$pkg.SkyFieldKeyboardTest") }
+    @{ Area = 'Touch keyboard'; Escalate = $false
+       Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(platform/\w+|KeyboardAware|TouchSettingsPage|SearchBox)\.kt$'
+       Tests = @("$pkg.platform.KeyboardRulesTest", "$pkg.platform.KeyboardOpenerTest", "$pkg.platform.KeyboardPlacementTest", "$pkg.platform.TouchKeyboardTest",
+                 "$pkg.platform.KeyboardWindowsNativeTest", "$pkg.SkyFieldKeyboardTest", "$pkg.KeyboardAwareTest", "$pkg.TouchSettingsPageTest",
+                 "$pkg.AddDriveFlowTest", "$pkg.SettingsSearchTest", "$pkg.SettingsStructureTest") }
     @{ Area = 'Library'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(LibraryModel|LibrarySync|LocalFolderLibrary|VideoFiles|WindowsLibraryData|VideosScreen|VideoViews|FoldersScreen|FolderOrganizer|FolderPickers|Thumbnails|ThumbnailWork|PowerSource|Covers|VideoRename|ChangeCoverDialog)\.kt$'
        Tests = @("$pkg.FolderOrganizerTest", "$pkg.WindowsMediaIndexScaleTest", "$pkg.WindowsMediaIndexSafetyTest", "$pkg.VideoScanTest", "$pkg.HubBackNavigationTest",
