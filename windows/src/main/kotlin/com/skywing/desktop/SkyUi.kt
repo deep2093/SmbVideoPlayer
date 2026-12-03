@@ -518,13 +518,16 @@ internal fun SkyField(
     secret: Boolean = false,
     /** Shown at the end of the box (a key hint, a Clear button). */
     trailing: (@Composable () -> Unit)? = null,
+    /** What Enter does (M5 spec 6.4); null leaves Enter to the caller as before. */
+    enter: EnterAction? = null,
 ) {
     val theme = LocalSkyTheme.current
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         // The bridge names a text field by what is typed in it, so the placeholder becomes its description.
-        modifier = modifier.semantics { contentDescription = placeholder },
+        // The touch keyboard's part goes first, so a caller's own Enter handling still sees a search.
+        modifier = Modifier.touchKeyboardBox(secret, enter).then(modifier).semantics { contentDescription = placeholder },
         singleLine = true,
         visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         shape = RoundedCornerShape(SkyRadius.control),
