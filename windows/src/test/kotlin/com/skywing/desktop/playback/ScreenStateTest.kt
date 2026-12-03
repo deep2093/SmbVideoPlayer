@@ -28,6 +28,15 @@ class ScreenStateTest {
 
     private fun block(vararg bytes: Int) = bytes
 
+    /** M5 Part 1: the built-in screen's size (EDID bytes 21 and 22, in centimetres) tells a handheld. */
+    @Test
+    fun edidSizeIsInCentimetres() {
+        val edid = base().also { it[21] = 19; it[22] = 12 }
+        assertEquals(19 to 12, Edid.sizeCm(edid))
+        assertNull(Edid.sizeCm(base().also { it[22] = 12 }))
+        assertNull(Edid.sizeCm(ByteArray(128).also { it[21] = 19; it[22] = 12 }), "not an EDID")
+    }
+
     /** A CTA-861 extension holding [blocks] as its data block collection. */
     private fun cta(vararg blocks: IntArray): ByteArray {
         val extension = ByteArray(128)

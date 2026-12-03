@@ -60,6 +60,17 @@ internal object Edid {
 
     private fun ByteArray.u(i: Int): Int = if (i in indices) this[i].toInt() and 0xFF else 0
 
+    /** The screen's width and height in centimetres (base block bytes 21 and 22); null when either is 0 or it isn't an EDID. */
+    fun sizeCm(edid: ByteArray): Pair<Int, Int>? {
+        if (edid.size < 128 || !edid.copyOf(8).contentEquals(HEADER)) return null
+        val width = edid.u(21)
+        val height = edid.u(22)
+        return if (width > 0 && height > 0) width to height else null
+    }
+
+    /** [sizeCm] of the monitor at [devicePath], read as [read] reads it; null when it can't be read. */
+    fun readSizeCm(devicePath: String): Pair<Int, Int>? = bytes(devicePath)?.let(::sizeCm)
+
     fun parse(edid: ByteArray): EdidRefresh {
         if (edid.size < 128 || !edid.copyOf(8).contentEquals(HEADER)) return EdidRefresh(null, null)
         val found = mutableListOf<VrrRange>()
@@ -165,15 +176,18 @@ internal object Edid {
     private const val BINARY_ONLY = 0x00000008 // RRF_RT_REG_BINARY
 
     /** The monitor's EDID as Windows keeps it (read-only); nothing when it can't be read. */
-    fun read(devicePath: String): EdidRefresh = runCatching {
-        val key = registryKey(devicePath) ?: return@runCatching EdidRefresh(null, null)
-        val api = advapi ?: return@runCatching EdidRefresh(null, null)
+    fun read(devicePath: String): EdidRefresh = bytes(devicePath)?.let(::parse) ?: EdidRefresh(null, null)
+
+    /** The monitor's EDID bytes from the registry (read-only); null when they can't be read. */
+    private fun bytes(devicePath: String): ByteArray? = runCatching {
+        val key = registryKey(devicePath) ?: return@runCatching null
+        val api = advapi ?: return@runCatching null
         Memory(4096).use { buffer ->
             val size = IntByReference(buffer.size().toInt())
             val status = api.RegGetValueW(LOCAL_MACHINE, WString(key), WString("EDID"), BINARY_ONLY, null, buffer, size)
-            if (status == 0) parse(buffer.getByteArray(0, size.value)) else EdidRefresh(null, null)
+            if (status == 0) buffer.getByteArray(0, size.value) else null
         }
-    }.getOrDefault(EdidRefresh(null, null))
+    }.getOrNull()
 }
 
 /** Whether a screen shows HDR now, and the Windows packet that said so. Null: nothing reported it. */
