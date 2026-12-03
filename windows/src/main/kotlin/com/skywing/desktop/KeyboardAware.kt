@@ -25,12 +25,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogState
 import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.DialogWindowScope
-import com.skywing.desktop.platform.DialogLift
+import com.skywing.desktop.platform.DialogKeeper
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import com.skywing.desktop.platform.ScreenRect
 import com.skywing.desktop.platform.coverIn
-import com.skywing.desktop.platform.dialogAbove
 import com.skywing.desktop.platform.pageSpace
 import java.awt.GraphicsConfiguration
 import java.awt.Rectangle
@@ -299,18 +298,15 @@ internal fun Modifier.keyboardLift(): Modifier {
 @Composable
 internal fun KeepDialogAboveKeyboard(window: Window) {
     val position = LocalTouchKeyboard.current.position.value
-    val lift = remember(window) { DialogLift() }
+    val keeper = remember(window) { DialogKeeper(window) }
     LaunchedEffect(window, position) {
         if (position == null || position.isEmpty) {
-            lift.restore(window.bounds)?.let { window.bounds = it }
+            keeper.back()
             return@LaunchedEffect
         }
         val config = window.graphicsConfiguration ?: return@LaunchedEffect
         val scale = config.defaultTransform.scaleX.toFloat()
-        val current = window.bounds
-        val placed = dialogAbove(current, workArea(config), (position.top / scale).roundToInt()) ?: return@LaunchedEffect
-        lift.lifted(current, placed)
-        window.bounds = placed
+        keeper.above((position.top / scale).roundToInt(), workArea(config))
     }
 }
 

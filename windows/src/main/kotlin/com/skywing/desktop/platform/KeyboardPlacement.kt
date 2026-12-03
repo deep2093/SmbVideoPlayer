@@ -1,6 +1,8 @@
 package com.skywing.desktop.platform
 
+import java.awt.Dimension
 import java.awt.Rectangle
+import java.awt.Window
 
 /**
  * The touch keyboard as one window sees it, in that window's content units (AWT user space, which is dp): its top and
@@ -71,6 +73,46 @@ internal class DialogLift {
         original = null
         placed = null
         return back
+    }
+}
+
+/**
+ * Moves a dialog window above the keyboard and back (spec 6.3), on the event thread. While it is lifted its own minimum
+ * height is lowered, so it really gets shorter (Windows would keep it at its minimum and leave the buttons under the
+ * keyboard); the minimum comes back with the window.
+ */
+internal class DialogKeeper(private val window: Window) {
+    private val lift = DialogLift()
+    private var lowered = false
+    /** The window's own minimum while it is lowered; null when it had none set. */
+    private var ownMinimum: Dimension? = null
+
+    /** Above a keyboard whose top is at [keyboardTop], inside [workArea] (user space). */
+    fun above(keyboardTop: Int, workArea: Rectangle) {
+        val current = window.bounds
+        val placed = dialogAbove(current, workArea, keyboardTop) ?: return
+        val minimum = window.minimumSize
+        if (placed.height < minimum.height) {
+            if (!lowered) {
+                ownMinimum = if (window.isMinimumSizeSet) Dimension(minimum) else null
+                lowered = true
+            }
+            window.minimumSize = Dimension(minimum.width, placed.height)
+        }
+        window.bounds = placed
+        // Where Windows really put it, so the way back recognises it.
+        lift.lifted(current, window.bounds)
+    }
+
+    /** Back where it was, unless the user moved or resized it meanwhile; its own minimum comes back either way. */
+    fun back() {
+        val original = lift.restore(window.bounds)
+        if (lowered) {
+            window.minimumSize = ownMinimum
+            ownMinimum = null
+            lowered = false
+        }
+        original?.let { window.bounds = it }
     }
 }
 

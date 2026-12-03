@@ -1,6 +1,8 @@
 package com.skywing.desktop.platform
 
+import java.awt.Dimension
 import java.awt.Rectangle
+import javax.swing.JDialog
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -69,6 +71,26 @@ class KeyboardPlacementTest {
         lift.lifted(original, placed)
         assertNull(lift.restore(Rectangle(500, 0, 600, 349)), "the user moved it")
         assertNull(lift.restore(placed), "nothing to restore after that")
+    }
+
+    @Test fun aDialogWithAMinimumSizeStillShrinksAboveTheKeyboardAndGoesBack() {
+        // Add network drive's own minimum (520 × 420) and the OneXPlayer's numbers: room for 349 dp above the keyboard.
+        val dialog = JDialog()
+        try {
+            dialog.minimumSize = Dimension(520, 420)
+            dialog.bounds = Rectangle(340, 36, 600, 680)
+            val keeper = DialogKeeper(dialog)
+            val work = Rectangle(0, 0, 1280, 752)
+            keeper.above(keyboardTop = 357, workArea = work)
+            assertEquals(Rectangle(340, 0, 600, 349), dialog.bounds, "shorter than its minimum while the keyboard is up")
+            keeper.above(keyboardTop = 300, workArea = work)
+            assertEquals(Rectangle(340, 0, 600, 292), dialog.bounds, "the keyboard was dragged up")
+            keeper.back()
+            assertEquals(Rectangle(340, 36, 600, 680), dialog.bounds, "back where it was")
+            assertEquals(Dimension(520, 420), dialog.minimumSize, "and its minimum back too")
+        } finally {
+            dialog.dispose()
+        }
     }
 
     @Test fun aSecondLiftKeepsTheFirstPlace() {
