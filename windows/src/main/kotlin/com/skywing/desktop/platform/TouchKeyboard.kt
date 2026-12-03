@@ -23,8 +23,11 @@ internal interface TouchKeyboardControl {
     /** A box in [window] got the cursor because of [cause]; [secret] when it holds a password. */
     fun gotCursor(window: Window?, cause: FocusCause, secret: Boolean)
 
-    /** A press inside the box that already has the cursor (it reopens a keyboard closed meanwhile). */
-    fun pressedInBox(window: Window?, cause: FocusCause)
+    /**
+     * A press inside the box that already has the cursor: it reopens a keyboard closed meanwhile, and sets the password
+     * scope again ([secret]) after the window was left and came back, which Compose doesn't report.
+     */
+    fun pressedInBox(window: Window?, cause: FocusCause, secret: Boolean)
 
     /** The box lost the cursor; the keyboard closes if no box gets it within 150 ms. */
     fun lostCursor()
@@ -44,7 +47,7 @@ internal object NoTouchKeyboard : TouchKeyboardControl {
     private val none = mutableStateOf<ScreenRect?>(null)
     override val position: State<ScreenRect?> get() = none
     override fun gotCursor(window: Window?, cause: FocusCause, secret: Boolean) = Unit
-    override fun pressedInBox(window: Window?, cause: FocusCause) = Unit
+    override fun pressedInBox(window: Window?, cause: FocusCause, secret: Boolean) = Unit
     override fun lostCursor() = Unit
     override fun secretChanged(secret: Boolean) = Unit
     override fun enterUsed() = Unit
@@ -89,8 +92,9 @@ internal class TouchKeyboard(
         requestOpen(cause)
     }
 
-    override fun pressedInBox(window: Window?, cause: FocusCause) {
+    override fun pressedInBox(window: Window?, cause: FocusCause, secret: Boolean) {
         hasCursor(window)
+        secretChanged(secret)
         requestOpen(cause)
     }
 

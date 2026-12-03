@@ -150,7 +150,7 @@ internal fun Modifier.touchKeyboardBox(secret: Boolean, enter: EnterAction?): Mo
                         box.liveInput() == InputMode.Touch
                     val cause = if (finger) FocusCause.FINGER else FocusCause.MOUSE
                     if (box.focused.value) {
-                        box.keyboard.pressedInBox(box.window, cause)
+                        box.keyboard.pressedInBox(box.window, cause, box.secret)
                     } else {
                         box.pressCause = cause
                         box.pressedAt = System.nanoTime()

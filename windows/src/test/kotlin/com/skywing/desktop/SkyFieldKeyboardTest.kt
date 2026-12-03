@@ -239,7 +239,7 @@ class SkyFieldKeyboardTest {
         val calls = mutableListOf<String>()
         override val position: State<ScreenRect?> = mutableStateOf(null)
         override fun gotCursor(window: Window?, cause: FocusCause, secret: Boolean) { calls += "got($cause, $secret)" }
-        override fun pressedInBox(window: Window?, cause: FocusCause) { calls += "pressed($cause)" }
+        override fun pressedInBox(window: Window?, cause: FocusCause, secret: Boolean) { calls += "pressed($cause)" }
         override fun lostCursor() { calls += "lost" }
         override fun secretChanged(secret: Boolean) { calls += "secret($secret)" }
         override fun enterUsed() { calls += "enter" }

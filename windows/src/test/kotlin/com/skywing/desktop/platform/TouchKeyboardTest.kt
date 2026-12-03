@@ -97,9 +97,23 @@ class TouchKeyboardTest {
         keyboard.enterUsed()
         runCurrent()
         assertEquals(1, windows.hides)
-        keyboard.pressedInBox(main, FINGER)
+        keyboard.pressedInBox(main, FINGER, secret = false)
         runCurrent()
         assertEquals(2, windows.shows)
+    }
+
+    @Test fun aPressAfterTheWindowCameBackSetsThePasswordScopeAgain() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows)
+        keyboard.gotCursor(main, FINGER, secret = true)
+        runCurrent()
+        keyboard.windowGone(main)
+        advanceTimeBy(150)
+        runCurrent()
+        // Back in the window, Compose kept the box's focus and says nothing; the next press in the box is the signal.
+        keyboard.pressedInBox(main, FINGER, secret = true)
+        runCurrent()
+        assertEquals("scope($FOCUS, true)", windows.calls.last { it.startsWith("scope") })
     }
 
     @Test fun aBoxInAnotherWindowKeepsItAfterTheDialogGoes() = runTest {
