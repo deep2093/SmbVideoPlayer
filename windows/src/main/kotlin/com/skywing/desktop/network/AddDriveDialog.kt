@@ -59,7 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindow
+import com.skywing.desktop.KeyboardDialogWindow
 import androidx.compose.ui.window.rememberDialogState
 import com.skywing.desktop.ColumnScrollbar
 import com.skywing.desktop.LocalSkyTheme
@@ -97,7 +97,7 @@ internal fun AddNetworkDriveDialog(state: AddDriveDialogState, onClose: () -> Un
     val size = remember { fitted(DpSize(600.dp, 680.dp)) }
     LaunchedEffect(state) { state.start() }
     DisposableEffect(state) { onDispose { state.close() } }
-    DialogWindow(
+    KeyboardDialogWindow(
         onCloseRequest = onClose,
         title = state.title,
         state = rememberDialogState(size = size),

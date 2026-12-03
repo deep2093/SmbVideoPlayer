@@ -70,4 +70,17 @@ class KeyboardPlacementTest {
         assertNull(lift.restore(Rectangle(500, 0, 600, 349)), "the user moved it")
         assertNull(lift.restore(placed), "nothing to restore after that")
     }
+
+    @Test fun aSecondLiftKeepsTheFirstPlace() {
+        val original = Rectangle(340, 200, 600, 300)
+        val first = Rectangle(340, 49, 600, 300)
+        val second = Rectangle(340, 20, 600, 300)
+        val lift = DialogLift()
+        lift.lifted(original, first)
+        lift.lifted(first, second)
+        assertEquals(original, lift.restore(second), "the keyboard moved; the dialog still goes back to where it was")
+        lift.lifted(original, first)
+        lift.lifted(Rectangle(500, 100, 600, 300), second)
+        assertEquals(Rectangle(500, 100, 600, 300), lift.restore(second), "the user moved it between the lifts")
+    }
 }

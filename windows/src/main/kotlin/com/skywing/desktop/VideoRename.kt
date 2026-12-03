@@ -66,6 +66,7 @@ internal fun RenameVideoDialog(file: File, rename: suspend (File, String) -> Fil
     var busy by remember(file) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
+        modifier = Modifier.keyboardLift(),
         containerColor = theme.menu,
         title = { Text("Rename video") },
         text = {

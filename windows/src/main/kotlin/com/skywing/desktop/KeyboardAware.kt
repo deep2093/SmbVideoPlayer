@@ -1,16 +1,42 @@
 package com.skywing.desktop
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogState
+import androidx.compose.ui.window.DialogWindow
+import androidx.compose.ui.window.DialogWindowScope
+import com.skywing.desktop.platform.DialogLift
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import com.skywing.desktop.platform.ScreenRect
+import com.skywing.desktop.platform.coverIn
+import com.skywing.desktop.platform.dialogAbove
+import com.skywing.desktop.platform.pageSpace
+import java.awt.GraphicsConfiguration
+import java.awt.Rectangle
+import java.awt.Toolkit
+import javax.swing.RootPaneContainer
+import kotlin.math.roundToInt
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
@@ -206,8 +232,140 @@ private class KeyboardBox {
     }
 }
 
+/**
+ * Provides [LocalKeyboardCover] for the window in [LocalKeyboardWindow]: the keyboard's position turned into that
+ * window's content units. Used at the main window's root and inside each dialog window.
+ */
+@Composable
+internal fun ProvideKeyboardCover(content: @Composable () -> Unit) {
+    val position = LocalTouchKeyboard.current.position.value
+    val window = LocalKeyboardWindow.current
+    val cover = if (position == null || window == null) null else coverFor(window, position)
+    CompositionLocalProvider(LocalKeyboardCover provides cover, content = content)
+}
+
+/** [keyboard] as [window]'s content area sees it; null while the window isn't on screen. */
+private fun coverFor(window: Window, keyboard: ScreenRect): KeyboardCover? = runCatching {
+    val content = (window as? RootPaneContainer)?.contentPane ?: return null
+    if (!content.isShowing) return null
+    val at = content.locationOnScreen
+    val scale = window.graphicsConfiguration?.defaultTransform?.scaleX?.toFloat() ?: return null
+    coverIn(keyboard, scale, Rectangle(at.x, at.y, content.width, content.height))
+}.getOrNull()
+
+/**
+ * The page's space for a docked keyboard (spec 6.3): as tall as the keyboard covers of the window, growing and
+ * shrinking over 200 ms (at once with Windows' animation effects off), so everything can scroll above it. A floating
+ * keyboard gives no space.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun Modifier.keyboardSpace(): Modifier {
+    val cover = LocalKeyboardCover.current
+    val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val target = pageSpace(cover, height.value).dp
+    val space by animateDpAsState(target, if (LocalAnimationEffects.current) tween(SPACE_MS) else snap(), label = "keyboard space")
+    return padding(bottom = space)
+}
+
+/**
+ * A dialog inside the window moves up to sit above the keyboard, with either kind, and gets shorter when it is taller
+ * than the room above the keyboard (spec 6.3). Nothing changes while no keyboard covers the window.
+ */
+@Composable
+internal fun Modifier.keyboardLift(): Modifier {
+    val cover = LocalKeyboardCover.current
+    val density = LocalDensity.current.density
+    val top = remember { mutableStateOf<Float?>(null) }
+    if (cover == null) return this
+    return this
+        .onGloballyPositioned { top.value = it.positionInRoot().y / density }
+        .layout { measurable, constraints ->
+            val room = ((cover.top - 2 * MARGIN) * density).roundToInt().coerceAtLeast(0)
+            val fitted = if (constraints.maxHeight > room) {
+                constraints.copy(minHeight = minOf(constraints.minHeight, room), maxHeight = room)
+            } else constraints
+            val placeable = measurable.measure(fitted)
+            val lift = top.value?.let { liftFor(it, it + placeable.height / density, cover, MARGIN) } ?: 0f
+            layout(placeable.width, placeable.height) { placeable.place(0, -(lift * density).roundToInt()) }
+        }
+}
+
+/**
+ * Keeps a dialog window above the keyboard (spec 6.3): moved up so its bottom is above the keyboard's top, or from the
+ * top of its screen's work area and shorter when it can't fit; put back when the keyboard goes, unless the user moved
+ * or resized it meanwhile. Runs on the event thread.
+ */
+@Composable
+internal fun KeepDialogAboveKeyboard(window: Window) {
+    val position = LocalTouchKeyboard.current.position.value
+    val lift = remember(window) { DialogLift() }
+    LaunchedEffect(window, position) {
+        if (position == null || position.isEmpty) {
+            lift.restore(window.bounds)?.let { window.bounds = it }
+            return@LaunchedEffect
+        }
+        val config = window.graphicsConfiguration ?: return@LaunchedEffect
+        val scale = config.defaultTransform.scaleX.toFloat()
+        val current = window.bounds
+        val placed = dialogAbove(current, workArea(config), (position.top / scale).roundToInt()) ?: return@LaunchedEffect
+        lift.lifted(current, placed)
+        window.bounds = placed
+    }
+}
+
+/**
+ * A dialog window with its part of the touch keyboard (spec 6.2, 6.3): its boxes open the keyboard for this window,
+ * the window keeps above the keyboard, and the keyboard closes when the window closes, is minimised or loses the focus.
+ */
+@Composable
+internal fun KeyboardDialogWindow(
+    onCloseRequest: () -> Unit,
+    state: DialogState,
+    title: String,
+    onPreviewKeyEvent: (KeyEvent) -> Boolean = { false },
+    onKeyEvent: (KeyEvent) -> Boolean = { false },
+    content: @Composable DialogWindowScope.() -> Unit,
+) = DialogWindow(
+    onCloseRequest = onCloseRequest,
+    state = state,
+    title = title,
+    onPreviewKeyEvent = onPreviewKeyEvent,
+    onKeyEvent = onKeyEvent,
+) {
+    val keyboard = LocalTouchKeyboard.current
+    DisposableEffect(window, keyboard) {
+        val listener = object : WindowAdapter() {
+            override fun windowDeactivated(e: WindowEvent) = keyboard.windowGone(window)
+            override fun windowIconified(e: WindowEvent) = keyboard.windowGone(window)
+        }
+        window.addWindowListener(listener)
+        onDispose {
+            window.removeWindowListener(listener)
+            keyboard.windowGone(window)
+        }
+    }
+    CompositionLocalProvider(LocalKeyboardWindow provides window) {
+        KeepDialogAboveKeyboard(window)
+        ProvideKeyboardCover { content() }
+    }
+}
+
+/** The work area (the screen less the taskbar) of the screen [config] belongs to, in user space. */
+private fun workArea(config: GraphicsConfiguration): Rectangle {
+    val screen = config.bounds
+    val insets = Toolkit.getDefaultToolkit().getScreenInsets(config)
+    return Rectangle(
+        screen.x + insets.left, screen.y + insets.top,
+        screen.width - insets.left - insets.right, screen.height - insets.top - insets.bottom,
+    )
+}
+
 /** The gap kept between a box and the keyboard (dp). */
 private const val MARGIN = 8f
+
+/** How long the page's space takes to grow or shrink. */
+private const val SPACE_MS = 200
 
 /** How long after a press in a box the cursor arriving in it counts as that press's. */
 private const val PRESS_COUNTS_NS = 1_000_000_000L

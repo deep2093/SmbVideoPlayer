@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.rememberDialogState
 import com.skywing.desktop.artwork.ArtworkHttp
 import com.skywing.desktop.artwork.ArtworkKeys
@@ -327,7 +326,7 @@ internal fun ChangeCoverDialog(target: CoverTarget, onDismiss: () -> Unit) {
         }
     }
 
-    DialogWindow(
+    KeyboardDialogWindow(
         onCloseRequest = ::close,
         state = rememberDialogState(size = DpSize(820.dp, 720.dp)),
         title = "Change cover · " + target.title,

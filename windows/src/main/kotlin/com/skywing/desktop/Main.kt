@@ -81,6 +81,11 @@ import java.awt.dnd.DropTarget
 import java.awt.event.AWTEventListener
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import com.skywing.desktop.platform.LocalKeyboardWindow
+import com.skywing.desktop.platform.LocalTouchKeyboard
+import com.skywing.desktop.platform.TouchKeyboard
 import java.io.File
 import javax.swing.SwingUtilities
 import javax.swing.text.JTextComponent
@@ -248,13 +253,32 @@ internal fun SkyWingWindowContent(
             delay(100)
         }
     }
-    CompositionLocalProvider(LocalSkyTheme provides theme, LocalContentColor provides theme.ink) {
-        MaterialTheme(colorScheme = theme.colorScheme(), typography = SkyTypography) {
-            SkyWingDesktopShell(
-                awtWindow, embedded, fullscreen, closing, changeFullscreen, initialFile, initialSection,
-                theme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
-                closeGuard, onCloseAnyway, onResetEverything,
-            )
+    // The touch keyboard (M5 Part 1): one for the window and its dialogs, closed when the window goes to the background.
+    val keyboardScope = rememberCoroutineScope()
+    val touchKeyboard = remember { TouchKeyboard(keyboardScope) }
+    DisposableEffect(awtWindow, touchKeyboard) {
+        val listener = object : WindowAdapter() {
+            override fun windowDeactivated(e: WindowEvent) = touchKeyboard.windowGone(awtWindow)
+            override fun windowIconified(e: WindowEvent) = touchKeyboard.windowGone(awtWindow)
+        }
+        awtWindow.addWindowListener(listener)
+        onDispose {
+            awtWindow.removeWindowListener(listener)
+            touchKeyboard.dispose()
+        }
+    }
+    CompositionLocalProvider(
+        LocalSkyTheme provides theme, LocalContentColor provides theme.ink,
+        LocalTouchKeyboard provides touchKeyboard, LocalKeyboardWindow provides awtWindow,
+    ) {
+        ProvideKeyboardCover {
+            MaterialTheme(colorScheme = theme.colorScheme(), typography = SkyTypography) {
+                SkyWingDesktopShell(
+                    awtWindow, embedded, fullscreen, closing, changeFullscreen, initialFile, initialSection,
+                    theme, { chosen -> theme = chosen; SkyThemeStore.save(chosen) }, handoffs, onResetWindow,
+                    closeGuard, onCloseAnyway, onResetEverything,
+                )
+            }
         }
     }
 }
@@ -892,6 +916,8 @@ private fun SkyWingDesktopShell(
                                 start = pageStartPadding(adaptive.pagePadding, actorPage = selected == "Folders" && hub.onActorPage),
                                 end = adaptive.pagePadding, top = 16.dp, bottom = 12.dp,
                             )
+                            // Room above a docked touch keyboard, so the last results can scroll above it.
+                            .keyboardSpace()
                     },
                 ) {
                     if (!fullscreen && adaptive.navigation == NavigationShape.TopTabs) {

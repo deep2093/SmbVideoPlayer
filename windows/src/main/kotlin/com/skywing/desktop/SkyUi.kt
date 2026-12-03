@@ -1235,6 +1235,7 @@ internal fun NameDialog(
     var name by remember(initial) { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.keyboardLift(),
         containerColor = theme.menu,
         titleContentColor = theme.ink,
         textContentColor = theme.ink,

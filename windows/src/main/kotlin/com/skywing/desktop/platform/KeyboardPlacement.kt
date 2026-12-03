@@ -59,8 +59,9 @@ internal class DialogLift {
     private var original: Rectangle? = null
     private var placed: Rectangle? = null
 
+    /** The window moved from [original] to [placed]; lifted again from where it was placed, it keeps its first place. */
     fun lifted(original: Rectangle, placed: Rectangle) {
-        this.original = original
+        if (this.placed == null || this.placed != original) this.original = original
         this.placed = placed
     }
 
