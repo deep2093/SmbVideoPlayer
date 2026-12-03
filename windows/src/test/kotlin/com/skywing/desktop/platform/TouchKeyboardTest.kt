@@ -5,7 +5,12 @@ import com.skywing.desktop.platform.FocusCause.KEY
 import com.skywing.desktop.platform.FocusCause.MOUSE
 import java.awt.Frame
 import java.util.prefs.Preferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -15,6 +20,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * The touch keyboard service (spec 6.1–6.2, 6.5): when it opens and closes as boxes get and lose the cursor, the 150 ms
@@ -189,6 +195,26 @@ class TouchKeyboardTest {
             listOf("scope($FOCUS, true)", "scope($FOCUS, false)", "scope($FOCUS, true)", "scope($FOCUS, false)"),
             windows.calls.filter { it.startsWith("scope") },
         )
+    }
+
+    @Test fun closingSkyWingClosesItsKeyboardBeforeDisposeReturns() {
+        // Real thread and real waits: TryHide does nothing here, so the close takes its 300 ms and then the toggle.
+        val windows = FakeKeyboardWindows(hideClosesAfter = null)
+        val worker = keyboardThread()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val keyboard = TouchKeyboard(
+            scope, windows, KeyboardPreferences(node), { HandheldFacts(false, false, false, null) },
+            handleOf = { MAIN }, focusHandle = { FOCUS }, worker = worker, opener = KeyboardOpener(windows),
+        )
+        try {
+            keyboard.gotCursor(main, FINGER, secret = false)
+            runBlocking { withContext(worker) {} }
+            assertTrue("tryShow" in windows.calls, "it opened: ${windows.calls}")
+            keyboard.dispose()
+            assertTrue("toggle" in windows.calls, "closed before dispose returned: ${windows.calls}")
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test fun mouseOpensOnlyOnAHandheld() = runTest {

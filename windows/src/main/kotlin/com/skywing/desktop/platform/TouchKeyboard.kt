@@ -4,7 +4,9 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import java.awt.Window
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -128,7 +130,10 @@ internal class TouchKeyboard(
         if (boxHasCursor && window === cursorWindow) lostCursor()
     }
 
-    /** Stops the poll and hands a keyboard SkyWing opened back to Windows closed; the keyboard's thread ends. */
+    /**
+     * Stops the poll and closes a keyboard SkyWing opened, then ends the keyboard's thread. It waits for that close (up
+     * to [EXIT_WAIT_MS]): the thread is a daemon, so SkyWing's exit would otherwise leave its keyboard on screen.
+     */
     fun dispose() {
         closeJob?.cancel()
         pollJob?.cancel()
@@ -136,6 +141,7 @@ internal class TouchKeyboard(
         val handle = cursorHandle
         runCatching { thread.executor.execute { runCatching { opener.close(handle) } } }
         thread.close()
+        runCatching { (thread.executor as? ExecutorService)?.awaitTermination(EXIT_WAIT_MS, TimeUnit.MILLISECONDS) }
     }
 
     private fun hasCursor(window: Window?) {
@@ -195,6 +201,8 @@ internal class TouchKeyboard(
     internal companion object {
         const val CLOSE_AFTER_MS = 150L
         const val POLL_MS = 200L
+        /** The longest SkyWing's exit waits for its keyboard to close (a hide's 300 ms, then the backup's 500 ms). */
+        const val EXIT_WAIT_MS = 1_000L
     }
 }
 
