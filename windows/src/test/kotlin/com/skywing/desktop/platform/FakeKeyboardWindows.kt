@@ -11,6 +11,8 @@ internal class FakeKeyboardWindows(
     /** Whether ITipInvocation answers without starting the keyboard program, and after starting it. */
     var reachable: Boolean = true,
     var reachableAfterStart: Boolean = true,
+    /** Whether starting the keyboard program shows the keyboard by itself (some Windows builds do). */
+    var startShows: Boolean = false,
 ) : KeyboardWindows {
     var open = false
     var known = true
@@ -42,12 +44,18 @@ internal class FakeKeyboardWindows(
         return true
     }
 
-    override fun toggle(startIfMissing: Boolean): Boolean {
-        calls += "toggle($startIfMissing)"
-        if (!(if (startIfMissing) reachableAfterStart else reachable)) return false
+    override fun toggle(): Boolean {
+        calls += "toggle"
+        if (!reachable) return false
         val goal = !open
         toggleTakes?.let { change = reads + it to goal }
         return true
+    }
+
+    override fun startProgram() {
+        calls += "start"
+        reachable = reachableAfterStart
+        if (startShows) change = reads + 1 to true
     }
 
     override fun passwordScope(focusWindow: Long, password: Boolean) {

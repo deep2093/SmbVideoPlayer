@@ -37,7 +37,6 @@ internal object WindowsKeyboard : KeyboardWindows {
     private const val IS_DEFAULT = 0
     private const val IS_PASSWORD = 31
     private const val SW_SHOWNORMAL = 1
-    private const val START_WAIT_MS = 300L
 
     private val comReady = ThreadLocal.withInitial { false }
 
@@ -70,12 +69,8 @@ internal object WindowsKeyboard : KeyboardWindows {
 
     override fun tryHide(window: Long): Boolean = documented(window, slot = 7)
 
-    override fun toggle(startIfMissing: Boolean): Boolean = runCatching {
+    override fun toggle(): Boolean = runCatching {
         initThread()
-        if (startIfMissing) {
-            startKeyboardProgram()
-            Thread.sleep(START_WAIT_MS)
-        }
         val api = Win.ole32 ?: return@runCatching false
         val out = PointerByReference()
         if (api.CoCreateInstance(CLSID_UI_HOST_NO_LAUNCH, null, CLSCTX_LOCAL_SERVER, IID_TIP_INVOCATION, out) != 0) return@runCatching false
@@ -135,10 +130,12 @@ internal object WindowsKeyboard : KeyboardWindows {
     }.getOrNull()
 
     /** Starts Windows' touch keyboard program the way the shell does (it can't be started as a plain child process). */
-    private fun startKeyboardProgram() {
-        val common = System.getenv("CommonProgramFiles") ?: return
-        val program = File(common, "microsoft shared\\ink\\TabTip.exe")
-        if (program.isFile) Win.shell32?.ShellExecuteW(null, WString("open"), WString(program.path), null, null, SW_SHOWNORMAL)
+    override fun startProgram() {
+        runCatching {
+            val common = System.getenv("CommonProgramFiles") ?: return
+            val program = File(common, "microsoft shared\\ink\\TabTip.exe")
+            if (program.isFile) Win.shell32?.ShellExecuteW(null, WString("open"), WString(program.path), null, null, SW_SHOWNORMAL)
+        }
     }
 }
 

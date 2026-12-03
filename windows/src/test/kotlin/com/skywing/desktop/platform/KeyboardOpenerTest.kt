@@ -39,7 +39,7 @@ class KeyboardOpenerTest {
         val windows = FakeKeyboardWindows(documentedOpensAfter = null)
         val opener = opener(windows)
         val opened = opener.open(WINDOW)
-        assertEquals(listOf("tryShow", "toggle(false)"), windows.calls)
+        assertEquals(listOf("tryShow", "toggle"), windows.calls)
         assertEquals(Way.BACKUP, opened.way)
         assertEquals(Way.BACKUP, opener.remembered)
         assertTrue(time >= 300, "the documented way had its 300 ms")
@@ -52,7 +52,7 @@ class KeyboardOpenerTest {
         assertTrue(opener.close(WINDOW))
         windows.calls.clear()
         val opened = opener.open(WINDOW)
-        assertEquals(listOf("toggle(false)"), windows.calls)
+        assertEquals(listOf("toggle"), windows.calls)
         assertEquals(Way.BACKUP, opened.way)
     }
 
@@ -74,13 +74,21 @@ class KeyboardOpenerTest {
     @Test fun startsTheKeyboardProgramOnlyWhenNeeded() {
         val windows = FakeKeyboardWindows(documentedOpensAfter = null, reachable = false)
         val opened = opener(windows).open(WINDOW)
-        assertEquals(listOf("tryShow", "toggle(false)", "toggle(true)"), windows.calls)
+        assertEquals(listOf("tryShow", "toggle", "start", "toggle"), windows.calls)
         assertEquals(Way.BACKUP, opened.way)
 
         val stuck = FakeKeyboardWindows(documentedOpensAfter = null, reachable = false, reachableAfterStart = false)
         val failed = opener(stuck).open(WINDOW)
         assertFalse(failed.opened)
         assertNull(failed.way)
+    }
+
+    @Test fun aKeyboardTheStartedProgramShowsIsNotToggledAway() {
+        val windows = FakeKeyboardWindows(documentedOpensAfter = null, reachable = false, startShows = true)
+        val opened = opener(windows).open(WINDOW)
+        assertEquals(listOf("tryShow", "toggle", "start"), windows.calls, "the position is read again after the start")
+        assertTrue(opened.opened)
+        assertTrue(windows.open)
     }
 
     @Test fun closeOnlyOurs() {
@@ -98,7 +106,7 @@ class KeyboardOpenerTest {
         opener.open(WINDOW)
         windows.calls.clear()
         assertTrue(opener.close(WINDOW))
-        assertEquals(listOf("tryHide", "toggle(false)"), windows.calls)
+        assertEquals(listOf("tryHide", "toggle"), windows.calls)
         assertFalse(windows.open)
         assertFalse(opener.ours)
     }

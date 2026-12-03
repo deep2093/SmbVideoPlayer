@@ -16,11 +16,11 @@ internal interface KeyboardWindows {
     /** `IInputPane2::TryHide` for [window]. */
     fun tryHide(window: Long): Boolean
 
-    /**
-     * The backup (`ITipInvocation::Toggle`): opens a closed keyboard and closes an open one. False when Windows can't be
-     * reached; with [startIfMissing] it starts the keyboard program first.
-     */
-    fun toggle(startIfMissing: Boolean): Boolean
+    /** The backup (`ITipInvocation::Toggle`): opens a closed keyboard and closes an open one. False when it can't be reached. */
+    fun toggle(): Boolean
+
+    /** Starts Windows' keyboard program (TabTip), which the backup needs; returns at once. */
+    fun startProgram()
 
     /** Tells Windows the box with the cursor in [focusWindow] holds a password, or no longer does. */
     fun passwordScope(focusWindow: Long, password: Boolean)
@@ -61,7 +61,14 @@ internal class KeyboardOpener(
         // Read once more just before the toggle: it must never close a keyboard that has just opened.
         val before = windows.position() ?: return Opened(false, null, now() - start)
         if (!before.isEmpty) return opened(Way.DOCUMENTED, start)
-        if (!windows.toggle(startIfMissing = false) && !windows.toggle(startIfMissing = true)) return Opened(false, null, now() - start)
+        if (!windows.toggle()) {
+            // The keyboard program isn't running: start it, then read again, since starting it can show the keyboard.
+            windows.startProgram()
+            pause(START_WAIT_MS)
+            val started = windows.position() ?: return Opened(false, null, now() - start)
+            if (!started.isEmpty) return opened(Way.BACKUP, start)
+            if (!windows.toggle()) return Opened(false, null, now() - start)
+        }
         return if (waitFor(open = true, BACKUP_WAIT_MS)) opened(Way.BACKUP, start) else Opened(false, null, now() - start)
     }
 
@@ -74,7 +81,7 @@ internal class KeyboardOpener(
         windows.tryHide(window)
         if (waitFor(open = false, HIDE_WAIT_MS)) return true
         val still = windows.position()
-        if (still != null && !still.isEmpty && windows.toggle(startIfMissing = false)) waitFor(open = false, BACKUP_WAIT_MS)
+        if (still != null && !still.isEmpty && windows.toggle()) waitFor(open = false, BACKUP_WAIT_MS)
         return true
     }
 
@@ -106,5 +113,7 @@ internal class KeyboardOpener(
         const val BACKUP_WAIT_MS = 500L
         const val HIDE_WAIT_MS = 300L
         const val CHECK_MS = 50L
+        /** How long the keyboard program gets to start before the position is read again. */
+        const val START_WAIT_MS = 300L
     }
 }
