@@ -91,7 +91,8 @@ $rules = @(
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(platform/\w+|KeyboardAware|TouchSettingsPage|SearchBox)\.kt$'
        Tests = @("$pkg.platform.KeyboardRulesTest", "$pkg.platform.KeyboardOpenerTest", "$pkg.platform.KeyboardPlacementTest", "$pkg.platform.TouchKeyboardTest",
                  "$pkg.platform.KeyboardWindowsNativeTest", "$pkg.SkyFieldKeyboardTest", "$pkg.KeyboardAwareTest", "$pkg.TouchSettingsPageTest",
-                 "$pkg.AddDriveFlowTest", "$pkg.SettingsSearchTest", "$pkg.SettingsStructureTest") }
+                 "$pkg.AddDriveFlowTest", "$pkg.SettingsSearchTest", "$pkg.SettingsStructureTest",
+                 "$pkg.SearchBoxTest", "$pkg.HeaderLineTest", "$pkg.GridFocusTest", "$pkg.ActorCardsTest") }
     @{ Area = 'Library'; Escalate = $false
        Pattern = 'windows/src/main/kotlin/com/skywing/desktop/(LibraryModel|LibrarySync|LocalFolderLibrary|VideoFiles|WindowsLibraryData|VideosScreen|VideoViews|FoldersScreen|FolderOrganizer|FolderPickers|Thumbnails|ThumbnailWork|PowerSource|Covers|VideoRename|ChangeCoverDialog)\.kt$'
        Tests = @("$pkg.FolderOrganizerTest", "$pkg.WindowsMediaIndexScaleTest", "$pkg.WindowsMediaIndexSafetyTest", "$pkg.VideoScanTest", "$pkg.HubBackNavigationTest",
