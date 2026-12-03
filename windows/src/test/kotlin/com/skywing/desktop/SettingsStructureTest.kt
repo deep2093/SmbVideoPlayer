@@ -41,7 +41,7 @@ class SettingsStructureTest {
             listOf(
                 "Library and scanning", "Folder options", "Artwork", "Network drives",
                 "Appearance", "Pages and cards",
-                "Playback", "Keyboard shortcuts",
+                "Playback", "Keyboard shortcuts", "Touch and controller",
                 "Performance", "About", "Reset SkyWing",
             ),
             SETTINGS_GROUPS.flatMap { group -> group.pages.map { it.title } },

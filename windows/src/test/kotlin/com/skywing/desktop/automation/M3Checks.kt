@@ -59,7 +59,7 @@ internal object M3Pages {
     /** Settings pages of next build Part 3, then the names of the builds before it (the plan's 6.5 and M3). */
     val CATEGORIES = listOf(
         "Library and scanning", "Folder options", "Artwork", "Network drives", "Appearance", "Pages and cards", "Playback",
-        "Keyboard shortcuts", "Performance", "About",
+        "Keyboard shortcuts", "Touch and controller", "Performance", "About",
         "Library", "Sync & scanning", "Auto grouping", "App layout", "Controls",
     )
 

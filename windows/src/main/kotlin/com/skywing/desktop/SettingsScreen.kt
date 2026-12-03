@@ -97,6 +97,7 @@ internal val SETTINGS_GROUPS = listOf(
         listOf(
             SettingsPage("Playback", "Smoothing, graphics and screen", SkyIcon.Play),
             SettingsPage("Keyboard shortcuts", "Every key in one list", SkyIcon.Keyboard),
+            SettingsPage("Touch and controller", "Touch keyboard and game controller", SkyIcon.Keyboard),
         ),
     ),
     SettingsGroup(
@@ -310,6 +311,7 @@ internal fun SettingsScreen(
                     "Pages and cards" -> PagesAndCardsPage(organizer)
                     "Playback" -> PlaybackPage(smoothingMode, smoothingStatus, onSmoothingMode)
                     "Keyboard shortcuts" -> ShortcutsPage()
+                    "Touch and controller" -> TouchAndControllerPage()
                     else -> AboutPage()
                 }
             }

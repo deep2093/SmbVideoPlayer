@@ -109,6 +109,7 @@ internal val SETTINGS_INDEX: List<SettingEntry> = listOf(
     entry("graphics-for-video", "Graphics for video", "Playback", "gpu graphics card dedicated integrated power"),
     entry("screen", "Screen", "Playback", "display monitor refresh hz hdr"),
     entry("keyboard-shortcuts", "Keyboard shortcuts", "Keyboard shortcuts", "keys play pause seek volume mute full screen"),
+    entry("show-touch-keyboard", "Show touch keyboard", "Touch and controller", "touch keyboard on-screen tablet handheld typing osk"),
     entry("about", "Version and licences", "About", "about version licence license gpl legal libmpv"),
     entry("reset-skywing", "Reset SkyWing", "Reset SkyWing", "reset start fresh again clear erase delete everything pictures photos thumbnails new install"),
 )
