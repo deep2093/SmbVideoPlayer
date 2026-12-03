@@ -683,7 +683,6 @@ class AddDriveFlowTest {
 
     private fun role(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 
-    /** The whole name a screen reader hears is [name]: a field's text, or every text merged into the node (final review F6). */
     // --- Enter (M5 spec 6.4) ----------------------------------------------------------------------------------------
 
     @Test
@@ -698,6 +697,18 @@ class AddDriveFlowTest {
     }
 
     @Test
+    fun showPasswordKeepsTheCursorInThePassword() {
+        // A tap on the eye while typing must not take the cursor (and with it the touch keyboard) from the password.
+        val s = state(CoroutineScope(Dispatchers.Unconfined), startAt = AddStep.SIGN_IN, address = "192.0.2.250")
+        compose.setContent { AddDriveContent(s, onClose = {}) }
+        compose.onNodeWithContentDescription("Password").requestFocus()
+        compose.onNode(described("Show password")).performClick()
+        compose.waitForIdle()
+        assertTrue(s.showPassword)
+        compose.onNodeWithContentDescription("Password").assertIsFocused()
+    }
+
+    @Test
     fun passwordEnterSignsInWhenItCan() {
         val s = state(CoroutineScope(Dispatchers.Unconfined), startAt = AddStep.SIGN_IN, address = "192.0.2.250")
         s.user = "test-user"
@@ -708,6 +719,7 @@ class AddDriveFlowTest {
         assertEquals(1, windows.attempts.size, "Enter signed in, as Sign in and continue does")
     }
 
+    /** The whole name a screen reader hears is [name]: a field's text, or every text merged into the node (final review F6). */
     private fun named(name: String) = SemanticsMatcher("accessible name '$name'") {
         it.config.getOrNull(SemanticsProperties.EditableText)?.text == name ||
             it.config.getOrNull(SemanticsProperties.Text)?.map { text -> text.text } == listOf(name)

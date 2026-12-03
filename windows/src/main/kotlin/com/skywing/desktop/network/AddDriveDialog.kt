@@ -271,7 +271,13 @@ private fun SignInStep(state: AddDriveDialogState, first: FocusRequester) {
                 SkyField(
                     state.password, { state.password = it }, PASSWORD, Modifier.fillMaxWidth().focusRequester(password),
                     secret = !state.showPassword,
-                    trailing = { ShowPassword(state.showPassword) { state.showPassword = it } },
+                    // The cursor goes back to the box, so typing (and the touch keyboard) carry on (M5 spec 6.5).
+                    trailing = {
+                        ShowPassword(state.showPassword) {
+                            state.showPassword = it
+                            runCatching { password.requestFocus() }
+                        }
+                    },
                     enter = if (state.domainOpen) EnterAction.Next(domain) else signIn,
                 )
             }
