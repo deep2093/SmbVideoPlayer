@@ -210,6 +210,7 @@ keyboard's Enter.
 | 1cdd684 | Review fix: dialog windows really get shorter and go back |
 | 22442a6 | Review fix: Show password keeps the cursor in the box |
 | 398ac7e | Review fix: the touch keyboard area also runs the search box's tests |
+| 11d6b23 | Hand-check fix: open the keyboard once more when Windows hides it right after opening (section 9) |
 
 ### 6. Risks
 
@@ -297,3 +298,26 @@ None blocks Part 1.
 7. A close after its dialog window has gone always takes the 300 ms wait and then the backup.
 8. A keyboard on another monitor still moves a dialog window.
 9. In one rare timing case the log says "backup" when the documented way opened the keyboard late.
+
+### 9. Hand check on the OneXPlayer 3 (2026-12-06)
+
+The owner installed the local test build 0.1.131 (from d88938b) and went through section 4. Everything passed except
+two points:
+
+- **The first tap of a run opened the keyboard for about half a second, then it closed; the next tap kept it open.**
+  The same happened with Always after a fresh start. The keyboard log showed three opens, all "by the documented way"
+  in 311–369 ms, and no "closed" line:
+  - the backup toggle never ran, so it didn't close the keyboard;
+  - SkyWing didn't close it either;
+  - so Windows hid the first keyboard of the run by itself after it had shown.
+
+  Why Windows does this is unknown. The handheld check was ruled out: it costs 124 ms the first time and 0 after on
+  the laptop, but Always skips it and still failed. **Fix:** when the keyboard SkyWing opened is closed by someone
+  else within 1 s, while the box still has the cursor, SkyWing opens it once more for that tap and logs "closed by
+  Windows or the user … ms after opening" and "opened again by …". A close later than 1 s is taken for the user's and
+  left alone, and so is SkyWing's own close (Enter, leaving the box). Regression test
+  `TouchKeyboardTest.windowsClosingItJustAfterItOpenedOpensItOnceMore`: it failed with the reopen switched off and
+  passes with it. Cost: the first tap of a run shows the keyboard, hides it and shows it again; if the user closes the
+  keyboard within 1 s of it opening, it comes back once.
+- **The log file didn't appear on the Desktop.** The checklist's command saved it to `%USERPROFILE%\Desktop`, which isn't
+  the Desktop shown when OneDrive keeps it. The command now uses `[Environment]::GetFolderPath('Desktop')`.
