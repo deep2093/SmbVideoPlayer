@@ -39,7 +39,7 @@ class TouchKeyboardTest {
         dialog.dispose()
     }
 
-    private fun TestScope.keyboard(windows: FakeKeyboardWindows, handheld: Boolean = false) = TouchKeyboard(
+    private fun TestScope.keyboard(windows: FakeKeyboardWindows, handheld: Boolean = false, clock: () -> Long = { 0L }) = TouchKeyboard(
         scope = backgroundScope,
         windows = windows,
         preferences = KeyboardPreferences(node),
@@ -47,7 +47,7 @@ class TouchKeyboardTest {
         handleOf = { if (it === main) MAIN else DIALOG },
         focusHandle = { FOCUS },
         worker = StandardTestDispatcher(testScheduler),
-        opener = KeyboardOpener(windows, now = { 0L }, pause = {}),
+        opener = KeyboardOpener(windows, now = clock, pause = {}),
     )
 
     private val FakeKeyboardWindows.shows get() = calls.count { it == "tryShow" }
@@ -215,6 +215,55 @@ class TouchKeyboardTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test fun windowsClosingItJustAfterItOpenedOpensItOnceMore() = runTest {
+        // The OneXPlayer 3 hand check: Windows hid the first keyboard of a run about half a second after it showed,
+        // and the next open stayed.
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows, clock = { testScheduler.currentTime })
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        assertNotNull(keyboard.position.value)
+        windows.open = false
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(2, windows.shows, "opened once more")
+        advanceTimeBy(250)
+        runCurrent()
+        assertNotNull(keyboard.position.value)
+        windows.open = false
+        advanceTimeBy(400)
+        runCurrent()
+        assertEquals(2, windows.shows, "only once for each tap")
+    }
+
+    @Test fun aKeyboardClosedMoreThanASecondAfterOpeningStaysClosed() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows, clock = { testScheduler.currentTime })
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        advanceTimeBy(1_100)
+        runCurrent()
+        windows.open = false
+        advanceTimeBy(400)
+        runCurrent()
+        assertEquals(1, windows.shows)
+    }
+
+    @Test fun enterClosingItIsNotUndone() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows, clock = { testScheduler.currentTime })
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        // The box keeps the cursor; SkyWing closed the keyboard itself.
+        keyboard.enterUsed()
+        advanceTimeBy(600)
+        runCurrent()
+        assertEquals(1, windows.hides)
+        assertEquals(1, windows.shows)
     }
 
     @Test fun mouseOpensOnlyOnAHandheld() = runTest {

@@ -122,6 +122,20 @@ class KeyboardOpenerTest {
         assertTrue(windows.calls.isEmpty())
     }
 
+    @Test fun seenSaysHowLongAfterOpeningSomeoneElseClosedIt() {
+        val windows = FakeKeyboardWindows()
+        val opener = opener(windows)
+        opener.open(WINDOW)
+        val openedAt = time
+        time += 300
+        assertNull(opener.seen(FakeKeyboardWindows.OPEN), "still open")
+        time += 200
+        assertEquals(500L, opener.seen(FakeKeyboardWindows.CLOSED))
+        assertFalse(opener.ours)
+        assertNull(opener.seen(FakeKeyboardWindows.CLOSED), "only once, and only SkyWing's own keyboard")
+        assertEquals(500L, time - openedAt)
+    }
+
     private companion object {
         const val WINDOW = 0x1234L
     }

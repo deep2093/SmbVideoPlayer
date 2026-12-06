@@ -87,6 +87,8 @@ internal class TouchKeyboard(
     private var passwordIn: Long? = null
     private var closeJob: Job? = null
     private var pollJob: Job? = null
+    /** Whether the last tap's open may still be repeated once ([closedByOthers]). */
+    private var reopenLeft = false
 
     override fun gotCursor(window: Window?, cause: FocusCause, secret: Boolean) {
         hasCursor(window)
@@ -155,14 +157,34 @@ internal class TouchKeyboard(
 
     private fun requestOpen(cause: FocusCause) {
         val handle = cursorHandle
+        reopenLeft = true
         scope.launch(worker) {
             if (!shouldOpen(preferences.setting(), cause) { handheld().handheld }) return@launch
-            val result = opener.open(handle)
-            when {
-                result.way != null -> log("opened by the ${result.way.name.lowercase()} way in ${result.millis} ms")
-                !result.opened -> log("did not open in ${result.millis} ms")
-            }
+            openNow(handle, again = false)
         }
+    }
+
+    /** Opens the keyboard through [opener] and logs how; on [worker]. */
+    private fun openNow(handle: Long, again: Boolean) {
+        val result = opener.open(handle)
+        val what = if (again) "opened again" else "opened"
+        when {
+            result.way != null -> log("$what by the ${result.way.name.lowercase()} way in ${result.millis} ms")
+            !result.opened -> log("did not open in ${result.millis} ms")
+        }
+    }
+
+    /**
+     * The keyboard SkyWing opened was closed by someone else [afterMs] after it opened. On the OneXPlayer 3 Windows hides
+     * the first one of a run about half a second after it shows, and the next open stays (M5 hand check); so within
+     * [REOPEN_WITHIN_MS], while the box still has the cursor, it opens once more for that tap. Later, it was the user.
+     */
+    private fun closedByOthers(afterMs: Long) {
+        log("closed by Windows or the user $afterMs ms after opening")
+        if (afterMs > REOPEN_WITHIN_MS || !boxHasCursor || !reopenLeft) return
+        reopenLeft = false
+        val handle = cursorHandle
+        scope.launch(worker) { openNow(handle, again = true) }
     }
 
     private fun close() {
@@ -183,8 +205,9 @@ internal class TouchKeyboard(
         if (pollJob?.isActive == true) return
         pollJob = scope.launch {
             while (isActive) {
-                val seen = withContext(worker) { windows.position().also(opener::seen) }
+                val (seen, closedAfter) = withContext(worker) { windows.position().let { it to opener.seen(it) } }
                 current.value = seen?.takeUnless { it.isEmpty }
+                if (closedAfter != null) closedByOthers(closedAfter)
                 delay(POLL_MS)
             }
         }
@@ -201,6 +224,8 @@ internal class TouchKeyboard(
     internal companion object {
         const val CLOSE_AFTER_MS = 150L
         const val POLL_MS = 200L
+        /** How soon after opening a close by someone else is taken for Windows' and undone, once. */
+        const val REOPEN_WITHIN_MS = 1_000L
         /** The longest SkyWing's exit waits for its keyboard to close (a hide's 300 ms, then the backup's 500 ms). */
         const val EXIT_WAIT_MS = 1_000L
     }

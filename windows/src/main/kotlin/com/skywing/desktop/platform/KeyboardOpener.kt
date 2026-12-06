@@ -85,15 +85,24 @@ internal class KeyboardOpener(
         return true
     }
 
-    /** A position read elsewhere: a closed keyboard is no longer SkyWing's (the user closed it). */
-    fun seen(position: ScreenRect?) {
-        if (position != null && position.isEmpty) ours = false
+    /**
+     * A position read elsewhere: a closed keyboard is no longer SkyWing's (Windows or the user closed it). Returns how
+     * many ms after SkyWing opened it that was, once; null when the keyboard is open or wasn't SkyWing's.
+     */
+    fun seen(position: ScreenRect?): Long? {
+        if (position == null || !position.isEmpty || !ours) return null
+        ours = false
+        return now() - openedAt
     }
+
+    /** When SkyWing last opened the keyboard ([now]'s ms), for [seen]. */
+    private var openedAt = 0L
 
     private fun opened(way: Way, start: Long): Opened {
         ours = true
         remembered = way
-        return Opened(true, way, now() - start)
+        openedAt = now()
+        return Opened(true, way, openedAt - start)
     }
 
     /** Reads the position every [CHECK_MS] until it says [open], for at most [limitMs]. */
