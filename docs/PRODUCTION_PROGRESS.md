@@ -81,7 +81,7 @@ There is a gap to close then: `feature/windows-modern-pc`, the base of #17, has 
 | Next build, Part 3 | `feature/windows-next-build-part3` | #22 | draft, head 3c8b201 | full PASS 872/0/0 |
 | Small batch | `feature/windows-small-batch` | #23 | draft, head 2b270ee | full PASS 954/0/0 at 036de3b; CI `windows-x64` pass |
 | M4 network drives | `feature/windows-m4-network-drive` | #24 | draft, head 6c87a43 | full PASS 1173/0/0 at 89c7cde (2026-12-02); `M4-RESULTS.md` |
-| M5 handhelds, Part 1 | `feature/windows-m5-handhelds` | none yet (not pushed) | local, on top of M4 (6c87a43) | full PASS 1239/0/0 at 398ac7e (2026-12-04); hand-check fix 11d6b23 focused PASS 222/0/0 (2026-12-06); `M5-RESULTS.md` |
+| M5 handhelds, Part 1 | `feature/windows-m5-handhelds` | none yet (not pushed) | local, on top of M4 (6c87a43) | full PASS 1239/0/0 at 398ac7e (2026-12-04); hand-check fixes 11d6b23 focused PASS 222/0/0 (2026-12-06) and 05fd9e0 focused PASS 224/0/0 (2026-12-07); `M5-RESULTS.md` |
 
 ## This phase: M5 handhelds, Part 1 (the touch keyboard) done
 
@@ -205,15 +205,16 @@ Part 1 documents: design `docs/superpowers/specs/2026-12-04-m5-touch-keyboard-de
 
 1. **Where:** worktree `.claude/worktrees/m5-handhelds-076899` (`git worktree list`), branch
    `feature/windows-m5-handhelds`, made from the M4 branch at 6c87a43. Its head is the commit
-   "M5: Part 1 hand-check fix results", on top of 11d6b23 (the hand-check fix). The full verify ran at 398ac7e (1239
-   tests, 0 failed, 0 skipped); 11d6b23 has a focused PASS (222 tests, 0 failed, 0 skipped, 2026-12-06), so a full
-   verify is due before "push". The working tree is clean.
+   "M5: Part 1 second hand-check fix results", on top of 05fd9e0 (the second hand-check fix). The full verify ran at
+   398ac7e (1239 tests, 0 failed, 0 skipped); 05fd9e0 has a focused PASS (224 tests, 0 failed, 0 skipped, 2026-12-07),
+   so a full verify is due before "push". The working tree is clean.
 2. **Nothing on this branch is pushed**, and there is no M5 PR. PRs stay drafts until M7. Pushing needs the owner's
    "push"; then open a draft PR on top of #24 (`feature/windows-m4-network-drive`) with Auto-fix on.
 3. **Part 1 hand check** (`windows/docs/modernise/M5-RESULTS.md` sections 4 and 9): the owner checked every item on
-   the OneXPlayer 3 with the local test build 0.1.131 on 2026-12-06. All passed except the first tap of a run (Windows
-   hid the keyboard right after it opened), fixed in 11d6b23. Open: the owner checks that fix with the next local test
-   build (`m5-part1-acceptance/` in the workspace). Test builds are local MSIs with `GITHUB_RUN_NUMBER` above the last
+   the OneXPlayer 3 with the local test build 0.1.131 on 2026-12-06. All passed except the first tap (Windows hid the
+   keyboard right after it opened), fixed in 11d6b23 (reopen once). 0.1.132 kept it open, but the window jumped 2–3
+   times per tap (docked keyboard: Windows resizes the window at each show and hide); 05fd9e0 reopens the other way
+   and keeps it. Open: the owner checks 0.1.133 (`m5-part1-acceptance/` in the workspace). Test builds are local MSIs with `GITHUB_RUN_NUMBER` above the last
    one; a later CI build with the same number can't install over them.
 4. **Open for the owner, M4** (hand checks from `M4-RESULTS.md` section 4, none done yet):
    - on this PC: the dialog at each size, 100–200% scaling, keyboard order, NVDA, all themes and over a playing video;
@@ -222,7 +223,7 @@ Part 1 documents: design `docs/superpowers/specs/2026-12-04-m5-touch-keyboard-de
    - on a real NAS: add, Keep, Replace (including keeping the old name and the taken-name message), Remove, other
      addresses, guest, and a NAS that falls back to guest;
    - on the OneXPlayer 3: the dialog and Network shares by touch, reconnect after sleep, long-path videos.
-5. **Don't start Part 2 before the owner confirms it and its scope.** Any code change after 11d6b23 needs a new focused
+5. **Don't start Part 2 before the owner confirms it and its scope.** Any code change after 05fd9e0 needs a new focused
    verify, and the branch a full verify before "push".
 
 ## Start prompt for the next session (M5 Part 2)

@@ -211,6 +211,7 @@ keyboard's Enter.
 | 22442a6 | Review fix: Show password keeps the cursor in the box |
 | 398ac7e | Review fix: the touch keyboard area also runs the search box's tests |
 | 11d6b23 | Hand-check fix: open the keyboard once more when Windows hides it right after opening (section 9) |
+| 05fd9e0 | Hand-check fix: reopen it the other way and keep that way (section 9, second check) |
 
 ### 6. Risks
 
@@ -321,3 +322,22 @@ two points:
   keyboard within 1 s of it opening, it comes back once.
 - **The log file didn't appear on the Desktop.** The checklist's command saved it to `%USERPROFILE%\Desktop`, which isn't
   the Desktop shown when OneDrive keeps it. The command now uses `[Environment]::GetFolderPath('Desktop')`.
+
+**Second check, 0.1.132 (2026-12-07).** The keyboard stayed open, but the app "jumped" two or three times per tap. The
+owner's phone video, read frame by frame, showed:
+- the keyboard is the **docked** kind there, and Windows shrinks the maximised SkyWing window above it, with its own
+  resize animation;
+- each tap: the keyboard shows (window shrinks), Windows hides it (window grows back), SkyWing reopens it (window
+  shrinks again);
+- it happens on every tap that moves the cursor into a box (the Settings search and a Folders search in the video),
+  not only the first of a run.
+
+Compose switches Windows' text input on for the window when a box gets the cursor (`enableInputMethods`), at the same
+moment SkyWing asks for the keyboard; Windows appears to drop a keyboard the documented way opened then. **Change:** the
+reopen now uses the other way (the backup, which is what Windows' own keyboard button uses), and that way goes first
+for the rest of the run. If Windows undid the backup too, the next reopen would go back to the documented way, so it
+is never worse than 0.1.132. Tests: `KeyboardOpenerTest.theWayWindowsUndidGoesSecondNextTime`,
+`TouchKeyboardTest.windowsClosingItJustAfterItOpenedOpensItOnceMoreTheOtherWay` and
+`TouchKeyboardTest.theNextTapUsesTheWayThatStayed`; all three failed with the switch to the other way taken out.
+Expected on the device: the first tap of a run still jumps (show, hide, show); later taps open the keyboard once, and the
+window shrinks once, which is Windows' normal behaviour for a docked keyboard. Not yet confirmed on the device.
