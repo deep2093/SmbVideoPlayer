@@ -136,6 +136,25 @@ class KeyboardOpenerTest {
         assertEquals(500L, time - openedAt)
     }
 
+    @Test fun theWayWindowsUndidGoesSecondNextTime() {
+        val windows = FakeKeyboardWindows()
+        val opener = opener(windows)
+        assertEquals(Way.DOCUMENTED, opener.open(WINDOW).way)
+        windows.open = false
+        opener.seen(FakeKeyboardWindows.CLOSED)
+        opener.preferOtherWay()
+        windows.calls.clear()
+        assertEquals(Way.BACKUP, opener.open(WINDOW).way)
+        assertEquals(listOf("toggle"), windows.calls, "straight to the backup")
+
+        windows.open = false
+        opener.seen(FakeKeyboardWindows.CLOSED)
+        opener.preferOtherWay()
+        windows.calls.clear()
+        assertEquals(Way.DOCUMENTED, opener.open(WINDOW).way)
+        assertEquals(listOf("tryShow"), windows.calls, "and back, if Windows undoes the backup too")
+    }
+
     private companion object {
         const val WINDOW = 0x1234L
     }

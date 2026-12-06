@@ -52,6 +52,7 @@ class TouchKeyboardTest {
 
     private val FakeKeyboardWindows.shows get() = calls.count { it == "tryShow" }
     private val FakeKeyboardWindows.hides get() = calls.count { it == "tryHide" }
+    private val FakeKeyboardWindows.opens get() = calls.filter { it == "tryShow" || it == "toggle" }
 
     @Test fun aFingerOpensIt() = runTest {
         val windows = FakeKeyboardWindows()
@@ -217,9 +218,9 @@ class TouchKeyboardTest {
         }
     }
 
-    @Test fun windowsClosingItJustAfterItOpenedOpensItOnceMore() = runTest {
-        // The OneXPlayer 3 hand check: Windows hid the first keyboard of a run about half a second after it showed,
-        // and the next open stayed.
+    @Test fun windowsClosingItJustAfterItOpenedOpensItOnceMoreTheOtherWay() = runTest {
+        // The OneXPlayer 3 hand checks: Windows hid the keyboard the documented way opened about half a second after it
+        // showed, each time a tap moved the cursor into a box; a second open stayed.
         val windows = FakeKeyboardWindows()
         val keyboard = keyboard(windows, clock = { testScheduler.currentTime })
         keyboard.gotCursor(main, FINGER, secret = false)
@@ -230,14 +231,32 @@ class TouchKeyboardTest {
         windows.open = false
         advanceTimeBy(200)
         runCurrent()
-        assertEquals(2, windows.shows, "opened once more")
+        assertEquals(listOf("tryShow", "toggle"), windows.opens, "opened once more, the backup way")
         advanceTimeBy(250)
         runCurrent()
         assertNotNull(keyboard.position.value)
         windows.open = false
         advanceTimeBy(400)
         runCurrent()
-        assertEquals(2, windows.shows, "only once for each tap")
+        assertEquals(listOf("tryShow", "toggle"), windows.opens, "only once for each tap")
+    }
+
+    @Test fun theNextTapUsesTheWayThatStayed() = runTest {
+        val windows = FakeKeyboardWindows()
+        val keyboard = keyboard(windows, clock = { testScheduler.currentTime })
+        keyboard.gotCursor(main, FINGER, secret = false)
+        runCurrent()
+        advanceTimeBy(250)
+        runCurrent()
+        windows.open = false
+        advanceTimeBy(450)
+        runCurrent()
+        keyboard.enterUsed()
+        advanceTimeBy(300)
+        runCurrent()
+        keyboard.pressedInBox(main, FINGER, secret = false)
+        runCurrent()
+        assertEquals(listOf("tryShow", "toggle", "toggle"), windows.opens)
     }
 
     @Test fun aKeyboardClosedMoreThanASecondAfterOpeningStaysClosed() = runTest {

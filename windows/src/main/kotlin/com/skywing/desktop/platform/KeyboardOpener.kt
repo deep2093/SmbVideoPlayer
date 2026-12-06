@@ -34,7 +34,8 @@ internal data class Opened(val opened: Boolean, val way: Way?, val millis: Long)
 /**
  * Opens and closes the touch keyboard (spec 6.1). Windows' documented way goes first and only the keyboard's position
  * says whether it worked; the backup toggle is used only while the position says the keyboard is closed. The way that
- * worked is remembered for the rest of the run. Only a keyboard SkyWing opened ([ours]) is ever closed. Calls Windows
+ * worked is remembered for the rest of the run, and a way Windows undoes right after it opened goes second
+ * ([preferOtherWay]). Only a keyboard SkyWing opened ([ours]) is ever closed. Calls Windows
  * and waits, so it runs on the keyboard's own thread, never on the screen thread.
  */
 internal class KeyboardOpener(
@@ -93,6 +94,15 @@ internal class KeyboardOpener(
         if (position == null || !position.isEmpty || !ours) return null
         ours = false
         return now() - openedAt
+    }
+
+    /**
+     * Windows closed the keyboard the [remembered] way had just opened: the other way goes first from now on, for this
+     * run. On the OneXPlayer 3 Windows hides a keyboard the documented way opened as a box gets the cursor (M5 hand
+     * check); the backup's keyboard is the one Windows' own keyboard button opens.
+     */
+    fun preferOtherWay() {
+        remembered = if (remembered == Way.BACKUP) Way.DOCUMENTED else Way.BACKUP
     }
 
     /** When SkyWing last opened the keyboard ([now]'s ms), for [seen]. */

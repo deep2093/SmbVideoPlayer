@@ -176,15 +176,19 @@ internal class TouchKeyboard(
 
     /**
      * The keyboard SkyWing opened was closed by someone else [afterMs] after it opened. On the OneXPlayer 3 Windows hides
-     * the first one of a run about half a second after it shows, and the next open stays (M5 hand check); so within
-     * [REOPEN_WITHIN_MS], while the box still has the cursor, it opens once more for that tap. Later, it was the user.
+     * the one the documented way opened as a box gets the cursor, about half a second after it shows (M5 hand checks);
+     * so within [REOPEN_WITHIN_MS], while the box still has the cursor, it opens once more for that tap, the other way,
+     * which then goes first. Later, it was the user.
      */
     private fun closedByOthers(afterMs: Long) {
         log("closed by Windows or the user $afterMs ms after opening")
         if (afterMs > REOPEN_WITHIN_MS || !boxHasCursor || !reopenLeft) return
         reopenLeft = false
         val handle = cursorHandle
-        scope.launch(worker) { openNow(handle, again = true) }
+        scope.launch(worker) {
+            opener.preferOtherWay()
+            openNow(handle, again = true)
+        }
     }
 
     private fun close() {
