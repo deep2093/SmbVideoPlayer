@@ -34,6 +34,7 @@ import com.deepak.videolibrary.server.Attachment
 import com.deepak.videolibrary.server.ServerServices
 import com.deepak.videolibrary.server.doneLines
 import com.deepak.videolibrary.server.mappingLine
+import com.deepak.videolibrary.server.serverStatusLine
 import com.skywing.client.connect.DeviceSession
 import com.skywing.client.connect.LeaveResult
 import com.skywing.client.connect.Pairing
@@ -52,11 +53,15 @@ import java.time.Clock
 internal fun SkyWingServerSettings() {
     val context = LocalContext.current.applicationContext
     var attached by remember { mutableStateOf(ServiceLocator.get(context).server != null) }
-    if (attached) {
+    val server = ServiceLocator.get(context).server
+    if (attached && server != null) {
+        val state by server.hub.state.collectAsState()
+        val status by server.status.collectAsState()
         SettingsStaticCard("SkyWing Server") {
             Text("This library is attached to SkyWing Server.", style = MaterialTheme.typography.bodyMedium)
+            Text(serverStatusLine(state, status.removed), style = MaterialTheme.typography.bodyMedium)
         }
-    } else {
+    } else if (!attached) {
         AttachServerCard(onAttached = { attached = true })
     }
 }

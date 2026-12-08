@@ -94,6 +94,11 @@ class ServerServices(
         _status.value = status
     }
 
+    private val _importUnmatched = MutableStateFlow<List<String>>(emptyList())
+
+    /** Up to 20 hidden paths the last hide import could not match: shown in Diagnostics on this device only, never logged. */
+    val importUnmatched: StateFlow<List<String>> = _importUnmatched.asStateFlow()
+
     fun close() {
         hub.onBackground()
         background.cancel()
@@ -110,7 +115,10 @@ class ServerServices(
             }
         }
         val result = HiddenImport(userData, attached.mapping).run(hides)
-        if (result is ApiResult.Ok) attachment.read()?.let { attachment.write(it.copy(importDone = true)) }
+        if (result is ApiResult.Ok) {
+            _importUnmatched.value = result.value.unmatchedSample.take(20)
+            attachment.read()?.let { attachment.write(it.copy(importDone = true)) }
+        }
         return result
     }
 

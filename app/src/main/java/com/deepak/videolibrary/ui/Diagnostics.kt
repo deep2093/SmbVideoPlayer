@@ -104,6 +104,38 @@ object AppDiagnostics {
 }
 
 /**
+ * SkyWing Server lines, while this library is attached (D-083). Shown on this device only: never part of the shared
+ * report, since the unmatched paths name films and folders.
+ */
+@Composable
+private fun ServerDiagnostics(refresh: Int) {
+    val context = LocalContext.current
+    val services = com.deepak.videolibrary.ServiceLocator.get(context)
+    val server = services.server ?: return
+    val status by server.status.collectAsState()
+    val unmatchedPaths by server.importUnmatched.collectAsState()
+    val counts by produceState<Pair<Int, Int>?>(null, refresh, status) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            services.db.serverDao().unmatchedVideoCount() to server.pending.count()
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("SkyWing Server", style = MaterialTheme.typography.titleSmall)
+        counts?.let { (videos, hides) ->
+            Text("Videos the server doesn't have: $videos", style = MaterialTheme.typography.bodySmall)
+            Text("Hides waiting to be sent: $hides", style = MaterialTheme.typography.bodySmall)
+        }
+        val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+        Text(com.deepak.videolibrary.server.lastSyncLine(status) { time.format(Date(it)) }, style = MaterialTheme.typography.bodySmall)
+        status.stopped?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (unmatchedPaths.isNotEmpty()) {
+            Text("Hidden items the server couldn't match:", style = MaterialTheme.typography.bodySmall)
+            unmatchedPaths.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+/**
  * The diagnostics controls, shown directly inside the Diagnostics section of Settings. There is no
  * separate page or inner expander: the section that hosts it already expands and collapses.
  */
@@ -137,6 +169,7 @@ fun DiagnosticsSettings() {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppDiagnostics.report(context) }
         }
         Text(report, style = MaterialTheme.typography.bodySmall)
+        ServerDiagnostics(refresh)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 AppDiagnostics.clear()

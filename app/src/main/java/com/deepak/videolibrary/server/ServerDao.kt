@@ -129,4 +129,8 @@ abstract class ServerDao {
 
     @Query("SELECT COUNT(*) FROM videos WHERE serverId IS NOT NULL")
     abstract suspend fun linkedVideoCount(): Int
+
+    /** Drive videos the server doesn't have (no server id); files stored on the phone are not counted. */
+    @Query("SELECT COUNT(*) FROM videos WHERE serverId IS NULL AND relativePath NOT LIKE 'content://%'")
+    abstract suspend fun unmatchedVideoCount(): Int
 }
