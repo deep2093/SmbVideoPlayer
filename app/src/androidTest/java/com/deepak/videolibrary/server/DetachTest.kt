@@ -94,7 +94,7 @@ class DetachTest {
 
     @Test fun detachFlushesFirst() = runBlocking {
         detach().run()
-        assertEquals(listOf("flush", "leave", "forgetKey", "clearSecrets", "clearAttachment", "clearServerData", "close"), calls)
+        assertEquals(listOf("flush", "leave", "clearServerData", "forgetKey", "clearSecrets", "clearAttachment", "close"), calls)
     }
 
     @Test fun detachForgetsKeyTokenAndAttachmentButKeepsTheLibrary() = runBlocking {

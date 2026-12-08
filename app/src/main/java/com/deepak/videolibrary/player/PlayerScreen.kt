@@ -664,7 +664,7 @@ fun PlayerScreen(
             val chosen = withContext(Dispatchers.IO) {
                 val state = if (serverOff) null else server.hub.beforePlay()
                 queue.map { item ->
-                    val choice = choosePlaySource(item.relativePath, item.serverId, state)
+                    val choice = choosePlaySource(item.relativePath, item.serverId, state, server.status.value.removed)
                     val id = item.serverId
                     val url = if (choice is PlaySource.Server && id != null) server.streams.url(id, choice.via) else null
                     // Not paired any more: no stream address, so it plays over SMB.
@@ -898,24 +898,32 @@ fun PlayerScreen(
                     android.widget.Toast.makeText(context, "Smoothing unavailable for this video; using normal playback", android.widget.Toast.LENGTH_LONG).show()
                     return
                 }
-                // A server stream that fails to load (IO errors, 2000-2999, or a timeout): the watch is told, checks,
-                // and then the film either carries on over SMB from the same moment with no message (the server has
-                // gone, D-083) or the server is retried as SMB is today.
+                // A server stream that fails to load (IO errors, 2000-2999, or a timeout). An HTTP reply is an answer:
+                // the film goes on over SMB, which plays it or says why as today (a 401 or 403 may mean this device
+                // was removed: the sync job finds out). No reply: the watch is told and checks at once, and then the
+                // film either carries on over SMB from the same moment with no message (the server has gone, D-083)
+                // or the server is retried as SMB is today.
                 if (fromServer && server != null &&
                     (error.errorCode in 2000..2999 || error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT)
                 ) {
+                    val httpStatus = generateSequence(error as Throwable?) { it.cause }
+                        .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                        .firstOrNull()?.responseCode
+                    if (httpStatus == 401 || httpStatus == 403) {
+                        com.deepak.videolibrary.server.ServerSyncWorker.enqueue(context, server.libraryId)
+                    }
                     gestureScope.launch {
-                        val state = try {
+                        val state = if (httpStatus != null) null else try {
                             withContext(Dispatchers.IO) {
                                 server.hub.reportUnreachable()
-                                server.hub.checkedState()
+                                server.hub.checkedNow()
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             null
                         }
-                        when (afterServerError(state)) {
+                        when (afterServerError(state, server.status.value.removed, httpStatus)) {
                             AfterServerError.SwitchToSmb -> {
                                 serverOff = true
                                 rebuildPlayer()

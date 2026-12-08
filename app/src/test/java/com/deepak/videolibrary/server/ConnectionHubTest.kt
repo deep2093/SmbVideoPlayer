@@ -134,4 +134,12 @@ class ConnectionHubTest {
         checkedAt(hub, home, at = 4)
         assertEquals(2, servers)
     }
+
+    @Test fun afterAPlayerErrorTheStateIsCheckedEvenWhenFresh() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        now = 1_000
+        next = ConnectionState.Fallback
+        assertEquals(ConnectionState.Fallback, hub.checkedNow())
+        assertEquals(2, checks)
+    }
 }

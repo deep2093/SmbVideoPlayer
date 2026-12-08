@@ -36,7 +36,7 @@ class ServerProxyFile private constructor(
     private fun fetch(offset: Long, length: Int): ByteArray {
         val request = Request.Builder().url(url).header("Range", "bytes=$offset-${offset + length - 1}").build()
         client.newCall(request).execute().use { response ->
-            if (response.code != 206) throw IOException("Range not served: ${response.code}")
+            if (response.code != 206) throw NotFromServer(response.code, "Range not served: ${response.code}")
             return response.body?.bytes() ?: throw IOException("No body")
         }
     }

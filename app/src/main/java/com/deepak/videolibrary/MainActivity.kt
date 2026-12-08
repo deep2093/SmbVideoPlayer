@@ -45,26 +45,29 @@ class MainActivity : ComponentActivity() {
         serverInFront(false)
     }
 
-    /** An attached library checks its SkyWing Server only while the app is in front, and when the network changes (D-083). */
+    /**
+     * An attached library checks its SkyWing Server only while the app is in front, and when the network changes
+     * (D-083). Never builds the library here (on the main thread, before the start screen's own guarded load): a
+     * library built later starts its checks itself. The network callback does nothing while no server is attached.
+     */
     private fun serverInFront(started: Boolean) {
-        val services = ServiceLocator.get(applicationContext)
-        services.foreground = started
+        ServiceLocator.appInFront = started
+        val server = ServiceLocator.peek()?.server
         val connectivity = getSystemService(android.net.ConnectivityManager::class.java) ?: return
         if (started) {
-            val hub = services.server?.hub ?: return
-            hub.onForeground()
+            server?.hub?.onForeground()
             if (serverNetworkWatch == null) {
                 val watch = object : android.net.ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: android.net.Network) = changed()
                     override fun onLost(network: android.net.Network) = changed()
                     private fun changed() {
-                        ServiceLocator.get(applicationContext).server?.hub?.onNetworkChanged()
+                        ServiceLocator.peek()?.server?.hub?.onNetworkChanged()
                     }
                 }
                 if (runCatching { connectivity.registerDefaultNetworkCallback(watch) }.isSuccess) serverNetworkWatch = watch
             }
         } else {
-            services.server?.hub?.onBackground()
+            server?.hub?.onBackground()
             serverNetworkWatch?.let { watch -> runCatching { connectivity.unregisterNetworkCallback(watch) } }
             serverNetworkWatch = null
         }

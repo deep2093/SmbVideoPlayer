@@ -11,9 +11,12 @@ sealed interface PlaySource {
     data class Server(val via: Address) : PlaySource
 }
 
-/** A phone file stays on the phone; a linked row plays from a usable server; anything else plays over SMB as today. */
-fun choosePlaySource(relativePath: String, serverId: String?, state: ConnectionState?): PlaySource = when {
+/**
+ * A phone file stays on the phone; a linked row plays from a usable server; anything else plays over SMB as today.
+ * A device the server [removed] plays over SMB.
+ */
+fun choosePlaySource(relativePath: String, serverId: String?, state: ConnectionState?, removed: Boolean = false): PlaySource = when {
     relativePath.startsWith(PHONE_URI_PREFIX) -> PlaySource.Phone
-    serverId != null && state is ConnectionState.Server && !state.serverTooOld -> PlaySource.Server(state.address)
+    !removed && serverId != null && state is ConnectionState.Server && !state.serverTooOld -> PlaySource.Server(state.address)
     else -> PlaySource.Smb
 }

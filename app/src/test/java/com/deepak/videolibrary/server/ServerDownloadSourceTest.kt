@@ -75,9 +75,24 @@ class ServerDownloadSourceTest {
     }
 
     @Test
-    fun anotherStatusIsAnError() {
+    fun anotherStatusIsNotFromTheServer() {
         val source = ServerDownloadSource { 404 to ByteArrayInputStream(ByteArray(0)) }
-        assertThrows(IOException::class.java) { source.copyTo(0, 10, ::out) { _, _ -> } }
+        val error = assertThrows(NotFromServer::class.java) { source.copyTo(0, 10, ::out) { _, _ -> } }
+        assertEquals(404, error.status)
         assertEquals(emptyList<Long>(), openedAt)
+    }
+
+    @Test
+    fun completeFileNeedsNoRequest() {
+        alreadyOnDisk(data.size)
+        assertEquals(data.size.toLong(), server().copyTo(data.size.toLong(), data.size.toLong(), ::out) { _, _ -> })
+        assertEquals(emptyList<Long>(), asked)
+        assertEquals(emptyList<Long>(), openedAt)
+    }
+
+    @Test
+    fun aLongerFileIsNotCutShort() {
+        val longer = ServerDownloadSource { 200 to ByteArrayInputStream(data + ByteArray(10)) }
+        assertThrows(NotFromServer::class.java) { longer.copyTo(0, data.size.toLong(), ::out) { _, _ -> } }
     }
 }

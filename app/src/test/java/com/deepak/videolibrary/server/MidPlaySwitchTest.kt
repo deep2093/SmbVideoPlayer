@@ -22,4 +22,15 @@ class MidPlaySwitchTest {
     fun serverTooOldSwitches() {
         assertEquals(AfterServerError.SwitchToSmb, afterServerError(ConnectionState.Server(Address.HOME, serverTooOld = true)))
     }
+
+    @Test
+    fun removedDeviceSwitches() {
+        assertEquals(AfterServerError.SwitchToSmb, afterServerError(ConnectionState.Server(Address.HOME, serverTooOld = false), removed = true))
+    }
+
+    @Test
+    fun aReplyFromTheServerSwitches() {
+        // An HTTP status is an answer, not "no answer": the film goes on over SMB (which says why, as today).
+        assertEquals(AfterServerError.SwitchToSmb, afterServerError(ConnectionState.Server(Address.HOME, serverTooOld = false), httpStatus = 404))
+    }
 }

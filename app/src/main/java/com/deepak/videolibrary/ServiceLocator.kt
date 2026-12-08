@@ -58,18 +58,28 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     val serverAttachment = com.deepak.videolibrary.server.AttachmentStore(
         context.getSharedPreferences(com.deepak.videolibrary.server.ServerServices.prefsName(libraryId), Context.MODE_PRIVATE),
     )
-    /** True while an activity is started, so a server attached now starts its timed checks at once. */
-    @Volatile var foreground: Boolean = false
-
-    /** The server's services while this library is attached; null means the drive only, exactly as before. */
-    @Volatile var server: com.deepak.videolibrary.server.ServerServices? = if (serverAttachment.read() != null) buildServer() else null
+    /**
+     * The server's services while this library is attached; null means the drive only, exactly as before. Built with
+     * the library (off the main thread); one that can't be built (a Keystore that refuses) leaves the drive only, so
+     * the app still opens. Its timed checks start at once while the app is in front.
+     */
+    @Volatile var server: com.deepak.videolibrary.server.ServerServices? =
+        if (serverAttachment.read() != null) builtServerOrNull()?.also { if (appInFront) it.hub.onForeground() } else null
         private set
+
+    private fun builtServerOrNull(): com.deepak.videolibrary.server.ServerServices? = try {
+        buildServer()
+    } catch (e: Exception) {
+        // The class only: never the message.
+        android.util.Log.w("ServiceLocator", "SkyWing Server not started: ${e.javaClass.simpleName}")
+        null
+    }
 
     /** After attaching: the services, built once. */
     @Synchronized fun startServer(): com.deepak.videolibrary.server.ServerServices =
         server ?: buildServer().also { built ->
             server = built
-            if (foreground) built.hub.onForeground()
+            if (appInFront) built.hub.onForeground()
         }
 
     /** After detaching: the app's own scans are back. */
@@ -119,6 +129,16 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     )
 
     companion object {
+        /** True while an activity is started (process-wide), so an attached library's server checks only then. */
+        @Volatile var appInFront: Boolean = false
+
+        // Holds the application context only, as [instances] does.
+        @android.annotation.SuppressLint("StaticFieldLeak")
+        @Volatile private var latest: ServiceLocator? = null
+
+        /** The library built last, or null before the first [get]; never builds one (safe on the main thread). */
+        fun peek(): ServiceLocator? = latest
+
         private val instances = HashMap<String, ServiceLocator>()
         private var store: SettingsStore? = null
         @Synchronized fun get(context: Context): ServiceLocator {
@@ -130,7 +150,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
             if (!registry.contains("legacy_library")) {
                 check(registry.edit().putString("legacy_library", id).commit()) { "Could not register existing library" }
             }
-            return instances.getOrPut(id) { ServiceLocator(app, id, settings) }
+            return instances.getOrPut(id) { ServiceLocator(app, id, settings) }.also { latest = it }
         }
     }
 }

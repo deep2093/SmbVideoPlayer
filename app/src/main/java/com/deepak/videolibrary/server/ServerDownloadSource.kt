@@ -4,6 +4,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
+/** The server answered, but not with this file as the library knows it (a status, or another size): use SMB. */
+class NotFromServer(val status: Int, message: String) : IOException(message)
+
 /**
  * Copies one file from the server to the device. [open] asks the server from a byte on (a `Range` request past 0)
  * and gives the HTTP status and body.
@@ -15,12 +18,14 @@ class ServerDownloadSource(private val open: (fromByte: Long) -> Pair<Int, Input
      * after each write. A body shorter than [size] is an [IOException], with the bytes so far kept on disk.
      */
     fun copyTo(existing: Long, size: Long, out: (offset: Long) -> OutputStream, onProgress: (Long, Long) -> Unit): Long {
+        // Every byte is already on the device (stopped just before it was marked done): nothing to ask for.
+        if (existing >= size) return existing
         val (status, body) = open(existing)
         body.use { input ->
             val start = when (status) {
                 206 -> existing
                 200 -> 0L
-                else -> throw IOException("The server replied $status")
+                else -> throw NotFromServer(status, "The server replied $status")
             }
             var position = start
             out(start).use { output ->
@@ -34,6 +39,8 @@ class ServerDownloadSource(private val open: (fromByte: Long) -> Pair<Int, Input
                 }
             }
             if (position < size) throw IOException("The file ended early on the server")
+            // More bytes than the library knows of: the file changed on the drive; never keep a cut copy.
+            if (input.read() != -1) throw NotFromServer(status, "The file on the server has another size")
             return position
         }
     }

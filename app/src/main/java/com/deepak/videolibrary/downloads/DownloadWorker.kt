@@ -19,6 +19,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.deepak.videolibrary.ServiceLocator
+import com.deepak.videolibrary.server.NotFromServer
 import com.deepak.videolibrary.server.PlaySource
 import com.deepak.videolibrary.server.ServerDownloadSource
 import com.deepak.videolibrary.server.ServerServices
@@ -129,7 +130,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     /** Copies one file over its own connection, recording the result on the item. */
     private suspend fun runOne(profile: com.deepak.videolibrary.smb.SmbProfile, item: DownloadItem, running: MutableMap<Long, LongArray>): Outcome {
-        serverStream(item)?.let { return runFromServer(it, item, running) }
+        var current = item
+        serverStream(item)?.let { stream ->
+            runFromServer(stream, item, running)?.let { return it }
+            // The server answered but this file can't come from it: SMB, with the item as the server copy left it.
+            current = dao.get(item.id) ?: item
+        }
         val connection = SmbConnection(profile)
         try {
             withContext(Dispatchers.IO) { connection.open() }
@@ -144,7 +150,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             throw e
         }
         try {
-            copy(connection, item) { done, size -> running[item.id] = longArrayOf(done, size) }
+            copy(connection, current) { done, size -> running[item.id] = longArrayOf(done, size) }
         } catch (e: CancellationException) {
             // The whole run was stopped (system or user): leave the item to continue next time.
             withContext(kotlinx.coroutines.NonCancellable) {
@@ -181,6 +187,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private suspend fun serverStream(item: DownloadItem): ServerStream? {
         val services = ServiceLocator.get(applicationContext)
         val server = services.server ?: return null
+        // A device the server removed downloads over SMB.
+        if (server.status.value.removed) return null
         val video = withContext(Dispatchers.IO) { services.db.dao().findVideo(item.sourcePath) } ?: return null
         val id = video.serverId ?: return null
         val state = try {
@@ -195,10 +203,23 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         return ServerStream(server, url, video.size)
     }
 
-    /** Like [runOne] over SMB, from the server. Its failure texts keep only the error's class (they can name the outside address). */
-    private suspend fun runFromServer(stream: ServerStream, item: DownloadItem, running: MutableMap<Long, LongArray>): Outcome {
+    /**
+     * Like [runOne] over SMB, from the server; null when the server answered but the file can't come from it (a status
+     * such as 404, or another size): the device copy starts again and the caller uses SMB. Its failure texts keep only
+     * the error's class (they can name the outside address).
+     */
+    private suspend fun runFromServer(stream: ServerStream, item: DownloadItem, running: MutableMap<Long, LongArray>): Outcome? {
         try {
             copyFromServer(stream, item) { done, size -> running[item.id] = longArrayOf(done, size) }
+        } catch (e: NotFromServer) {
+            // A 401 or 403 may mean this device was removed: the sync job finds out.
+            if (e.status == 401 || e.status == 403) com.deepak.videolibrary.server.ServerSyncWorker.enqueue(applicationContext, stream.server.libraryId)
+            withContext(kotlinx.coroutines.NonCancellable) {
+                discard(dao.get(item.id)?.uri)
+                dao.setTarget(item.id, 0, null)
+                dao.setProgress(item.id, 0)
+            }
+            return null
         } catch (e: CancellationException) {
             withContext(kotlinx.coroutines.NonCancellable) {
                 if (dao.status(item.id) == DownloadItem.RUNNING) dao.setStatus(item.id, DownloadItem.QUEUED, null)
@@ -238,6 +259,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val body = response.body ?: run {
                 response.close()
                 throw IOException("No body")
+            }
+            // The whole file's size on the server must be the one the library knows, or the copy would be cut.
+            val total = when (response.code) {
+                200 -> body.contentLength()
+                206 -> response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                else -> -1L
+            }
+            if (total >= 0 && total != size) {
+                response.close()
+                throw NotFromServer(response.code, "The file on the server has another size")
             }
             response.code to body.byteStream()
         }

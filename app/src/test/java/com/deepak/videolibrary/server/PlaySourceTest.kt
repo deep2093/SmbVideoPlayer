@@ -45,4 +45,9 @@ class PlaySourceTest {
         assertEquals(PlaySource.Smb, choosePlaySource("Films/a.mkv", "id-1", null))
         assertEquals(PlaySource.Phone, choosePlaySource("content://media/external/video/1", null, null))
     }
+
+    @Test
+    fun removedDevicePlaysOverSmb() {
+        assertEquals(PlaySource.Smb, choosePlaySource("Films/a.mkv", "id-1", outside, removed = true))
+    }
 }

@@ -39,6 +39,7 @@ import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbProxyFile
 import com.deepak.videolibrary.server.PlaySource
 import com.deepak.videolibrary.server.ServerProxyFile
+import com.deepak.videolibrary.server.NotFromServer
 import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.smb.*
@@ -211,7 +212,7 @@ internal fun VlcPlayerScreen(
                     // A linked video plays from the server when it is there (1 MiB range reads); else over SMB as today.
                     val id = current.serverId
                     val streamUrl = server?.let { attached ->
-                        val choice = choosePlaySource(current.relativePath, id, attached.hub.beforePlay())
+                        val choice = choosePlaySource(current.relativePath, id, attached.hub.beforePlay(), attached.status.value.removed)
                         if (choice is PlaySource.Server && id != null) attached.streams.url(id, choice.via) else null
                     }
                     if (server != null && streamUrl != null) {
@@ -347,7 +348,10 @@ internal fun VlcPlayerScreen(
                 MediaPlayer.Event.EncounteredError -> {
                     debugStatus("decoder_error")
                     val opened = source[0]
-                    if (opened is ServerProxyFile && opened.failure != null) server?.hub?.reportUnreachable()
+                    // No answer (not a reply such as 404): the watch checks at once.
+                    if (opened is ServerProxyFile && opened.failure != null && opened.failure != NotFromServer::class.java.simpleName) {
+                        server?.hub?.reportUnreachable()
+                    }
                     error =
                         when (opened) {
                             is SmbProxyFile -> opened.failure

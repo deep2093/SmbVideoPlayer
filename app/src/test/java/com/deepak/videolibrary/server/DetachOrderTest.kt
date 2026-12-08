@@ -3,6 +3,7 @@ package com.deepak.videolibrary.server
 import com.skywing.client.connect.LeaveResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
 
@@ -23,7 +24,9 @@ class DetachOrderTest {
         close = { calls += "close" },
     )
 
-    private val localCleanUp = listOf("forgetKey", "clearSecrets", "clearAttachment", "clearServerData", "close")
+    // The server's data goes first: a stop cut short there comes back attached with empty server tables (a resync),
+    // never detached with an old cursor.
+    private val localCleanUp = listOf("clearServerData", "forgetKey", "clearSecrets", "clearAttachment", "close")
 
     @Test
     fun detachFlushesFirst() = runBlocking {
@@ -42,5 +45,20 @@ class DetachOrderTest {
         val result = detach(flush = { throw IOException("gone") }, leave = { throw IOException("gone") }).run()
         assertEquals(LeaveResult.ServerNotReached, result)
         assertEquals(localCleanUp, calls)
+    }
+
+    @Test
+    fun aFailingStepDoesNotStopTheOthers() = runBlocking {
+        val failing = Detach(
+            flush = { calls += "flush" },
+            leave = { calls += "leave"; LeaveResult.Left },
+            forgetKey = { calls += "forgetKey" },
+            clearSecrets = { calls += "clearSecrets"; throw IllegalStateException("disk") },
+            clearAttachment = { calls += "clearAttachment" },
+            clearServerData = { calls += "clearServerData" },
+            close = { calls += "close" },
+        )
+        assertThrows(IllegalStateException::class.java) { runBlocking { failing.run() } }
+        assertEquals(listOf("flush", "leave") + localCleanUp, calls)
     }
 }

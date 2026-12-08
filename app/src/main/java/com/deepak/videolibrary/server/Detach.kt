@@ -17,7 +17,11 @@ class Detach(
     private val clearServerData: suspend () -> Unit,
     private val close: () -> Unit,
 ) {
-    /** The local clean-up always runs; the result says whether the server heard the device leave. */
+    /**
+     * Every local step runs even when one fails (the first failure is thrown at the end); the result says whether the
+     * server heard the device leave. The server's data goes first: a stop cut short there comes back attached with
+     * empty server tables (a full resync), never detached with an old cursor.
+     */
     suspend fun run(): LeaveResult {
         val left = try {
             quietly { flush() }
@@ -27,11 +31,22 @@ class Detach(
         } catch (e: Exception) {
             LeaveResult.ServerNotReached
         }
-        forgetKey()
-        clearSecrets()
-        clearAttachment()
-        clearServerData()
-        close()
+        var failure: Exception? = null
+        suspend fun step(block: suspend () -> Unit) {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (failure == null) failure = e
+            }
+        }
+        step { clearServerData() }
+        step { forgetKey() }
+        step { clearSecrets() }
+        step { clearAttachment() }
+        step { close() }
+        failure?.let { throw it }
         return left
     }
 

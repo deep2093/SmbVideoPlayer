@@ -10,5 +10,9 @@ sealed interface AfterServerError {
     data object RetryServer : AfterServerError
 }
 
-fun afterServerError(stateAfterCheck: ConnectionState?): AfterServerError =
-    if (stateAfterCheck.isUsableServer()) AfterServerError.RetryServer else AfterServerError.SwitchToSmb
+/**
+ * After a server stream failed. An HTTP reply ([httpStatus]) is an answer, not "no answer": the film goes on over SMB,
+ * which plays it or says why as today; so does a device the server [removed]. Otherwise the check decides.
+ */
+fun afterServerError(stateAfterCheck: ConnectionState?, removed: Boolean = false, httpStatus: Int? = null): AfterServerError =
+    if (httpStatus == null && !removed && stateAfterCheck.isUsableServer()) AfterServerError.RetryServer else AfterServerError.SwitchToSmb

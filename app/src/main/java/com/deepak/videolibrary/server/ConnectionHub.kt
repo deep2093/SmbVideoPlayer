@@ -72,6 +72,9 @@ class ConnectionHub internal constructor(
     /** A server call or the player got no answer: the watch checks at once. */
     fun reportUnreachable() = report()
 
+    /** A check now, whatever the last one's age: after a player error, so a server that has just gone is seen at once. */
+    suspend fun checkedNow(): ConnectionState = checkAndNote()
+
     private fun isOld(): Boolean = checkedAt?.let { now() - it > FRESH_MS } ?: true
 
     private suspend fun checkAndNote(): ConnectionState = check().also { checkedAt = now() }
