@@ -185,6 +185,13 @@ dependencies {
     // VpnService declaration and native libraries; no protocol code lives in this app.
     implementation("com.wireguard.android:tunnel:1.0.20260102")
 
+    // SkyWing Server client kit (pairing, the change feeds, hides, the connection states, the stream client).
+    // It brings OkHttp, kotlinx.serialization and kotlinx.coroutines.
+    implementation("com.skywing:skywing-client-skywing:0.4.0")
+    implementation("com.skywing:skywing-client-android:0.4.0")
+    // Media3 plays a server film through the kit's OkHttp client (device key and token inside).
+    implementation("androidx.media3:media3-datasource-okhttp:1.6.1")
+
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is only a stub in local unit tests; provider response parsing is tested against the real one.
     testImplementation("org.json:json:20240303")
