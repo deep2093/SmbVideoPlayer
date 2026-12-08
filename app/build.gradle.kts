@@ -19,7 +19,7 @@ android {
         // Every CI run and its update-test build gets a higher installable version.
         versionCode = providers.gradleProperty("previewVersionCode").orNull?.toInt()
             ?: (1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) * 2)
-        versionName = "0.11.0"
+        versionName = "0.12.0"
         resValue("string", "app_name", "SkyWing")
     }
 
