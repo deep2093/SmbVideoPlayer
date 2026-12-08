@@ -57,6 +57,7 @@ class ServerServices(
     val library = LibraryApi(session)
     val userData = UserDataApi(session)
     val streams = ItemStreams(session)
+    val awayNotes = AwayNoteStore(app.getSharedPreferences(prefsName(libraryId), Context.MODE_PRIVATE))
     val pending = RoomPendingWrites(db)
     val librarySink = RoomLibrarySink(db, scope, kept, connectionKey)
     val librarySync = LibrarySync(library, librarySink)

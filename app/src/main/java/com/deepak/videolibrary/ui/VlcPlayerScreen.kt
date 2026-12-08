@@ -37,6 +37,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deepak.videolibrary.MainActivity
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbProxyFile
+import com.deepak.videolibrary.server.PlaySource
+import com.deepak.videolibrary.server.ServerProxyFile
+import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.smb.*
 import kotlinx.coroutines.*
@@ -70,7 +73,10 @@ internal fun VlcPlayerScreen(
     val current = queue[index]
     val native = remember { LibVLC(context, arrayListOf("--no-video-title-show", "--no-stats", "--file-caching=1500")) }
     val player = remember { MediaPlayer(native) }
-    val source = remember { arrayOfNulls<SmbProxyFile>(1) }
+    // SkyWing Server (D-083): null when this library is not attached, and then everything plays as before.
+    val server = remember { com.deepak.videolibrary.ServiceLocator.get(context).server }
+    // The open SmbProxyFile or ServerProxyFile.
+    val source = remember { arrayOfNulls<java.io.Closeable>(1) }
     val gate = remember { Mutex() }
     var ready by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
@@ -197,12 +203,24 @@ internal fun VlcPlayerScreen(
                 source[0]?.close()
                 source[0] = null
             }
-            var opened: SmbProxyFile? = null
+            var opened: java.io.Closeable? = null
+            var fromServer = false
             try {
                 val resume = vm.resumeFor(current.relativePath)
-                withContext(Dispatchers.IO) {
-                    opened =
-                        SmbProxyFile.open(
+                val descriptor = withContext(Dispatchers.IO) {
+                    // A linked video plays from the server when it is there (1 MiB range reads); else over SMB as today.
+                    val id = current.serverId
+                    val streamUrl = server?.let { attached ->
+                        val choice = choosePlaySource(current.relativePath, id, attached.hub.beforePlay())
+                        if (choice is PlaySource.Server && id != null) attached.streams.url(id, choice.via) else null
+                    }
+                    if (server != null && streamUrl != null) {
+                        fromServer = true
+                        return@withContext ServerProxyFile.open(context, server.streams.client, streamUrl, current.size)
+                            .also { opened = it }.descriptor
+                    }
+                    SmbProxyFile
+                        .open(
                             context,
                             SmbProfile(
                                 settings.host,
@@ -217,11 +235,12 @@ internal fun VlcPlayerScreen(
                             ),
                             current.relativePath,
                             current.size,
-                        )
+                        ).also { opened = it }
+                        .descriptor
                 }
                 currentCoroutineContext().ensureActive()
                 source[0] = opened
-                Media(native, opened!!.descriptor.fileDescriptor).apply {
+                Media(native, descriptor.fileDescriptor).apply {
                     setHWDecoderEnabled(true, false)
                     if (resume != null &&
                         (resume.durationMs <= 0 || resume.positionMs < resume.durationMs - 10000)
@@ -243,7 +262,8 @@ internal fun VlcPlayerScreen(
                 e: Exception,
             ) {
                 opened?.close()
-                error = SmbErrors.describe(e)
+                // A server error's message can name the outside address: never shown (D-083).
+                error = if (fromServer) "Could not open this video from the server. Try again." else SmbErrors.describe(e)
                 AppDiagnostics.record(context, "wmv", "open_failed_${e.javaClass.simpleName}")
             }
         }
@@ -326,8 +346,14 @@ internal fun VlcPlayerScreen(
                 }
                 MediaPlayer.Event.EncounteredError -> {
                     debugStatus("decoder_error")
+                    val opened = source[0]
+                    if (opened is ServerProxyFile && opened.failure != null) server?.hub?.reportUnreachable()
                     error =
-                        source[0]?.failure ?: "VLC could not decode this file. The file may be damaged or protected."
+                        when (opened) {
+                            is SmbProxyFile -> opened.failure
+                            is ServerProxyFile -> opened.failure?.let { "The server stopped sending this video. Check the connection, then try again." }
+                            else -> null
+                        } ?: "VLC could not decode this file. The file may be damaged or protected."
                     playing = false
                     wantsPlay = false
                     controls =
