@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.AlertDialog
@@ -415,7 +416,12 @@ private fun AttachServerCard(onAttached: () -> Unit) {
                         value = code,
                         onValueChange = { code = it },
                         label = "Pairing code",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        // Codes are letters and digits (like K7QM-3XRD): the full keyboard, capitals on, no autocorrect.
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            capitalization = KeyboardCapitalization.Characters,
+                            autoCorrectEnabled = false,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     PillTextField(value = deviceName, onValueChange = { deviceName = it }, label = "This device's name", modifier = Modifier.fillMaxWidth())
