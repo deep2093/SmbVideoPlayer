@@ -23,6 +23,8 @@ class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             ?: return Result.failure()
 
         val services = ServiceLocator.get(applicationContext)
+        // Attached to SkyWing Server: the server scans this library; the app never scans the drive itself (doc 06 section 4).
+        if (services.server != null) return Result.success()
         val saved = services.settings.load()
         if (saved.host.isBlank() || saved.share.isBlank()) return Result.failure()
         if (com.deepak.videolibrary.settings.LibraryIdentity.of(saved) != services.libraryId) {

@@ -92,7 +92,11 @@ internal fun SyncAndThumbnailsSettings(vm: LibraryViewModel, scan: Boolean = tru
             if (scan && refresh) AutomaticSyncSummary()
 
             // ---- Library scan: status, numbers, actions ----
-            if (scan) run {
+            // Attached to SkyWing Server: the server's scan instead (doc 06 section 4).
+            val serverContext = LocalContext.current.applicationContext
+            val server = remember { com.deepak.videolibrary.ServiceLocator.get(serverContext).server }
+            if (scan && server != null) ServerScanSection(vm, server)
+            if (scan && server == null) run {
                 ScanSection("Library scan") {
                     val s = session
                     if (s == null) {
@@ -164,7 +168,7 @@ internal fun SyncAndThumbnailsSettings(vm: LibraryViewModel, scan: Boolean = tru
             }
 
             // ---- Scan errors ----
-            if (scan && errors.isNotEmpty()) {
+            if (scan && server == null && errors.isNotEmpty()) {
                 TextButton(onClick = { showErrors = !showErrors }) { Text(if (showErrors) "Hide scan errors" else "View scan errors (${errors.size})") }
                 if (showErrors) errors.take(MAX_SHOWN_ERRORS).forEach { e ->
                     Column(Modifier.padding(vertical = 2.dp)) {
@@ -343,6 +347,45 @@ internal fun AutomaticSyncSummary() {
             "$status · last scan " + (lastFinished?.let { shortAgo(it).lowercase() } ?: "never"),
             style = MaterialTheme.typography.bodyMedium,
         )
+    }
+}
+
+/** The server's scan, followed every 5 s while this screen is open; when it ends the sync job brings the changes. */
+@Composable
+private fun ServerScanSection(vm: LibraryViewModel, server: com.deepak.videolibrary.server.ServerServices) {
+    val context = LocalContext.current.applicationContext
+    val watch = remember(server) {
+        com.deepak.videolibrary.server.ServerScanWatch(
+            latest = { server.library.latestScan() },
+            wait = { kotlinx.coroutines.delay(it) },
+            onDone = { com.deepak.videolibrary.server.ServerSyncWorker.enqueue(context, server.libraryId) },
+        )
+    }
+    androidx.compose.runtime.LaunchedEffect(watch, vm.serverScanRequests) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { watch.follow() }
+    }
+    val report by watch.report.collectAsStateWithLifecycle()
+    ScanSection("Library scan") {
+        Text("SkyWing Server scans this library.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val r = report
+        val running = r?.state == com.deepak.videolibrary.server.ServerScanWatch.RUNNING
+        Text(
+            when {
+                r == null -> "Checking the server…"
+                running -> "Scanning on the server"
+                else -> r.scan?.finishedAt?.let { "Last scan " + shortAgo(it).lowercase() } ?: "No scan has run yet"
+            },
+            style = MaterialTheme.typography.titleSmall,
+        )
+        if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+        r?.scan?.counts?.let { c ->
+            Text(
+                "${c.seen} videos · ${c.added} new · ${c.changed} changed · ${c.removed} removed" + if (c.errors > 0) " · ${c.errors} errors" else "",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (c.errors > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Button(onClick = { vm.startScan(ScanMode.REFRESH) }, enabled = !running) { Text("Refresh library") }
     }
 }
 

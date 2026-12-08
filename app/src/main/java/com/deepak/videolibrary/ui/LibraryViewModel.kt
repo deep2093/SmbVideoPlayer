@@ -325,7 +325,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         viewModelScope.launch {
             try {
                 folderCollections.add(paths,recursive,namespace.value)
-                onSaved(); ScanWorker.enqueue(getApplication(), ScanMode.REFRESH, afterCurrent = true, libraryId = services.libraryId, manual = true)
+                onSaved(); refreshAfterChange()
             } catch(e: CancellationException) { throw e }
             catch(_: Exception) { organizerError = "Could not add folders. Check the connection and try again." }
         }
@@ -1148,7 +1148,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                     roots.any { root -> stateDao.count(LibraryQueries.count(LibraryScope(namespace.value, sourcePath = root, includeSubfolders = true))).first() == 0 }
                 }
                 if (unindexed) {
-                    ScanWorker.enqueue(getApplication(), ScanMode.REFRESH, afterCurrent = true, libraryId = services.libraryId, manual = true)
+                    refreshAfterChange()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1248,7 +1248,19 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                     stateDao.count(LibraryQueries.count(LibraryScope(namespace.value, sourcePath = root, includeSubfolders = true))).first() == 0
                 } || (files.isNotEmpty() && indexedVideos(files).size < files.size)
             }
-            if (unindexed) ScanWorker.enqueue(getApplication(), ScanMode.REFRESH, afterCurrent = true, libraryId = services.libraryId, manual = true)
+            if (unindexed) refreshAfterChange()
+        }
+    }
+
+    /**
+     * After folders, Virtual folder members or Original roots change: a drive scan, or while attached the sync job (the
+     * library's scope changed, so it resyncs the new folders from the server, D-081).
+     */
+    private fun refreshAfterChange() {
+        if (services.server != null) {
+            ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+        } else {
+            ScanWorker.enqueue(getApplication(), ScanMode.REFRESH, afterCurrent = true, libraryId = services.libraryId, manual = true)
         }
     }
 
@@ -2273,7 +2285,22 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
+    /** Raised each time a server scan is asked for, so the Sync screen follows it again. */
+    var serverScanRequests by mutableIntStateOf(0)
+        private set
+
     fun startScan(mode: ScanMode) {
+        val server = services.server
+        if (server != null) {
+            // Attached: the server scans (doc 06 section 4); resume, retry and the empty-drive check are the server's.
+            if (mode != ScanMode.INITIAL && mode != ScanMode.REFRESH) return
+            viewModelScope.launch {
+                val result = withContext(Dispatchers.IO) { server.library.scan() }
+                notice = if (result is com.skywing.client.connect.ApiResult.Ok) null else com.deepak.videolibrary.server.scanNotStarted(result)
+                serverScanRequests++
+            }
+            return
+        }
         if (settingsStore.loadProfile() == null) {
             notice = "Enter the server address and share name in Settings first."
             return
@@ -2313,7 +2340,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun updateGrouping(rule: com.deepak.videolibrary.scan.GroupingRule) {
         settingsStore.saveGrouping(settings, rule)
         groupingRule = rule
-        startScan(ScanMode.REFRESH)
+        // Attached: the naming rule is part of the library's scope, so the sync job resyncs with it (D-081).
+        if (services.server != null) ServerSyncWorker.enqueue(getApplication(), services.libraryId) else startScan(ScanMode.REFRESH)
     }
     fun exportLibrary(uri: android.net.Uri) {
         viewModelScope.launch {
