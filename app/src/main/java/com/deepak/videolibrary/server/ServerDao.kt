@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import com.deepak.videolibrary.data.HiddenItem
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.data.VideoIdPath
 
@@ -90,4 +91,39 @@ abstract class ServerDao {
 
     @Query("DELETE FROM playback_state WHERE connectionKey = :key AND path = :path")
     abstract suspend fun deleteProgressAt(key: String, path: String)
+
+    // Hides (D-082).
+
+    @Query("SELECT * FROM server_folders WHERE appPath = :appPath LIMIT 1")
+    abstract suspend fun folderAt(appPath: String): ServerFolderEntity?
+
+    @Query("SELECT * FROM hidden_items WHERE connectionKey = :key AND kind = :kind AND target = :target")
+    abstract suspend fun hideAt(key: String, kind: String, target: String): HiddenItem?
+
+    @Query("SELECT * FROM hidden_items WHERE connectionKey = :key AND kind IN ('FILE', 'DIRECTORY')")
+    abstract suspend fun fileAndFolderHides(key: String): List<HiddenItem>
+
+    @Query("SELECT * FROM hidden_items WHERE connectionKey = :key AND kind IN ('FILE', 'DIRECTORY') AND syncMark != :generation")
+    abstract suspend fun fileAndFolderHidesNotMarked(key: String, generation: Long): List<HiddenItem>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putHide(item: HiddenItem)
+
+    @Query("SELECT * FROM pending_hides ORDER BY queuedAt")
+    abstract suspend fun pendingHides(): List<PendingHideEntity>
+
+    @Query("SELECT * FROM pending_hides WHERE kind = :kind AND targetId = :targetId")
+    abstract suspend fun pendingHide(kind: String, targetId: String): PendingHideEntity?
+
+    @Query("SELECT MAX(queuedAt) FROM pending_hides")
+    abstract suspend fun lastQueuedAt(): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putPendingHide(write: PendingHideEntity)
+
+    @Query("DELETE FROM pending_hides WHERE kind = :kind AND targetId = :targetId AND hidden = :hidden AND updatedAt = :updatedAt")
+    abstract suspend fun deletePendingHideIfSame(kind: String, targetId: String, hidden: Boolean, updatedAt: Long)
+
+    @Query("SELECT COUNT(*) FROM pending_hides")
+    abstract suspend fun pendingHideCount(): Int
 }
