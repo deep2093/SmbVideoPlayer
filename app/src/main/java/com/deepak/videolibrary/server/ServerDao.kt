@@ -126,4 +126,7 @@ abstract class ServerDao {
 
     @Query("SELECT COUNT(*) FROM pending_hides")
     abstract suspend fun pendingHideCount(): Int
+
+    @Query("SELECT COUNT(*) FROM videos WHERE serverId IS NOT NULL")
+    abstract suspend fun linkedVideoCount(): Int
 }

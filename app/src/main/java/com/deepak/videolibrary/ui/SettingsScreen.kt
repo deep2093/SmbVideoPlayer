@@ -99,6 +99,7 @@ private val SETTINGS_SECTIONS = listOf(
 private val SETTINGS_SUBPAGES = listOf(
     SettingsSection("Connection/Server", "Server & account", "Address, share and sign-in", "Connection"),
     SettingsSection("Connection/VPN", "Remote access", "WireGuard VPN", "Connection"),
+    SettingsSection("Connection/SkyWingServer", "SkyWing Server", "Pair, status and devices", "Connection"),
     SettingsSection("Sync/Refresh", "Automatic refresh", "Every 12 hours when you open the app", "Sync"),
     SettingsSection("Sync/Scan", "Library scan", "Scan, resume and status", "Sync"),
     SettingsSection("Sync/Hidden", "Hidden items", "Show them again", "Sync"),
@@ -408,6 +409,7 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                             }
                         }
                         "Connection/VPN" -> VpnSettings()
+                        "Connection/SkyWingServer" -> SkyWingServerSettings()
                         "Sync/Refresh" -> AutomaticSyncSummary()
                         "Sync/Scan" -> SyncAndThumbnailsSettings(vm, scan = true, thumbnails = false, refresh = false)
                         "Sync/Hidden" -> {
