@@ -7,6 +7,7 @@ import com.deepak.videolibrary.data.*
 import com.deepak.videolibrary.scan.ScanRepository
 import com.deepak.videolibrary.settings.*
 import com.deepak.videolibrary.thumbs.*
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 /** Each saved server/account/root has its own persistent index and artwork. */
@@ -75,6 +76,26 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     @Synchronized fun stopServer() {
         server?.close()
         server = null
+    }
+
+    /**
+     * Stop using SkyWing Server (doc 06 section 3.3): unsent taps go once, the device leaves, then the key, the token,
+     * the attachment and the server's data are forgotten. The library stays; the next Refresh reconciles over SMB.
+     */
+    suspend fun detachServer(): com.skywing.client.connect.LeaveResult {
+        val running = server ?: return com.skywing.client.connect.LeaveResult.Left
+        androidx.work.WorkManager.getInstance(appContext)
+            .cancelUniqueWork(com.deepak.videolibrary.server.ServerSyncWorker.name(libraryId))
+        return com.deepak.videolibrary.server.Detach(
+            flush = { running.syncLock.withLock { running.userDataSync.flush() } },
+            leave = { running.session.leave() },
+            // A Keystore that refuses only leaves an unused key behind.
+            forgetKey = { runCatching { com.deepak.videolibrary.server.ServerServices.deviceKey(libraryId).forget() } },
+            clearSecrets = { com.deepak.videolibrary.server.ServerServices.secrets(libraryId, artworkContext.filesDir).clear() },
+            clearAttachment = { serverAttachment.clear() },
+            clearServerData = { running.syncLock.withLock { db.serverDao().clearServerData() } },
+            close = { stopServer() },
+        ).run()
     }
 
     /** The server items this library covers: the folders its own scan starts from, mapped as attached (D-081). */

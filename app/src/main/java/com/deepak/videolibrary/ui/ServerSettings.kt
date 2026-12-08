@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,6 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.material3.AlertDialog
+import kotlinx.coroutines.NonCancellable
+import java.text.DateFormat
+import java.util.Date
 import androidx.compose.ui.unit.dp
 import com.deepak.videolibrary.ServiceLocator
 import com.deepak.videolibrary.server.AttachFlow
@@ -34,7 +41,13 @@ import com.deepak.videolibrary.server.Attachment
 import com.deepak.videolibrary.server.ServerServices
 import com.deepak.videolibrary.server.doneLines
 import com.deepak.videolibrary.server.mappingLine
+import com.deepak.videolibrary.server.adminProblem
+import com.deepak.videolibrary.server.pairCodeLine
+import com.deepak.videolibrary.server.scanNotStarted
 import com.deepak.videolibrary.server.serverStatusLine
+import com.skywing.api.AdminStatus
+import com.skywing.api.DeviceInfo
+import com.skywing.client.connect.ApiResult
 import com.skywing.client.connect.DeviceSession
 import com.skywing.client.connect.LeaveResult
 import com.skywing.client.connect.Pairing
@@ -52,17 +65,304 @@ import java.time.Clock
 @Composable
 internal fun SkyWingServerSettings() {
     val context = LocalContext.current.applicationContext
-    var attached by remember { mutableStateOf(ServiceLocator.get(context).server != null) }
-    val server = ServiceLocator.get(context).server
-    if (attached && server != null) {
-        val state by server.hub.state.collectAsState()
-        val status by server.status.collectAsState()
-        SettingsStaticCard("SkyWing Server") {
-            Text("This library is attached to SkyWing Server.", style = MaterialTheme.typography.bodyMedium)
-            Text(serverStatusLine(state, status.removed), style = MaterialTheme.typography.bodyMedium)
+    var server by remember { mutableStateOf(ServiceLocator.get(context).server) }
+    var detached by remember { mutableStateOf<String?>(null) }
+    val current = server
+    if (current != null) {
+        ServerAdminPage(current, onDetached = { message ->
+            detached = message
+            server = null
+        })
+    } else {
+        detached?.let { message ->
+            SettingsStaticCard("SkyWing Server") { Text(message, style = MaterialTheme.typography.bodyMedium) }
         }
-    } else if (!attached) {
-        AttachServerCard(onAttached = { attached = true })
+        AttachServerCard(onAttached = {
+            detached = null
+            server = ServiceLocator.get(context).server
+        })
+    }
+}
+
+/** The page while attached (doc 06 section 10): status, scans, devices, the admin password, Stop using. */
+@Composable
+private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val admin = server.session.admin
+    val state by server.hub.state.collectAsState()
+    val status by server.status.collectAsState()
+    var adminStatus by remember { mutableStateOf<AdminStatus?>(null) }
+    var devices by remember { mutableStateOf<List<DeviceInfo>>(emptyList()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var pairCode by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    // The unlock lasts 10 minutes on the server; this device asks again a minute early.
+    var unlockedUntil by remember { mutableLongStateOf(0L) }
+    var waitingForPassword by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
+    var renaming by remember { mutableStateOf<DeviceInfo?>(null) }
+    var changingPassword by remember { mutableStateOf(false) }
+    var confirmStop by remember { mutableStateOf(false) }
+    val time = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+
+    fun run(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { action() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "Something went wrong. Try again."
+                // The class only: messages from the network can name the server's outside address.
+                Log.w("ServerAdmin", "Admin step stopped: ${e.javaClass.simpleName}")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** Says what happened; an expired unlock asks for the password next time. */
+    fun report(result: ApiResult<*>, done: String) {
+        if (result is ApiResult.UnlockRequired || (result as? ApiResult.Refused)?.code == "unlock_required") unlockedUntil = 0
+        message = adminProblem(result) ?: done
+    }
+
+    /** Runs a ⚠ action at once while unlocked; otherwise asks for the admin password first (D-040). */
+    fun unlocked(action: suspend () -> Unit) {
+        if (System.currentTimeMillis() < unlockedUntil) run(action) else waitingForPassword = action
+    }
+
+    LaunchedEffect(refresh) {
+        withContext(Dispatchers.IO) {
+            try {
+                (admin.status() as? ApiResult.Ok)?.let { adminStatus = it.value }
+                (admin.devices() as? ApiResult.Ok)?.let { devices = it.value.devices }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("ServerAdmin", "Status not read: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    SettingsStaticCard("SkyWing Server") {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(serverStatusLine(state, status.removed), style = MaterialTheme.typography.bodyMedium)
+            adminStatus?.let { info ->
+                Text("Server version ${info.version}", style = MaterialTheme.typography.bodySmall)
+                info.scan?.let { scan ->
+                    val finished = scan.last?.finishedAt
+                    val last = when {
+                        scan.state == "running" -> "Last scan: running now"
+                        finished != null -> "Last scan: ${time.format(Date(finished))}"
+                        else -> "Last scan: none yet"
+                    }
+                    Text(last, style = MaterialTheme.typography.bodySmall)
+                    scan.nextScheduledAt?.let { Text("Next scan: ${time.format(Date(it))}", style = MaterialTheme.typography.bodySmall) }
+                    if (scan.guardTripped) {
+                        Text(
+                            "The last scan stopped because many files seemed to be missing from the drive. If you moved or deleted them on purpose, confirm.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        OutlinedButton(onClick = {
+                            unlocked {
+                                report(server.library.confirmMissing(), "Confirmed. The server is scanning again.")
+                                refresh++
+                            }
+                        }, enabled = !busy) { Text("Confirm missing files") }
+                    }
+                }
+            }
+            Button(onClick = {
+                run {
+                    val result = server.library.scan()
+                    message = if (result is ApiResult.Ok) "Scan started." else scanNotStarted(result)
+                    refresh++
+                }
+            }, enabled = !busy) { Text("Scan now") }
+            message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (busy) CircularProgressIndicator()
+        }
+    }
+    SettingsStaticCard("Paired devices") {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            devices.forEach { device ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (device.thisDevice) "${device.name} (this device)" else device.name,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(onClick = { renaming = device }, enabled = !busy) { Text("Rename") }
+                    // This device leaves with Stop using SkyWing Server instead.
+                    if (!device.thisDevice) {
+                        TextButton(onClick = {
+                            unlocked {
+                                report(admin.remove(device.id), "Removed ${device.name}.")
+                                refresh++
+                            }
+                        }, enabled = !busy) { Text("Remove") }
+                    }
+                }
+            }
+        }
+    }
+    SettingsStaticCard("Admin") {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { changingPassword = true }, enabled = !busy) { Text("Change admin password") }
+            OutlinedButton(onClick = {
+                unlocked {
+                    val result = admin.pairCode()
+                    if (result is ApiResult.Ok) {
+                        pairCode = pairCodeLine(result.value.code, result.value.expiresAt) { at -> time.format(Date(at)) }
+                    } else {
+                        report(result, "")
+                    }
+                }
+            }, enabled = !busy) { Text("Make a pairing code") }
+            pairCode?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+            OutlinedButton(onClick = { confirmStop = true }, enabled = !busy) { Text("Stop using SkyWing Server") }
+        }
+    }
+
+    waitingForPassword?.let { action ->
+        var password by remember { mutableStateOf("") }
+        fun close() {
+            password = ""
+            waitingForPassword = null
+        }
+        AlertDialog(
+            onDismissRequest = { close() },
+            title = { Text("Admin password") },
+            text = {
+                PillTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = "Admin password",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = password.isNotEmpty() && !busy, onClick = {
+                    val chars = password.toCharArray()
+                    close()
+                    run {
+                        val result = try {
+                            admin.unlock(chars)
+                        } finally {
+                            chars.fill('\u0000')
+                        }
+                        if (result is ApiResult.Ok) {
+                            unlockedUntil = System.currentTimeMillis() + UNLOCK_MS
+                            action()
+                        } else {
+                            report(result, "")
+                        }
+                    }
+                }) { Text("Unlock") }
+            },
+            dismissButton = { TextButton(onClick = { close() }) { Text("Cancel") } },
+        )
+    }
+
+    renaming?.let { device ->
+        var name by remember(device.id) { mutableStateOf(device.name) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename device") },
+            text = { PillTextField(value = name, onValueChange = { name = it }, label = "Device name", modifier = Modifier.fillMaxWidth()) },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank() && !busy, onClick = {
+                    val newName = name.trim()
+                    renaming = null
+                    run {
+                        report(admin.rename(device.id, newName), "Renamed.")
+                        refresh++
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
+    }
+
+    if (changingPassword) {
+        var current by remember { mutableStateOf("") }
+        var next by remember { mutableStateOf("") }
+        fun close() {
+            current = ""
+            next = ""
+            changingPassword = false
+        }
+        AlertDialog(
+            onDismissRequest = { close() },
+            title = { Text("Change admin password") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillTextField(
+                        value = current, onValueChange = { current = it }, label = "Current password",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                    )
+                    PillTextField(
+                        value = next, onValueChange = { next = it }, label = "New password",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = current.isNotEmpty() && next.isNotEmpty() && !busy, onClick = {
+                    val old = current.toCharArray()
+                    val new = next.toCharArray()
+                    close()
+                    run {
+                        try {
+                            val unlock = admin.unlock(old)
+                            if (unlock is ApiResult.Ok) {
+                                // A new password ends every unlock.
+                                unlockedUntil = 0
+                                report(admin.changePassword(old, new), "Admin password changed.")
+                            } else {
+                                report(unlock, "")
+                            }
+                        } finally {
+                            old.fill('\u0000')
+                            new.fill('\u0000')
+                        }
+                    }
+                }) { Text("Change") }
+            },
+            dismissButton = { TextButton(onClick = { close() }) { Text("Cancel") } },
+        )
+    }
+
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Stop using SkyWing Server?") },
+            text = { Text("This device leaves the server. The library, hides and progress stay on this device, and it goes back to the drive.") },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    confirmStop = false
+                    run {
+                        // Finishes even if this page closes on the way.
+                        val left = withContext(NonCancellable) { ServiceLocator.get(context).detachServer() }
+                        val lines = listOfNotNull(
+                            "Remove this device on the server's admin page when you can.".takeIf { left == LeaveResult.ServerNotReached },
+                            "Stopped using SkyWing Server. The library is back on the drive.",
+                        )
+                        withContext(Dispatchers.Main) { onDetached(lines.joinToString("\n")) }
+                    }
+                }) { Text("Stop using") }
+            },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -219,3 +519,4 @@ private fun attachFlow(context: Context): AttachFlow {
 }
 
 private const val HOME_PORT = 8097
+private const val UNLOCK_MS = 9 * 60_000L

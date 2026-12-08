@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import com.deepak.videolibrary.data.HiddenItem
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.data.VideoIdPath
@@ -133,4 +134,31 @@ abstract class ServerDao {
     /** Drive videos the server doesn't have (no server id); files stored on the phone are not counted. */
     @Query("SELECT COUNT(*) FROM videos WHERE serverId IS NULL AND relativePath NOT LIKE 'content://%'")
     abstract suspend fun unmatchedVideoCount(): Int
+
+    // Stop using SkyWing Server (doc 06 section 3.3).
+
+    @Query("UPDATE videos SET serverId = NULL, serverDurationMs = NULL, serverMark = 0")
+    abstract suspend fun unlinkVideos()
+
+    @Query("UPDATE hidden_items SET syncMark = 0")
+    abstract suspend fun clearHideMarks()
+
+    @Query("DELETE FROM server_folders")
+    abstract suspend fun clearFolders()
+
+    @Query("DELETE FROM server_sync")
+    abstract suspend fun clearSyncStates()
+
+    @Query("DELETE FROM pending_hides")
+    abstract suspend fun clearPendingHides()
+
+    /** In one transaction: the server's links, marks and tables go; rows, hides, progress and folders stay. */
+    @Transaction
+    open suspend fun clearServerData() {
+        unlinkVideos()
+        clearHideMarks()
+        clearFolders()
+        clearSyncStates()
+        clearPendingHides()
+    }
 }
