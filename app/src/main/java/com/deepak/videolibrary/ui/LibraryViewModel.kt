@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.ui
 
 import android.app.Application
+import com.deepak.videolibrary.server.ServerSyncWorker
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -608,7 +609,13 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     fun hidePath(path: String, directory: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            stateDao.hide(HiddenItem(namespace.value, if (directory) "DIRECTORY" else "FILE", path, path.substringAfterLast('/')))
+            val server = services.server
+            if (server != null) {
+                // Attached: the row and the pending write together, then the sync job sends it (D-082).
+                if (server.hideWriter.hide(path, directory)) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+            } else {
+                stateDao.hide(HiddenItem(namespace.value, if (directory) "DIRECTORY" else "FILE", path, path.substringAfterLast('/')))
+            }
             coverRevision++
         }
     }
@@ -622,13 +629,23 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     fun unhide(item: HiddenItem) {
         viewModelScope.launch(Dispatchers.IO) {
-            stateDao.unhide(item)
+            val server = services.server
+            if (server != null) {
+                if (server.hideWriter.unhide(item)) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+            } else {
+                stateDao.unhide(item)
+            }
             coverRevision++
         }
     }
     fun unhideAll() {
         viewModelScope.launch(Dispatchers.IO) {
-            stateDao.unhideAll(namespace.value)
+            val server = services.server
+            if (server != null) {
+                if (server.hideWriter.unhideAll() > 0) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+            } else {
+                stateDao.unhideAll(namespace.value)
+            }
             coverRevision++
         }
     }
@@ -2319,7 +2336,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                         while(true) { val n=input.read(buffer); if(n<0)break; require(output.size()+n <= 10*1024*1024); output.write(buffer,0,n) }
                         output.toByteArray()
                     }
-                    LibraryBackup(services.db, services.libraryId, namespace.value).restore(bytes.toString(Charsets.UTF_8))
+                    LibraryBackup(services.db, services.libraryId, namespace.value).restore(bytes.toString(Charsets.UTF_8)).also {
+                        // Attached: the restored file and folder hides go up to the server too (D-082).
+                        services.server?.let { server ->
+                            if (server.hideWriter.queueAllHides() > 0) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+                        }
+                    }
                 }
                 artwork.invalidate()
                 notice = if(skipped==0) "Library restored." else "Library restored. $skipped assignments need their videos scanned before restoring again."

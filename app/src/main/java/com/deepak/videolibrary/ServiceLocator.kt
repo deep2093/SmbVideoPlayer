@@ -22,10 +22,12 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     val virtualSets = VirtualSetStore(context)
     /** Custom folders of videos a scan removed, given back when the file returns (renamed, moved back, re-cased). */
     val keptAssignments = KeptAssignments(File(artworkContext.filesDir, "kept-assignments.json"))
+    private fun virtualRoots(key: String): List<String> =
+        virtualSets.load(key).flatMap { set -> set.folders + set.files.map { it.substringBeforeLast('/', "") } }.distinct()
     val scanRepository = ScanRepository(
         db,
         context.getSharedPreferences("scan-owners-$libraryId", Context.MODE_PRIVATE),
-        { key -> virtualSets.load(key).flatMap { set -> set.folders + set.files.map { it.substringBeforeLast('/', "") } }.distinct() },
+        ::virtualRoots,
         keptAssignments,
     )
     val thumbnails = ThumbnailGenerator(artworkContext, db)
@@ -46,6 +48,54 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     )
     val performerSearch = com.deepak.videolibrary.artwork.online.PerformerSearch.default(providerKeys, sceneMetadataPreferences)
     val portraitFetcher = com.deepak.videolibrary.artwork.PortraitFetcher(context, artwork, performerSearch, sceneMetadataPreferences)
+
+    // SkyWing Server (doc 06, D-080). This library's identity fixes its host, share and start folder.
+    private val appContext: Context = context.applicationContext ?: context
+    private val identity: SmbSettings = settings.load()
+    /** host/share, the key of this library's hides and positions. */
+    val connectionKey: String = identity.host.trim().lowercase(java.util.Locale.ROOT) + "/" + identity.share.trim().lowercase(java.util.Locale.ROOT)
+    val serverAttachment = com.deepak.videolibrary.server.AttachmentStore(
+        context.getSharedPreferences(com.deepak.videolibrary.server.ServerServices.prefsName(libraryId), Context.MODE_PRIVATE),
+    )
+    /** True while an activity is started, so a server attached now starts its timed checks at once. */
+    @Volatile var foreground: Boolean = false
+
+    /** The server's services while this library is attached; null means the drive only, exactly as before. */
+    @Volatile var server: com.deepak.videolibrary.server.ServerServices? = if (serverAttachment.read() != null) buildServer() else null
+        private set
+
+    /** After attaching: the services, built once. */
+    @Synchronized fun startServer(): com.deepak.videolibrary.server.ServerServices =
+        server ?: buildServer().also { built ->
+            server = built
+            if (foreground) built.hub.onForeground()
+        }
+
+    /** After detaching: the app's own scans are back. */
+    @Synchronized fun stopServer() {
+        server?.close()
+        server = null
+    }
+
+    /** The server items this library covers: the folders its own scan starts from, mapped as attached (D-081). */
+    suspend fun serverScope(): com.deepak.videolibrary.server.ServerScope {
+        val mapping = serverAttachment.read()?.mapping ?: com.skywing.client.skywing.PathMapping("", "")
+        val roots = com.deepak.videolibrary.scan.scanRoots(
+            SettingsStore.normalizeRoot(identity.rootPath),
+            db.libraryState().savedCollections(connectionKey).mapNotNull { it.sourcePath },
+            virtualRoots(connectionKey),
+        )
+        return com.deepak.videolibrary.server.ServerScope(mapping, roots, settings.groupingRule(identity))
+    }
+
+    private fun smbHosts(): List<String> {
+        val current = settings.load().takeIf { LibraryIdentity.of(it) == libraryId } ?: identity
+        return listOf(current.host) + com.deepak.videolibrary.smb.HostFallback.parse(current.alternateHosts)
+    }
+
+    private fun buildServer() = com.deepak.videolibrary.server.ServerServices(
+        appContext, libraryId, serverAttachment, db, ::serverScope, keptAssignments, connectionKey, ::smbHosts, artworkContext.filesDir,
+    )
 
     companion object {
         private val instances = HashMap<String, ServiceLocator>()
