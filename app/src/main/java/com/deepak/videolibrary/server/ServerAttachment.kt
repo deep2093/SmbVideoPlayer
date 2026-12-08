@@ -1,0 +1,104 @@
+package com.deepak.videolibrary.server
+
+import android.content.SharedPreferences
+import com.skywing.client.connect.ServerProfile
+import com.skywing.client.connect.ServerProfileStore
+import com.skywing.client.skywing.PathMapping
+
+/** A library attached to a SkyWing Server: how its paths map, when it attached, whether its old hides went up. */
+data class Attachment(val mapping: PathMapping, val attachedAt: Long, val importDone: Boolean, val deviceName: String)
+
+/**
+ * The attachment of one library and its server profile, in the preferences file `server-<libraryId>` (D-080).
+ * The profile holds the outside name, so neither this store nor the profile is ever logged.
+ */
+class AttachmentStore(private val prefs: SharedPreferences) {
+    fun read(): Attachment? {
+        if (!prefs.contains(ATTACHED_AT)) return null
+        val app = prefs.getString(APP_PREFIX, null) ?: return null
+        val server = prefs.getString(SERVER_PREFIX, null) ?: return null
+        return Attachment(
+            PathMapping(app, server),
+            prefs.getLong(ATTACHED_AT, 0),
+            prefs.getBoolean(IMPORT_DONE, false),
+            prefs.getString(DEVICE_NAME, null).orEmpty(),
+        )
+    }
+
+    fun write(attachment: Attachment) {
+        check(
+            prefs.edit()
+                .putString(APP_PREFIX, attachment.mapping.appPrefix)
+                .putString(SERVER_PREFIX, attachment.mapping.serverPrefix)
+                .putLong(ATTACHED_AT, attachment.attachedAt)
+                .putBoolean(IMPORT_DONE, attachment.importDone)
+                .putString(DEVICE_NAME, attachment.deviceName)
+                .commit(),
+        ) { "Could not save the server attachment" }
+    }
+
+    /** Forgets the attachment and the profile (the same file). */
+    fun clear() {
+        check(prefs.edit().clear().commit()) { "Could not clear the server attachment" }
+    }
+
+    /** The kit's profile store over the same file, keys `profile.*`. */
+    val profiles: ServerProfileStore = object : ServerProfileStore {
+        override fun read(): ServerProfile? {
+            val strings = PROFILE_STRINGS.map { prefs.getString(it, null) ?: return null }
+            if (!prefs.contains(HOME_PORT) || !prefs.contains(OUTSIDE_PORT)) return null
+            return ServerProfile(
+                serverId = strings[0],
+                homeAddress = strings[1],
+                homePort = prefs.getInt(HOME_PORT, 0),
+                outsideHost = strings[2],
+                outsidePort = prefs.getInt(OUTSIDE_PORT, 0),
+                caCertPem = strings[3],
+                deviceId = strings[4],
+                deviceCertPem = strings[5],
+            )
+        }
+
+        override fun write(profile: ServerProfile) {
+            check(
+                prefs.edit()
+                    .putString(SERVER_ID, profile.serverId)
+                    .putString(HOME_ADDRESS, profile.homeAddress)
+                    .putInt(HOME_PORT, profile.homePort)
+                    .putString(OUTSIDE_HOST, profile.outsideHost)
+                    .putInt(OUTSIDE_PORT, profile.outsidePort)
+                    .putString(CA_CERT, profile.caCertPem)
+                    .putString(DEVICE_ID, profile.deviceId)
+                    .putString(DEVICE_CERT, profile.deviceCertPem)
+                    .commit(),
+            ) { "Could not save the server profile" }
+        }
+
+        override fun clear() {
+            val editor = prefs.edit()
+            (PROFILE_STRINGS + HOME_PORT + OUTSIDE_PORT).forEach(editor::remove)
+            check(editor.commit()) { "Could not clear the server profile" }
+        }
+
+        override fun toString(): String = "ServerProfileStore(***)"
+    }
+
+    override fun toString(): String = "AttachmentStore(***)"
+
+    private companion object {
+        const val APP_PREFIX = "mapping.appPrefix"
+        const val SERVER_PREFIX = "mapping.serverPrefix"
+        const val ATTACHED_AT = "attachedAt"
+        const val IMPORT_DONE = "importDone"
+        const val DEVICE_NAME = "deviceName"
+        const val SERVER_ID = "profile.serverId"
+        const val HOME_ADDRESS = "profile.homeAddress"
+        const val HOME_PORT = "profile.homePort"
+        const val OUTSIDE_HOST = "profile.outsideHost"
+        const val OUTSIDE_PORT = "profile.outsidePort"
+        const val CA_CERT = "profile.caCertPem"
+        const val DEVICE_ID = "profile.deviceId"
+        const val DEVICE_CERT = "profile.deviceCertPem"
+        val PROFILE_STRINGS = listOf(SERVER_ID, HOME_ADDRESS, OUTSIDE_HOST, CA_CERT, DEVICE_ID, DEVICE_CERT)
+    }
+}
