@@ -788,8 +788,29 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         (selectedPaths - dirs).takeIf { it.isNotEmpty() }?.let(::downloadFiles)
         clearSelection()
     }
+    /**
+     * File actions (move, copy, rename, delete) run over SMB: while attached to SkyWing Server they show only where SMB
+     * reaches the drive, at home or away through the WireGuard tunnel (doc 06 section 8). Always when not attached.
+     */
+    fun fileActionsShown(): Boolean {
+        val server = services.server ?: return true
+        return com.deepak.videolibrary.server.fileActionsShown(
+            attached = true,
+            state = server.hub.state.value,
+            tunnelUp = com.deepak.videolibrary.metadata.RemoteAccess.active(getApplication()),
+        )
+    }
+
+    /** False, with a notice, when file actions cannot reach the drive now. */
+    private fun fileActionsAllowed(): Boolean {
+        if (fileActionsShown()) return true
+        notice = "Moving, copying, renaming and deleting need the drive: at home, or away with Remote access on."
+        return false
+    }
+
     /** Deletes the selected files from the server (queued like other file operations), then ends selection. */
     fun deleteSelected() {
+        if (!fileActionsAllowed()) return
         val paths = selectedPaths.toList()
         val dirs = selectedDirectories
         paths.forEach { TransferWorker.enqueue(getApplication(), "DELETE", it, "", it in dirs, namespace.value, services.libraryId) }
@@ -857,6 +878,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
     fun deleteGroupFiles(group: String) {
+        if (!fileActionsAllowed()) return
         viewModelScope.launch(Dispatchers.IO) {
             stateDao.videoList(LibraryQueries.videos(LibraryScope(namespace.value, group = group))).forEach {
                 TransferWorker.enqueue(getApplication(), "DELETE", it.relativePath, "", false, namespace.value, services.libraryId)
@@ -871,6 +893,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun pasteInto(directory: String) {
         val entries = clipboardBatch.ifEmpty { listOfNotNull(explorerClipboard) }
         if (entries.isEmpty()) return
+        if (!fileActionsAllowed()) return
         val names = entries.map { it.first.substringAfterLast('/') }
         if (names.map { it.lowercase(java.util.Locale.ROOT) }.distinct().size != names.size) {
             notice = "Several selected files have the same filename. Paste them individually to avoid overwriting."
@@ -2445,6 +2468,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun pasteExplorer() = pasteInto(explorerPath)
 
     fun renameOriginal(path: String, newName: String, directory: Boolean = false) {
+        if (!fileActionsAllowed()) return
         val clean = newName.trim()
         if (clean.isBlank() || clean == "." || clean == ".." || '/' in clean || '\\' in clean) {
             notice = "Invalid file name"
@@ -2455,6 +2479,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         notice = "Rename queued. Existing artwork and playback history will follow the file."
     }
     fun deleteOriginal(path: String, directory: Boolean) {
+        if (!fileActionsAllowed()) return
         TransferWorker.enqueue(getApplication(), "DELETE", path, "", directory, namespace.value, services.libraryId)
         notice = "Delete queued."
     }
