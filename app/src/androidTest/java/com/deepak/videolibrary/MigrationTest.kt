@@ -13,11 +13,11 @@ class MigrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     @get:Rule val helper = MigrationTestHelper(instrumentation, LibraryDatabase::class.java)
     @get:Rule val earlyHelper = MigrationTestHelper(instrumentation, "com.deepak.videolibrary.history.v3early.LibraryDatabase", FrameworkSQLiteOpenHelperFactory())
-    private val migrations = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+    private val migrations = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
     @Test fun everySupportedVersionPreservesLibrary() {
-        for (version in 1..4) {
-            val name = "upgrade-$version-5"
+        for (version in 1..5) {
+            val name = "upgrade-$version-6"
             helper.createDatabase(name, version).use { old ->
                 old.execSQL("INSERT INTO videos(id,relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES (42,'Movies/A.mp4','A.mp4','Movies',100,1,'A',1,1,'DONE')")
                 if (version >= 2) {
@@ -28,20 +28,20 @@ class MigrationTest {
                     old.execSQL("INSERT INTO playback_state VALUES ('nas/share','Movies/A.mp4',30000,120000,0,1)")
                     old.execSQL("INSERT INTO hidden_items VALUES ('nas/share','FILE','Movies/Hidden.mp4','Hidden')")
                 }
-                if (version == 4) old.execSQL("INSERT INTO match_folders(connectionKey,name,term) VALUES ('nas/share','Actor','Actor')")
+                if (version >= 4) old.execSQL("INSERT INTO match_folders(connectionKey,name,term) VALUES ('nas/share','Actor','Actor')")
             }
-            helper.runMigrationsAndValidate(name, 5, true, *migrations).use { migrated ->
+            helper.runMigrationsAndValidate(name, 6, true, *migrations).use { migrated ->
                 migrated.query("SELECT id,thumbStatus,customGroup FROM videos").use { c ->
                     assertTrue(c.moveToFirst()); assertEquals(42L,c.getLong(0)); assertEquals("DONE",c.getString(1))
                     if (version >= 2) assertEquals("Favourites", c.getString(2))
                 }
                 if (version >= 3) migrated.query("SELECT positionMs FROM playback_state").use { c -> assertTrue(c.moveToFirst()); assertEquals(30000L,c.getLong(0)) }
-                if (version == 4) migrated.query("SELECT term,sourcePath,includeSubfolders FROM match_folders").use { c ->
+                if (version >= 4) migrated.query("SELECT term,sourcePath,includeSubfolders FROM match_folders").use { c ->
                     assertTrue(c.moveToFirst()); assertEquals("Actor",c.getString(0)); assertTrue(c.isNull(1)); assertEquals(1,c.getInt(2))
                 }
             }
             val production = Room.databaseBuilder(instrumentation.targetContext, LibraryDatabase::class.java, name).addMigrations(*migrations).build()
-            try { assertEquals(5,production.openHelper.writableDatabase.version) } finally { production.close() }
+            try { assertEquals(6,production.openHelper.writableDatabase.version) } finally { production.close() }
         }
     }
 
@@ -50,15 +50,52 @@ class MigrationTest {
         earlyHelper.createDatabase(name, 3).use { old ->
             old.execSQL("INSERT INTO videos(id,relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES (42,'A.mp4','A.mp4','',1,1,'A',1,1,'DONE')")
         }
-        helper.runMigrationsAndValidate(name,5,true,*migrations).use { db ->
+        helper.runMigrationsAndValidate(name,6,true,*migrations).use { db ->
             db.query("SELECT id,thumbError FROM videos").use { c -> assertTrue(c.moveToFirst()); assertEquals(42L,c.getLong(0)); assertTrue(c.isNull(1)) }
         }
     }
 
     @Test fun freshProductionDatabaseOpens() {
-        val name = "fresh-v5"
+        val name = "fresh-v6"
         instrumentation.targetContext.deleteDatabase(name)
         val production = Room.databaseBuilder(instrumentation.targetContext,LibraryDatabase::class.java,name).build()
-        try { assertEquals(5,production.openHelper.writableDatabase.version) } finally { production.close() }
+        try { assertEquals(6,production.openHelper.writableDatabase.version) } finally { production.close() }
+    }
+
+    @Test fun version5MigratesToSixKeepingEverything() {
+        val name = "upgrade-5-6-server"
+        helper.createDatabase(name, 5).use { old ->
+            old.execSQL("INSERT INTO videos(id,relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus,customGroup) VALUES (7,'Films/B.mkv','B.mkv','Films',200,2,'B',1,5,'DONE','Mine')")
+            old.execSQL("INSERT INTO hidden_items VALUES ('nas/share','FILE','Films/B.mkv','B.mkv')")
+            old.execSQL("INSERT INTO playback_state VALUES ('nas/share','Films/B.mkv',1000,9000,0,3)")
+            old.execSQL("INSERT INTO match_folders(connectionKey,name,term,sourcePath,includeSubfolders) VALUES ('nas/share','Set','Set','Films',0)")
+        }
+        helper.runMigrationsAndValidate(name, 6, true, *migrations).use { db ->
+            db.query("SELECT relativePath,customGroup,addedAt,serverId,serverDurationMs,serverMark FROM videos").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("Films/B.mkv", c.getString(0)); assertEquals("Mine", c.getString(1)); assertEquals(5L, c.getLong(2))
+                assertTrue(c.isNull(3)); assertTrue(c.isNull(4)); assertEquals(0L, c.getLong(5))
+            }
+            db.query("SELECT target,label,syncMark FROM hidden_items").use { c ->
+                assertTrue(c.moveToFirst()); assertEquals("Films/B.mkv", c.getString(0)); assertEquals(0L, c.getLong(2))
+            }
+            db.query("SELECT positionMs FROM playback_state").use { c -> assertTrue(c.moveToFirst()); assertEquals(1000L, c.getLong(0)) }
+            db.query("SELECT sourcePath,includeSubfolders FROM match_folders").use { c ->
+                assertTrue(c.moveToFirst()); assertEquals("Films", c.getString(0)); assertEquals(0, c.getInt(1))
+            }
+            for (table in listOf("server_folders", "server_sync", "pending_hides")) {
+                db.query("SELECT COUNT(*) FROM $table").use { c -> assertTrue(c.moveToFirst()); assertEquals(table, 0, c.getInt(0)) }
+            }
+        }
+    }
+
+    @Test fun twoUnmatchedRowsMayBothHaveNoServerId() {
+        val name = "unmatched-rows-v6"
+        helper.createDatabase(name, 5).close()
+        helper.runMigrationsAndValidate(name, 6, true, *migrations).use { db ->
+            db.execSQL("INSERT INTO videos(relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt) VALUES ('a.mkv','a.mkv','',1,1,'a',1,1)")
+            db.execSQL("INSERT INTO videos(relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt) VALUES ('b.mkv','b.mkv','',1,1,'b',1,1)")
+            db.query("SELECT COUNT(*) FROM videos WHERE serverId IS NULL").use { c -> assertTrue(c.moveToFirst()); assertEquals(2, c.getInt(0)) }
+        }
     }
 }
