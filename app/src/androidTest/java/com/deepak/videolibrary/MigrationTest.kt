@@ -93,8 +93,8 @@ class MigrationTest {
         val name = "unmatched-rows-v6"
         helper.createDatabase(name, 5).close()
         helper.runMigrationsAndValidate(name, 6, true, *migrations).use { db ->
-            db.execSQL("INSERT INTO videos(relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt) VALUES ('a.mkv','a.mkv','',1,1,'a',1,1)")
-            db.execSQL("INSERT INTO videos(relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt) VALUES ('b.mkv','b.mkv','',1,1,'b',1,1)")
+            db.execSQL("INSERT INTO videos(relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES ('a.mkv','a.mkv','',1,1,'a',1,1,'DONE')")
+            db.execSQL("INSERT INTO videos(relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES ('b.mkv','b.mkv','',1,1,'b',1,1,'DONE')")
             db.query("SELECT COUNT(*) FROM videos WHERE serverId IS NULL").use { c -> assertTrue(c.moveToFirst()); assertEquals(2, c.getInt(0)) }
         }
     }
