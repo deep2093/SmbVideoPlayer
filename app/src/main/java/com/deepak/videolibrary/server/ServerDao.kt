@@ -8,6 +8,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import com.deepak.videolibrary.data.VideoEntity
+import com.deepak.videolibrary.data.VideoIdPath
 
 /** A SkyWing Server folder this library covers: the server's folder id and the folder's path in the app. */
 @Entity(tableName = "server_folders", indices = [Index(value = ["appPath"])])
@@ -49,4 +51,43 @@ abstract class ServerDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun putSyncState(state: ServerSyncEntity)
+
+    // The library sink (D-081).
+
+    @Query("SELECT * FROM videos WHERE serverId = :id")
+    abstract suspend fun videoByServerId(id: String): VideoEntity?
+
+    @Query("SELECT id, relativePath FROM videos WHERE serverId IS NULL")
+    abstract suspend fun unlinkedVideoPaths(): List<VideoIdPath>
+
+    @Query("DELETE FROM videos WHERE id = :id")
+    abstract suspend fun deleteVideo(id: Long)
+
+    @Query("SELECT * FROM videos WHERE serverId IS NOT NULL AND serverMark != :generation")
+    abstract suspend fun linkedVideosNotMarked(generation: Long): List<VideoEntity>
+
+    @Query("SELECT * FROM server_folders WHERE id = :id")
+    abstract suspend fun folder(id: String): ServerFolderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putFolder(folder: ServerFolderEntity)
+
+    @Query("DELETE FROM server_folders WHERE id = :id")
+    abstract suspend fun deleteFolder(id: String)
+
+    @Query("DELETE FROM server_folders WHERE serverMark != :generation")
+    abstract suspend fun deleteFoldersNotMarked(generation: Long)
+
+    /** One hide of exactly [target] (no folder contents), unlike `LibraryStateDao.moveHidden`. */
+    @Query("SELECT COUNT(*) FROM hidden_items WHERE connectionKey = :key AND kind = :kind AND target = :target")
+    abstract suspend fun hideCount(key: String, kind: String, target: String): Int
+
+    @Query("DELETE FROM hidden_items WHERE connectionKey = :key AND kind = :kind AND target = :target")
+    abstract suspend fun deleteHideAt(key: String, kind: String, target: String)
+
+    @Query("UPDATE hidden_items SET target = :destination WHERE connectionKey = :key AND kind = :kind AND target = :source")
+    abstract suspend fun renameHide(key: String, kind: String, source: String, destination: String)
+
+    @Query("DELETE FROM playback_state WHERE connectionKey = :key AND path = :path")
+    abstract suspend fun deleteProgressAt(key: String, path: String)
 }

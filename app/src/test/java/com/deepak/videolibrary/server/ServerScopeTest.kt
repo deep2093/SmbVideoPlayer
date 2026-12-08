@@ -39,13 +39,19 @@ class ServerScopeTest {
         assertNull(scope(listOf("USB/Films")).appPathOf("Films2/a.mkv"))
     }
 
+    /** The library's own scan writes paths under its start folder as the folder was typed; the server's must match. */
     @Test fun rootTypedInAnotherCaseStillMatches() {
-        assertEquals("USB/Films/a.mkv", scope(listOf("usb/films")).appPathOf("Films/a.mkv"))
+        assertEquals("usb/films/a.mkv", scope(listOf("usb/films")).appPathOf("Films/a.mkv"))
+        assertEquals("usb/films/Sub/B.mkv", scope(listOf("usb/films")).appPathOf("Films/Sub/B.mkv"))
     }
 
     @Test fun rootInAnotherUnicodeFormStillMatches() {
         val decomposed = "USB/Ciné"
-        assertEquals("USB/Ciné/a.mkv", scope(listOf(decomposed)).appPathOf("Ciné/a.mkv"))
+        assertEquals("$decomposed/a.mkv", scope(listOf(decomposed)).appPathOf("Ciné/a.mkv"))
+    }
+
+    @Test fun theOutermostRootSpellsThePath() {
+        assertEquals("usb/films/Set/a.mkv", scope(listOf("usb/films", "USB/FILMS/Set")).appPathOf("Films/Set/a.mkv"))
     }
 
     @Test fun sharePathRoundTrips() {
