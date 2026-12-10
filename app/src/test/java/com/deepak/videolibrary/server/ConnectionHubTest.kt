@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -40,12 +41,21 @@ class ConnectionHubTest {
             scope = scope,
             now = { now },
             onServer = { servers++ },
+            nextPull = { minutes.receive() },
         )
         settle()
         try { block(hub) } finally { scope.cancel() }
     }
 
     private suspend fun settle() = repeat(5) { yield() }
+
+    /** Each value wakes the hub's pull loop once, as a minute passing would. */
+    private val minutes = Channel<Unit>(Channel.UNLIMITED)
+
+    private suspend fun minutePassed() {
+        minutes.send(Unit)
+        settle()
+    }
 
     /** One check the hub ran now, leaving [result] as the state. */
     private suspend fun checkedAt(hub: ConnectionHub, result: ConnectionState, at: Long) {
@@ -132,6 +142,44 @@ class ConnectionHubTest {
         // A server too old to use is not a server for syncing.
         checkedAt(hub, ConnectionState.Server(Address.HOME, serverTooOld = true), at = 3)
         checkedAt(hub, home, at = 4)
+        assertEquals(2, servers)
+    }
+
+    @Test fun whileInFrontTheServerIsAskedForChangesEveryMinute() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        hub.onForeground()
+        settle()
+        val afterReturn = servers
+        minutePassed()
+        assertEquals(afterReturn + 1, servers)
+        minutePassed()
+        assertEquals(afterReturn + 2, servers)
+    }
+
+    @Test fun noPullsWhenNotOnTheServer() = hubTest { hub ->
+        checkedAt(hub, ConnectionState.Fallback, at = 0)
+        hub.onForeground()
+        settle()
+        minutePassed()
+        assertEquals(0, servers)
+    }
+
+    @Test fun pullsStopInTheBackground() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        hub.onForeground()
+        settle()
+        hub.onBackground()
+        settle()
+        val before = servers
+        minutePassed()
+        assertEquals(before, servers)
+    }
+
+    @Test fun comingBackToTheAppOnTheServerSyncs() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        assertEquals(1, servers)
+        hub.onForeground()
+        settle()
         assertEquals(2, servers)
     }
 

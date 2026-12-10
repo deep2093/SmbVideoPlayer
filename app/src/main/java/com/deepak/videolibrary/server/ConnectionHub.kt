@@ -4,6 +4,7 @@ import com.skywing.client.connect.ConnectionState
 import com.skywing.client.connect.ConnectionWatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -19,15 +20,17 @@ class ConnectionHub internal constructor(
     private val scope: CoroutineScope,
     private val now: () -> Long,
     private val onServer: () -> Unit,
+    private val nextPull: suspend () -> Unit,
 ) {
     constructor(watch: ConnectionWatch, scope: CoroutineScope, now: () -> Long, onServer: () -> Unit) :
-        this(watch::checkNow, watch::reportUnreachable, watch::run, watch.state, scope, now, onServer)
+        this(watch::checkNow, watch::reportUnreachable, watch::run, watch.state, scope, now, onServer, { delay(PULL_EVERY_MS) })
 
     /** The newest state; null until the first check. */
     val state: StateFlow<ConnectionState?> = watchState
 
     @Volatile private var checkedAt: Long? = null
     private var timed: Job? = null
+    private var pulls: Job? = null
 
     init {
         scope.launch {
@@ -41,9 +44,21 @@ class ConnectionHub internal constructor(
         }
     }
 
+    /**
+     * In front: the timed checks, and the server's changes (new files, other devices' hides) pulled at once and every
+     * [PULL_EVERY_MS], so nobody has to reopen the app to see them.
+     */
     @Synchronized
     fun onForeground() {
         if (timed?.isActive != true) timed = scope.launch { runTimed() }
+        if (pulls?.isActive != true) {
+            pulls = scope.launch {
+                while (true) {
+                    if (state.value.isUsableServer()) onServer()
+                    nextPull()
+                }
+            }
+        }
         checkInBackground()
     }
 
@@ -51,6 +66,8 @@ class ConnectionHub internal constructor(
     fun onBackground() {
         timed?.cancel()
         timed = null
+        pulls?.cancel()
+        pulls = null
     }
 
     fun onNetworkChanged() = checkInBackground()
@@ -86,6 +103,9 @@ class ConnectionHub internal constructor(
     companion object {
         /** How long a state counts as fresh for a play, a download or the sync job. */
         const val FRESH_MS = 30_000L
+
+        /** How often the app asks the server for changes while it is in front (new files, hides from other devices). */
+        const val PULL_EVERY_MS = 60_000L
     }
 }
 
