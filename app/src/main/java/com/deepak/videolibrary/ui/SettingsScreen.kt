@@ -306,12 +306,10 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                                     label = "Username",
                                     modifier = Modifier.weight(1f),
                                 )
-                                PillTextField(
+                                PasswordPillField(
                                     value = password,
                                     onValueChange = { password = it },
                                     label = stringResource(R.string.ui_password_8be3c94),
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                     modifier = Modifier
                                         .weight(1f)
                                         .bringIntoViewRequester(passwordBringIntoView)
