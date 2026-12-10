@@ -4,14 +4,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import com.deepak.videolibrary.ui.PasswordPillField
 import com.deepak.videolibrary.ui.VideoLibraryTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -19,8 +20,13 @@ import org.junit.Test
 class PasswordFieldTest {
     @get:Rule val rule = createComposeRule()
 
-    private val isPassword = SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)
-    private val isNotPassword = SemanticsMatcher.keyNotDefined(SemanticsProperties.Password)
+    /** The text as drawn on screen (after the dots, if any), not the text typed. */
+    private fun shownText(): String {
+        val node = rule.onNodeWithContentDescription("Password").fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        return layouts.single().layoutInput.text.text
+    }
 
     @Test fun theEyeButtonShowsAndHidesThePassword() {
         rule.setContent {
@@ -29,12 +35,15 @@ class PasswordFieldTest {
                 PasswordPillField(value = text, onValueChange = { text = it }, label = "Password")
             }
         }
-        rule.onNodeWithContentDescription("Password").assert(isPassword)
+        rule.waitForIdle()
+        assertNotEquals("example", shownText())
 
         rule.onNodeWithContentDescription("Show password").performClick()
-        rule.onNodeWithContentDescription("Password").assert(isNotPassword)
+        rule.waitForIdle()
+        assertEquals("example", shownText())
 
         rule.onNodeWithContentDescription("Hide password").performClick()
-        rule.onNodeWithContentDescription("Password").assert(isPassword)
+        rule.waitForIdle()
+        assertNotEquals("example", shownText())
     }
 }
