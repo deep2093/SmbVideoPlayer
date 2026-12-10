@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.ui
 
 import android.app.Application
+import com.deepak.videolibrary.server.ServerSyncWorker
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -324,7 +325,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         viewModelScope.launch {
             try {
                 folderCollections.add(paths,recursive,namespace.value)
-                onSaved(); ScanWorker.enqueue(getApplication(), ScanMode.REFRESH, afterCurrent = true, libraryId = services.libraryId, manual = true)
+                onSaved(); refreshAfterChange()
             } catch(e: CancellationException) { throw e }
             catch(_: Exception) { organizerError = "Could not add folders. Check the connection and try again." }
         }
@@ -608,7 +609,13 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     fun hidePath(path: String, directory: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            stateDao.hide(HiddenItem(namespace.value, if (directory) "DIRECTORY" else "FILE", path, path.substringAfterLast('/')))
+            val server = services.server
+            if (server != null) {
+                // Attached: the row and the pending write together, then the sync job sends it (D-082).
+                if (server.hideWriter.hide(path, directory)) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+            } else {
+                stateDao.hide(HiddenItem(namespace.value, if (directory) "DIRECTORY" else "FILE", path, path.substringAfterLast('/')))
+            }
             coverRevision++
         }
     }
@@ -622,13 +629,23 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     fun unhide(item: HiddenItem) {
         viewModelScope.launch(Dispatchers.IO) {
-            stateDao.unhide(item)
+            val server = services.server
+            if (server != null) {
+                if (server.hideWriter.unhide(item)) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+            } else {
+                stateDao.unhide(item)
+            }
             coverRevision++
         }
     }
     fun unhideAll() {
         viewModelScope.launch(Dispatchers.IO) {
-            stateDao.unhideAll(namespace.value)
+            val server = services.server
+            if (server != null) {
+                if (server.hideWriter.unhideAll() > 0) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+            } else {
+                stateDao.unhideAll(namespace.value)
+            }
             coverRevision++
         }
     }
@@ -771,8 +788,29 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         (selectedPaths - dirs).takeIf { it.isNotEmpty() }?.let(::downloadFiles)
         clearSelection()
     }
+    /**
+     * File actions (move, copy, rename, delete) run over SMB: while attached to SkyWing Server they show only where SMB
+     * reaches the drive, at home or away through the WireGuard tunnel (doc 06 section 8). Always when not attached.
+     */
+    fun fileActionsShown(): Boolean {
+        val server = services.server ?: return true
+        return com.deepak.videolibrary.server.fileActionsShown(
+            attached = true,
+            state = server.hub.state.value,
+            tunnelUp = com.deepak.videolibrary.metadata.RemoteAccess.active(getApplication()),
+        )
+    }
+
+    /** False, with a notice, when file actions cannot reach the drive now. */
+    private fun fileActionsAllowed(): Boolean {
+        if (fileActionsShown()) return true
+        notice = "Moving, copying, renaming and deleting need the drive: at home, or away with Remote access on."
+        return false
+    }
+
     /** Deletes the selected files from the server (queued like other file operations), then ends selection. */
     fun deleteSelected() {
+        if (!fileActionsAllowed()) return
         val paths = selectedPaths.toList()
         val dirs = selectedDirectories
         paths.forEach { TransferWorker.enqueue(getApplication(), "DELETE", it, "", it in dirs, namespace.value, services.libraryId) }
@@ -840,6 +878,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
     fun deleteGroupFiles(group: String) {
+        if (!fileActionsAllowed()) return
         viewModelScope.launch(Dispatchers.IO) {
             stateDao.videoList(LibraryQueries.videos(LibraryScope(namespace.value, group = group))).forEach {
                 TransferWorker.enqueue(getApplication(), "DELETE", it.relativePath, "", false, namespace.value, services.libraryId)
@@ -854,6 +893,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun pasteInto(directory: String) {
         val entries = clipboardBatch.ifEmpty { listOfNotNull(explorerClipboard) }
         if (entries.isEmpty()) return
+        if (!fileActionsAllowed()) return
         val names = entries.map { it.first.substringAfterLast('/') }
         if (names.map { it.lowercase(java.util.Locale.ROOT) }.distinct().size != names.size) {
             notice = "Several selected files have the same filename. Paste them individually to avoid overwriting."
@@ -1131,7 +1171,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                     roots.any { root -> stateDao.count(LibraryQueries.count(LibraryScope(namespace.value, sourcePath = root, includeSubfolders = true))).first() == 0 }
                 }
                 if (unindexed) {
-                    ScanWorker.enqueue(getApplication(), ScanMode.REFRESH, afterCurrent = true, libraryId = services.libraryId, manual = true)
+                    refreshAfterChange()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1231,7 +1271,19 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                     stateDao.count(LibraryQueries.count(LibraryScope(namespace.value, sourcePath = root, includeSubfolders = true))).first() == 0
                 } || (files.isNotEmpty() && indexedVideos(files).size < files.size)
             }
-            if (unindexed) ScanWorker.enqueue(getApplication(), ScanMode.REFRESH, afterCurrent = true, libraryId = services.libraryId, manual = true)
+            if (unindexed) refreshAfterChange()
+        }
+    }
+
+    /**
+     * After folders, Virtual folder members or Original roots change: a drive scan, or while attached the sync job (the
+     * library's scope changed, so it resyncs the new folders from the server, D-081).
+     */
+    private fun refreshAfterChange() {
+        if (services.server != null) {
+            ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+        } else {
+            ScanWorker.enqueue(getApplication(), ScanMode.REFRESH, afterCurrent = true, libraryId = services.libraryId, manual = true)
         }
     }
 
@@ -2256,7 +2308,22 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
+    /** Raised each time a server scan is asked for, so the Sync screen follows it again. */
+    var serverScanRequests by mutableIntStateOf(0)
+        private set
+
     fun startScan(mode: ScanMode) {
+        val server = services.server
+        if (server != null) {
+            // Attached: the server scans (doc 06 section 4); resume, retry and the empty-drive check are the server's.
+            if (mode != ScanMode.INITIAL && mode != ScanMode.REFRESH) return
+            viewModelScope.launch {
+                val result = withContext(Dispatchers.IO) { server.library.scan() }
+                notice = if (result is com.skywing.client.connect.ApiResult.Ok) null else com.deepak.videolibrary.server.scanNotStarted(result)
+                serverScanRequests++
+            }
+            return
+        }
         if (settingsStore.loadProfile() == null) {
             notice = "Enter the server address and share name in Settings first."
             return
@@ -2296,7 +2363,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun updateGrouping(rule: com.deepak.videolibrary.scan.GroupingRule) {
         settingsStore.saveGrouping(settings, rule)
         groupingRule = rule
-        startScan(ScanMode.REFRESH)
+        // Attached: the naming rule is part of the library's scope, so the sync job resyncs with it (D-081).
+        if (services.server != null) ServerSyncWorker.enqueue(getApplication(), services.libraryId) else startScan(ScanMode.REFRESH)
     }
     fun exportLibrary(uri: android.net.Uri) {
         viewModelScope.launch {
@@ -2319,7 +2387,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                         while(true) { val n=input.read(buffer); if(n<0)break; require(output.size()+n <= 10*1024*1024); output.write(buffer,0,n) }
                         output.toByteArray()
                     }
-                    LibraryBackup(services.db, services.libraryId, namespace.value).restore(bytes.toString(Charsets.UTF_8))
+                    LibraryBackup(services.db, services.libraryId, namespace.value).restore(bytes.toString(Charsets.UTF_8)).also {
+                        // Attached: the restored file and folder hides go up to the server too (D-082).
+                        services.server?.let { server ->
+                            if (server.hideWriter.queueAllHides() > 0) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+                        }
+                    }
                 }
                 artwork.invalidate()
                 notice = if(skipped==0) "Library restored." else "Library restored. $skipped assignments need their videos scanned before restoring again."
@@ -2395,6 +2468,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun pasteExplorer() = pasteInto(explorerPath)
 
     fun renameOriginal(path: String, newName: String, directory: Boolean = false) {
+        if (!fileActionsAllowed()) return
         val clean = newName.trim()
         if (clean.isBlank() || clean == "." || clean == ".." || '/' in clean || '\\' in clean) {
             notice = "Invalid file name"
@@ -2405,6 +2479,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         notice = "Rename queued. Existing artwork and playback history will follow the file."
     }
     fun deleteOriginal(path: String, directory: Boolean) {
+        if (!fileActionsAllowed()) return
         TransferWorker.enqueue(getApplication(), "DELETE", path, "", directory, namespace.value, services.libraryId)
         notice = "Delete queued."
     }

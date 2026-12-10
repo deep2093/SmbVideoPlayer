@@ -99,6 +99,7 @@ private val SETTINGS_SECTIONS = listOf(
 private val SETTINGS_SUBPAGES = listOf(
     SettingsSection("Connection/Server", "Server & account", "Address, share and sign-in", "Connection"),
     SettingsSection("Connection/VPN", "Remote access", "WireGuard VPN", "Connection"),
+    SettingsSection("Connection/SkyWingServer", "SkyWing Server", "Pair, status and devices", "Connection"),
     SettingsSection("Sync/Refresh", "Automatic refresh", "Every 12 hours when you open the app", "Sync"),
     SettingsSection("Sync/Scan", "Library scan", "Scan, resume and status", "Sync"),
     SettingsSection("Sync/Hidden", "Hidden items", "Show them again", "Sync"),
@@ -298,32 +299,29 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                                 label = stringResource(R.string.ui_starting_folder_optional_9d0e002),
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PillTextField(
-                                    value = user,
-                                    onValueChange = { user = it },
-                                    label = "Username",
-                                    modifier = Modifier.weight(1f),
-                                )
-                                PillTextField(
-                                    value = password,
-                                    onValueChange = { password = it },
-                                    label = stringResource(R.string.ui_password_8be3c94),
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .bringIntoViewRequester(passwordBringIntoView)
-                                        .onFocusChanged { state ->
-                                            if (state.isFocused) {
-                                                keyboardScope.launch {
-                                                    kotlinx.coroutines.delay(250)
-                                                    passwordBringIntoView.bringIntoView()
-                                                }
+                            PillTextField(
+                                value = user,
+                                onValueChange = { user = it },
+                                label = "Username",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            // Its own full-width row, so a long password shown with the eye button can be read whole.
+                            PasswordPillField(
+                                value = password,
+                                onValueChange = { password = it },
+                                label = stringResource(R.string.ui_password_8be3c94),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewRequester(passwordBringIntoView)
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused) {
+                                            keyboardScope.launch {
+                                                kotlinx.coroutines.delay(250)
+                                                passwordBringIntoView.bringIntoView()
                                             }
-                                        },
-                                )
-                            }
+                                        }
+                                    },
+                            )
                             if (vm.savedPasswordUnreadable && password.isEmpty()) {
                                 Text(
                                     "The saved password can't be read on this phone any more. Type it again and save.",
@@ -408,6 +406,7 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                             }
                         }
                         "Connection/VPN" -> VpnSettings()
+                        "Connection/SkyWingServer" -> SkyWingServerSettings()
                         "Sync/Refresh" -> AutomaticSyncSummary()
                         "Sync/Scan" -> SyncAndThumbnailsSettings(vm, scan = true, thumbnails = false, refresh = false)
                         "Sync/Hidden" -> {

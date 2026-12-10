@@ -30,9 +30,11 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var frameDiagnostics: com.deepak.videolibrary.ui.FrameDiagnostics? = null
+    private var serverNetworkWatch: android.net.ConnectivityManager.NetworkCallback? = null
     override fun onStart() {
         super.onStart()
         vpn.onAppForegrounded()
+        serverInFront(true)
     }
 
     override fun onStop() {
@@ -40,6 +42,35 @@ class MainActivity : ComponentActivity() {
         // Home, another app or a locked phone: the VPN is turned off 5 minutes later (never during playback).
         // A rotation or other configuration change is not leaving the app.
         if (!isChangingConfigurations) vpn.onAppBackgrounded()
+        serverInFront(false)
+    }
+
+    /**
+     * An attached library checks its SkyWing Server only while the app is in front, and when the network changes
+     * (D-083). Never builds the library here (on the main thread, before the start screen's own guarded load): a
+     * library built later starts its checks itself. The network callback does nothing while no server is attached.
+     */
+    private fun serverInFront(started: Boolean) {
+        ServiceLocator.appInFront = started
+        val server = ServiceLocator.peek()?.server
+        val connectivity = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        if (started) {
+            server?.hub?.onForeground()
+            if (serverNetworkWatch == null) {
+                val watch = object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: android.net.Network) = changed()
+                    override fun onLost(network: android.net.Network) = changed()
+                    private fun changed() {
+                        ServiceLocator.peek()?.server?.hub?.onNetworkChanged()
+                    }
+                }
+                if (runCatching { connectivity.registerDefaultNetworkCallback(watch) }.isSuccess) serverNetworkWatch = watch
+            }
+        } else {
+            server?.hub?.onBackground()
+            serverNetworkWatch?.let { watch -> runCatching { connectivity.unregisterNetworkCallback(watch) } }
+            serverNetworkWatch = null
+        }
     }
 
     override fun onDestroy() {

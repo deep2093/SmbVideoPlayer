@@ -83,6 +83,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.source.MediaSource
+import com.deepak.videolibrary.server.AfterServerError
+import com.deepak.videolibrary.server.PlaySource
+import com.deepak.videolibrary.server.afterServerError
+import com.deepak.videolibrary.server.choosePlaySource
+import com.deepak.videolibrary.server.mayPauseAway
+import com.deepak.videolibrary.server.safeErrorText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -282,6 +292,12 @@ fun PlayerScreen(
                 alternateHosts = com.deepak.videolibrary.smb.HostFallback.parse(settings.alternateHosts),
             )
         }
+    // SkyWing Server (D-083): null when this library is not attached, and then everything plays as before.
+    val server = remember { com.deepak.videolibrary.ServiceLocator.get(context).server }
+    // Where each item of the current player's queue plays from; set as the player starts.
+    var playSources by remember { mutableStateOf<List<PlaySource>>(emptyList()) }
+    // A server stream failed and the server had gone: the rest of this play stays on SMB.
+    var serverOff by remember { mutableStateOf(false) }
     // A virtual folder is a real ExoPlayer playlist: video N advances to N+1 automatically.
     val queue = remember(video.relativePath, playlist) {
         val entries = playlist.ifEmpty { listOf(video) }
@@ -327,27 +343,9 @@ fun PlayerScreen(
             // Audio attributes and how calls are handled are set by the effect further down (playDuringCalls).
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_NETWORK)
-            val factory = ProgressiveMediaSource.Factory(
-                SmbPlaybackDataSource.Factory(profile) { detail -> AppDiagnostics.record(context, "smb_read", detail) },
-            )
-            val phoneFactory = ProgressiveMediaSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(context))
-            setMediaSources(
-                queue.map { item ->
-                    if (item.relativePath.startsWith(PHONE_URI_PREFIX)) {
-                        // A video stored on this phone: plain content:// playback, no SMB involved.
-                        return@map phoneFactory.createMediaSource(MediaItem.fromUri(Uri.parse(item.relativePath)))
-                    }
-                    val uri = Uri
-                        .Builder()
-                        .scheme("smbvideo")
-                        .authority("library")
-                        .appendPath(item.name)
-                        .appendQueryParameter("path", item.relativePath)
-                        .appendQueryParameter("size", item.size.toString())
-                        .build()
-                    factory.createMediaSource(MediaItem.fromUri(uri))
-                },
-            )
+            val factory = smbSourceFactory(context, profile)
+            val phoneFactory = phoneSourceFactory(context)
+            setMediaSources(queue.map { item -> localMediaSource(item, factory, phoneFactory) })
             seekTo(initialIndex, 0)
             playWhenReady = false
         }
@@ -659,6 +657,33 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(player) {
+        playSources = emptyList()
+        if (server != null) {
+            // Where to play from: this waits only when an old Server state needs a fresh check (D-083). Items that
+            // can play from the server get its stream; the rest keep today's sources.
+            val chosen = withContext(Dispatchers.IO) {
+                val state = if (serverOff) null else server.hub.beforePlay()
+                queue.map { item ->
+                    val choice = choosePlaySource(item.relativePath, item.serverId, state, server.status.value.removed)
+                    val id = item.serverId
+                    val url = if (choice is PlaySource.Server && id != null) server.streams.url(id, choice.via) else null
+                    // Not paired any more: no stream address, so it plays over SMB.
+                    if (choice is PlaySource.Server && url == null) PlaySource.Smb to null else choice to url
+                }
+            }
+            if (chosen.any { it.second != null }) {
+                val serverFactory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(server.streams.client))
+                val smb = smbSourceFactory(context, profile)
+                val phone = phoneSourceFactory(context)
+                player.setMediaSources(
+                    queue.mapIndexed { i, item ->
+                        chosen[i].second?.let { serverFactory.createMediaSource(MediaItem.fromUri(it.toString())) }
+                            ?: localMediaSource(item, smb, phone)
+                    },
+                )
+            }
+            playSources = chosen.map { it.first }
+        }
         val restart = restartAt
         if (restart != null) {
             // Rebuilt without smoothing: carry on from the same video and moment.
@@ -694,6 +719,17 @@ fun PlayerScreen(
             delay(500)
         }
     }
+    // The away note (D-084): once per video, when it streams through the outside address at a high average bit rate.
+    LaunchedEffect(currentIndex, playSources) {
+        val via = (playSources.getOrNull(currentIndex) as? PlaySource.Server)?.via ?: return@LaunchedEffect
+        val item = queue.getOrNull(currentIndex) ?: return@LaunchedEffect
+        val id = item.serverId ?: return@LaunchedEffect
+        if (server != null && mayPauseAway(item.size, item.serverDurationMs, via) &&
+            withContext(Dispatchers.IO) { server.awayNotes.shouldShow(id) }
+        ) {
+            android.widget.Toast.makeText(context, "This video may pause away from home until the server can convert it", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     LaunchedEffect(transitionSerial) {
         if (transitionSerial > 0) {
             val index = player.currentMediaItemIndex
@@ -712,7 +748,8 @@ fun PlayerScreen(
         if (retryPending) {
             if (retry < 4) {
                 retry++
-                message = "Reconnecting to SMB… attempt $retry of 4"
+                val fromServer = playSources.getOrNull(player.currentMediaItemIndex) is PlaySource.Server
+                message = if (fromServer) "Reconnecting… attempt $retry of 4" else "Reconnecting to SMB… attempt $retry of 4"
                 delay(1_000L * retry)
                 val last = player.currentPosition.coerceAtLeast(0)
                 player.prepare()
@@ -830,9 +867,13 @@ fun PlayerScreen(
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
+                val fromServer = playSources.getOrNull(player.currentMediaItemIndex) is PlaySource.Server
+                // A server error's message can name the outside address, and GpuLab saves this text into a report
+                // the owner may share: for a server item only the error's class is kept (D-083).
+                val errorText = safeErrorText(error.errorCodeName, error, fromServer)
                 AppDiagnostics.record(context, "error", error.errorCodeName)
-                NativeSvpTuning.lastVideoInfo = "PLAYBACK ERROR ${error.errorCodeName}: ${error.cause?.message ?: error.message} | was: ${NativeSvpTuning.lastVideoInfo}"
-                NativeSvpTuning.logNormal("ERROR ${error.errorCodeName}: ${error.cause?.message ?: error.message}")
+                NativeSvpTuning.lastVideoInfo = "PLAYBACK ERROR $errorText | was: ${NativeSvpTuning.lastVideoInfo}"
+                NativeSvpTuning.logNormal("ERROR $errorText")
                 // Both effect-pipeline failure kinds: set-up (5001) and while running (5002).
                 if (nativeInUse && (
                         error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
@@ -855,6 +896,41 @@ fun PlayerScreen(
                     smoothFailedPath = playingPath
                     rebuildPlayer()
                     android.widget.Toast.makeText(context, "Smoothing unavailable for this video; using normal playback", android.widget.Toast.LENGTH_LONG).show()
+                    return
+                }
+                // A server stream that fails to load (IO errors, 2000-2999, or a timeout). An HTTP reply is an answer:
+                // the film goes on over SMB, which plays it or says why as today (a 401 or 403 may mean this device
+                // was removed: the sync job finds out). No reply: the watch is told and checks at once, and then the
+                // film either carries on over SMB from the same moment with no message (the server has gone, D-083)
+                // or the server is retried as SMB is today.
+                if (fromServer && server != null &&
+                    (error.errorCode in 2000..2999 || error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT)
+                ) {
+                    val httpStatus = generateSequence(error as Throwable?) { it.cause }
+                        .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                        .firstOrNull()?.responseCode
+                    if (httpStatus == 401 || httpStatus == 403) {
+                        com.deepak.videolibrary.server.ServerSyncWorker.enqueue(context, server.libraryId)
+                    }
+                    gestureScope.launch {
+                        val state = if (httpStatus != null) null else try {
+                            withContext(Dispatchers.IO) {
+                                server.hub.reportUnreachable()
+                                server.hub.checkedNow()
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
+                        when (afterServerError(state, server.status.value.removed, httpStatus)) {
+                            AfterServerError.SwitchToSmb -> {
+                                serverOff = true
+                                rebuildPlayer()
+                            }
+                            AfterServerError.RetryServer -> retryPending = true
+                        }
+                    }
                     return
                 }
                 // Say what went wrong in plain words; the technical name stays at the end for reports.
@@ -1591,6 +1667,37 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun smbSourceFactory(context: Context, profile: SmbProfile) = ProgressiveMediaSource.Factory(
+    SmbPlaybackDataSource.Factory(profile) { detail -> AppDiagnostics.record(context, "smb_read", detail) },
+)
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun phoneSourceFactory(context: Context) =
+    ProgressiveMediaSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(context))
+
+/** Today's source for a queue item: a video stored on this phone plays from the phone, everything else over SMB. */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun localMediaSource(
+    item: VideoEntity,
+    smb: ProgressiveMediaSource.Factory,
+    phone: ProgressiveMediaSource.Factory,
+): MediaSource {
+    if (item.relativePath.startsWith(PHONE_URI_PREFIX)) {
+        // A video stored on this phone: plain content:// playback, no SMB involved.
+        return phone.createMediaSource(MediaItem.fromUri(Uri.parse(item.relativePath)))
+    }
+    val uri = Uri
+        .Builder()
+        .scheme("smbvideo")
+        .authority("library")
+        .appendPath(item.name)
+        .appendQueryParameter("path", item.relativePath)
+        .appendQueryParameter("size", item.size.toString())
+        .build()
+    return smb.createMediaSource(MediaItem.fromUri(uri))
 }
 
 /** The speeds the speed button steps through, starting from normal. */

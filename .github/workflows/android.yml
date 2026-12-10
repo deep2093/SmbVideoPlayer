@@ -54,6 +54,9 @@ jobs:
     env:
       # 'true' once the private preview key is added as a repository secret (see .ci/KEY-ROTATION.md).
       HAS_PREVIEW_V2_KEY: ${{ secrets.PREVIEW_V2_KEYSTORE != '' }}
+      # The SkyWing Server client kit (private GitHub Packages): a read-only packages token of its own.
+      ORG_GRADLE_PROJECT_skywingKitUsername: ${{ github.repository_owner }}
+      ORG_GRADLE_PROJECT_skywingKitPassword: ${{ secrets.SKYWING_KIT_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

@@ -7,6 +7,7 @@ import com.deepak.videolibrary.data.*
 import com.deepak.videolibrary.scan.ScanRepository
 import com.deepak.videolibrary.settings.*
 import com.deepak.videolibrary.thumbs.*
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 /** Each saved server/account/root has its own persistent index and artwork. */
@@ -18,14 +19,16 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     }
     val db: LibraryDatabase = Room.databaseBuilder(context, LibraryDatabase::class.java,
         if (legacy) "library.db" else "library-$libraryId.db")
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
     val virtualSets = VirtualSetStore(context)
     /** Custom folders of videos a scan removed, given back when the file returns (renamed, moved back, re-cased). */
     val keptAssignments = KeptAssignments(File(artworkContext.filesDir, "kept-assignments.json"))
+    private fun virtualRoots(key: String): List<String> =
+        virtualSets.load(key).flatMap { set -> set.folders + set.files.map { it.substringBeforeLast('/', "") } }.distinct()
     val scanRepository = ScanRepository(
         db,
         context.getSharedPreferences("scan-owners-$libraryId", Context.MODE_PRIVATE),
-        { key -> virtualSets.load(key).flatMap { set -> set.folders + set.files.map { it.substringBeforeLast('/', "") } }.distinct() },
+        ::virtualRoots,
         keptAssignments,
     )
     val thumbnails = ThumbnailGenerator(artworkContext, db)
@@ -47,7 +50,95 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     val performerSearch = com.deepak.videolibrary.artwork.online.PerformerSearch.default(providerKeys, sceneMetadataPreferences)
     val portraitFetcher = com.deepak.videolibrary.artwork.PortraitFetcher(context, artwork, performerSearch, sceneMetadataPreferences)
 
+    // SkyWing Server (doc 06, D-080). This library's identity fixes its host, share and start folder.
+    private val appContext: Context = context.applicationContext ?: context
+    private val identity: SmbSettings = settings.load()
+    /** host/share, the key of this library's hides and positions. */
+    val connectionKey: String = identity.host.trim().lowercase(java.util.Locale.ROOT) + "/" + identity.share.trim().lowercase(java.util.Locale.ROOT)
+    val serverAttachment = com.deepak.videolibrary.server.AttachmentStore(
+        context.getSharedPreferences(com.deepak.videolibrary.server.ServerServices.prefsName(libraryId), Context.MODE_PRIVATE),
+    )
+    /**
+     * The server's services while this library is attached; null means the drive only, exactly as before. Built with
+     * the library (off the main thread); one that can't be built (a Keystore that refuses) leaves the drive only, so
+     * the app still opens. Its timed checks start at once while the app is in front.
+     */
+    @Volatile var server: com.deepak.videolibrary.server.ServerServices? =
+        if (serverAttachment.read() != null) builtServerOrNull()?.also { if (appInFront) it.hub.onForeground() } else null
+        private set
+
+    private fun builtServerOrNull(): com.deepak.videolibrary.server.ServerServices? = try {
+        buildServer()
+    } catch (e: Exception) {
+        // The class only: never the message.
+        android.util.Log.w("ServiceLocator", "SkyWing Server not started: ${e.javaClass.simpleName}")
+        null
+    }
+
+    /** After attaching: the services, built once. */
+    @Synchronized fun startServer(): com.deepak.videolibrary.server.ServerServices =
+        server ?: buildServer().also { built ->
+            server = built
+            if (appInFront) built.hub.onForeground()
+        }
+
+    /** After detaching: the app's own scans are back. */
+    @Synchronized fun stopServer() {
+        server?.close()
+        server = null
+    }
+
+    /**
+     * Stop using SkyWing Server (doc 06 section 3.3): unsent taps go once, the device leaves, then the key, the token,
+     * the attachment and the server's data are forgotten. The library stays; the next Refresh reconciles over SMB.
+     */
+    suspend fun detachServer(): com.skywing.client.connect.LeaveResult {
+        val running = server ?: return com.skywing.client.connect.LeaveResult.Left
+        androidx.work.WorkManager.getInstance(appContext)
+            .cancelUniqueWork(com.deepak.videolibrary.server.ServerSyncWorker.name(libraryId))
+        return com.deepak.videolibrary.server.Detach(
+            flush = { running.syncLock.withLock { running.userDataSync.flush() } },
+            leave = { running.session.leave() },
+            // A Keystore that refuses only leaves an unused key behind.
+            forgetKey = { runCatching { com.deepak.videolibrary.server.ServerServices.deviceKey(libraryId).forget() } },
+            clearSecrets = { com.deepak.videolibrary.server.ServerServices.secrets(libraryId, artworkContext.filesDir).clear() },
+            clearAttachment = { serverAttachment.clear() },
+            clearServerData = { running.syncLock.withLock { db.serverDao().clearServerData() } },
+            close = { stopServer() },
+        ).run()
+    }
+
+    /** The server items this library covers: the folders its own scan starts from, mapped as attached (D-081). */
+    suspend fun serverScope(): com.deepak.videolibrary.server.ServerScope {
+        val mapping = serverAttachment.read()?.mapping ?: com.skywing.client.skywing.PathMapping("", "")
+        val roots = com.deepak.videolibrary.scan.scanRoots(
+            SettingsStore.normalizeRoot(identity.rootPath),
+            db.libraryState().savedCollections(connectionKey).mapNotNull { it.sourcePath },
+            virtualRoots(connectionKey),
+        )
+        return com.deepak.videolibrary.server.ServerScope(mapping, roots, settings.groupingRule(identity))
+    }
+
+    private fun smbHosts(): List<String> {
+        val current = settings.load().takeIf { LibraryIdentity.of(it) == libraryId } ?: identity
+        return listOf(current.host) + com.deepak.videolibrary.smb.HostFallback.parse(current.alternateHosts)
+    }
+
+    private fun buildServer() = com.deepak.videolibrary.server.ServerServices(
+        appContext, libraryId, serverAttachment, db, ::serverScope, keptAssignments, connectionKey, ::smbHosts, artworkContext.filesDir,
+    )
+
     companion object {
+        /** True while an activity is started (process-wide), so an attached library's server checks only then. */
+        @Volatile var appInFront: Boolean = false
+
+        // Holds the application context only, as [instances] does.
+        @android.annotation.SuppressLint("StaticFieldLeak")
+        @Volatile private var latest: ServiceLocator? = null
+
+        /** The library built last, or null before the first [get]; never builds one (safe on the main thread). */
+        fun peek(): ServiceLocator? = latest
+
         private val instances = HashMap<String, ServiceLocator>()
         private var store: SettingsStore? = null
         @Synchronized fun get(context: Context): ServiceLocator {
@@ -59,7 +150,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
             if (!registry.contains("legacy_library")) {
                 check(registry.edit().putString("legacy_library", id).commit()) { "Could not register existing library" }
             }
-            return instances.getOrPut(id) { ServiceLocator(app, id, settings) }
+            return instances.getOrPut(id) { ServiceLocator(app, id, settings) }.also { latest = it }
         }
     }
 }

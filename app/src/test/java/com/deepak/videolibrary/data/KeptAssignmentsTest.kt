@@ -40,6 +40,25 @@ class KeptAssignmentsTest {
         assertEquals(0, store(now = 1_000L + KeptAssignments.MAX_AGE_MS + 1).size())
     }
 
+    @Test fun peekDoesNotUseTheMatchUp() {
+        val kept = store()
+        kept.remember(listOf(AssignmentRow("Old/a.mkv", "a.mkv", 10, "One")))
+        assertEquals("Old/a.mkv" to "One", kept.peek("New/a.mkv", "a.mkv", 10))
+        assertEquals("Old/a.mkv" to "One", kept.peek("New/a.mkv", "a.mkv", 10))
+        assertNull(kept.peek("New/b.mkv", "b.mkv", 10))
+        assertEquals(1, kept.size())
+    }
+
+    @Test fun settleRemembersRemovedRowsAndUsesUpClaims() {
+        val kept = store()
+        kept.settle(listOf(AssignmentRow("Gone/b.mkv", "b.mkv", 7, "Two")), claimed = emptyList())
+        // Saved (the file's first write: File.renameTo does not replace a file on a Windows test host).
+        assertEquals("Two", store().claim("Gone/b.mkv", "b.mkv", 7))
+        kept.settle(emptyList(), claimed = listOf("Gone/b.mkv"))
+        assertNull(kept.peek("Gone/b.mkv", "b.mkv", 7))
+        assertEquals(0, kept.size())
+    }
+
     @Test fun damagedFileIsIgnored() {
         folder.root.resolve("kept.json").writeText("not json")
         assertNull(store().claim("a.mkv", "a.mkv", 1))

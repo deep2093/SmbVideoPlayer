@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit
 class PeriodicSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val services = ServiceLocator.get(applicationContext)
+        // Attached to SkyWing Server: the server scans this library; the app never scans the drive itself (doc 06 section 4).
+        if (services.server != null) return Result.success()
         val prefs = applicationContext.getSharedPreferences("$DIAGNOSTICS-${services.libraryId}", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         prefs

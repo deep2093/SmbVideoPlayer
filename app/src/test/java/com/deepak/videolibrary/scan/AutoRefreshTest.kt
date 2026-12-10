@@ -13,6 +13,11 @@ class AutoRefreshTest {
         assertEquals(true, AutoRefresh.isDue(now - TimeUnit.DAYS.toMillis(3), now))
     }
 
+    @Test fun attachedLibraryNeverScansOverSmb() {
+        assertEquals(false, AutoRefresh.isDue(now - TimeUnit.DAYS.toMillis(3), now, attached = true))
+        assertEquals(true, AutoRefresh.isDue(now - TimeUnit.DAYS.toMillis(3), now, attached = false))
+    }
+
     @Test fun aLibraryThatWasNeverScannedIsLeftToTheUser() {
         assertEquals(false, AutoRefresh.isDue(null, now))
     }

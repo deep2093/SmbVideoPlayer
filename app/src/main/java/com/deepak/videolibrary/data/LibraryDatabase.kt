@@ -14,13 +14,40 @@ import androidx.room.RoomDatabase
         PlaybackStateEntity::class,
         MatchFolderEntity::class,
         TransferJournal::class,
+        com.deepak.videolibrary.server.ServerFolderEntity::class,
+        com.deepak.videolibrary.server.ServerSyncEntity::class,
+        com.deepak.videolibrary.server.PendingHideEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
     abstract fun libraryState(): LibraryStateDao
+    /** Only used while the library is attached to a SkyWing Server. */
+    abstract fun serverDao(): com.deepak.videolibrary.server.ServerDao
+}
+
+/** SkyWing Server attachment (D-080): the server's item id on videos, server folders, the feeds' state, pending hides. */
+val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE videos ADD COLUMN serverId TEXT")
+        db.execSQL("ALTER TABLE videos ADD COLUMN serverDurationMs INTEGER")
+        db.execSQL("ALTER TABLE videos ADD COLUMN serverMark INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_videos_serverId ON videos (serverId)")
+        db.execSQL("ALTER TABLE hidden_items ADD COLUMN syncMark INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("CREATE TABLE IF NOT EXISTS server_folders (id TEXT NOT NULL PRIMARY KEY, appPath TEXT NOT NULL, serverMark INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_server_folders_appPath ON server_folders (appPath)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS server_sync (feed TEXT NOT NULL PRIMARY KEY, cursor TEXT, resyncing INTEGER NOT NULL, " +
+                "keepLocalHides INTEGER NOT NULL, generation INTEGER NOT NULL, scopeKey TEXT)",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS pending_hides (kind TEXT NOT NULL, targetId TEXT NOT NULL, hidden INTEGER NOT NULL, " +
+                "updatedAt INTEGER NOT NULL, queuedAt INTEGER NOT NULL, PRIMARY KEY (kind, targetId))",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_pending_hides_queuedAt ON pending_hides (queuedAt)")
+    }
 }
 
 val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {

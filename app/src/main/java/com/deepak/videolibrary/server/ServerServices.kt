@@ -1,0 +1,140 @@
+package com.deepak.videolibrary.server
+
+import android.content.Context
+import com.deepak.videolibrary.data.KeptAssignments
+import com.deepak.videolibrary.data.LibraryDatabase
+import com.deepak.videolibrary.vpn.SmbReachability
+import com.skywing.client.android.KeystoreDeviceKey
+import com.skywing.client.android.KeystoreSecretStore
+import com.skywing.client.connect.AppIdentity
+import com.skywing.client.connect.ApiResult
+import com.skywing.client.connect.ConnectionWatch
+import com.skywing.client.connect.DeviceSession
+import com.skywing.client.connect.FallbackProbe
+import com.skywing.client.skywing.HiddenImport
+import com.skywing.client.skywing.HiddenKind
+import com.skywing.client.skywing.ImportSummary
+import com.skywing.client.skywing.ItemStreams
+import com.skywing.client.skywing.LibraryApi
+import com.skywing.client.skywing.LibrarySync
+import com.skywing.client.skywing.LocalHide
+import com.skywing.client.skywing.UserDataApi
+import com.skywing.client.skywing.UserDataSync
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import okhttp3.OkHttpClient
+import java.io.File
+import java.time.Clock
+
+/**
+ * Everything one attached library uses to talk to its SkyWing Server (doc 06; D-080 to D-083): the kit's session and
+ * APIs over this library's stores, the sinks, the hide writer, the connection hub and the sync lock. Built only while
+ * the library is attached; [close] on detach.
+ */
+class ServerServices(
+    context: Context,
+    val libraryId: String,
+    val attachment: AttachmentStore,
+    private val db: LibraryDatabase,
+    private val scope: suspend () -> ServerScope,
+    kept: KeptAssignments,
+    val connectionKey: String,
+    private val smbHosts: () -> List<String>,
+    filesDir: File,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val app = context.applicationContext
+    private val job = SupervisorJob()
+    private val background = CoroutineScope(job + Dispatchers.IO)
+
+    val session = DeviceSession(OkHttpClient(), deviceKey(libraryId), attachment.profiles, secrets(libraryId, filesDir), Clock.systemUTC())
+    val library = LibraryApi(session)
+    val userData = UserDataApi(session)
+    val streams = ItemStreams(session)
+    val awayNotes = AwayNoteStore(app.getSharedPreferences(prefsName(libraryId), Context.MODE_PRIVATE))
+    val pending = RoomPendingWrites(db)
+    val librarySink = RoomLibrarySink(db, scope, kept, connectionKey)
+    val librarySync = LibrarySync(library, librarySink)
+    val userDataSync = UserDataSync(userData, RoomUserDataSink(db, scope, connectionKey), pending)
+    val hideWriter = HideWriter(db, connectionKey, clock)
+
+    /** The SMB address answers (a TCP connect only, never a session or the drive). */
+    val smbAnswers = FallbackProbe { SmbReachability(app).isDirectlyReachable(smbHosts(), SMB_PROBE_MS) }
+
+    val hub = ConnectionHub(
+        ConnectionWatch(session, AppIdentity("android", appVersion(app)), smbAnswers),
+        background,
+        clock,
+    ) { ServerSyncWorker.enqueue(app, libraryId) }
+
+    /** Every sync, import and resync of this library, the attach screen's too. */
+    val syncLock = Mutex()
+
+    private val _status = MutableStateFlow(SyncStatus(at = null, action = null, removed = false))
+    val status: StateFlow<SyncStatus> = _status.asStateFlow()
+
+    private val steps = SyncAll(
+        lock = syncLock,
+        library = { librarySync.sync() },
+        importNeeded = { attachment.read()?.importDone == false },
+        import = { importHides() },
+        userData = { userDataSync.sync() },
+    )
+
+    /** Under [syncLock]: the library sync, then (until it is done) the hide import, then the user-data sync. */
+    suspend fun syncAll(): SyncRun = steps.run()
+
+    fun record(status: SyncStatus) {
+        _status.value = status
+    }
+
+    private val _importUnmatched = MutableStateFlow<List<String>>(emptyList())
+
+    /** Up to 20 hidden paths the last hide import could not match: shown in Diagnostics on this device only, never logged. */
+    val importUnmatched: StateFlow<List<String>> = _importUnmatched.asStateFlow()
+
+    fun close() {
+        hub.onBackground()
+        background.cancel()
+    }
+
+    private suspend fun importHides(): ApiResult<ImportSummary> {
+        val attached = attachment.read() ?: return ApiResult.NotFound
+        val videos = db.dao()
+        val hides = db.serverDao().fileAndFolderHides(connectionKey).map { hide ->
+            if (hide.kind == "FILE") {
+                LocalHide(HiddenKind.ITEM, hide.target, videos.findVideo(hide.target)?.size)
+            } else {
+                LocalHide(HiddenKind.FOLDER, hide.target, null)
+            }
+        }
+        val result = HiddenImport(userData, attached.mapping).run(hides)
+        if (result is ApiResult.Ok) {
+            _importUnmatched.value = result.value.unmatchedSample.take(20)
+            attachment.read()?.let { attachment.write(it.copy(importDone = true)) }
+        }
+        return result
+    }
+
+    companion object {
+        const val SMB_PROBE_MS = 1_500
+
+        /** The device key, the same one across restarts until forgotten (D-080). */
+        fun deviceKey(libraryId: String) = KeystoreDeviceKey("skywing-server-device-$libraryId")
+
+        /** The token, sealed with a Keystore key, in the library's own files (D-080). */
+        fun secrets(libraryId: String, filesDir: File) =
+            KeystoreSecretStore("skywing-server-token-$libraryId", FileByteStore(File(filesDir, "server-token.bin")))
+
+        fun prefsName(libraryId: String) = "server-$libraryId"
+
+        fun appVersion(context: Context): String =
+            runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0"
+    }
+}

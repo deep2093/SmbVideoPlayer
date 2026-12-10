@@ -44,7 +44,26 @@ class KeptAssignments(private val file: File, private val clock: () -> Long = Sy
     @Synchronized
     fun remember(rows: List<AssignmentRow>) {
         if (rows.isEmpty()) return
+        settle(rows, emptyList())
+    }
+
+    /**
+     * The custom folder [claim] would give, with the remembered path it comes from, without using it up. A caller that
+     * works inside a database transaction peeks first and calls [settle] once the transaction is committed.
+     */
+    @Synchronized
+    fun peek(relativePath: String, name: String, size: Long): Pair<String, String>? {
         load()
+        val path = match(relativePath, name, size) ?: return null
+        return entries[path]?.let { path to it.group }
+    }
+
+    /** Uses up the [claimed] remembered paths (from [peek]) and remembers [rows], in one write. */
+    @Synchronized
+    fun settle(rows: List<AssignmentRow>, claimed: Collection<String>) {
+        if (claimed.isEmpty() && rows.none { it.customGroup.isNotBlank() }) return
+        load()
+        claimed.forEach { entries.remove(it) }
         val now = clock()
         for (row in rows) {
             if (row.customGroup.isBlank()) continue
@@ -57,15 +76,17 @@ class KeptAssignments(private val file: File, private val clock: () -> Long = Sy
         flush()
     }
 
+    private fun match(relativePath: String, name: String, size: Long): String? = when {
+        entries.isEmpty() -> null
+        entries.containsKey(relativePath) -> relativePath
+        else -> byLowerPath[relativePath.lowercase()] ?: byNameSize[nameSizeKey(name, size)]?.singleOrNull()
+    }
+
     /** The custom folder for a newly found video, or null. A match is used once and then forgotten. */
     @Synchronized
     fun claim(relativePath: String, name: String, size: Long): String? {
         load()
-        if (entries.isEmpty()) return null
-        val path = when {
-            entries.containsKey(relativePath) -> relativePath
-            else -> byLowerPath[relativePath.lowercase()] ?: byNameSize[nameSizeKey(name, size)]?.singleOrNull()
-        } ?: return null
+        val path = match(relativePath, name, size) ?: return null
         val match = entries.remove(path) ?: return null
         byLowerPath.remove(match.path.lowercase())
         byNameSize[nameSizeKey(match.name, match.size)]?.let { list ->

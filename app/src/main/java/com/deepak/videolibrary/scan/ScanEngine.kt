@@ -63,6 +63,16 @@ private fun isSkipped(name: String): Boolean =
     name.startsWith(".") || name.isBlank() || '/' in name || '\\' in name || SKIPPED_NAMES.any { it.equals(name, ignoreCase = true) }
 
 /**
+ * The folders a library covers: its start folder, its match folders' source folders and its Virtual folders' folders,
+ * without any that lie inside another ("" covers everything). The scan starts from these; while the library is attached
+ * to a SkyWing Server they also say which server items belong to it.
+ */
+fun scanRoots(startFolder: String, matchSources: List<String>, virtualRoots: List<String>): List<String> {
+    val roots = (listOf(startFolder) + matchSources + virtualRoots).distinct()
+    return roots.filter { candidate -> roots.none { other -> other != candidate && (other.isEmpty() || candidate.startsWith("$other/")) } }
+}
+
+/**
  * Prepares scan sessions and runs them. The directory queue lives in the database, so a scan that
  * is killed at any moment can continue from where it stopped.
  */
@@ -124,9 +134,8 @@ class ScanRepository(
                     ScanSessionEntity(mode = mode.name, status = ScanStatus.RUNNING, startedAt = now),
                 )
                 val key = profile.host.trim().lowercase(java.util.Locale.ROOT) + "/" + profile.share.trim().lowercase(java.util.Locale.ROOT)
-                val roots = (listOf(profile.rootPath) + db.libraryState().savedCollections(key).mapNotNull { it.sourcePath } + extraRoots(key)).distinct()
-                val minimalRoots = roots.filter { candidate -> roots.none { other -> other != candidate && (other.isEmpty() || candidate.startsWith("$other/")) } }
-                dao.insertPending(minimalRoots.map { PendingDirEntity(it) })
+                val roots = scanRoots(profile.rootPath, db.libraryState().savedCollections(key).mapNotNull { it.sourcePath }, extraRoots(key))
+                dao.insertPending(roots.map { PendingDirEntity(it) })
                 dao.getSession(id)
             }
 

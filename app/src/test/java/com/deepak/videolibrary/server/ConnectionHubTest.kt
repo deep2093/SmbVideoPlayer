@@ -1,0 +1,193 @@
+package com.deepak.videolibrary.server
+
+import com.skywing.client.connect.Address
+import com.skywing.client.connect.ConnectionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.coroutines.coroutineContext
+
+/** The connection hub around the kit's ConnectionWatch (D-083), with a fake watch and clock. */
+class ConnectionHubTest {
+    private val home = ConnectionState.Server(Address.HOME, serverTooOld = false)
+    private val state = MutableStateFlow<ConnectionState?>(null)
+    private var next: ConnectionState = ConnectionState.Fallback
+    private var checks = 0
+    private var reports = 0
+    private var timedActive = false
+    private var servers = 0
+    private var now = 0L
+
+    private fun hubTest(block: suspend (ConnectionHub) -> Unit) = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val hub = ConnectionHub(
+            check = { checks++; state.value = next; next },
+            report = { reports++ },
+            runTimed = {
+                timedActive = true
+                try { awaitCancellation() } finally { timedActive = false }
+            },
+            watchState = state,
+            scope = scope,
+            now = { now },
+            onServer = { servers++ },
+            nextPull = { minutes.receive() },
+        )
+        settle()
+        try { block(hub) } finally { scope.cancel() }
+    }
+
+    private suspend fun settle() = repeat(5) { yield() }
+
+    /** Each value wakes the hub's pull loop once, as a minute passing would. */
+    private val minutes = Channel<Unit>(Channel.UNLIMITED)
+
+    private suspend fun minutePassed() {
+        minutes.send(Unit)
+        settle()
+    }
+
+    /** One check the hub ran now, leaving [result] as the state. */
+    private suspend fun checkedAt(hub: ConnectionHub, result: ConnectionState, at: Long) {
+        now = at
+        next = result
+        hub.onNetworkChanged()
+        settle()
+    }
+
+    @Test fun foregroundStartsTimedChecks() = hubTest { hub ->
+        hub.onForeground()
+        settle()
+        assertTrue(timedActive)
+        assertEquals(1, checks)
+    }
+
+    @Test fun backgroundStopsThem() = hubTest { hub ->
+        hub.onForeground()
+        settle()
+        hub.onBackground()
+        settle()
+        assertFalse(timedActive)
+    }
+
+    @Test fun beforePlayReusesAFreshServerState() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        assertEquals(1, checks)
+        now = 10_000
+        assertEquals(home, hub.beforePlay())
+        settle()
+        assertEquals(1, checks)
+        now = 40_000
+        assertEquals(home, hub.beforePlay())
+        // Awaited: the check ran before the play's answer.
+        assertEquals(2, checks)
+    }
+
+    @Test fun beforePlayNeverWaitsWhenNotOnTheServer() = hubTest { hub ->
+        assertNull(hub.beforePlay())
+        assertEquals(0, checks)
+        settle()
+        assertEquals(1, checks)
+        for (away in listOf(ConnectionState.Fallback, ConnectionState.Offline)) {
+            checkedAt(hub, away, at = 0)
+            val before = checks
+            now = 100_000
+            next = home
+            assertEquals(away, hub.beforePlay())
+            assertEquals(before, checks)
+            settle()
+            assertEquals(before + 1, checks)
+        }
+    }
+
+    @Test fun checkedStateChecksWhenOld() = hubTest { hub ->
+        checkedAt(hub, ConnectionState.Fallback, at = 0)
+        now = 10_000
+        assertEquals(ConnectionState.Fallback, hub.checkedState())
+        assertEquals(1, checks)
+        now = 40_000
+        next = home
+        assertEquals(home, hub.checkedState())
+        assertEquals(2, checks)
+    }
+
+    @Test fun checkedStateChecksWhenThereIsNoStateYet() = hubTest { hub ->
+        next = ConnectionState.Offline
+        assertEquals(ConnectionState.Offline, hub.checkedState())
+        assertEquals(1, checks)
+    }
+
+    @Test fun aPlayerErrorChecksAtOnce() = hubTest { hub ->
+        hub.reportUnreachable()
+        assertEquals(1, reports)
+    }
+
+    @Test fun becomingServerEnqueuesTheSync() = hubTest { hub ->
+        checkedAt(hub, ConnectionState.Fallback, at = 0)
+        assertEquals(0, servers)
+        checkedAt(hub, home, at = 1)
+        assertEquals(1, servers)
+        checkedAt(hub, ConnectionState.Server(Address.OUTSIDE, serverTooOld = false), at = 2)
+        assertEquals(1, servers)
+        // A server too old to use is not a server for syncing.
+        checkedAt(hub, ConnectionState.Server(Address.HOME, serverTooOld = true), at = 3)
+        checkedAt(hub, home, at = 4)
+        assertEquals(2, servers)
+    }
+
+    @Test fun whileInFrontTheServerIsAskedForChangesEveryMinute() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        hub.onForeground()
+        settle()
+        val afterReturn = servers
+        minutePassed()
+        assertEquals(afterReturn + 1, servers)
+        minutePassed()
+        assertEquals(afterReturn + 2, servers)
+    }
+
+    @Test fun noPullsWhenNotOnTheServer() = hubTest { hub ->
+        checkedAt(hub, ConnectionState.Fallback, at = 0)
+        hub.onForeground()
+        settle()
+        minutePassed()
+        assertEquals(0, servers)
+    }
+
+    @Test fun pullsStopInTheBackground() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        hub.onForeground()
+        settle()
+        hub.onBackground()
+        settle()
+        val before = servers
+        minutePassed()
+        assertEquals(before, servers)
+    }
+
+    @Test fun comingBackToTheAppOnTheServerSyncs() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        assertEquals(1, servers)
+        hub.onForeground()
+        settle()
+        assertEquals(2, servers)
+    }
+
+    @Test fun afterAPlayerErrorTheStateIsCheckedEvenWhenFresh() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        now = 1_000
+        next = ConnectionState.Fallback
+        assertEquals(ConnectionState.Fallback, hub.checkedNow())
+        assertEquals(2, checks)
+    }
+}

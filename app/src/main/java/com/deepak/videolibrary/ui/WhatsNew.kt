@@ -19,21 +19,16 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-10-28-covers"
+    const val RELEASE = "2026-12-08-server"
 
     val notes: List<Pair<String, String>> = listOf(
-        "Original folders are yours" to "Add the folders you want; subfolders show exactly as on the drive, with their full names.",
-        "Full movie posters" to "Movie folders inside your Original folders get a poster from ThePornDB automatically (folder name first, then file names). Unclear ones go to review.",
-        "Scene posters on every video" to "Videos are matched by file fingerprint or title. Clear matches are applied automatically.",
-        "One review pop-up" to "Unclear scene matches, performer portraits and movie posters are collected in one pop-up when you open the app. Settings > Review all opens it any time.",
-        "Performer portraits on Virtual folders" to "The name folders made inside your Virtual folders get portraits automatically (text before a comma or hyphen, otherwise the first two words). Custom folders stay manual: choose a poster or performer in Change cover.",
-        "Simpler settings" to "One switch for online matching, and the folder naming switches are gone: the rule is always on.",
-        "Search scenes in Change cover" to "The Scene poster tab has a search box filled with the file name, plus earlier suggestions.",
-        "Refresh button and pull down" to "The Refresh button on every page scans your drive. Pulling down looks for missing scenes and posters and applies them.",
-        "Grid sizes" to "Choose columns for portrait and landscape separately in Settings. Pinch to resize is gone.",
-        "Virtual folder names" to "Names using an en dash or em dash no longer create a second folder with the same name.",
-        "Faster and clearer downloads" to "Posters and photos download in parallel, and ThePornDB errors now say what went wrong.",
-        "Gentler on your drive" to "The drive is only read when you refresh, scan, change files or play a video. The library refreshes itself only when you open the app and the last scan is over 12 hours old; nothing runs in the background.",
+        "SkyWing Server" to "Attach this library to your SkyWing Server in Settings > Connection > SkyWing Server. The server scans the drive, and this device fills its library from the server.",
+        "Play from the server, at home and away" to "Videos play from the server, also away from home. If the server goes away during a film, it carries on over the drive from the same moment. A note tells you once when a large video may pause away from home.",
+        "Hides follow you" to "Hiding and unhiding are sent to the server, so your other devices see them too. Taps made while the server is away are sent later.",
+        "Downloads from the server" to "Downloads come from the server when it is there, and carry on where they stopped.",
+        "Moving and deleting files" to "Move, copy, rename and delete work on the drive at home, or away with Remote access on. The server then rescans those places.",
+        "Server settings" to "Scan now, paired devices, a pairing code and the admin password are on the SkyWing Server page. Stop using SkyWing Server keeps your library on this device.",
+        "Not attached? Nothing changes" to "A library that is not attached works exactly as before.",
     )
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("whats_new", Context.MODE_PRIVATE)

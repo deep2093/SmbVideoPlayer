@@ -19,17 +19,29 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.deepak.videolibrary.ServiceLocator
+import com.deepak.videolibrary.server.NotFromServer
+import com.deepak.videolibrary.server.PlaySource
+import com.deepak.videolibrary.server.ServerDownloadSource
+import com.deepak.videolibrary.server.ServerServices
+import com.deepak.videolibrary.server.choosePlaySource
+import com.deepak.videolibrary.server.safeErrorText
 import com.deepak.videolibrary.settings.LibraryIdentity
 import com.deepak.videolibrary.smb.SmbConnection
 import com.deepak.videolibrary.smb.SmbErrors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.Request
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Copies queued files from the server into the device's Download/SkyWing folder, keeping folder structure.
@@ -118,6 +130,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     /** Copies one file over its own connection, recording the result on the item. */
     private suspend fun runOne(profile: com.deepak.videolibrary.smb.SmbProfile, item: DownloadItem, running: MutableMap<Long, LongArray>): Outcome {
+        var current = item
+        serverStream(item)?.let { stream ->
+            runFromServer(stream, item, running)?.let { return it }
+            // The server answered but this file can't come from it: SMB, with the item as the server copy left it.
+            current = dao.get(item.id) ?: item
+        }
         val connection = SmbConnection(profile)
         try {
             withContext(Dispatchers.IO) { connection.open() }
@@ -132,7 +150,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             throw e
         }
         try {
-            copy(connection, item) { done, size -> running[item.id] = longArrayOf(done, size) }
+            copy(connection, current) { done, size -> running[item.id] = longArrayOf(done, size) }
         } catch (e: CancellationException) {
             // The whole run was stopped (system or user): leave the item to continue next time.
             withContext(kotlinx.coroutines.NonCancellable) {
@@ -157,6 +175,165 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { connection.close() } }
         }
         return Outcome.DONE
+    }
+
+    /** A linked video's stream on the server, and its size. */
+    private class ServerStream(val server: ServerServices, val url: HttpUrl, val size: Long)
+
+    /**
+     * The server's stream for [item] when its video is linked and a fresh check says the server is there (D-083);
+     * null downloads over SMB as before. The check runs here: in the background the hub's own timed checks stop.
+     */
+    private suspend fun serverStream(item: DownloadItem): ServerStream? {
+        val services = ServiceLocator.get(applicationContext)
+        val server = services.server ?: return null
+        // A device the server removed downloads over SMB.
+        if (server.status.value.removed) return null
+        val video = withContext(Dispatchers.IO) { services.db.dao().findVideo(item.sourcePath) } ?: return null
+        val id = video.serverId ?: return null
+        val state = try {
+            server.hub.checkedState()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+        val via = (choosePlaySource(item.sourcePath, id, state) as? PlaySource.Server)?.via ?: return null
+        val url = server.streams.url(id, via) ?: return null
+        return ServerStream(server, url, video.size)
+    }
+
+    /**
+     * Like [runOne] over SMB, from the server; null when the server answered but the file can't come from it (a status
+     * such as 404, or another size): the device copy starts again and the caller uses SMB. Its failure texts keep only
+     * the error's class (they can name the outside address).
+     */
+    private suspend fun runFromServer(stream: ServerStream, item: DownloadItem, running: MutableMap<Long, LongArray>): Outcome? {
+        try {
+            copyFromServer(stream, item) { done, size -> running[item.id] = longArrayOf(done, size) }
+        } catch (e: NotFromServer) {
+            // A 401 or 403 may mean this device was removed: the sync job finds out.
+            if (e.status == 401 || e.status == 403) com.deepak.videolibrary.server.ServerSyncWorker.enqueue(applicationContext, stream.server.libraryId)
+            withContext(kotlinx.coroutines.NonCancellable) {
+                discard(dao.get(item.id)?.uri)
+                dao.setTarget(item.id, 0, null)
+                dao.setProgress(item.id, 0)
+            }
+            return null
+        } catch (e: CancellationException) {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                if (dao.status(item.id) == DownloadItem.RUNNING) dao.setStatus(item.id, DownloadItem.QUEUED, null)
+            }
+            throw e
+        } catch (e: StoppedByUser) {
+            discard(dao.get(item.id)?.uri)
+        } catch (e: DeviceProblem) {
+            dao.setStatus(item.id, DownloadItem.FAILED, e.message)
+            discard(dao.get(item.id)?.uri)
+        } catch (e: Exception) {
+            if (e is IOException && runAttemptCount < MAX_ATTEMPTS) {
+                // No answer: the watch checks at once, and the next try goes on from where it stopped (over SMB if
+                // the server has gone).
+                stream.server.hub.reportUnreachable()
+                dao.setStatus(item.id, DownloadItem.QUEUED, null)
+                return Outcome.RETRY_LATER
+            }
+            dao.setStatus(item.id, DownloadItem.FAILED, safeErrorText("Download from the server failed", e, fromServer = true))
+            discard(dao.get(item.id)?.uri)
+        }
+        return Outcome.DONE
+    }
+
+    private suspend fun copyFromServer(stream: ServerStream, item: DownloadItem, onProgress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+        val resolver = applicationContext.contentResolver
+        val size = stream.size
+        val resume = resumable(item, size)
+        val start = resume?.second ?: 0L
+        if (size - start > freeBytes()) throw DeviceProblem("Not enough free space on this device.")
+        val target: Uri = resume?.first ?: newDeviceFile(item)
+        dao.setTarget(item.id, size, target.toString())
+        dao.setProgress(item.id, start)
+        val source = ServerDownloadSource { from ->
+            val request = Request.Builder().url(stream.url).apply { if (from > 0) header("Range", "bytes=$from-") }.build()
+            val response = stream.server.streams.client.newCall(request).execute()
+            val body = response.body ?: run {
+                response.close()
+                throw IOException("No body")
+            }
+            // The whole file's size on the server must be the one the library knows, or the copy would be cut.
+            val total = when (response.code) {
+                200 -> body.contentLength()
+                206 -> response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                else -> -1L
+            }
+            if (total >= 0 && total != size) {
+                response.close()
+                throw NotFromServer(response.code, "The file on the server has another size")
+            }
+            response.code to body.byteStream()
+        }
+        val written = AtomicLong(start)
+        val stopped = AtomicBoolean(false)
+        val job = coroutineContext.job
+        // The copy blocks this thread; progress is saved beside it, and a cancel from the Downloads screen stops it.
+        val saver = launch {
+            while (true) {
+                delay(SAVE_EVERY_MS)
+                val done = written.get()
+                dao.setProgress(item.id, done)
+                onProgress(done, size)
+                if (dao.status(item.id) != DownloadItem.RUNNING) stopped.set(true)
+            }
+        }
+        try {
+            source.copyTo(start, size, { offset ->
+                DeviceStream(
+                    onDevice("Could not open the file in the Download folder.") {
+                        resolver.openOutputStream(target, if (offset > 0) "wa" else "w")
+                    } ?: throw DeviceProblem("Could not open the file in the Download folder."),
+                )
+            }) { done, _ ->
+                written.set(done)
+                job.ensureActive()
+                if (stopped.get()) throw StoppedByUser()
+            }
+        } finally {
+            saver.cancel()
+            withContext(kotlinx.coroutines.NonCancellable) { dao.setProgress(item.id, written.get()) }
+        }
+        // Visible to other apps only once complete.
+        resolver.update(target, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        dao.setStatus(item.id, DownloadItem.DONE, null)
+    }
+
+    /** Turns write failures on this device into [DeviceProblem], so they are not retried as network errors. */
+    private inner class DeviceStream(private val out: OutputStream) : OutputStream() {
+        override fun write(b: Int) = onDevice(WRITE_FAILED) { out.write(b) }
+        override fun write(b: ByteArray, off: Int, len: Int) = onDevice(WRITE_FAILED) { out.write(b, off, len) }
+        override fun flush() = onDevice(WRITE_FAILED) { out.flush() }
+        override fun close() = onDevice(WRITE_FAILED) { out.close() }
+    }
+
+    /** The device copy to continue and where it stopped, when it matches what was saved; otherwise it is removed. */
+    private fun resumable(item: DownloadItem, size: Long): Pair<Uri, Long>? {
+        val uri = item.uri?.let(Uri::parse) ?: return null
+        val existing = runCatching { applicationContext.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull()
+        if (existing != null && existing == item.bytesDone && existing <= size) return uri to existing
+        discard(item.uri)
+        return null
+    }
+
+    /** A new, still hidden file for [item] in Download/SkyWing. */
+    private fun newDeviceFile(item: DownloadItem): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, DownloadPaths.cleanSegment(item.name))
+            put(MediaStore.MediaColumns.MIME_TYPE, DownloadPaths.mimeType(item.name))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, DownloadPaths.relativePath(item.targetFolder))
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        return onDevice("Could not create the file in the Download folder.") {
+            applicationContext.contentResolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+        } ?: throw DeviceProblem("Could not create the file in the Download folder.")
     }
 
     private class StoppedByUser : Exception()
@@ -185,32 +362,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         connection.openFile(item.sourcePath).use { file ->
             val size = file.fileInformation.standardInformation.endOfFile
             // Continue an interrupted file when the device copy matches what was saved; otherwise start over.
-            var uri: Uri? = item.uri?.let(Uri::parse)
-            var start = 0L
-            if (uri != null) {
-                val existing = runCatching { resolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull()
-                if (existing != null && existing == item.bytesDone && existing <= size) {
-                    start = existing
-                } else {
-                    discard(item.uri)
-                    uri = null
-                }
-            }
+            val resume = resumable(item, size)
+            val start = resume?.second ?: 0L
             if (size - start > freeBytes()) throw DeviceProblem("Not enough free space on this device.")
-            if (uri == null) {
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, DownloadPaths.cleanSegment(item.name))
-                    put(MediaStore.MediaColumns.MIME_TYPE, DownloadPaths.mimeType(item.name))
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, DownloadPaths.relativePath(item.targetFolder))
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-                uri = onDevice("Could not create the file in the Download folder.") {
-                    resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-                } ?: throw DeviceProblem("Could not create the file in the Download folder.")
-            }
-            dao.setTarget(item.id, size, uri.toString())
+            val target: Uri = resume?.first ?: newDeviceFile(item)
+            dao.setTarget(item.id, size, target.toString())
             dao.setProgress(item.id, start)
-            val target: Uri = uri
             val out: OutputStream = onDevice("Could not open the file in the Download folder.") {
                 resolver.openOutputStream(target, if (start > 0) "wa" else "w")
             } ?: throw DeviceProblem("Could not open the file in the Download folder.")
@@ -274,6 +431,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         private const val CHUNK = 256 * 1024
         private const val SAVE_EVERY_MS = 400L
         private const val MAX_ATTEMPTS = 20
+        private const val WRITE_FAILED = "Could not write to this device. It may be full."
 
         fun enqueue(context: Context) {
             val request = OneTimeWorkRequestBuilder<DownloadWorker>()

@@ -13,6 +13,7 @@ import androidx.room.PrimaryKey
         Index(value = ["parentDir"]),
         Index(value = ["thumbStatus", "id"]),
         Index(value = ["lastSeenSession"]),
+        Index(value = ["serverId"], unique = true),
     ],
 )
 data class VideoEntity(
@@ -28,6 +29,12 @@ data class VideoEntity(
     val thumbError: String? = null,
     val lastSeenSession: Long,
     val addedAt: Long,
+    /** The SkyWing Server's item id while this library is attached and the server has this file; else null. */
+    val serverId: String? = null,
+    /** The film's length as the server measured it (the away note's bit rate). */
+    val serverDurationMs: Long? = null,
+    /** The library feed's resync generation that last saw this row. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val serverMark: Long = 0,
 )
 
 @Entity(tableName = "scan_sessions")
@@ -73,7 +80,14 @@ data class CustomFolderEntity(
 )
 
 @Entity(tableName = "hidden_items", primaryKeys = ["connectionKey", "kind", "target"])
-data class HiddenItem(val connectionKey: String, val kind: String, val target: String, val label: String)
+data class HiddenItem(
+    val connectionKey: String,
+    val kind: String,
+    val target: String,
+    val label: String,
+    /** The user-data feed's resync generation that last saw this hide (attached libraries only). */
+    @androidx.room.ColumnInfo(defaultValue = "0") val syncMark: Long = 0,
+)
 
 @Entity(tableName = "playback_state", primaryKeys = ["connectionKey", "path"], indices = [Index(value = ["connectionKey", "updatedAt"])])
 data class PlaybackStateEntity(

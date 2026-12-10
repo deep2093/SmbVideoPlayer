@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +60,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,6 +128,37 @@ fun PillTextField(
                     Spacer(Modifier.width(8.dp))
                     trailingIcon()
                 }
+            }
+        },
+    )
+}
+
+/**
+ * A [PillTextField] for a password: hidden as dots, with an eye button that shows or hides what was typed. Shown, a
+ * long password wraps onto more lines so all of it can be read; a line break is never part of the password.
+ */
+@Composable
+fun PasswordPillField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    var shown by remember { mutableStateOf(false) }
+    PillTextField(
+        value = value,
+        onValueChange = { onValueChange(it.replace("\n", "").replace("\r", "")) },
+        label = label,
+        modifier = modifier,
+        singleLine = !shown,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = { shown = !shown }, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    if (shown) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = if (shown) "Hide password" else "Show password",
+                )
             }
         },
     )

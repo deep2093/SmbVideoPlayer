@@ -7,6 +7,8 @@ import com.deepak.videolibrary.ServiceLocator
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.scan.GroupKey
 import com.deepak.videolibrary.scan.WorkNotifications
+import com.deepak.videolibrary.server.ServerSyncWorker
+import com.deepak.videolibrary.server.TransferFollowUp
 import com.deepak.videolibrary.smb.SmbConnection
 import com.deepak.videolibrary.smb.SmbErrors
 import com.deepak.videolibrary.thumbs.ThumbStore
@@ -164,6 +166,21 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
                             }
                         }
                     }
+                }
+            }
+            // Attached: the server rescans around the changed places, then the sync job brings its rows (doc 06
+            // section 8). Never shown when it fails: the next Refresh catches up.
+            services.server?.let { server ->
+                try {
+                    TransferFollowUp(
+                        scope = { services.serverScope() },
+                        scanAround = { paths -> server.library.scanAround(paths) },
+                        sync = { ServerSyncWorker.enqueue(applicationContext, services.libraryId) },
+                    ).after(operation, source, destination)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The operation itself succeeded.
                 }
             }
             Result.success(

@@ -35,6 +35,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -299,6 +302,7 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         }
                         ArtworkProgressStrip(vm)
                         VpnStatusBanner(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        ServerOfflineNote(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                         FileClipboardBar(vm)
                         vm.notice?.let { message ->
                             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -407,6 +411,26 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                     )
                 }
             }
+        }
+    }
+}
+
+/** "Server offline", one line with a close button, only while an attached library's server is offline (doc 06 section 5). */
+@androidx.compose.runtime.Composable
+private fun ServerOfflineNote(modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val server = com.deepak.videolibrary.ServiceLocator.get(context).server ?: return
+    val state by server.hub.state.collectAsState()
+    var dismissedFor by androidx.compose.runtime.remember(server) {
+        androidx.compose.runtime.mutableStateOf<com.skywing.client.connect.ConnectionState?>(null)
+    }
+    // Closing keeps it away only until the state changes.
+    LaunchedEffect(state) { dismissedFor = com.deepak.videolibrary.server.keptDismissal(state, dismissedFor) }
+    if (!com.deepak.videolibrary.server.showOfflineNote(state, dismissedFor)) return
+    Row(modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text("Server offline", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+        androidx.compose.material3.IconButton(onClick = { dismissedFor = state }) {
+            Icon(androidx.compose.material.icons.Icons.Default.Close, contentDescription = "Close")
         }
     }
 }

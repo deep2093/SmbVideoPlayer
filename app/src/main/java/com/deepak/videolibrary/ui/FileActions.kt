@@ -53,6 +53,9 @@ internal fun FileActionsMenu(
     var mergeName by remember(path) { mutableStateOf("") }
     var name by remember(path) { mutableStateOf(if (virtual) path else path.substringAfterLast('/')) }
     DropdownMenu(expanded = expanded, onDismissRequest = dismiss, shape = RoundedCornerShape(16.dp)) {
+        // Cut, Copy, Paste, Rename on the drive and Delete run over SMB: while attached they show only where SMB
+        // reaches the drive (doc 06 section 8).
+        val fileActions = vm.fileActionsShown()
         if (onPlay != null) {
             DropdownMenuItem(text = { Text(stringResource(R.string.ui_play_5d12bd5)) }, onClick = {
                 dismiss()
@@ -117,15 +120,15 @@ internal fun FileActionsMenu(
                 else -> vm.downloadFiles(listOf(path))
             }
         })
-        DropdownMenuItem(text = { Text(stringResource(R.string.ui_cut_38d13bd)) }, onClick = {
+        if (fileActions) DropdownMenuItem(text = { Text(stringResource(R.string.ui_cut_38d13bd)) }, onClick = {
             dismiss()
             if (virtual) vm.stageGroup(path, true) else vm.stageExplorer(path, directory, true)
         })
-        DropdownMenuItem(text = { Text(stringResource(R.string.ui_copy_af74f7c)) }, onClick = {
+        if (fileActions) DropdownMenuItem(text = { Text(stringResource(R.string.ui_copy_af74f7c)) }, onClick = {
             dismiss()
             if (virtual) vm.stageGroup(path, false) else vm.stageExplorer(path, directory, false)
         })
-        if (vm.explorerClipboard != null) DropdownMenuItem(text = { Text(stringResource(R.string.ui_paste_9db2f69)) }, onClick = {
+        if (fileActions && vm.explorerClipboard != null) DropdownMenuItem(text = { Text(stringResource(R.string.ui_paste_9db2f69)) }, onClick = {
             dismiss()
             vm.pasteDestination =
                 if (virtual) {
@@ -136,7 +139,8 @@ internal fun FileActionsMenu(
                     path.substringBeforeLast('/', "")
                 }
         })
-        DropdownMenuItem(text = { Text(stringResource(R.string.ui_rename_d3f4cb8)) }, onClick = {
+        // Renaming a virtual folder changes the library only, so it always shows.
+        if (fileActions || virtual) DropdownMenuItem(text = { Text(stringResource(R.string.ui_rename_d3f4cb8)) }, onClick = {
             dismiss()
             rename = true
         })
@@ -145,7 +149,7 @@ internal fun FileActionsMenu(
                 dismiss()
                 onRemoveFromList()
             })
-        } else DropdownMenuItem(text = { Text(stringResource(R.string.ui_delete_2695739)) }, onClick = {
+        } else if (fileActions) DropdownMenuItem(text = { Text(stringResource(R.string.ui_delete_2695739)) }, onClick = {
             dismiss()
             delete = true
         })
