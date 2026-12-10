@@ -133,7 +133,10 @@ fun PillTextField(
     )
 }
 
-/** A [PillTextField] for a password: hidden as dots, with an eye button that shows or hides what was typed. */
+/**
+ * A [PillTextField] for a password: hidden as dots, with an eye button that shows or hides what was typed. Shown, a
+ * long password wraps onto more lines so all of it can be read; a line break is never part of the password.
+ */
 @Composable
 fun PasswordPillField(
     value: String,
@@ -144,9 +147,10 @@ fun PasswordPillField(
     var shown by remember { mutableStateOf(false) }
     PillTextField(
         value = value,
-        onValueChange = onValueChange,
+        onValueChange = { onValueChange(it.replace("\n", "").replace("\r", "")) },
         label = label,
         modifier = modifier,
+        singleLine = !shown,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
