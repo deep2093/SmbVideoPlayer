@@ -114,6 +114,12 @@ class ServerServices(
     val pendingChoices = RoomPendingChoices(db, File(filesDir, "server-art/pending"))
     val choices = ArtworkChoices(artworkApi, pendingChoices)
     val admin = ArtworkAdminApi(session)
+
+    /** Hand choices made on this device go to the server through the queue (Phase 3B, D-097). */
+    val choiceWriter = ServerChoiceWriter(
+        db, pendingChoices, File(filesDir, "server-art/pending"), artwork, clock,
+        onQueued = { ServerSyncWorker.enqueue(app, libraryId) },
+    )
     val pictures = ServerPictures(
         db,
         File(filesDir, "server-art"),

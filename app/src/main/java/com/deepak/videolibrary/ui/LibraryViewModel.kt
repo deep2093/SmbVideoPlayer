@@ -1467,6 +1467,15 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** Saves [frame] as the video's custom thumbnail and refreshes thumbnails and folder covers. */
     suspend fun saveCustomThumbnail(video: VideoEntity, frame: android.graphics.Bitmap) {
+        val server = services.server
+        val itemId = video.serverId
+        if (server != null && itemId != null) {
+            // While attached, the frame goes to the server (Phase 3B, D-097).
+            server.choiceWriter.frame(itemId, frame)
+            artwork.invalidate()
+            notice = "Thumbnail updated."
+            return
+        }
         withContext(Dispatchers.IO) { com.deepak.videolibrary.thumbs.CustomThumbs.save(services.artworkContext, video.id, frame) }
         artwork.invalidate()
         notice = "Thumbnail updated."
@@ -1474,6 +1483,16 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** Removes the custom thumbnail so the automatic one is used again. */
     fun resetCustomThumbnail(video: VideoEntity) {
+        val server = services.server
+        val itemId = video.serverId
+        if (server != null && itemId != null) {
+            viewModelScope.launch {
+                server.choiceWriter.resetFrame(itemId)
+                artwork.invalidate()
+                notice = "Thumbnail reset to automatic."
+            }
+            return
+        }
         viewModelScope.launch {
             val removed = withContext(Dispatchers.IO) {
                 com.deepak.videolibrary.thumbs.CustomThumbs.reset(services.artworkContext, video.id)
@@ -1666,7 +1685,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** Saves a GIF (from the phone or the web) as the moving cover of [key]. */
     suspend fun applyAnimatedCover(key: String, bytes: ByteArray) {
-        services.artwork.saveAnimated(key, bytes, "gif")
+        val target = serverTarget(key)
+        if (target != null) target.first.moving(target.second, bytes) else services.artwork.saveAnimated(key, bytes, "gif")
         coverRevision++
         notice = "Moving cover saved."
     }
@@ -1691,6 +1711,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                 }
             }
             if (frames.size < 2) return false
+            // While attached, a moving strip goes to the server only with all 8 frames (Phase 3B, D-108).
+            val target = serverTarget(key, video)
+            if (target != null && !com.deepak.videolibrary.server.stripSendable(frames.size)) {
+                frames.forEach { it.recycle() }
+                return false
+            }
             val bytes = withContext(Dispatchers.Default) {
                 val w = frames.first().width
                 val h = frames.first().height
@@ -1705,7 +1731,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                     strip.recycle()
                 }.toByteArray()
             }
-            services.artwork.saveAnimated(key, bytes, "strip${frames.size}.jpg")
+            if (target != null) target.first.moving(target.second, bytes) else services.artwork.saveAnimated(key, bytes, "strip${frames.size}.jpg")
             coverRevision++
             notice = "Moving cover saved."
             return true
@@ -1799,7 +1825,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         ) ?: return false
         val bitmap = withContext(Dispatchers.IO) { android.graphics.BitmapFactory.decodeFile(file.path) } ?: return false
         try {
-            services.artwork.saveImage(key, com.deepak.videolibrary.artwork.ArtworkMode.CUSTOM, bitmap, manual = true, focusX = 0.5f, focusY = 0.5f)
+            val target = serverTarget(key)
+            if (target != null) {
+                sendPicture(target, bitmap, "custom", focusX = 0.5f, focusY = 0.5f, zoom = 1f)
+            } else {
+                services.artwork.saveImage(key, com.deepak.videolibrary.artwork.ArtworkMode.CUSTOM, bitmap, manual = true, focusX = 0.5f, focusY = 0.5f)
+            }
         } finally {
             bitmap.recycle()
         }
@@ -1848,6 +1879,35 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
+    /** While attached: the choice writer and [key]'s server owner; null means this device's own stores (Phase 3B). */
+    private fun serverTarget(key: String, video: VideoEntity? = null): Pair<com.deepak.videolibrary.server.ServerChoiceWriter, com.deepak.videolibrary.server.ServerOwner>? {
+        val server = services.server ?: return null
+        val owner = server.artwork.ownerOf(key, video?.id) ?: return null
+        return server.choiceWriter to owner
+    }
+
+    /** [image] cut to both card shapes around the same focus, as the device's own covers are, then queued for the server. */
+    private suspend fun sendPicture(
+        target: Pair<com.deepak.videolibrary.server.ServerChoiceWriter, com.deepak.videolibrary.server.ServerOwner>,
+        image: android.graphics.Bitmap,
+        mode: String,
+        focusX: Float,
+        focusY: Float,
+        zoom: Float,
+    ) {
+        val crop = com.deepak.videolibrary.artwork.CoverCrop
+        val (wide, tall) = withContext(Dispatchers.Default) {
+            crop.apply(image, crop.CARD_ASPECT, focusX, focusY, 640, zoom) to crop.apply(image, crop.TALL_ASPECT, focusX, focusY, 480, zoom)
+        }
+        try {
+            target.first.picture(target.second, wide, tall, mode)
+        } finally {
+            if (wide !== image) wide.recycle()
+            if (tall !== image) tall.recycle()
+        }
+        coverRevision++
+    }
+
     suspend fun applyCoverImage(
         key: String,
         mode: com.deepak.videolibrary.artwork.ArtworkMode,
@@ -1862,6 +1922,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         if (!services.artwork.settings.value.enabled) {
             updateArtwork { it.copy(enabled = true) }
         }
+        serverTarget(key)?.let { target ->
+            val wire = com.deepak.videolibrary.server.wireMode(mode, fromProvider = candidate != null)
+            sendPicture(target, image, com.deepak.videolibrary.server.coverModeFor(target.second, wire), focusX, focusY, zoom)
+            notice = "Cover updated."
+            return
+        }
         services.artwork.saveImage(
             key = key, mode = mode, image = image, manual = true,
             providerId = candidate?.providerId, performerId = candidate?.performerId, performerName = candidate?.name,
@@ -1872,13 +1938,28 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     fun setCoverMode(key: String, mode: com.deepak.videolibrary.artwork.ArtworkMode) {
         viewModelScope.launch {
-            services.artwork.setMode(key, mode)
+            val target = serverTarget(key)
+            if (target != null) {
+                val wire = com.deepak.videolibrary.server.wireMode(mode, fromProvider = mode == com.deepak.videolibrary.artwork.ArtworkMode.PORTRAIT)
+                target.first.mode(target.second, com.deepak.videolibrary.server.coverModeFor(target.second, wire))
+            } else {
+                services.artwork.setMode(key, mode)
+            }
             notice = "Cover updated."
         }
     }
 
     /** Back to the inherited default: removes the stored cover (and a hand-picked frame for a video). */
     fun resetCover(key: String, video: VideoEntity? = null) {
+        serverTarget(key, video)?.let { (writer, owner) ->
+            viewModelScope.launch {
+                writer.reset(owner)
+                video?.serverId?.let { writer.resetFrame(it) }
+                artwork.invalidate()
+                notice = "Cover reset to the default."
+            }
+            return
+        }
         viewModelScope.launch {
             val removed = services.artwork.clear(listOf(key))
             if (video != null) {
@@ -2005,6 +2086,11 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         return try {
             val bitmap = downloadPortrait(url)
             try {
+                val target = serverTarget(key)
+                if (target != null) {
+                    sendPicture(target, bitmap, com.deepak.videolibrary.server.coverModeFor(target.second, "portrait"), focusX = 0.5f, focusY = 0.25f, zoom = 1f)
+                    return null
+                }
                 services.artwork.saveImage(
                     key = key, mode = com.deepak.videolibrary.artwork.ArtworkMode.PORTRAIT, image = bitmap, manual = true,
                     providerId = candidate.providerId, performerId = candidate.performerId, performerName = candidate.name, focusY = 0.25f,
