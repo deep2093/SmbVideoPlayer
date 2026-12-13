@@ -13,11 +13,11 @@ class MigrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     @get:Rule val helper = MigrationTestHelper(instrumentation, LibraryDatabase::class.java)
     @get:Rule val earlyHelper = MigrationTestHelper(instrumentation, "com.deepak.videolibrary.history.v3early.LibraryDatabase", FrameworkSQLiteOpenHelperFactory())
-    private val migrations = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+    private val migrations = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
 
     @Test fun everySupportedVersionPreservesLibrary() {
         for (version in 1..5) {
-            val name = "upgrade-$version-6"
+            val name = "upgrade-$version-7"
             helper.createDatabase(name, version).use { old ->
                 old.execSQL("INSERT INTO videos(id,relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES (42,'Movies/A.mp4','A.mp4','Movies',100,1,'A',1,1,'DONE')")
                 if (version >= 2) {
@@ -30,7 +30,7 @@ class MigrationTest {
                 }
                 if (version >= 4) old.execSQL("INSERT INTO match_folders(connectionKey,name,term) VALUES ('nas/share','Actor','Actor')")
             }
-            helper.runMigrationsAndValidate(name, 6, true, *migrations).use { migrated ->
+            helper.runMigrationsAndValidate(name, 7, true, *migrations).use { migrated ->
                 migrated.query("SELECT id,thumbStatus,customGroup FROM videos").use { c ->
                     assertTrue(c.moveToFirst()); assertEquals(42L,c.getLong(0)); assertEquals("DONE",c.getString(1))
                     if (version >= 2) assertEquals("Favourites", c.getString(2))
@@ -41,7 +41,7 @@ class MigrationTest {
                 }
             }
             val production = Room.databaseBuilder(instrumentation.targetContext, LibraryDatabase::class.java, name).addMigrations(*migrations).build()
-            try { assertEquals(6,production.openHelper.writableDatabase.version) } finally { production.close() }
+            try { assertEquals(7,production.openHelper.writableDatabase.version) } finally { production.close() }
         }
     }
 
@@ -50,16 +50,16 @@ class MigrationTest {
         earlyHelper.createDatabase(name, 3).use { old ->
             old.execSQL("INSERT INTO videos(id,relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES (42,'A.mp4','A.mp4','',1,1,'A',1,1,'DONE')")
         }
-        helper.runMigrationsAndValidate(name,6,true,*migrations).use { db ->
+        helper.runMigrationsAndValidate(name,7,true,*migrations).use { db ->
             db.query("SELECT id,thumbError FROM videos").use { c -> assertTrue(c.moveToFirst()); assertEquals(42L,c.getLong(0)); assertTrue(c.isNull(1)) }
         }
     }
 
     @Test fun freshProductionDatabaseOpens() {
-        val name = "fresh-v6"
+        val name = "fresh-v7"
         instrumentation.targetContext.deleteDatabase(name)
         val production = Room.databaseBuilder(instrumentation.targetContext,LibraryDatabase::class.java,name).build()
-        try { assertEquals(6,production.openHelper.writableDatabase.version) } finally { production.close() }
+        try { assertEquals(7,production.openHelper.writableDatabase.version) } finally { production.close() }
     }
 
     @Test fun version5MigratesToSixKeepingEverything() {
@@ -96,6 +96,35 @@ class MigrationTest {
             db.execSQL("INSERT INTO videos(relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES ('a.mkv','a.mkv','',1,1,'a',1,1,'DONE')")
             db.execSQL("INSERT INTO videos(relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES ('b.mkv','b.mkv','',1,1,'b',1,1,'DONE')")
             db.query("SELECT COUNT(*) FROM videos WHERE serverId IS NULL").use { c -> assertTrue(c.moveToFirst()); assertEquals(2, c.getInt(0)) }
+        }
+    }
+
+    /** Phase 3B (D-106): the server picture cache and the choice queue are new tables; nothing of version 6 changes. */
+    @Test fun version6MigratesToSevenKeepingEverything() {
+        val name = "upgrade-6-7-artwork"
+        helper.createDatabase(name, 6).use { old ->
+            old.execSQL("INSERT INTO videos(id,relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus,serverId,serverDurationMs,serverMark) VALUES (7,'Films/B.mkv','B.mkv','Films',200,2,'B',1,5,'DONE','itm_1',9000,3)")
+            old.execSQL("INSERT INTO hidden_items(connectionKey,kind,target,label,syncMark) VALUES ('nas/share','FILE','Films/B.mkv','B.mkv',2)")
+            old.execSQL("INSERT INTO server_folders(id,appPath,serverMark) VALUES ('fld_1','Films',3)")
+            old.execSQL("INSERT INTO server_sync(feed,cursor,resyncing,keepLocalHides,generation,scopeKey) VALUES ('library','c1',0,0,3,'k')")
+        }
+        helper.runMigrationsAndValidate(name, 7, true, *migrations).use { db ->
+            db.query("SELECT serverId,serverDurationMs,serverMark,thumbStatus FROM videos").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("itm_1", c.getString(0)); assertEquals(9000L, c.getLong(1)); assertEquals(3L, c.getLong(2)); assertEquals("DONE", c.getString(3))
+            }
+            db.query("SELECT target,syncMark FROM hidden_items").use { c ->
+                assertTrue(c.moveToFirst()); assertEquals("Films/B.mkv", c.getString(0)); assertEquals(2L, c.getLong(1))
+            }
+            db.query("SELECT appPath,serverMark FROM server_folders").use { c ->
+                assertTrue(c.moveToFirst()); assertEquals("Films", c.getString(0)); assertEquals(3L, c.getLong(1))
+            }
+            db.query("SELECT cursor,generation FROM server_sync WHERE feed='library'").use { c ->
+                assertTrue(c.moveToFirst()); assertEquals("c1", c.getString(0)); assertEquals(3L, c.getLong(1))
+            }
+            for (table in listOf("server_art_owners", "server_art_files", "server_names", "pending_choices")) {
+                db.query("SELECT COUNT(*) FROM $table").use { c -> assertTrue(c.moveToFirst()); assertEquals(table, 0, c.getInt(0)) }
+            }
         }
     }
 }
