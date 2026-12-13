@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The artwork settings while attached (Phase 3B, D-107): once the server's row is known, both settings stores show it
@@ -32,6 +35,13 @@ class AttachedSettings(
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
     @Volatile private var waiting: Pair<ArtworkSettings, SceneMetadataSettings>? = null
+
+    /**
+     * The newest values asked for in both stores, until the server has them: one tap can change both stores, and each
+     * send carries both halves (final review I5). Sends go one at a time.
+     */
+    private val wanted = AtomicReference<Pair<ArtworkSettings, SceneMetadataSettings>?>(null)
+    private val sending = Mutex()
 
     /** Shows the server's row (when known) and sends changes there; else the device's own, as before. */
     fun refresh() {
@@ -66,9 +76,10 @@ class AttachedSettings(
         if (result !is ApiResult.Ok) return adminProblem(result) ?: NEEDS_SERVER
         shared.unlocked()
         _passwordNeeded.value = false
-        val (a, s) = waiting ?: return null
+        val change = waiting ?: return null
         waiting = null
-        send(a, s)
+        wanted.set(change)
+        send()
         return null
     }
 
@@ -85,25 +96,41 @@ class AttachedSettings(
 
     private fun requestArt(next: ArtworkSettings) {
         art.updateDevice { own -> deviceOnly(own, next) }
-        send(next, scenes.settings.value)
+        wanted.updateAndGet { now -> next to (now?.second ?: scenes.settings.value) }
+        send()
     }
 
     private fun requestScenes(next: SceneMetadataSettings) {
         scenes.updateDevice { own -> deviceOnly(own, next) }
-        send(art.settings.value, next)
+        wanted.updateAndGet { now -> (now?.first ?: art.settings.value) to next }
+        send()
     }
 
-    private fun send(a: ArtworkSettings, s: SceneMetadataSettings) {
+    /** Sends the newest wanted values, after any send still on its way; nothing when another send already took them. */
+    private fun send() {
         scope.launch {
-            when (val result = shared.write(a, s)) {
-                SettingsWrite.Saved -> refresh()
-                SettingsWrite.NeedsPassword -> {
-                    waiting = a to s
-                    _passwordNeeded.value = true
-                }
-                is SettingsWrite.Failed -> {
-                    _notice.value = result.text
+            sending.withLock {
+                val change = wanted.get() ?: return@withLock
+                // A device-only change (Wi-Fi only, provider order, ...) leaves the shared row as it is: nothing to send,
+                // so a device that is not the admin shows no error for it (final review M6).
+                if (ServerArtSettings.toServer(change.first, change.second) == ServerArtSettings.toServer(art.settings.value, scenes.settings.value)) {
+                    wanted.compareAndSet(change, null)
                     refresh()
+                    return@withLock
+                }
+                val result = shared.write(change.first, change.second)
+                // A change asked for while this one was on its way stays wanted, for the send that follows it.
+                wanted.compareAndSet(change, null)
+                when (result) {
+                    SettingsWrite.Saved -> refresh()
+                    SettingsWrite.NeedsPassword -> {
+                        waiting = change
+                        _passwordNeeded.value = true
+                    }
+                    is SettingsWrite.Failed -> {
+                        _notice.value = result.text
+                        refresh()
+                    }
                 }
             }
         }

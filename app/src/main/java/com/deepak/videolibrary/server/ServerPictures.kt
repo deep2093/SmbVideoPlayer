@@ -31,20 +31,23 @@ class ServerPictures(
 ) {
     private val art = db.serverArtDao()
 
+    /** Pictures that failed to copy: they go after the others, so they never hold them up (final review I4). */
+    private val failedBefore = java.util.Collections.synchronizedSet(HashSet<PictureWant>())
+
     private enum class Outcome { FETCHED, FAILED, SKIPPED }
 
     /** Copies up to [max] wanted pictures. */
     suspend fun fillBatch(max: Int = 50): FillResult {
         withContext(Dispatchers.IO) { dir.mkdirs() }
-        val wants = inFetchOrder(allWants())
+        val wants = inFetchOrder(allWants()).sortedBy { it in failedBefore }
         var fetched = 0
         var failed = 0
         var skipped = 0
         for (want in wants.take(max)) {
             if (closing()) break
             when (copy(want)) {
-                Outcome.FETCHED -> fetched++
-                Outcome.FAILED -> failed++
+                Outcome.FETCHED -> fetched++.also { failedBefore -= want }
+                Outcome.FAILED -> failed++.also { failedBefore += want }
                 Outcome.SKIPPED -> skipped++
             }
         }

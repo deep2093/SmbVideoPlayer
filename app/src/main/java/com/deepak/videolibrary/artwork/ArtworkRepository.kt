@@ -93,7 +93,8 @@ class ArtworkRepository(
         return server.rowFor(key) { localEffectiveRow(key) }
     }
 
-    private fun localEffectiveRow(key: String): ArtworkOverride? {
+    /** The device's own stored choice for [key], with a Virtual subfolder's fallback to its name; never the server's. */
+    fun localEffectiveRow(key: String): ArtworkOverride? {
         rows[key]?.let { return it }
         if (!key.startsWith("vset:")) return null
         val name = key.removePrefix("vset:").substringAfter(':', "")

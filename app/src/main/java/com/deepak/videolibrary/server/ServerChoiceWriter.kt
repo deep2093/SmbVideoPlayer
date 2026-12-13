@@ -28,13 +28,14 @@ class ServerChoiceWriter(
     private val sequence = AtomicLong()
 
     /** A still cover: [wide] (16:9, at most 640 px wide) and [tall] (3:4, at most 480 px wide), JPEG 88. */
-    suspend fun picture(owner: ServerOwner, wide: Bitmap, tall: Bitmap, mode: String) {
+    /** A picture cut on this device: always a `custom` cover, the only mode the server takes with pictures. */
+    suspend fun picture(owner: ServerOwner, wide: Bitmap, tall: Bitmap) {
         val at = clock()
         queue { files ->
             val wideFile = jpeg(owner, "cover", wide, COVER_QUALITY, files)
             val tallFile = jpeg(owner, "cover", tall, COVER_QUALITY, files, "_t")
             PendingChoice(
-                owner.kind, owner.id, PendingChoice.COVER, at, CoverChoice(mode, at),
+                owner.kind, owner.id, PendingChoice.COVER, at, CoverChoice("custom", at),
                 wide = wideFile.toPath(), tall = tallFile.toPath(),
             )
         }

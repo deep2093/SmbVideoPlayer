@@ -136,11 +136,14 @@ private fun ServerReviewRow(vm: LibraryViewModel, source: ReviewSource, row: Rev
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         act(removeRow = true) {
+            // At most 8 MB, decoded at 720 px wide, as the scene review does when not attached (final review I6).
             val bitmap = withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+                runCatching { context.contentResolver.openInputStream(uri)?.use { com.deepak.videolibrary.server.readAtMost(it, 8L * 1024 * 1024) } }
+                    .getOrNull()
+                    ?.let { com.deepak.videolibrary.artwork.online.ArtworkHttp.decode(it, 720) }
             }
             if (bitmap == null) {
-                "That picture can't be used."
+                "That picture can't be used. Choose an image under 8 MB."
             } else {
                 try {
                     vm.chooseReviewFrame(row, bitmap) ?: source.rejectAll(row)

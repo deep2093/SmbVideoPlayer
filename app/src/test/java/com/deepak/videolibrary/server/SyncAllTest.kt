@@ -176,5 +176,52 @@ class SyncAllTest {
         assertEquals(SyncAction.SUCCESS, syncOutcome(run, queueEmpty = true, attempt = 1))
         assertEquals(SyncAction.SUCCESS, syncOutcome(run, queueEmpty = false, attempt = SYNC_ATTEMPTS))
     }
+
+    // Final review I1: the attach screen's first sync leaves the artwork to the sync job.
+    @Test fun theAttachRunLeavesTheArtworkToTheSyncJob() = runBlocking {
+        artworkSteps().run(withArtwork = false)
+        assertEquals(listOf("library", "userData"), calls)
+    }
+
+    // Final review I2: two runs never copy pictures or import at the same time; the second leaves it to the first.
+    @Test fun twoRunsNeverCopyPicturesAtOnce() = runBlocking {
+        val release = CompletableDeferred<Unit>()
+        var copying = 0
+        var most = 0
+        val lock = Mutex()
+        fun steps() = SyncAll(
+            lock = lock,
+            library = { synced },
+            importNeeded = { false },
+            import = { ApiResult.NotFound },
+            userData = { synced },
+            artwork = ArtworkSteps(
+                names = { ApiResult.Ok(Unit) },
+                importNeeded = { false },
+                import = { ApiResult.Ok(Unit) },
+                flushChoices = { ApiResult.Ok(Unit) },
+                feed = { synced },
+                dropConfirmed = {},
+                settings = {},
+                pictures = {
+                    copying++
+                    most = maxOf(most, copying)
+                    release.await()
+                    copying--
+                    FillResult(0, 0, 0)
+                },
+                cleanUp = {},
+            ),
+        )
+        val shared = steps()
+        val first = async { shared.run() }
+        yield()
+        val second = async { shared.run() }
+        yield()
+        release.complete(Unit)
+        first.await()
+        second.await()
+        assertEquals(1, most)
+    }
 }
 

@@ -217,4 +217,21 @@ class ServerArtworkTest {
         assertEquals(own, ThumbStore.displayFile(files, videoId, "DONE"))
         assertNull(repository().imageFile("srv:item-itm_1-thumb-2.jpg"))
     }
+
+    // Final review C2: a performer chosen by hand lands in the server's portrait slot, locked; it is the folder's hand cover.
+    @Test fun aChosenPortraitShowsAsTheFoldersCover() = test {
+        db.serverArtDao().putName(ServerNameEntity("own:3", "nam_2", "custom"))
+        feed(ArtworkEntry("name", "nam_2", portrait = picture(4, choiceAt = 9), mode = "portrait", coverUpdatedAt = 9, changeSeq = 4))
+        val chosen = downloaded("name", "nam_2", "portrait", 4)
+        art.reload()
+        val row = art.rowFor("own:3") { null }!!
+        assertEquals(ArtworkMode.PORTRAIT, row.mode)
+        assertTrue("a chosen portrait is a hand cover", row.manual)
+        assertEquals(chosen, art.fileOf(row.imageName!!))
+        feed(ArtworkEntry("name", "nam_2", portrait = picture(5), changeSeq = 5))
+        downloaded("name", "nam_2", "portrait", 5)
+        art.reload()
+        assertEquals("an automatic portrait stays automatic", false, art.rowFor("own:3") { null }!!.manual)
+    }
 }
+

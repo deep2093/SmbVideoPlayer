@@ -489,7 +489,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         return when {
             saved != null && !saved.settings.matchOnline ->
                 "Online lookups are off. Turn them on in Settings > Artwork & scene metadata first."
-            saved != null && !saved.keys.tpdb -> "Add your ThePornDB key in Settings > Artwork & scene metadata first."
+            saved != null && !com.deepak.videolibrary.server.serverHasLookupKey(saved.keys) ->
+                "Add your ThePornDB key in Settings > Artwork & scene metadata first."
             else -> {
                 val folderId = services.db.serverArtDao().folderIdOf(path)
                     ?: return "SkyWing Server does not have this folder yet. Try again after the next sync."
@@ -1868,7 +1869,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         try {
             val target = serverTarget(key)
             if (target != null) {
-                sendPicture(target, bitmap, "custom", focusX = 0.5f, focusY = 0.5f, zoom = 1f)
+                sendPicture(target, bitmap, focusX = 0.5f, focusY = 0.5f, zoom = 1f)
             } else {
                 services.artwork.saveImage(key, com.deepak.videolibrary.artwork.ArtworkMode.CUSTOM, bitmap, manual = true, focusX = 0.5f, focusY = 0.5f)
             }
@@ -1939,7 +1940,6 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     private suspend fun sendPicture(
         target: Pair<com.deepak.videolibrary.server.ServerChoiceWriter, com.deepak.videolibrary.server.ServerOwner>,
         image: android.graphics.Bitmap,
-        mode: String,
         focusX: Float,
         focusY: Float,
         zoom: Float,
@@ -1949,7 +1949,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             crop.apply(image, crop.CARD_ASPECT, focusX, focusY, 640, zoom) to crop.apply(image, crop.TALL_ASPECT, focusX, focusY, 480, zoom)
         }
         try {
-            target.first.picture(target.second, wide, tall, mode)
+            target.first.picture(target.second, wide, tall)
         } finally {
             if (wide !== image) wide.recycle()
             if (tall !== image) tall.recycle()
@@ -1982,8 +1982,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                 notice = "Cover updated."
                 return
             }
-            val wire = com.deepak.videolibrary.server.wireMode(mode, fromProvider = candidate != null)
-            sendPicture(target, image, com.deepak.videolibrary.server.coverModeFor(target.second, wire), focusX, focusY, zoom)
+            // The device's own crop goes as a picture, which the server takes only as a custom cover (final review C1).
+            sendPicture(target, image, focusX, focusY, zoom)
             notice = "Cover updated."
             return
         }
@@ -2150,7 +2150,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             try {
                 val target = serverTarget(key)
                 if (target != null) {
-                    sendPicture(target, bitmap, com.deepak.videolibrary.server.coverModeFor(target.second, "portrait"), focusX = 0.5f, focusY = 0.25f, zoom = 1f)
+                    sendPicture(target, bitmap, focusX = 0.5f, focusY = 0.25f, zoom = 1f)
                     return null
                 }
                 services.artwork.saveImage(

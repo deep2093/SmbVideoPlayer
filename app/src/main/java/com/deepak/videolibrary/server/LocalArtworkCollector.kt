@@ -54,8 +54,11 @@ class LocalArtworkCollector(
 
     private suspend fun rows(byId: Map<Long, VideoEntity>, labels: Map<String, String>, into: MutableList<ImportEntry>) {
         artwork.ensureLoaded()
-        for (key in artwork.allKeys()) {
-            val row = artwork.localRow(key) ?: continue
+        // A generated Virtual subfolder with nothing of its own shows its name's older "virtual:<name>" cover, so that
+        // cover goes with the subfolder's name (final review I7).
+        val keys = artwork.allKeys().toSet() + labels.keys.filter { it.startsWith("vset:") }
+        for (key in keys) {
+            val row = artwork.localEffectiveRow(key) ?: continue
             val target = when {
                 key.startsWith("video:") -> key.removePrefix("video:").toLongOrNull()?.let(byId::get)?.let(::itemTarget)
                 else -> labelOf(key, labels)?.let { folderTarget(key, it) }

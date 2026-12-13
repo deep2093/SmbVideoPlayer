@@ -259,7 +259,7 @@ class ServerServices(
      * Under [syncLock]: the library sync, then (until it is done) the hide import, then the user-data sync and the names
      * report; then the artwork steps (Phase 3B, see [ArtworkSteps]).
      */
-    suspend fun syncAll(): SyncRun = steps.run()
+    suspend fun syncAll(withArtwork: Boolean = true): SyncRun = steps.run(withArtwork)
 
     /** The server's shared artwork settings and which keys it holds, kept for Settings (Phase 3B); a refusal keeps the last. */
     /** Reads the server's artwork settings again (after a key changed on the admin page). */
@@ -365,7 +365,8 @@ class ServerServices(
     }
 }
 
-private const val PICTURE_BYTES = 16L * 1024 * 1024
+/** The largest picture copied from the server: its moving-cover limit, which the app takes too (final review I3). */
+internal const val PICTURE_BYTES = 20_000_000L
 private const val BUFFER = 64 * 1024
 private val SETTINGS_JSON = Json { ignoreUnknownKeys = true }
 private const val VIDEO_CHUNK = 500

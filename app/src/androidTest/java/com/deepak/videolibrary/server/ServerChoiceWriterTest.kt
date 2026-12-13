@@ -53,17 +53,17 @@ class ServerChoiceWriterTest {
     @Test fun choiceAndQueueInOneTransaction() = runBlocking {
         pendingDir.parentFile!!.deleteRecursively()
         File(home, "server-art").writeText("not a folder")
-        val failed = runCatching { writer.picture(folder, bitmap(), bitmap(), "custom") }
+        val failed = runCatching { writer.picture(folder, bitmap(), bitmap()) }
         assertTrue(failed.isFailure)
         assertTrue(db.serverArtDao().allChoices().isEmpty())
         assertEquals(0, queued)
     }
 
     @Test fun aNewerChoiceReplacesTheQueuedOne() = runBlocking {
-        writer.picture(folder, bitmap(), bitmap(), "custom")
+        writer.picture(folder, bitmap(), bitmap())
         val first = db.serverArtDao().allChoices().single()
         now = 2_000
-        writer.picture(folder, bitmap(), bitmap(), "custom")
+        writer.picture(folder, bitmap(), bitmap())
         val second = db.serverArtDao().allChoices().single()
         assertEquals(2_000L, second.updatedAt)
         assertFalse("the replaced choice's picture goes", File(pendingDir, first.wide!!).exists())
@@ -81,7 +81,7 @@ class ServerChoiceWriterTest {
     }
 
     @Test fun theCardChangesBeforeTheServerAnswers() = runBlocking {
-        writer.picture(folder, bitmap(), bitmap(48, 64), "custom")
+        writer.picture(folder, bitmap(), bitmap(48, 64))
         val answer = art.folderCover("original:Films/Set")
         assertTrue(answer is SlotAnswer.Picture)
         assertEquals(pendingDir, (answer as SlotAnswer.Picture).file.parentFile)
@@ -113,4 +113,12 @@ class ServerChoiceWriterTest {
         writer.moving(folder, byteArrayOf(-1, -40, -1, 0))
         assertTrue(db.serverArtDao().allChoices().single().moving!!.endsWith(".strip8.jpg"))
     }
+
+    // Final review C1: the server takes pictures only with "custom"; a provider's picture sent as a picture is custom too.
+    @Test fun aPictureAlwaysGoesAsCustom() = runBlocking {
+        writer.picture(ServerOwner("name", "nam_1"), bitmap(), bitmap())
+        val row = db.serverArtDao().allChoices().single()
+        assertEquals("custom", artJson.decodeFromString(CoverChoice.serializer(), row.cover!!).mode)
+    }
 }
+

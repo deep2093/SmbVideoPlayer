@@ -124,13 +124,16 @@ class ServerArtwork(
                 null
             } else {
                 when (val portrait = portrait(key)) {
-                    is SlotAnswer.Picture -> ArtworkOverride(key, ArtworkMode.PORTRAIT, manual = false, imageName = imageName(portrait.file))
+                    // A performer chosen by hand is locked on the server: the folder's hand cover (final review C2).
+                    is SlotAnswer.Picture -> ArtworkOverride(key, ArtworkMode.PORTRAIT, manual = portraitChosen(key), imageName = imageName(portrait.file))
                     SlotAnswer.UseLocal -> local()?.takeIf { !it.manual }
                     else -> null
                 }
             }
         }
     }
+
+    private fun portraitChosen(key: String): Boolean = ownerOfKey(key)?.let { snapshot.entries[it]?.portrait?.locked } == true
 
     /** The file of a `srv:` image name, if it is one of this cache's files on the device. */
     fun fileOf(imageName: String): File? {

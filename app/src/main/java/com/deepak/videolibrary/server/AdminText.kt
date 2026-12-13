@@ -92,3 +92,6 @@ fun reviewCountsText(counts: ReviewCounts): String {
     )
     return if (parts.isEmpty()) "Nothing waits for review." else "Waiting for review: " + parts.joinToString(", ")
 }
+
+/** Whether the server holds a key for an online look-up: either provider's, as the device's own check (final review M14). */
+fun serverHasLookupKey(keys: com.skywing.api.ProviderKeysSaved): Boolean = keys.tpdb || keys.stashdb

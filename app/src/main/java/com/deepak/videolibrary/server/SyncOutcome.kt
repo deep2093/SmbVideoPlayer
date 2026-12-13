@@ -88,7 +88,12 @@ class SyncAll(
     /** Phase 3B: the artwork steps, after the library's (null: none). They never hold the library's steps up. */
     private val artwork: ArtworkSteps? = null,
 ) {
-    suspend fun run(): SyncRun {
+    /** [withArtwork] false: the library and user-data steps only (the attach screen's first sync, final review I1). */
+    /** Held while a run imports or copies pictures, outside [lock]: a second run leaves that to the first (final review I2). */
+    private val artworkBusy = Mutex()
+
+    suspend fun run(withArtwork: Boolean = true): SyncRun {
+        val artwork = artwork.takeIf { withArtwork }
         val first = lock.withLock {
             try {
                 val libraryResult = library()
@@ -103,7 +108,12 @@ class SyncAll(
             }
         }
         if (artwork == null || first.stopped != null || first.library !is SyncResult.Synced || first.artworkStopped != null) return first
-        return first.copy(artworkStopped = artworkAfterNames(artwork))
+        if (!artworkBusy.tryLock()) return first
+        return try {
+            first.copy(artworkStopped = artworkAfterNames(artwork))
+        } finally {
+            artworkBusy.unlock()
+        }
     }
 
     /** The artwork steps after the names report; the step that failed, or null. */

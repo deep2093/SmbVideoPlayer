@@ -187,4 +187,18 @@ class ServerPicturesTest {
     private companion object {
         val JPEG = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 0x10, 0x4A, 0x46, 0x49, 0x46)
     }
+
+    // Final review I4: a picture that keeps failing goes to the back, so it never holds the others up.
+    @Test fun aPictureThatKeepsFailingDoesNotHoldTheOthersUp() = test {
+        feed(thumbOf("itm_1", 1), thumbOf("itm_2", 1))
+        var bad: String? = null
+        fetch = { url, file ->
+            if (bad == null) bad = url.encodedPath
+            if (url.encodedPath == bad) false else true.also { file.writeBytes(JPEG) }
+        }
+        val fill = pictures()
+        assertEquals(FillResult(fetched = 0, failed = 1, left = 2), fill.fillBatch(max = 1))
+        assertEquals(FillResult(fetched = 1, failed = 0, left = 1), fill.fillBatch(max = 1))
+    }
 }
+

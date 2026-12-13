@@ -98,4 +98,15 @@ class LocalArtworkCollectorTest {
             assertNotNull("every picture can be read: $picture", local.picture(picture))
         }
     }
+
+    // Final review I7: a generated Virtual subfolder shows its name's older "virtual:<name>" cover; it goes with that name.
+    @Test fun anOlderVirtualCoverGoesWithItsName() = runBlocking {
+        video("Films/Set/a.mkv")
+        repo.ensureLoaded()
+        repo.saveImage("virtual:Sample", ArtworkMode.CUSTOM, bitmap(), manual = true)
+        val cover = collector.collect(mapOf("vset:s1:Sample" to "Sample")).entries.single { it.kind == "cover" }
+        assertEquals("name", cover.target.ownerKind)
+        assertEquals("Sample", cover.target.name)
+    }
 }
+

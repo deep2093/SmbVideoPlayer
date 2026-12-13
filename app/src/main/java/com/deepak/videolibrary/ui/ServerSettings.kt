@@ -512,7 +512,8 @@ private fun attachFlow(context: Context): AttachFlow {
             attachment.write(Attachment(mapping, System.currentTimeMillis(), importDone = false, deviceName = pairedName))
             services.startServer()
         },
-        syncAll = { services.startServer().syncAll() },
+        // The library and hides only: the artwork comes with the sync job that follows (final review I1).
+        syncAll = { services.startServer().syncAll(withArtwork = false) },
         leave = {
             val left = runCatching { session().leave() }.getOrDefault(LeaveResult.ServerNotReached)
             services.stopServer()
