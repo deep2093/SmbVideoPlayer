@@ -2509,6 +2509,21 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
+    /** While attached, the review list of [group] (`scene`, `portrait`, `movie`) comes from the server (Phase 3B); else null. */
+    internal fun reviewSource(group: String): ReviewSource? = services.server?.review(group)
+
+    /** While attached, the review pop-up counts what the artwork feed said waits on the server (Phase 3B); else null. */
+    fun serverReviewCounts(): com.skywing.api.ReviewCounts? = services.server?.attachment?.reviewCounts()
+
+    /** "Choose cover image from my phone" in the scene review while attached: the film's frame; null when it worked. */
+    internal suspend fun chooseReviewFrame(row: ReviewRow, picture: android.graphics.Bitmap): String? {
+        val server = services.server ?: return "This library is not using SkyWing Server."
+        val itemId = row.video?.serverId ?: return "This file is not on SkyWing Server yet."
+        server.choiceWriter.frame(itemId, picture)
+        artwork.invalidate()
+        return null
+    }
+
     /** Pull down: look for missing scenes, posters and portraits again, without scanning the drive. */
     fun lookUpMissing() {
         services.server?.let { server ->

@@ -575,6 +575,12 @@ internal fun SceneMetadataReviewDialog(
     onPreviewVideo: (VideoEntity) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // While attached, the list comes from SkyWing Server (Phase 3B, D-110).
+    val server = remember { vm.reviewSource("scene") }
+    if (server != null) {
+        ServerReviewDialog(vm, server, "Review scene matches", "Choose the right scene for each file, or reject the suggestions.", onDismiss)
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }

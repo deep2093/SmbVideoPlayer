@@ -191,6 +191,9 @@ abstract class ServerArtDao {
     @Query("SELECT id, appPath FROM server_folders")
     abstract suspend fun folderPaths(): List<FolderPath>
 
+    @Query("SELECT * FROM videos WHERE serverId IN (:serverIds)")
+    abstract suspend fun videosWithServerIds(serverIds: List<String>): List<com.deepak.videolibrary.data.VideoEntity>
+
     @Query("SELECT id FROM server_folders WHERE appPath = :appPath LIMIT 1")
     abstract suspend fun folderIdOf(appPath: String): String?
 

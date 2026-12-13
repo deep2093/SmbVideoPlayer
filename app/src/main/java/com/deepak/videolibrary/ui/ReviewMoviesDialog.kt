@@ -39,6 +39,16 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun ReviewMoviesDialog(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrary.data.VideoEntity) -> Unit = {}, onDismiss: () -> Unit) {
+    // While attached, the list comes from SkyWing Server (Phase 3B, D-110).
+    val server = androidx.compose.runtime.remember { vm.reviewSource("movie") }
+    if (server != null) {
+        ServerReviewDialog(
+            vm, server, "Review movie posters",
+            "Tap the right movie to use its poster. Reject all stops suggesting that folder for good.",
+            onDismiss,
+        )
+        return
+    }
     val queue by vm.movieReview.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }

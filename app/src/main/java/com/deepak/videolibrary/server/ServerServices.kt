@@ -115,6 +115,7 @@ class ServerServices(
     val pendingChoices = RoomPendingChoices(db, File(filesDir, "server-art/pending"))
     val choices = ArtworkChoices(artworkApi, pendingChoices)
     val admin = ArtworkAdminApi(session)
+    private val reviewApi = ArtworkReviewApi(session)
 
     /** Hand choices made on this device go to the server through the queue (Phase 3B, D-097). */
     val choiceWriter = ServerChoiceWriter(
@@ -172,7 +173,18 @@ class ServerServices(
     private fun address(): com.skywing.client.connect.Address? = (hub.state.value as? ConnectionState.Server)?.address
 
     /** Change cover's searches and "Earlier suggestions" through the server (Phase 3B, D-110). */
-    val search = ServerSearch(ReviewSearchCalls(ArtworkReviewApi(session), ::address), picture = ::pictureBytes)
+    val search = ServerSearch(ReviewSearchCalls(reviewApi, ::address), picture = ::pictureBytes)
+
+    /** The review list of [group] (`scene`, `portrait`, `movie`) from the server (Phase 3B, D-110). */
+    fun review(group: String): ServerReview = ServerReview(
+        KitReviewCalls(reviewApi),
+        group,
+        videos = { ids ->
+            ids.distinct().chunked(VIDEO_CHUNK).flatMap { db.serverArtDao().videosWithServerIds(it) }
+                .filter { it.serverId != null }.associateBy { it.serverId!! }
+        },
+        clock = clock,
+    )
 
     /** A film's frames from the server, for the frame picker and "Make a moving cover" (Phase 3B, D-110). */
     fun frames(itemId: String, durationMs: Long): ServerFrames = ServerFrames(
@@ -333,3 +345,4 @@ class ServerServices(
 private const val PICTURE_BYTES = 16L * 1024 * 1024
 private const val BUFFER = 64 * 1024
 private val SETTINGS_JSON = Json { ignoreUnknownKeys = true }
+private const val VIDEO_CHUNK = 500
