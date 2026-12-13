@@ -35,13 +35,14 @@ class ServerSyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         if (stepAside(id, others)) return Result.success()
 
         if (!server.hub.checkedState().isUsableServer()) {
-            val action = awayOutcome(queueEmpty = server.pending.count() == 0, attempt = runAttemptCount + 1)
+            val action = awayOutcome(queueEmpty = server.nothingWaiting(), attempt = runAttemptCount + 1)
             return if (action == SyncAction.RETRY) Result.retry() else Result.success()
         }
         server.session.renewIfDue()
         val run = server.syncAll()
         if (server.librarySink.takeNewRows() > 0 && server.smbAnswers.answers()) ThumbnailWorker.enqueue(applicationContext, libraryId)
-        val action = syncOutcome(run, queueEmpty = server.pending.count() == 0, attempt = runAttemptCount + 1)
+        val action = syncOutcome(run, queueEmpty = server.nothingWaiting(), attempt = runAttemptCount + 1)
+        run.artworkStopped?.let { Log.w(TAG, "Artwork step stopped: $it") }
         server.record(SyncStatus(System.currentTimeMillis(), action, removed = action == SyncAction.REMOVED, stopped = run.stopped))
         run.stopped?.let { Log.w(TAG, it) }
         return if (action == SyncAction.RETRY) Result.retry() else Result.success()

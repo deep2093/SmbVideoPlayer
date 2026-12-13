@@ -209,6 +209,9 @@ class ServerServices(
         if (reply is ApiResult.Ok) attachment.saveServerArtSettings(SETTINGS_JSON.encodeToString(ArtworkSettingsReply.serializer(), reply.value))
     }
 
+    /** No hide and no hand choice waits to be sent: a failed sync is then not tried again at once (Phase 3B). */
+    suspend fun nothingWaiting(): Boolean = pending.count() == 0 && pendingChoices.count() == 0
+
     /** The server's artwork settings and saved keys as last read; null before the first read. */
     fun savedServerSettings(): ArtworkSettingsReply? = attachment.serverArtSettings()?.let { text ->
         runCatching { SETTINGS_JSON.decodeFromString(ArtworkSettingsReply.serializer(), text) }.getOrNull()
