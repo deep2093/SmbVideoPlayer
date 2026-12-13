@@ -52,6 +52,10 @@ class MoviePosterCache(context: Context, libraryId: String) {
         return File(root, name).takeIf { it.isFile }
     }
 
+    /** This device's own poster and its title, never the server's (the artwork import reads it, Phase 3B). */
+    fun localPoster(identity: String): Pair<File, String?>? =
+        localFileFor(identity)?.let { it to prefs.getString("title:" + digest(identity), null) }
+
     /** The movie title behind a folder's poster, for showing where it came from (the server's while attached). */
     fun titleFor(identity: String): String? = when (val server = ServerArtwork.active()?.moviePoster(identity)) {
         null, SlotAnswer.UseLocal -> prefs.getString("title:" + digest(identity), null)

@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
 import com.skywing.client.skywing.ArtworkApi
+import com.skywing.client.skywing.LocalArtwork
+import com.skywing.client.skywing.ArtworkImport
 import java.io.File
 import kotlinx.coroutines.launch
 import java.time.Clock
@@ -52,6 +54,10 @@ class ServerServices(
     private val clock: () -> Long = System::currentTimeMillis,
     /** The server's pictures changed: the app's screens draw their cards and covers again (Phase 3B). */
     onArtworkChanged: () -> Unit = {},
+    /** This device's artwork history for the one-time import, by the names' labels (Phase 3B, D-098). */
+    private val localArtwork: suspend (labels: Map<String, String>) -> LocalArtwork? = { null },
+    /** This device's artwork settings as the server's row (the server takes them only while never set, D-107). */
+    private val deviceArtSettings: () -> com.skywing.api.ArtworkSettings? = { null },
 ) {
     private val app = context.applicationContext
     private val job = SupervisorJob()
@@ -120,6 +126,31 @@ class ServerServices(
 
     /** Up to 20 hidden paths the last hide import could not match: shown in Diagnostics on this device only, never logged. */
     val importUnmatched: StateFlow<List<String>> = _importUnmatched.asStateFlow()
+
+    private val _artworkNotice = MutableStateFlow<String?>(null)
+
+    /** The notice on Home after the artwork import, until it is closed (Phase 3B). */
+    val artworkImportNotice: StateFlow<String?> = _artworkNotice.asStateFlow()
+
+    fun closeArtworkNotice() {
+        _artworkNotice.value = null
+    }
+
+    /**
+     * The one-time artwork import (D-098), after the names report: this device's history goes up once; on `Ok` the
+     * attachment remembers it, so from then on the server's slots are final here (D-106).
+     */
+    suspend fun importArtwork(labels: Map<String, String>): ApiResult<ImportSummary> {
+        val attached = attachment.read() ?: return ApiResult.NotFound
+        val local = localArtwork(labels)?.copy(settings = deviceArtSettings()) ?: return ApiResult.NotFound
+        val result = ArtworkImport(artworkApi, attached.mapping).run(local)
+        if (result is ApiResult.Ok) {
+            attachment.read()?.let { attachment.write(it.copy(artworkImportDone = true)) }
+            _artworkNotice.value = artworkImportNotice(result.value.unmatched)
+            artwork.reload()
+        }
+        return result
+    }
 
     fun close() {
         hub.onBackground()

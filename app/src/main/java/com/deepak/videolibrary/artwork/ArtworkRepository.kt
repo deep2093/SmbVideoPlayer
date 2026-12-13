@@ -339,6 +339,9 @@ class ArtworkRepository(
     /** Every stored key (for keeping covers of removed items). */
     fun allKeys(): Set<String> = rows.keys.toSet()
 
+    /** This device's own stored row for [key], never the server's (the artwork import reads it, Phase 3B). */
+    fun localRow(key: String): ArtworkOverride? = rows[key]
+
     /** Removes every stored cover choice, crop and fetched portrait, kept ones included. Thumbnails are not touched. */
     suspend fun clearAll(): Int = clear(rows.keys.toList())
 

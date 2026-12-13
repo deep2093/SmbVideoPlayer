@@ -130,6 +130,14 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
             artwork.settingsChanged()
             com.deepak.videolibrary.thumbs.CustomThumbs.serverChanged()
         },
+        localArtwork = { labels ->
+            com.deepak.videolibrary.server.LocalArtworkCollector(
+                artworkContext, db, artwork, sceneMetadataStore, moviePosters, java.io.File(artworkContext.filesDir, "server-art/import-stills"),
+            ).collect(labels)
+        },
+        deviceArtSettings = {
+            com.deepak.videolibrary.server.ServerArtSettings.toServer(artwork.settings.value, sceneMetadataPreferences.settings.value)
+        },
     )
 
     companion object {

@@ -154,6 +154,9 @@ abstract class ServerArtDao {
 
     // What links the server's owners to the app's targets (Task 6).
 
+    @Query("SELECT * FROM videos")
+    abstract suspend fun allVideos(): List<com.deepak.videolibrary.data.VideoEntity>
+
     @Query("SELECT id, serverId FROM videos WHERE serverId IS NOT NULL")
     abstract suspend fun linkedVideos(): List<LinkedVideo>
 
