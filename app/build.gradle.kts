@@ -187,8 +187,8 @@ dependencies {
 
     // SkyWing Server client kit (pairing, the change feeds, hides, the connection states, the stream client).
     // It brings OkHttp, kotlinx.serialization and kotlinx.coroutines.
-    implementation("com.skywing:skywing-client-skywing:0.4.0")
-    implementation("com.skywing:skywing-client-android:0.4.0")
+    implementation("com.skywing:skywing-client-skywing:0.5.2")
+    implementation("com.skywing:skywing-client-android:0.5.2")
     // Media3 plays a server film through the kit's OkHttp client (device key and token inside).
     implementation("androidx.media3:media3-datasource-okhttp:1.6.1")
 
