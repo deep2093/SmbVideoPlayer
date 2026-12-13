@@ -93,10 +93,20 @@ abstract class ServerArtDao {
     @Query("DELETE FROM server_art_owners WHERE mark != :generation")
     abstract suspend fun deleteOwnersNotMarked(generation: Long)
 
+    @Query("SELECT * FROM server_art_owners")
+    abstract suspend fun allOwners(): List<ServerArtOwnerEntity>
+
+    /** A server thumbnail is on the device: the folder covers, counts and the collage picker count only `DONE` rows (D-106). */
+    @Query("UPDATE videos SET thumbStatus = 'DONE' WHERE serverId = :serverId")
+    abstract suspend fun markThumbDone(serverId: String)
+
     // The pictures on the device (Tasks 4 and 5).
 
     @Query("SELECT * FROM server_art_files WHERE ownerKind = :kind AND ownerId = :id")
     abstract suspend fun filesOf(kind: String, id: String): List<ServerArtFileEntity>
+
+    @Query("SELECT * FROM server_art_files")
+    abstract suspend fun allFiles(): List<ServerArtFileEntity>
 
     @Query("SELECT * FROM server_art_files WHERE ownerKind = :kind AND ownerId = :id AND slot = :slot AND tall = :tall")
     abstract suspend fun file(kind: String, id: String, slot: String, tall: Boolean): ServerArtFileEntity?
