@@ -61,4 +61,19 @@ class DetachOrderTest {
         assertThrows(IllegalStateException::class.java) { runBlocking { failing.run() } }
         assertEquals(listOf("flush", "leave") + localCleanUp, calls)
     }
+
+    // Phase 3B: before leaving, the waiting hand choices are sent once, even when the user-data flush fails.
+    @Test
+    fun aWaitingChoiceIsSentOnceBeforeLeaving() = runBlocking {
+        val sent = mutableListOf<String>()
+        flushEach({ sent += "userData"; throw IOException("away") }, { sent += "choices" })
+        assertEquals(listOf("userData", "choices"), sent)
+    }
+
+    @Test
+    fun lookupWorkersStandAsideWhenAttached() {
+        assertEquals(false, ownLookupsRun(attached = true))
+        assertEquals(true, ownLookupsRun(attached = false))
+    }
 }
+

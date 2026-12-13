@@ -125,6 +125,8 @@ internal class ArtworkController(private val services: ServiceLocator) {
             ThumbnailRetries(services.artworkContext).clearAll()
             VideoDurations.forgetFailedReads(services.artworkContext)
             services.db.dao().resetAllThumbs()
+            // While attached, the server's thumbnails stay: only the device's own are made again (Phase 3B).
+            if (services.server != null) services.db.serverArtDao().markServerThumbsDone()
             invalidate()
         }
     }

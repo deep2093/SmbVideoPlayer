@@ -35,6 +35,8 @@ class PortraitFetchWorker(context: Context, params: WorkerParameters) : Coroutin
         val services = ServiceLocator.get(applicationContext)
         val expected = inputData.getString("libraryId")
         if (expected != null && expected != services.libraryId) return Result.failure()
+        // While attached, SkyWing Server looks artwork up; the app's own look-ups stand aside (Phase 3B, D-110).
+        if (!com.deepak.videolibrary.server.ownLookupsRun(attached = services.server != null)) return Result.success()
         val repo = services.artwork
         repo.ensureLoaded()
         val settings = repo.settings.value

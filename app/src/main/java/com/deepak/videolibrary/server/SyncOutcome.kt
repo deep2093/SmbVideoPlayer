@@ -16,6 +16,8 @@ data class SyncRun(
     val imported: ApiResult<ImportSummary>?,
     val userData: SyncResult?,
     val stopped: String? = null,
+    /** The artwork step that failed (Phase 3B): `names`, `import`, `choices`, `feed`, or an exception's class; null when none. */
+    val artworkStopped: String? = null,
 )
 
 /** What the sync job does after a run. */
@@ -35,9 +37,35 @@ fun syncOutcome(run: SyncRun, queueEmpty: Boolean, attempt: Int): SyncAction {
     if (run.stopped != null) return SyncAction.SUCCESS
     val results = listOfNotNull(run.library, run.userData)
     if (results.any { it.isRemoved() }) return SyncAction.REMOVED
-    if (run.library is SyncResult.Synced && run.userData is SyncResult.Synced) return SyncAction.SUCCESS
+    // A failed artwork step is tried again while hides or hand choices wait to be sent (Phase 3B).
+    if (run.library is SyncResult.Synced && run.userData is SyncResult.Synced && run.artworkStopped == null) return SyncAction.SUCCESS
     return if (!queueEmpty && attempt < SYNC_ATTEMPTS) SyncAction.RETRY else SyncAction.SUCCESS
 }
+
+/** Today's SMB thumbnail job makes a thumbnail for a video unless the library is attached and the server has it (D-110). */
+fun thumbnailsWanted(serverId: String?, attached: Boolean): Boolean = !attached || serverId == null
+
+/** The app's own artwork look-ups (portraits, movie posters, scenes, scene posters) run only while not attached (D-110). */
+fun ownLookupsRun(attached: Boolean): Boolean = !attached
+
+/**
+ * The artwork steps of a sync run (Phase 3B, D-106). [names], [flushChoices], [feed], [dropConfirmed] and [settings] run
+ * under the sync lock; the one-time [import] (until it is done) runs between the two locked parts, outside the lock, as
+ * it only reads the device's stores and uploads; [pictures] runs after the lock, batch after batch, until nothing is
+ * left or a whole batch fails (the server is gone), then [cleanUp]. [settings] is kept when it can be read; its failure
+ * stops nothing.
+ */
+class ArtworkSteps(
+    val names: suspend () -> ApiResult<Unit>,
+    val importNeeded: () -> Boolean,
+    val import: suspend () -> ApiResult<*>,
+    val flushChoices: suspend () -> ApiResult<Unit>,
+    val feed: suspend () -> SyncResult,
+    val dropConfirmed: suspend () -> Unit,
+    val settings: suspend () -> Unit,
+    val pictures: suspend () -> FillResult,
+    val cleanUp: suspend () -> Unit,
+)
 
 /** The server is not there (or too old) when the job starts: try again while hides wait, up to [SYNC_ATTEMPTS] tries. */
 fun awayOutcome(queueEmpty: Boolean, attempt: Int): SyncAction =
@@ -57,17 +85,53 @@ class SyncAll(
     private val importNeeded: () -> Boolean,
     private val import: suspend () -> ApiResult<ImportSummary>,
     private val userData: suspend () -> SyncResult,
+    /** Phase 3B: the artwork steps, after the library's (null: none). They never hold the library's steps up. */
+    private val artwork: ArtworkSteps? = null,
 ) {
-    suspend fun run(): SyncRun = lock.withLock {
-        try {
-            val libraryResult = library()
-            val imported = if (libraryResult is SyncResult.Synced && importNeeded()) import() else null
-            val userDataResult = if (libraryResult.isRemoved()) null else userData()
-            SyncRun(libraryResult, imported, userDataResult)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            SyncRun(SyncResult.Failed(ApiResult.ServerError(0, null)), null, null, stopped = "Library sync stopped: ${e.javaClass.simpleName}")
+    suspend fun run(): SyncRun {
+        val first = lock.withLock {
+            try {
+                val libraryResult = library()
+                val imported = if (libraryResult is SyncResult.Synced && importNeeded()) import() else null
+                val userDataResult = if (libraryResult.isRemoved()) null else userData()
+                val names = if (artwork != null && libraryResult is SyncResult.Synced) artwork.names() else null
+                SyncRun(libraryResult, imported, userDataResult, artworkStopped = if (names == null || names is ApiResult.Ok) null else "names")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SyncRun(SyncResult.Failed(ApiResult.ServerError(0, null)), null, null, stopped = "Library sync stopped: ${e.javaClass.simpleName}")
+            }
         }
+        if (artwork == null || first.stopped != null || first.library !is SyncResult.Synced || first.artworkStopped != null) return first
+        return first.copy(artworkStopped = artworkAfterNames(artwork))
+    }
+
+    /** The artwork steps after the names report; the step that failed, or null. */
+    private suspend fun artworkAfterNames(steps: ArtworkSteps): String? = try {
+        when {
+            steps.importNeeded() && steps.import() !is ApiResult.Ok -> "import"
+            else -> lock.withLock {
+                when {
+                    steps.flushChoices() !is ApiResult.Ok -> "choices"
+                    steps.feed() !is SyncResult.Synced -> "feed"
+                    else -> {
+                        steps.dropConfirmed()
+                        steps.settings()
+                        null
+                    }
+                }
+            } ?: run {
+                while (true) {
+                    val fill = steps.pictures()
+                    if (fill.left == 0 || fill.fetched == 0) break
+                }
+                steps.cleanUp()
+                null
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        "artwork: ${e.javaClass.simpleName}"
     }
 }

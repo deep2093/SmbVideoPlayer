@@ -31,8 +31,14 @@ import kotlin.coroutines.cancellation.CancellationException
  * Creates one cached JPEG per video by grabbing a frame straight from the SMB stream. Only the
  * pieces of the file the decoder asks for are read; nothing is downloaded or changed on the drive.
  */
-class ThumbnailGenerator(private val context: Context, db: LibraryDatabase) {
+class ThumbnailGenerator(
+    private val context: Context,
+    db: LibraryDatabase,
+    /** While attached, only the videos the server does not have get a thumbnail made here (Phase 3B, D-110). */
+    private val attached: () -> Boolean = { false },
+) {
     private val dao = db.dao()
+    private val serverArt = db.serverArtDao()
 
     /** How many times each video's thumbnail failed on a connection problem, so it is not retried again and again. */
     private val retries = ThumbnailRetries(context)
@@ -58,7 +64,7 @@ class ThumbnailGenerator(private val context: Context, db: LibraryDatabase) {
             while (true) {
                 currentCoroutineContext().ensureActive()
                 waitWhileHot()
-                val batch = dao.nextPendingThumbs(BATCH)
+                val batch = if (attached()) serverArt.pendingThumbsWithoutServer(BATCH) else dao.nextPendingThumbs(BATCH)
                 if (batch.isEmpty()) {
                     if (shouldStop()) return true
                     // Nothing to do right now: let go of the drive while waiting, so a hard disk can sleep.

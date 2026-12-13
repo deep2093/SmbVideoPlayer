@@ -89,4 +89,92 @@ class SyncAllTest {
         assertFalse(run.library is SyncResult.Synced)
         assertNull(run.userData)
     }
+
+    // Phase 3B (D-106): the artwork steps after the library's, the import outside the lock, the pictures after it.
+
+    private var artworkImportDone = false
+    private var flush: suspend () -> ApiResult<Unit> = { calls += "flush"; ApiResult.Ok(Unit) }
+    private var lockHeld: Mutex? = null
+    private var fills = mutableListOf(FillResult(50, 0, 30), FillResult(30, 0, 0))
+
+    private fun record(step: String, lock: Mutex) {
+        calls += if (lock.isLocked) "$step(locked)" else step
+    }
+
+    private fun artworkSteps(lock: Mutex = Mutex()): SyncAll {
+        lockHeld = lock
+        return SyncAll(
+            lock = lock,
+            library = { library() },
+            importNeeded = { false },
+            import = { ApiResult.NotFound },
+            userData = { calls += "userData"; synced },
+            artwork = ArtworkSteps(
+                names = { record("names", lock); ApiResult.Ok(Unit) },
+                importNeeded = { !artworkImportDone },
+                import = { record("artworkImport", lock); artworkImportDone = true; ApiResult.Ok(Unit) },
+                flushChoices = { flush().also { record("flush", lock); calls.remove("flush") } },
+                feed = { record("feed", lock); synced },
+                dropConfirmed = { record("dropConfirmed", lock) },
+                settings = { record("settings", lock) },
+                pictures = { record("pictures", lock); fills.removeAt(0) },
+                cleanUp = { record("cleanUp", lock) },
+            ),
+        )
+    }
+
+    @Test fun artworkStepsRunInOrderAfterTheLibrary() = runBlocking {
+        val run = artworkSteps().run()
+        assertEquals(
+            listOf(
+                "library", "userData", "names(locked)", "artworkImport", "flush(locked)", "feed(locked)", "dropConfirmed(locked)",
+                "settings(locked)", "pictures", "pictures", "cleanUp",
+            ),
+            calls,
+        )
+        assertNull(run.artworkStopped)
+    }
+
+    @Test fun aFailedArtworkStepDoesNotStopTheLibrary() = runBlocking {
+        flush = { ApiResult.Unreachable }
+        val run = artworkSteps().run()
+        assertEquals(listOf("library", "userData", "names(locked)", "artworkImport", "flush(locked)"), calls)
+        assertEquals(synced, run.library)
+        assertEquals(synced, run.userData)
+        assertEquals("choices", run.artworkStopped)
+    }
+
+    @Test fun importRunsUntilOkOutsideTheLock() = runBlocking {
+        artworkSteps().run()
+        calls.clear()
+        fills = mutableListOf(FillResult(0, 0, 0))
+        artworkSteps().run()
+        assertFalse(calls.any { it.startsWith("artworkImport") })
+    }
+
+    @Test fun picturesRunAfterTheLockIsReleased() = runBlocking {
+        artworkSteps().run()
+        assertEquals(listOf("pictures", "pictures"), calls.filter { it.startsWith("pictures") })
+    }
+
+    @Test fun aWholeBatchThatFailsStopsThePictures() = runBlocking {
+        fills = mutableListOf(FillResult(0, 50, 80), FillResult(50, 0, 0))
+        artworkSteps().run()
+        assertEquals(1, calls.count { it.startsWith("pictures") })
+    }
+
+    @Test fun noArtworkStepsWhenTheLibraryFailed() = runBlocking {
+        library = { calls += "library"; SyncResult.Failed(ApiResult.Unreachable) }
+        val run = artworkSteps().run()
+        assertEquals(listOf("library", "userData"), calls)
+        assertNull(run.artworkStopped)
+    }
+
+    @Test fun waitingChoicesKeepTheJobRetrying() {
+        val run = SyncRun(synced, null, synced, artworkStopped = "choices")
+        assertEquals(SyncAction.RETRY, syncOutcome(run, queueEmpty = false, attempt = 1))
+        assertEquals(SyncAction.SUCCESS, syncOutcome(run, queueEmpty = true, attempt = 1))
+        assertEquals(SyncAction.SUCCESS, syncOutcome(run, queueEmpty = false, attempt = SYNC_ATTEMPTS))
+    }
 }
+

@@ -31,7 +31,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         ::virtualRoots,
         keptAssignments,
     )
-    val thumbnails = ThumbnailGenerator(artworkContext, db)
+    val thumbnails = ThumbnailGenerator(artworkContext, db) { server != null }
     val lengthBackfill = com.deepak.videolibrary.thumbs.VideoLengthBackfill(artworkContext, db)
     val covers = CoverBuilder(artworkContext, db)
 
@@ -97,13 +97,20 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         androidx.work.WorkManager.getInstance(appContext)
             .cancelUniqueWork(com.deepak.videolibrary.server.ServerSyncWorker.name(libraryId))
         return com.deepak.videolibrary.server.Detach(
-            flush = { running.syncLock.withLock { running.userDataSync.flush() } },
+            flush = { running.flushBeforeLeaving() },
             leave = { running.session.leave() },
             // A Keystore that refuses only leaves an unused key behind.
             forgetKey = { runCatching { com.deepak.videolibrary.server.ServerServices.deviceKey(libraryId).forget() } },
             clearSecrets = { com.deepak.videolibrary.server.ServerServices.secrets(libraryId, artworkContext.filesDir).clear() },
             clearAttachment = { serverAttachment.clear() },
-            clearServerData = { running.syncLock.withLock { db.serverDao().clearServerData() } },
+            clearServerData = {
+                running.syncLock.withLock {
+                    db.serverDao().clearServerData()
+                    com.deepak.videolibrary.server.forgetServerArtwork(db, java.io.File(artworkContext.filesDir, "server-art")) { id ->
+                        com.deepak.videolibrary.thumbs.ThumbStore.thumbFile(artworkContext, id).isFile
+                    }
+                }
+            },
             close = { stopServer() },
         ).run()
     }
@@ -138,7 +145,11 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         deviceArtSettings = {
             com.deepak.videolibrary.server.ServerArtSettings.toServer(artwork.settings.value, sceneMetadataPreferences.settings.value)
         },
+        nameFolders = { nameFolders?.invoke() },
     )
+
+    /** The library screen's Virtual and Custom folders for the names report (Phase 3B); set while that screen exists. */
+    @Volatile var nameFolders: (suspend () -> List<com.deepak.videolibrary.server.AppNameFolder>)? = null
 
     companion object {
         /** True while an activity is started (process-wide), so an attached library's server checks only then. */

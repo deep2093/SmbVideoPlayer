@@ -132,9 +132,17 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         prefs.edit().putString(NAME_MOVES, array.toString()).apply()
     }
 
+    /** The server's artwork settings reply as last read (JSON), for Settings while the server is away (Phase 3B). */
+    fun serverArtSettings(): String? = prefs.getString(SERVER_ART_SETTINGS, null)
+
+    fun saveServerArtSettings(json: String) {
+        prefs.edit().putString(SERVER_ART_SETTINGS, json).apply()
+    }
+
     override fun toString(): String = "AttachmentStore(***)"
 
     private companion object {
+        const val SERVER_ART_SETTINGS = "artwork.settings"
         const val REVIEW_SCENES = "review.scenes"
         const val REVIEW_PORTRAITS = "review.portraits"
         const val REVIEW_MOVIES = "review.movies"

@@ -457,6 +457,10 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
      * not certain wait in the review list, and the review pop-up appears when the lookup has finished.
      */
     fun fetchOriginalFolderArtwork(path: String, scenes: Boolean) {
+        services.server?.let { server ->
+            viewModelScope.launch(Dispatchers.IO) { notice = fetchOnServer(server, path, scenes) }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val options = services.sceneMetadataPreferences.settings.value
             val hasKey = options.sceneProviders().any { services.providerKeys.get(it) != null }
@@ -474,6 +478,24 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                     if (scenes) com.deepak.videolibrary.metadata.SceneMetadataWorker.enqueueFolder(context, services.libraryId, path)
                     "Looking up ${if (scenes) "scenes" else "posters"} for $name and its sub folders. Anything unclear is listed for review when it finishes."
                 }
+            }
+        }
+    }
+
+    /** "Fetch posters" / "Fetch scenes" while attached: the server looks them up, with its own keys (Phase 3B, D-110). */
+    private suspend fun fetchOnServer(server: com.deepak.videolibrary.server.ServerServices, path: String, scenes: Boolean): String {
+        val saved = server.savedServerSettings()
+        val name = path.substringAfterLast('/')
+        return when {
+            saved != null && !saved.settings.matchOnline ->
+                "Online lookups are off. Turn them on in Settings > Artwork & scene metadata first."
+            saved != null && !saved.keys.tpdb -> "Add your ThePornDB key in Settings > Artwork & scene metadata first."
+            else -> {
+                val folderId = services.db.serverArtDao().folderIdOf(path)
+                    ?: return "SkyWing Server does not have this folder yet. Try again after the next sync."
+                val result = server.admin.fetchFolder(folderId, scenes)
+                com.deepak.videolibrary.server.adminProblem(result)
+                    ?: "Looking up ${if (scenes) "scenes" else "posters"} for $name and its sub folders. Anything unclear is listed for review when it finishes."
             }
         }
     }
@@ -1485,6 +1507,18 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     val metadataSettings: StateFlow<com.deepak.videolibrary.metadata.SceneMetadataSettings>
         get() = services.sceneMetadataPreferences.settings
 
+    private val folderLister: suspend () -> List<com.deepak.videolibrary.server.AppNameFolder> = { nameFolders() }
+
+    init {
+        // The sync job reports these folders' names while attached (Phase 3B, D-109).
+        services.nameFolders = folderLister
+    }
+
+    override fun onCleared() {
+        if (services.nameFolders === folderLister) services.nameFolders = null
+        super.onCleared()
+    }
+
     init {
         viewModelScope.launch { services.sceneMetadataPreferences.settings.collect { artwork.refresh() } }
         viewModelScope.launch { services.scenePosters.revision.collect { artwork.refresh() } }
@@ -1722,6 +1756,29 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             else -> emptyList()
         }
         list.take(COLLAGE_CHOICES)
+    }
+
+    /**
+     * Every Custom folder and generated Virtual subfolder with its films, as the names report sends them (Phase 3B,
+     * D-109); the sync job reads them through [ServiceLocator.nameFolders]. Older single-video groups are not shared.
+     */
+    internal suspend fun nameFolders(): List<com.deepak.videolibrary.server.AppNameFolder> = withContext(Dispatchers.IO) {
+        val ns = namespace.value
+        val out = ArrayList<com.deepak.videolibrary.server.AppNameFolder>()
+        for (own in ownStore.load(ns)) {
+            out += com.deepak.videolibrary.server.AppNameFolder(ownFolderKey(own.id), own.name, videosForCoverKey(ownFolderKey(own.id)))
+        }
+        for (folder in stateDao.savedCollections(ns)) {
+            val key = com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(folder.id)
+            out += com.deepak.videolibrary.server.AppNameFolder(key, folder.name, videosForCoverKey(key))
+        }
+        for (set in virtualStore.load(ns).filterNot { it.isEmpty }) {
+            val all = stateDao.videoList(LibraryQueries.videos(virtualSetScope(set)))
+            for (group in VirtualGroups.build(set, all, virtualGrouping)) {
+                out += com.deepak.videolibrary.server.AppNameFolder(virtualSubKey(set.id, group.identity), group.title, group.videos)
+            }
+        }
+        out.filter { it.videos.isNotEmpty() }
     }
 
     /** A picture of a video to put into a collage: its automatic thumbnail (never a moving cover). */
@@ -2317,6 +2374,14 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** Pull down: look for missing scenes, posters and portraits again, without scanning the drive. */
     fun lookUpMissing() {
+        services.server?.let { server ->
+            // While attached, the server looks again (Phase 3B, D-110).
+            viewModelScope.launch {
+                val result = withContext(Dispatchers.IO) { server.admin.recheck() }
+                notice = com.deepak.videolibrary.server.adminProblem(result) ?: "Looking for missing scenes and posters…"
+            }
+            return
+        }
         viewModelScope.launch {
             val started = withContext(Dispatchers.IO) {
                 com.deepak.videolibrary.metadata.MissingArtworkLookup.start(getApplication(), services, recheck = true, manual = true)

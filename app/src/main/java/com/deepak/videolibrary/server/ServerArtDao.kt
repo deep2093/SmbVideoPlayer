@@ -157,11 +157,42 @@ abstract class ServerArtDao {
     @Query("SELECT * FROM videos")
     abstract suspend fun allVideos(): List<com.deepak.videolibrary.data.VideoEntity>
 
+    // Detaching and the device's own thumbnail job while attached (Phase 3B, D-110).
+
+    @Query("DELETE FROM server_art_owners")
+    abstract suspend fun clearOwners()
+
+    @Query("DELETE FROM server_art_files")
+    abstract suspend fun clearFiles()
+
+    @Query("DELETE FROM pending_choices")
+    abstract suspend fun clearChoices()
+
+    @Query("SELECT id FROM videos WHERE thumbStatus = 'DONE'")
+    abstract suspend fun doneThumbIds(): List<Long>
+
+    @Query("UPDATE videos SET thumbStatus = 'PENDING' WHERE id IN (:ids)")
+    abstract suspend fun thumbsPending(ids: List<Long>)
+
+    /** After "Clear cache" while attached: the videos whose server thumbnail is on the device are done again. */
+    @Query(
+        "UPDATE videos SET thumbStatus = 'DONE' WHERE serverId IN " +
+            "(SELECT ownerId FROM server_art_files WHERE ownerKind = 'item' AND slot = 'thumb')",
+    )
+    abstract suspend fun markServerThumbsDone(): Int
+
+    /** The SMB thumbnail job's next videos while attached: only those the server does not have. */
+    @Query("SELECT * FROM videos WHERE thumbStatus = 'PENDING' AND serverId IS NULL ORDER BY id LIMIT :limit")
+    abstract suspend fun pendingThumbsWithoutServer(limit: Int): List<com.deepak.videolibrary.data.VideoEntity>
+
     @Query("SELECT id, serverId FROM videos WHERE serverId IS NOT NULL")
     abstract suspend fun linkedVideos(): List<LinkedVideo>
 
     @Query("SELECT id, appPath FROM server_folders")
     abstract suspend fun folderPaths(): List<FolderPath>
+
+    @Query("SELECT id FROM server_folders WHERE appPath = :appPath LIMIT 1")
+    abstract suspend fun folderIdOf(appPath: String): String?
 
     @Query("SELECT * FROM server_names")
     abstract suspend fun allNames(): List<ServerNameEntity>

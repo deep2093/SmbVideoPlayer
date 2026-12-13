@@ -60,3 +60,16 @@ class Detach(
         }
     }
 }
+
+/** Runs each of [steps] once, in order; a failed one only means what it sends stays unsent (Phase 3B: taps, then choices). */
+suspend fun flushEach(vararg steps: suspend () -> Unit) {
+    for (step in steps) {
+        try {
+            step()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Left unsent.
+        }
+    }
+}

@@ -38,6 +38,8 @@ class ScenePosterWorker(context: Context, params: WorkerParameters) : CoroutineW
         val services = ServiceLocator.get(applicationContext)
         val libraryId = inputData.getString("libraryId")
         if (services.libraryId != libraryId) return Result.failure()
+        // While attached, SkyWing Server looks artwork up; the app's own look-ups stand aside (Phase 3B, D-110).
+        if (!com.deepak.videolibrary.server.ownLookupsRun(attached = services.server != null)) return Result.success()
         val s = services.sceneMetadataPreferences.settings.value
         if (!s.enabled || !s.allowedOnlineLookup || s.posterMode == PosterMode.DISABLED || (!s.videoPosters && !s.virtualGeneratedVideoScenes && !s.needsFolderScenePosters())) return Result.success()
 

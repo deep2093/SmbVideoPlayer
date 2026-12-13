@@ -29,7 +29,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
+import com.skywing.api.ArtworkSettingsReply
+import com.skywing.client.connect.ConnectionState
+import com.skywing.client.skywing.ArtworkAdminApi
 import com.skywing.client.skywing.ArtworkApi
+import com.skywing.client.skywing.ArtworkChoices
+import com.skywing.client.skywing.ArtworkSync
+import com.skywing.client.skywing.FlushResult
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
+import okhttp3.Request
 import com.skywing.client.skywing.LocalArtwork
 import com.skywing.client.skywing.ArtworkImport
 import java.io.File
@@ -58,6 +69,8 @@ class ServerServices(
     private val localArtwork: suspend (labels: Map<String, String>) -> LocalArtwork? = { null },
     /** This device's artwork settings as the server's row (the server takes them only while never set, D-107). */
     private val deviceArtSettings: () -> com.skywing.api.ArtworkSettings? = { null },
+    /** The library's Virtual and Custom folders for the names report; null until the library screen has listed them. */
+    private val nameFolders: suspend () -> List<AppNameFolder>? = { null },
 ) {
     private val app = context.applicationContext
     private val job = SupervisorJob()
@@ -88,6 +101,54 @@ class ServerServices(
         onChanged = onArtworkChanged,
     )
 
+    /** Set when the device stops using the server: the picture copy stops between pictures (Phase 3B). */
+    @Volatile var closing = false
+
+    private fun artworkChanged() {
+        background.launch { runCatching { artwork.reload() } }
+    }
+
+    /** The artwork feed (D-106), the hand choices waiting to go (D-097), the admin calls and the picture copy (D-108). */
+    val artworkSink = RoomArtworkSink(db, counts = { attachment.saveReviewCounts(it) }, onChanged = ::artworkChanged)
+    val artworkSync = ArtworkSync(artworkApi, artworkSink)
+    val pendingChoices = RoomPendingChoices(db, File(filesDir, "server-art/pending"))
+    val choices = ArtworkChoices(artworkApi, pendingChoices)
+    val admin = ArtworkAdminApi(session)
+    val pictures = ServerPictures(
+        db,
+        File(filesDir, "server-art"),
+        closing = { closing },
+        urlFor = { want ->
+            (hub.state.value as? ConnectionState.Server)?.address?.let { via ->
+                artworkApi.pictureUrl(want.ownerKind, want.ownerId, want.slot, want.version, via, want.tall)
+            }
+        },
+        fetch = ::download,
+        onChanged = ::artworkChanged,
+    )
+
+    /** Writes [url]'s picture to [into], at most [PICTURE_BYTES]; false for a refusal or a picture too large. */
+    private suspend fun download(url: HttpUrl, into: File): Boolean = withContext(Dispatchers.IO) {
+        streams.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            val body = response.body ?: return@use false
+            if (!response.isSuccessful || body.contentLength() > PICTURE_BYTES) return@use false
+            body.byteStream().use { input ->
+                into.outputStream().use { output ->
+                    val buffer = ByteArray(BUFFER)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        total += read
+                        if (total > PICTURE_BYTES) return@use false
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            true
+        }
+    }
+
     /** The SMB address answers (a TCP connect only, never a session or the drive). */
     val smbAnswers = FallbackProbe { SmbReachability(app).isDirectlyReachable(smbHosts(), SMB_PROBE_MS) }
 
@@ -107,16 +168,57 @@ class ServerServices(
     private val _status = MutableStateFlow(SyncStatus(at = null, action = null, removed = false))
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
+    private var listedFolders: List<AppNameFolder>? = null
+
     private val steps = SyncAll(
         lock = syncLock,
         library = { librarySync.sync() },
         importNeeded = { attachment.read()?.importDone == false },
         import = { importHides() },
         userData = { userDataSync.sync() },
+        artwork = ArtworkSteps(
+            names = {
+                listedFolders = nameFolders()
+                listedFolders?.let { names.report(nameTargets(it)) } ?: ApiResult.Ok(Unit)
+            },
+            importNeeded = { attachment.read()?.artworkImportDone == false && listedFolders != null },
+            import = { importArtwork(listedFolders.orEmpty().associate { it.appKey to it.label }) },
+            flushChoices = {
+                when (val flushed = choices.flush()) {
+                    is FlushResult.Done -> ApiResult.Ok(Unit)
+                    is FlushResult.Stopped -> flushed.result
+                }
+            },
+            feed = { artworkSync.sync() },
+            dropConfirmed = { pendingChoices.dropConfirmed() },
+            settings = { saveServerSettings() },
+            pictures = { pictures.fillBatch() },
+            cleanUp = { pictures.deleteUnused() },
+        ),
     )
 
-    /** Under [syncLock]: the library sync, then (until it is done) the hide import, then the user-data sync. */
+    /**
+     * Under [syncLock]: the library sync, then (until it is done) the hide import, then the user-data sync and the names
+     * report; then the artwork steps (Phase 3B, see [ArtworkSteps]).
+     */
     suspend fun syncAll(): SyncRun = steps.run()
+
+    /** The server's shared artwork settings and which keys it holds, kept for Settings (Phase 3B); a refusal keeps the last. */
+    private suspend fun saveServerSettings() {
+        val reply = admin.settings()
+        if (reply is ApiResult.Ok) attachment.saveServerArtSettings(SETTINGS_JSON.encodeToString(ArtworkSettingsReply.serializer(), reply.value))
+    }
+
+    /** The server's artwork settings and saved keys as last read; null before the first read. */
+    fun savedServerSettings(): ArtworkSettingsReply? = attachment.serverArtSettings()?.let { text ->
+        runCatching { SETTINGS_JSON.decodeFromString(ArtworkSettingsReply.serializer(), text) }.getOrNull()
+    }
+
+    /** Before leaving: the waiting taps, then the waiting hand choices, each sent once (Phase 3B). */
+    suspend fun flushBeforeLeaving() {
+        closing = true
+        syncLock.withLock { flushEach({ userDataSync.flush() }, { choices.flush() }) }
+    }
 
     fun record(status: SyncStatus) {
         _status.value = status
@@ -153,6 +255,7 @@ class ServerServices(
     }
 
     fun close() {
+        closing = true
         hub.onBackground()
         background.cancel()
     }
@@ -191,3 +294,7 @@ class ServerServices(
             runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0"
     }
 }
+
+private const val PICTURE_BYTES = 16L * 1024 * 1024
+private const val BUFFER = 64 * 1024
+private val SETTINGS_JSON = Json { ignoreUnknownKeys = true }
