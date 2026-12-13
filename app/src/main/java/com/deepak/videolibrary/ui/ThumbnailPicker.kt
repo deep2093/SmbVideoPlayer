@@ -72,7 +72,8 @@ private const val PREVIEW_WIDTH = 960
 @Composable
 internal fun ThumbnailPicker(vm: LibraryViewModel, video: VideoEntity, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val grabber = remember(video.relativePath) { FrameGrabber(vm.smbProfile(), video.relativePath, video.size) }
+    // While attached, the frames come from SkyWing Server (Phase 3B, D-110).
+    val grabber = remember(video.relativePath) { vm.frameSourceFor(video) }
     DisposableEffect(grabber) { onDispose { grabber.closeAsync() } }
 
     var info by remember { mutableStateOf<FrameGrabber.Info?>(null) }

@@ -34,6 +34,7 @@ import com.skywing.client.connect.ConnectionState
 import com.skywing.client.skywing.ArtworkAdminApi
 import com.skywing.client.skywing.ArtworkApi
 import com.skywing.client.skywing.ArtworkChoices
+import com.skywing.client.skywing.ArtworkReviewApi
 import com.skywing.client.skywing.ArtworkSync
 import com.skywing.client.skywing.FlushResult
 import kotlinx.coroutines.sync.withLock
@@ -135,25 +136,50 @@ class ServerServices(
 
     /** Writes [url]'s picture to [into], at most [PICTURE_BYTES]; false for a refusal or a picture too large. */
     private suspend fun download(url: HttpUrl, into: File): Boolean = withContext(Dispatchers.IO) {
+        into.outputStream().use { output -> copyPicture(url, output) }
+    }
+
+    /** [url]'s picture in memory, at most [PICTURE_BYTES]; null for a refusal, no answer or a picture too large. */
+    private suspend fun pictureBytes(url: HttpUrl): ByteArray? = withContext(Dispatchers.IO) {
+        val out = java.io.ByteArrayOutputStream()
+        val ok = try {
+            copyPicture(url, out)
+        } catch (e: java.io.IOException) {
+            false
+        }
+        if (ok) out.toByteArray() else null
+    }
+
+    private fun copyPicture(url: HttpUrl, output: java.io.OutputStream): Boolean =
         streams.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
             val body = response.body ?: return@use false
             if (!response.isSuccessful || body.contentLength() > PICTURE_BYTES) return@use false
             body.byteStream().use { input ->
-                into.outputStream().use { output ->
-                    val buffer = ByteArray(BUFFER)
-                    var total = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        total += read
-                        if (total > PICTURE_BYTES) return@use false
-                        output.write(buffer, 0, read)
-                    }
+                val buffer = ByteArray(BUFFER)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    total += read
+                    if (total > PICTURE_BYTES) return@use false
+                    output.write(buffer, 0, read)
                 }
             }
             true
         }
-    }
+
+    /** The address in use, or null while the server is away. */
+    private fun address(): com.skywing.client.connect.Address? = (hub.state.value as? ConnectionState.Server)?.address
+
+    /** Change cover's searches and "Earlier suggestions" through the server (Phase 3B, D-110). */
+    val search = ServerSearch(ReviewSearchCalls(ArtworkReviewApi(session), ::address), picture = ::pictureBytes)
+
+    /** A film's frames from the server, for the frame picker and "Make a moving cover" (Phase 3B, D-110). */
+    fun frames(itemId: String, durationMs: Long): ServerFrames = ServerFrames(
+        { id, at, exact -> artworkApi.frame(id, at, exact) },
+        itemId,
+        com.deepak.videolibrary.thumbs.FrameGrabber.Info(durationMs, 0, 0),
+    )
 
     /** The SMB address answers (a TCP connect only, never a session or the drive). */
     val smbAnswers = FallbackProbe { SmbReachability(app).isDirectlyReachable(smbHosts(), SMB_PROBE_MS) }

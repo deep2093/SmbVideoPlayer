@@ -35,7 +35,7 @@ class FrameGrabber(
     private val profile: SmbProfile,
     private val path: String,
     private val size: Long,
-) {
+) : FrameSource {
     /** What the picker needs to know about the video. [durationMs] is 0 when the file reports no length. */
     data class Info(val durationMs: Long, val width: Int, val height: Int)
 
@@ -52,14 +52,16 @@ class FrameGrabber(
     private var info: Info? = null
 
     /** Opens the video and reads its length and size. */
-    suspend fun open(): Info = lock.withLock { withContext(lane) { ensureOpen() } }
+    override suspend fun open(): Info = lock.withLock { withContext(lane) { ensureOpen() } }
 
     /**
      * The frame at [timeMs], at most [maxWidth] pixels wide with the aspect ratio kept and rotation applied.
      * [exact] picks the precise frame (slower, for the final choice); otherwise the nearest key frame
      * (fast, while scrubbing). Returns null when the decoder produced no frame.
      */
-    suspend fun frame(timeMs: Long, exact: Boolean, maxWidth: Int, timeoutMs: Long = FRAME_TIMEOUT_MS): Bitmap? =
+    override suspend fun frame(timeMs: Long, exact: Boolean, maxWidth: Int): Bitmap? = frame(timeMs, exact, maxWidth, FRAME_TIMEOUT_MS)
+
+    suspend fun frame(timeMs: Long, exact: Boolean, maxWidth: Int, timeoutMs: Long): Bitmap? =
         lock.withLock {
             withContext(lane) {
                 val current = ensureOpen()
@@ -157,7 +159,7 @@ class FrameGrabber(
     }
 
     /** Releases everything. Safe to call more than once and from any thread. */
-    suspend fun close() {
+    override suspend fun close() {
         if (!closed.compareAndSet(false, true)) return
         // Abort any read in progress first, so the lock below is free quickly.
         source?.close()
@@ -173,7 +175,7 @@ class FrameGrabber(
     }
 
     /** Closes in the background, for use from a dispose callback. */
-    fun closeAsync() {
+    override fun closeAsync() {
         cleanupScope.launch { close() }
     }
 

@@ -26,7 +26,8 @@ enum class ProviderFailure(val message: String) {
     BLOCKED_BY_SETTINGS("Downloads are blocked by your network settings (Wi-Fi only or metered)."),
 }
 
-class ProviderException(val failure: ProviderFailure, cause: Throwable? = null) : Exception(failure.message, cause)
+/** [text] is what the app shows: the failure's own text, or SkyWing Server's while attached (Phase 3B). */
+class ProviderException(val failure: ProviderFailure, cause: Throwable? = null, val text: String = failure.message) : Exception(text, cause)
 
 /** A documented performer metadata service. Each one is a separate implementation. */
 interface PerformerProvider {

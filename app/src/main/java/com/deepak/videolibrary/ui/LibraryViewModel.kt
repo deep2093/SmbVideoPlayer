@@ -515,6 +515,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     /** Scenes found earlier for this item that were not clear enough to apply, as pictures to choose from. */
     internal suspend fun sceneCoverSuggestions(key: String, video: VideoEntity?): List<SceneCoverOption> {
         val videos = if (video != null) listOf(video) else videosForCoverKey(key)
+        services.server?.let { server ->
+            // While attached, the server's scene suggestions for each film (Phase 3B, D-110).
+            return videos.take(100).flatMap { item ->
+                item.serverId?.let { server.search.sceneSuggestions(com.deepak.videolibrary.server.ServerOwner("item", it), item.name) }.orEmpty()
+            }.take(45)
+        }
         return withContext(Dispatchers.IO) {
             videos.take(100).flatMap { item ->
                 val record = services.sceneMetadataStore.get(item.relativePath)
@@ -530,7 +536,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
 
     /** Scenes matching [text] from every provider you have a key for, as pictures to choose from. */
-    internal suspend fun searchSceneCovers(text: String): List<SceneCoverOption> {
+    internal suspend fun searchSceneCovers(text: String, allowOnce: Boolean = false): List<SceneCoverOption> {
+        // While attached, SkyWing Server searches with its own keys (Phase 3B, D-110).
+        services.server?.let { return it.search.scenes(text, allowOnce) }
         if (!com.deepak.videolibrary.artwork.online.NetworkPolicy.allowed(getApplication(), artworkSettings.value)) {
             throw com.deepak.videolibrary.artwork.online.ProviderException(com.deepak.videolibrary.artwork.online.ProviderFailure.BLOCKED_BY_SETTINGS)
         }
@@ -555,7 +563,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
 
     /** ThePornDB movies matching [text], for choosing a full movie poster by hand. */
-    suspend fun searchMovies(text: String): List<com.deepak.videolibrary.artwork.online.MovieCandidate> {
+    suspend fun searchMovies(text: String, allowOnce: Boolean = false): List<com.deepak.videolibrary.artwork.online.MovieCandidate> {
+        services.server?.let { return it.search.movies(text, allowOnce) }
         if (!com.deepak.videolibrary.artwork.online.NetworkPolicy.allowed(getApplication(), artworkSettings.value)) {
             throw com.deepak.videolibrary.artwork.online.ProviderException(com.deepak.videolibrary.artwork.online.ProviderFailure.BLOCKED_BY_SETTINGS)
         }
@@ -1587,7 +1596,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         providerId: String,
         query: String,
         page: Int = 1,
+        allowOnce: Boolean = false,
     ): com.deepak.videolibrary.artwork.online.SearchOutcome {
+        services.server?.let { return it.search.performers(providerId, query, page, allowOnce) }
         val settings = artworkSettings.value
         if (!com.deepak.videolibrary.artwork.online.NetworkPolicy.allowed(getApplication(), settings))
             return com.deepak.videolibrary.artwork.online.SearchOutcome.Failed(
@@ -1621,6 +1632,14 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** Downloads a candidate picture (bounded, HTTPS only). Throws ProviderException with a readable reason. */
     suspend fun downloadPortrait(url: String, maxWidth: Int = 1280): android.graphics.Bitmap {
+        // A server candidate's picture comes from SkyWing Server, never from the provider (Phase 3B, D-110).
+        com.deepak.videolibrary.server.candidateRefOf(url)?.let { ref ->
+            return services.server?.search?.candidatePicture(ref.id, ref.n, maxWidth)
+                ?: throw com.deepak.videolibrary.artwork.online.ProviderException(
+                    com.deepak.videolibrary.artwork.online.ProviderFailure.NETWORK,
+                    text = "SkyWing Server couldn't send this picture. Try again.",
+                )
+        }
         val settings = artworkSettings.value
         if (!com.deepak.videolibrary.artwork.online.NetworkPolicy.allowed(getApplication(), settings)) {
             throw com.deepak.videolibrary.artwork.online.ProviderException(com.deepak.videolibrary.artwork.online.ProviderFailure.BLOCKED_BY_SETTINGS)
@@ -1697,13 +1716,13 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
      */
     suspend fun makeMovingCover(key: String, video: VideoEntity?): Boolean {
         val source = video ?: videosForCoverKey(key).firstOrNull() ?: return false
-        val grabber = com.deepak.videolibrary.thumbs.FrameGrabber(smbProfile(), source.relativePath, source.size)
+        val grabber = frameSourceFor(source)
         try {
             val info = grabber.open()
             val length = info.durationMs.takeIf { it > 0 } ?: 60_000L
-            val frames = (1..MOVING_FRAMES).mapNotNull { i ->
+            val frames = com.deepak.videolibrary.server.movingFrameTimes(length).mapNotNull { at ->
                 try {
-                    grabber.frame(length * i / (MOVING_FRAMES + 1), exact = false, maxWidth = 480)
+                    grabber.frame(at, exact = false, maxWidth = 480)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -1737,6 +1756,17 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             return true
         } finally {
             grabber.close()
+        }
+    }
+
+    /** A video's frames: from SkyWing Server while attached and it has the film, else from the drive (Phase 3B, D-110). */
+    fun frameSourceFor(video: VideoEntity): com.deepak.videolibrary.thumbs.FrameSource {
+        val server = services.server
+        val itemId = video.serverId
+        return if (server != null && itemId != null) {
+            server.frames(itemId, video.serverDurationMs ?: 0L)
+        } else {
+            com.deepak.videolibrary.thumbs.FrameGrabber(smbProfile(), video.relativePath, video.size)
         }
     }
 
@@ -1846,6 +1876,14 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
      */
     internal suspend fun sceneCoverCandidates(key: String, video: VideoEntity?): List<SceneCoverOption> {
         val videos = if (video != null) listOf(video) else videosForCoverKey(key)
+        services.server?.let { server ->
+            // While attached, "Confirmed matches" shows each film's scene poster from the server (Phase 3B, D-110).
+            return videos.take(100).mapNotNull { item ->
+                (server.artwork.scenePoster(item.id) as? com.deepak.videolibrary.server.SlotAnswer.Picture)?.let { poster ->
+                    SceneCoverOption(item.name, item.name, "SkyWing Server", null, poster.file)
+                }
+            }.take(45)
+        }
         return withContext(Dispatchers.IO) {
             videos.take(100).flatMap { item ->
                 val match = services.sceneMetadataStore.get(item.relativePath)
@@ -1923,6 +1961,16 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             updateArtwork { it.copy(enabled = true) }
         }
         serverTarget(key)?.let { target ->
+            val ref = candidate?.imageUrl?.let { com.deepak.videolibrary.server.candidateRefOf(it) }
+            val settings = services.server?.savedServerSettings()?.settings
+            if (ref != null && com.deepak.videolibrary.server.goesByCandidate(portrait = true, server = settings, allowedOnce = ref.once)) {
+                // The server fetches the candidate's picture itself and cuts it as the device showed it (D-110).
+                val wire = com.deepak.videolibrary.server.coverModeFor(target.second, "portrait")
+                target.first.candidate(target.second, ref.id, ref.n, focusX.toDouble(), focusY.toDouble(), zoom.toDouble(), wire)
+                coverRevision++
+                notice = "Cover updated."
+                return
+            }
             val wire = com.deepak.videolibrary.server.wireMode(mode, fromProvider = candidate != null)
             sendPicture(target, image, com.deepak.videolibrary.server.coverModeFor(target.second, wire), focusX, focusY, zoom)
             notice = "Cover updated."
@@ -1999,7 +2047,10 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     /** Folders with portrait suggestions waiting for the user. */
     val portraitReview: StateFlow<List<com.deepak.videolibrary.artwork.ArtworkOverride>> = services.artwork.reviewQueue.state(emptyList())
 
-    suspend fun portraitSuggestions(key: String) = services.artwork.suggestions(key)
+    suspend fun portraitSuggestions(key: String): List<com.deepak.videolibrary.artwork.online.PerformerCandidate> {
+        serverTarget(key)?.let { (_, owner) -> return services.server?.search?.portraitSuggestions(owner).orEmpty() }
+        return services.artwork.suggestions(key)
+    }
 
     /** Readable names for review entries: custom folders are stored by number, so look their names up. */
     suspend fun artworkLabels(keys: List<String>): Map<String, String> {
@@ -2722,7 +2773,6 @@ private const val MAX_OWN_FILES = 500
 private const val COVER_SAMPLE = 300
 
 /** Frames in a moving cover made from a video, and how many videos a collage can be chosen from. */
-private const val MOVING_FRAMES = 8
 private const val COLLAGE_CHOICES = 300
 
 /** A single folder download adds at most this many files, so a mistaken tap on the share root stays manageable. */
