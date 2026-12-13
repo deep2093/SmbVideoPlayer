@@ -4,7 +4,12 @@ import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
+import androidx.room.Query
+import com.skywing.api.ArtworkEntry
+import kotlinx.serialization.json.Json
 
 /**
  * One owner the server's artwork feed names (D-106): the feed's `ArtworkEntry` stored exactly as the server sent it
@@ -68,6 +73,73 @@ data class PendingChoiceEntity(
 /** The artwork feed's cursor is a `server_sync` row with this feed name (2B's table). */
 const val FEED_ARTWORK = "artwork"
 
-/** The library database's server artwork tables (D-106). Tasks 4 to 10 add the queries they need. */
+/** Feed entries and choices as stored: unknown fields are ignored, so a newer server's additions never break a read. */
+internal val artJson: Json = Json { ignoreUnknownKeys = true }
+
+/** The library database's server artwork tables (D-106). Each caller runs these inside its own transaction. */
 @Dao
-abstract class ServerArtDao
+abstract class ServerArtDao {
+    // The feed's owners (Task 4).
+
+    @Query("SELECT * FROM server_art_owners WHERE ownerKind = :kind AND ownerId = :id")
+    abstract suspend fun owner(kind: String, id: String): ServerArtOwnerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putOwner(row: ServerArtOwnerEntity)
+
+    @Query("DELETE FROM server_art_owners WHERE ownerKind = :kind AND ownerId = :id")
+    abstract suspend fun deleteOwner(kind: String, id: String)
+
+    @Query("DELETE FROM server_art_owners WHERE mark != :generation")
+    abstract suspend fun deleteOwnersNotMarked(generation: Long)
+
+    // The pictures on the device (Tasks 4 and 5).
+
+    @Query("SELECT * FROM server_art_files WHERE ownerKind = :kind AND ownerId = :id")
+    abstract suspend fun filesOf(kind: String, id: String): List<ServerArtFileEntity>
+
+    @Query("SELECT * FROM server_art_files WHERE ownerKind = :kind AND ownerId = :id AND slot = :slot AND tall = :tall")
+    abstract suspend fun file(kind: String, id: String, slot: String, tall: Boolean): ServerArtFileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putFile(row: ServerArtFileEntity)
+
+    @Query("DELETE FROM server_art_files WHERE ownerKind = :kind AND ownerId = :id")
+    abstract suspend fun deleteFilesOf(kind: String, id: String)
+
+    @Query(
+        "DELETE FROM server_art_files WHERE NOT EXISTS (SELECT 1 FROM server_art_owners o " +
+            "WHERE o.ownerKind = server_art_files.ownerKind AND o.ownerId = server_art_files.ownerId)",
+    )
+    abstract suspend fun deleteFilesWithoutOwner()
+
+    // The queue of hand choices (Task 4).
+
+    @Query("SELECT * FROM pending_choices WHERE sent = 0 ORDER BY queuedAt")
+    abstract suspend fun waitingChoices(): List<PendingChoiceEntity>
+
+    @Query("SELECT * FROM pending_choices WHERE sent = 1")
+    abstract suspend fun sentChoices(): List<PendingChoiceEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_choices WHERE sent = 0")
+    abstract suspend fun waitingChoiceCount(): Int
+
+    @Query("SELECT * FROM pending_choices WHERE ownerKind = :kind AND ownerId = :id AND slot = :slot")
+    abstract suspend fun pendingChoice(kind: String, id: String, slot: String): PendingChoiceEntity?
+
+    @Query("SELECT MAX(queuedAt) FROM pending_choices")
+    abstract suspend fun lastChoiceQueuedAt(): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putChoice(row: PendingChoiceEntity)
+
+    @Query("UPDATE pending_choices SET sent = 1 WHERE ownerKind = :kind AND ownerId = :id AND slot = :slot")
+    abstract suspend fun markChoiceSent(kind: String, id: String, slot: String)
+
+    @Query("DELETE FROM pending_choices WHERE ownerKind = :kind AND ownerId = :id AND slot = :slot")
+    abstract suspend fun deleteChoice(kind: String, id: String, slot: String)
+}
+
+/** The feed's entry of one owner as the server sent it, or null when the feed has not named it (or removed it). */
+suspend fun ServerArtDao.ownerEntry(kind: String, id: String): ArtworkEntry? =
+    owner(kind, id)?.let { artJson.decodeFromString(ArtworkEntry.serializer(), it.entry) }

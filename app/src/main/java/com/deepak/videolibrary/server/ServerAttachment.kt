@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.server
 
 import android.content.SharedPreferences
+import com.skywing.api.ReviewCounts
 import com.skywing.client.connect.ServerProfile
 import com.skywing.client.connect.ServerProfileStore
 import com.skywing.client.skywing.PathMapping
@@ -83,9 +84,27 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         override fun toString(): String = "ServerProfileStore(***)"
     }
 
+    /** The review counts the artwork feed sent last (Phase 3B): the review pop-up shows them, also while the server is away. */
+    fun reviewCounts(): ReviewCounts = ReviewCounts(
+        scenes = prefs.getInt(REVIEW_SCENES, 0),
+        portraits = prefs.getInt(REVIEW_PORTRAITS, 0),
+        movies = prefs.getInt(REVIEW_MOVIES, 0),
+    )
+
+    fun saveReviewCounts(counts: ReviewCounts) {
+        prefs.edit()
+            .putInt(REVIEW_SCENES, counts.scenes)
+            .putInt(REVIEW_PORTRAITS, counts.portraits)
+            .putInt(REVIEW_MOVIES, counts.movies)
+            .apply()
+    }
+
     override fun toString(): String = "AttachmentStore(***)"
 
     private companion object {
+        const val REVIEW_SCENES = "review.scenes"
+        const val REVIEW_PORTRAITS = "review.portraits"
+        const val REVIEW_MOVIES = "review.movies"
         const val APP_PREFIX = "mapping.appPrefix"
         const val SERVER_PREFIX = "mapping.serverPrefix"
         const val ATTACHED_AT = "attachedAt"

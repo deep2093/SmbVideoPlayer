@@ -35,6 +35,16 @@ class ServerStoresTest {
         assertEquals(attachment.copy(importDone = true), AttachmentStore(prefs).read())
     }
 
+    /** Phase 3B (Task 4): the review pop-up shows the last counts the artwork feed sent, also while the server is away. */
+    @Test fun reviewCountsAreKeptUntilCleared() {
+        val store = AttachmentStore(prefs)
+        assertEquals(com.skywing.api.ReviewCounts(), store.reviewCounts())
+        store.saveReviewCounts(com.skywing.api.ReviewCounts(scenes = 3, portraits = 1, movies = 2))
+        assertEquals(com.skywing.api.ReviewCounts(scenes = 3, portraits = 1, movies = 2), AttachmentStore(prefs).reviewCounts())
+        store.clear()
+        assertEquals(com.skywing.api.ReviewCounts(), AttachmentStore(prefs).reviewCounts())
+    }
+
     @Test fun pairedButNotAttachedHasAProfileOnly() {
         AttachmentStore(prefs).profiles.write(profile)
         assertNull(AttachmentStore(prefs).read())
