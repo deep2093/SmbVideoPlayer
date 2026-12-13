@@ -340,6 +340,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         val clean =
             cleanFolderName(name) ?: return@organize
         stateDao.renameMatch(folder.id, clean)
+        queueNameMove(com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(folder.id), clean)
         coverRevision++
     }
     fun deleteMatchingFolder(folder: MatchFolderEntity) = organize {
@@ -940,6 +941,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         // The folder's chosen cover follows the new name.
         services.artwork.ensureLoaded()
         services.artwork.move(com.deepak.videolibrary.artwork.ArtworkKeys.virtualFolder(from), com.deepak.videolibrary.artwork.ArtworkKeys.virtualFolder(clean))
+        queueNameMove(com.deepak.videolibrary.artwork.ArtworkKeys.virtualFolder(from), clean)
     }
     fun mergeFolders(from: String, into: String) = organize {
         if (from == into) return@organize
@@ -1063,6 +1065,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun renameOwnFolder(id: String, name: String) {
         val clean = cleanFolderName(name) ?: return
         editOwn { list -> list.map { if (it.id == id) it.copy(name = clean) else it } }
+        queueNameMove(ownFolderKey(id), clean)
     }
 
     fun deleteOwnFolder(id: String) {
@@ -1308,6 +1311,17 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             services.artwork.move(virtualSubKey(setId, identity), virtualSubKey(setId, names.identity(clean)))
             coverRevision++
         }
+        queueNameMove(virtualSubKey(setId, identity), clean)
+    }
+
+    /**
+     * While attached, a renamed Virtual or Custom folder's name moves on the server too, with its choices (Phase 3B,
+     * D-109); sent before the next names report. A Virtual folder you named yourself is not a server name.
+     */
+    private fun queueNameMove(appKey: String, label: String) {
+        val server = services.server ?: return
+        server.names.queueMove(appKey, label, System.currentTimeMillis())
+        com.deepak.videolibrary.server.ServerSyncWorker.enqueue(getApplication(), services.libraryId)
     }
 
     /** Takes a generated subfolder out of this Virtual folder (the videos stay in the library and in other subfolders). */

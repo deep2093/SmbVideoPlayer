@@ -165,6 +165,12 @@ abstract class ServerArtDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun putName(row: ServerNameEntity)
+
+    @Query("SELECT * FROM server_names WHERE appKey = :appKey")
+    abstract suspend fun name(appKey: String): ServerNameEntity?
+
+    @Query("DELETE FROM server_names")
+    abstract suspend fun deleteAllNames()
 }
 
 /** A video row the server has: its id and the server's item id. */

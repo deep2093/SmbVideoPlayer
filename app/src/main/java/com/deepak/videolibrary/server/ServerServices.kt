@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
+import com.skywing.client.skywing.ArtworkApi
 import java.io.File
 import kotlinx.coroutines.launch
 import java.time.Clock
@@ -66,6 +67,12 @@ class ServerServices(
     val librarySync = LibrarySync(library, librarySink)
     val userDataSync = UserDataSync(userData, RoomUserDataSink(db, scope, connectionKey), pending)
     val hideWriter = HideWriter(db, connectionKey, clock)
+
+    /** The kit's artwork calls (Phase 3B). */
+    val artworkApi = ArtworkApi(session)
+
+    /** The Virtual and Custom folders reported as names, and their renames (Phase 3B, D-109). */
+    val names = NameReporter(ArtworkNameCalls(artworkApi), RoomNameStore(db, attachment), clock)
 
     /** What the library shows from the server's artwork (Phase 3B, D-106), read by the app's display code. */
     val artwork = ServerArtwork(

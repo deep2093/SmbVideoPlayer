@@ -110,6 +110,28 @@ class AttachmentStore(private val prefs: SharedPreferences) {
             .apply()
     }
 
+    /** The names report's last accepted hash and time, and the waiting renames (Phase 3B, D-109). */
+    fun namesHash(): String? = prefs.getString(NAMES_HASH, null)
+
+    fun namesReportedAt(): Long = prefs.getLong(NAMES_AT, 0)
+
+    fun saveNamesReported(hash: String, at: Long) {
+        prefs.edit().putString(NAMES_HASH, hash).putLong(NAMES_AT, at).apply()
+    }
+
+    fun nameMoves(): List<WaitingMove> {
+        val array = runCatching { org.json.JSONArray(prefs.getString(NAME_MOVES, "[]")) }.getOrNull() ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            array.optJSONObject(index)?.let { WaitingMove(it.getString("appKey"), it.getString("toLabel"), it.getLong("updatedAt")) }
+        }
+    }
+
+    fun saveNameMoves(moves: List<WaitingMove>) {
+        val array = org.json.JSONArray()
+        moves.forEach { array.put(org.json.JSONObject().put("appKey", it.appKey).put("toLabel", it.toLabel).put("updatedAt", it.updatedAt)) }
+        prefs.edit().putString(NAME_MOVES, array.toString()).apply()
+    }
+
     override fun toString(): String = "AttachmentStore(***)"
 
     private companion object {
@@ -122,6 +144,9 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         const val IMPORT_DONE = "importDone"
         const val DEVICE_NAME = "deviceName"
         const val ARTWORK_IMPORT_DONE = "artworkImportDone"
+        const val NAMES_HASH = "names.hash"
+        const val NAMES_AT = "names.reportedAt"
+        const val NAME_MOVES = "names.moves"
         const val SERVER_ID = "profile.serverId"
         const val HOME_ADDRESS = "profile.homeAddress"
         const val HOME_PORT = "profile.homePort"
