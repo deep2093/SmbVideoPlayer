@@ -76,6 +76,7 @@ import androidx.activity.result.contract.ActivityResultContracts
  */
 @Composable
 internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: (VideoEntity) -> Unit = {}, part: String = "online") {
+    AttachedSettingsPrompts()
     val context = LocalContext.current
     val service = remember(vm, context) { ServiceLocator.get(context) }
     val prefs = service.sceneMetadataPreferences
@@ -109,8 +110,17 @@ internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: 
         }
         SettingsDivider()
         SettingsLabel("Provider keys")
-        SceneKeyEntry(vm, SceneMetadataSettings.STASHDB, "StashDB", keyRevision)
-        SceneKeyEntry(vm, SceneMetadataSettings.TPDB, "ThePornDB", keyRevision)
+        if (service.server != null) {
+            // While attached, the server asks the providers with its own keys (Phase 3B, D-110).
+            Text(
+                "While this library uses SkyWing Server, the provider keys are on the server's admin page (Settings > SkyWing Server).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            SceneKeyEntry(vm, SceneMetadataSettings.STASHDB, "StashDB", keyRevision)
+            SceneKeyEntry(vm, SceneMetadataSettings.TPDB, "ThePornDB", keyRevision)
+        }
         Text("Stored encrypted on this phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 

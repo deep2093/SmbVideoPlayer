@@ -115,7 +115,10 @@ class SceneMetadataPreferences(context: Context, libraryId: String) {
         info.firstInstallTime == info.lastUpdateTime
     }.getOrDefault(false)
     private val state = MutableStateFlow(read())
-    val settings = state.asStateFlow()
+
+    /** What the app uses: the device's own, or while attached the server's shared row over it (Phase 3B, D-107). */
+    private val shown = MutableStateFlow(state.value)
+    val settings: kotlinx.coroutines.flow.StateFlow<SceneMetadataSettings> = shown.asStateFlow()
 
     private fun read() = SceneMetadataSettings(
         enabled = prefs.getBoolean("enabled", true),
@@ -155,8 +158,28 @@ class SceneMetadataPreferences(context: Context, libraryId: String) {
         runCatching { FolderCoverChoice.valueOf(prefs.getString(key, default.name)!!) }
             .getOrDefault(default)
 
-    @Synchronized
+    /** The device's own settings, also while attached ("Use this device's artwork settings"). */
+    val deviceSettings: kotlinx.coroutines.flow.StateFlow<SceneMetadataSettings> = state.asStateFlow()
+
+    /** While attached and the server's row is known: where [update] sends a change instead of saving it here. */
+    @Volatile var attachedUpdate: ((SceneMetadataSettings) -> Unit)? = null
+
+    /** Shows [server] (the server's row over the device's own), or the device's own when null. */
+    fun showServer(server: SceneMetadataSettings?) {
+        shown.value = server ?: state.value
+    }
+
     fun update(change: (SceneMetadataSettings) -> SceneMetadataSettings) {
+        attachedUpdate?.let { send ->
+            send(change(shown.value))
+            return
+        }
+        updateDevice(change)
+    }
+
+    /** Saves a change of the device's own settings (what [update] does while not attached). */
+    @Synchronized
+    fun updateDevice(change: (SceneMetadataSettings) -> SceneMetadataSettings) {
         val s = change(state.value)
         val next = s.copy(primary = if (s.primary == SceneMetadataSettings.TPDB) s.primary else SceneMetadataSettings.STASHDB)
         prefs.edit()
@@ -180,7 +203,9 @@ class SceneMetadataPreferences(context: Context, libraryId: String) {
             .putString("virtual_generated_cover", next.virtualGeneratedFolderCover.name)
             .putBoolean("virtual_generated_video_scenes", next.virtualGeneratedVideoScenes)
             .apply()
+        val showingDevice = shown.value == state.value
         state.value = next
+        if (showingDevice || attachedUpdate == null) shown.value = next
     }
 }
 

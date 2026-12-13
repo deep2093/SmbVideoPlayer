@@ -72,6 +72,8 @@ class ServerServices(
     private val deviceArtSettings: () -> com.skywing.api.ArtworkSettings? = { null },
     /** The library's Virtual and Custom folders for the names report; null until the library screen has listed them. */
     private val nameFolders: suspend () -> List<AppNameFolder>? = { null },
+    /** The server's artwork settings were read or saved (Phase 3B): the settings screens show them. */
+    private val onServerSettings: () -> Unit = {},
 ) {
     private val app = context.applicationContext
     private val job = SupervisorJob()
@@ -248,9 +250,18 @@ class ServerServices(
     suspend fun syncAll(): SyncRun = steps.run()
 
     /** The server's shared artwork settings and which keys it holds, kept for Settings (Phase 3B); a refusal keeps the last. */
+    /** Reads the server's artwork settings again (after a key changed on the admin page). */
+    suspend fun refreshServerSettings() = saveServerSettings()
+
     private suspend fun saveServerSettings() {
         val reply = admin.settings()
-        if (reply is ApiResult.Ok) attachment.saveServerArtSettings(SETTINGS_JSON.encodeToString(ArtworkSettingsReply.serializer(), reply.value))
+        if (reply is ApiResult.Ok) keepServerSettings(reply.value)
+    }
+
+    /** Keeps the server's settings reply (read or just saved) and tells the settings screens. */
+    fun keepServerSettings(reply: ArtworkSettingsReply) {
+        attachment.saveServerArtSettings(SETTINGS_JSON.encodeToString(ArtworkSettingsReply.serializer(), reply))
+        onServerSettings()
     }
 
     /** No hide and no hand choice waits to be sent: a failed sync is then not tried again at once (Phase 3B). */

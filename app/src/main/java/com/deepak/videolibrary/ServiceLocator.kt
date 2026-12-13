@@ -58,6 +58,13 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     val serverAttachment = com.deepak.videolibrary.server.AttachmentStore(
         context.getSharedPreferences(com.deepak.videolibrary.server.ServerServices.prefsName(libraryId), Context.MODE_PRIVATE),
     )
+    /** Where attached settings changes are sent from (they outlive a screen). Declared before [server]. */
+    private val settingsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** The artwork settings while attached (Phase 3B, D-107); null while not attached. Declared before [server]. */
+    @Volatile var attachedSettings: com.deepak.videolibrary.server.AttachedSettings? = null
+        private set
+
     /**
      * The server's services while this library is attached; null means the drive only, exactly as before. Built with
      * the library (off the main thread); one that can't be built (a Keystore that refuses) leaves the drive only, so
@@ -84,6 +91,8 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
 
     /** After detaching: the app's own scans are back. */
     @Synchronized fun stopServer() {
+        attachedSettings?.stop()
+        attachedSettings = null
         server?.close()
         server = null
     }
@@ -146,7 +155,21 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
             com.deepak.videolibrary.server.ServerArtSettings.toServer(artwork.settings.value, sceneMetadataPreferences.settings.value)
         },
         nameFolders = { nameFolders?.invoke() },
-    )
+        onServerSettings = { attachedSettings?.refresh() },
+    ).also { built ->
+        attachedSettings = com.deepak.videolibrary.server.AttachedSettings(
+            artwork.preferences,
+            sceneMetadataPreferences,
+            com.deepak.videolibrary.server.SharedSettings(
+                kept = { built.savedServerSettings() },
+                save = { row -> built.admin.saveSettings(row).also { if (it is com.skywing.client.connect.ApiResult.Ok) built.keepServerSettings(it.value) } },
+                keep = {},
+            ),
+            unlock = { password -> built.session.admin.unlock(password) },
+            scope = settingsScope,
+            onChanged = { artwork.settingsChanged() },
+        ).also { it.refresh() }
+    }
 
     /** The library screen's Virtual and Custom folders for the names report (Phase 3B); set while that screen exists. */
     @Volatile var nameFolders: (suspend () -> List<com.deepak.videolibrary.server.AppNameFolder>)? = null

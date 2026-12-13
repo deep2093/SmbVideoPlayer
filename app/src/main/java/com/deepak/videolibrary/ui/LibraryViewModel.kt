@@ -1524,7 +1524,10 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             services.artwork.ensureLoaded()
             // The "Enable existing artwork overrides" switch was removed (4 Nov 2026): cover rules are always on.
             // Internet portraits still need their own permission (adultConsent), so nothing new goes online.
-            if (!services.artwork.settings.value.enabled) updateArtwork { it.copy(enabled = true) }
+            // Never while attached: that would write the server's shared settings (Phase 3B, D-107).
+            if (com.deepak.videolibrary.server.startUpSwitchesArtworkOn(services.server != null, services.artwork.settings.value.enabled)) {
+                updateArtwork { it.copy(enabled = true) }
+            }
             // Rebuild folder covers whenever settings or stored artwork change.
             // Only folders whose artwork changed get a new cover; the rest keep theirs (no flashing during lookups).
             services.artwork.revision.collect { artwork.refresh() }
@@ -1957,7 +1960,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     ) {
         // Manual choices must remain visible even when legacy artwork was disabled
         // while the automatic scene-metadata subsystem was active.
-        if (!services.artwork.settings.value.enabled) {
+        if (services.server == null && !services.artwork.settings.value.enabled) {
             updateArtwork { it.copy(enabled = true) }
         }
         serverTarget(key)?.let { target ->
@@ -2522,6 +2525,33 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         server.choiceWriter.frame(itemId, picture)
         artwork.invalidate()
         return null
+    }
+
+    /**
+     * While attached and [key] is a server folder or name: whether it is marked organized (its covers stay as they
+     * are); null when the menu item is not shown (Phase 3B, D-110).
+     */
+    fun organizedState(key: String): Boolean? {
+        val art = services.server?.artwork ?: return null
+        art.ownerOf(key, null) ?: return null
+        return art.organized(key) ?: false
+    }
+
+    /** "Mark as organized" / "Mark as not organized" on a folder or name, at the server. */
+    fun setOrganized(key: String, on: Boolean) {
+        val server = services.server ?: return
+        val owner = server.artwork.ownerOf(key, null) ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { server.artworkApi.setOrganized(owner.kind, owner.id, on, System.currentTimeMillis()) }
+            notice = when (result) {
+                is com.skywing.client.connect.ApiResult.Ok -> {
+                    com.deepak.videolibrary.server.ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+                    if (on) "Marked as organized." else "Marked as not organized."
+                }
+                com.skywing.client.connect.ApiResult.Unreachable -> com.deepak.videolibrary.server.NEEDS_SERVER
+                else -> com.deepak.videolibrary.server.adminProblem(result) ?: com.deepak.videolibrary.server.NEEDS_SERVER
+            }
+        }
     }
 
     /** Pull down: look for missing scenes, posters and portraits again, without scanning the drive. */

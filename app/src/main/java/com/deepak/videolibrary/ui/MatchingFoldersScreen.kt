@@ -261,6 +261,13 @@ private fun OwnFolderCard(vm: LibraryViewModel, folder: OwnFolder, aspect: Float
             DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; vm.ui.toggleFolder(SelectionPages.CUSTOM, "own:" + folder.id) })
             DropdownMenuItem(text = { Text("Choose folders and files") }, onClick = { menu = false; edit = true })
             if (artworkOn) DropdownMenuItem(text = { Text("Change cover") }, onClick = { menu = false; changeCover = true })
+            // While attached, a folder the server knows can be marked organized (Phase 3B, D-110).
+            vm.organizedState("own:" + folder.id)?.let { organized ->
+                DropdownMenuItem(text = { Text(com.deepak.videolibrary.server.organizedLabel(organized)) }, onClick = {
+                    menu = false
+                    vm.setOrganized("own:" + folder.id, !organized)
+                })
+            }
             DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; vm.downloadOwnFolder(folder) })
             DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; rename = true })
             DropdownMenuItem(text = { Text("Take out of Custom folders…") }, onClick = { menu = false; remove = true })
@@ -635,6 +642,13 @@ private fun MatchingFolderCard(
             ChangeCoverDialog(vm, CoverTarget(ArtworkKeys.matchFolder(folder.id), folder.name, folder.name, null), null) { changeCover = false }
         }
         DropdownMenu(menu, { menu = false }) {
+            // While attached, a folder the server knows can be marked organized (Phase 3B, D-110).
+            vm.organizedState(ArtworkKeys.matchFolder(folder.id))?.let { organized ->
+                DropdownMenuItem(text = { Text(com.deepak.videolibrary.server.organizedLabel(organized)) }, onClick = {
+                    menu = false
+                    vm.setOrganized(ArtworkKeys.matchFolder(folder.id), !organized)
+                })
+            }
             if (artworkOn) {
                 DropdownMenuItem(text = { Text("Change cover") }, onClick = {
                     menu = false
