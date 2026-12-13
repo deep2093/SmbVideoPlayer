@@ -188,6 +188,18 @@ class ServerServices(
         clock = clock,
     )
 
+    /** The seek-bar stills while dragging (Phase 3B, D-108). */
+    val stills = ServerStills(
+        object : StillsCalls {
+            override suspend fun index(itemId: String) = artworkApi.stills(itemId)
+
+            override fun sheetUrl(itemId: String, n: Int, version: Long): HttpUrl? =
+                address()?.let { via -> artworkApi.stillsSheetUrl(itemId, n, version, via) }
+        },
+        app.cacheDir,
+        fetch = ::download,
+    )
+
     /** A film's frames from the server, for the frame picker and "Make a moving cover" (Phase 3B, D-110). */
     fun frames(itemId: String, durationMs: Long): ServerFrames = ServerFrames(
         { id, at, exact -> artworkApi.frame(id, at, exact) },

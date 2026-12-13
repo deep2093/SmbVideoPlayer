@@ -1762,6 +1762,14 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
+    /** While attached and the server has stills for [video]: the still at a moment, for the seek bar (Phase 3B, D-108). */
+    fun stillsFor(video: VideoEntity): (suspend (Long) -> android.graphics.Bitmap?)? {
+        val server = services.server ?: return null
+        val itemId = video.serverId ?: return null
+        val version = server.artwork.stillsVersion(video.id) ?: return null
+        return { positionMs -> server.stills.stillAt(itemId, version, positionMs) }
+    }
+
     /** A video's frames: from SkyWing Server while attached and it has the film, else from the drive (Phase 3B, D-110). */
     fun frameSourceFor(video: VideoEntity): com.deepak.videolibrary.thumbs.FrameSource {
         val server = services.server

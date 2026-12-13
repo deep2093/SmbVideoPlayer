@@ -69,9 +69,29 @@ internal fun LibraryPlayerControls(
     /** Locks the screen against touches (the player shows its own unlock button). */
     onLock: (() -> Unit)? = null,
     onInteraction: () -> Unit = {},
+    /** While attached: the server's still at a moment, shown above the thumb while dragging (Phase 3B, D-108). */
+    stillAt: (suspend (Long) -> android.graphics.Bitmap?)? = null,
 ) {
     var scrubbing by remember(title) { mutableStateOf(false) }
     var fraction by remember(title) { mutableFloatStateOf(0f) }
+    var still by remember(title) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    // While dragging, the still is asked at most every 100 ms, and only when the moment moved.
+    LaunchedEffect(scrubbing, stillAt) {
+        val source = stillAt ?: return@LaunchedEffect
+        if (!scrubbing) {
+            still = null
+            return@LaunchedEffect
+        }
+        var asked = -1L
+        while (true) {
+            val at = (fraction.toDouble() * duration).toLong()
+            if (at != asked && duration > 0) {
+                asked = at
+                still = source(at) ?: still
+            }
+            kotlinx.coroutines.delay(100)
+        }
+    }
     // Quick taps on -10 / +10 add up and the player jumps once, after the last tap (4 Nov 2026): every jump restarts
     // smoothing, and many in a row could stall playback for a few seconds.
     var pendingJump by remember(title) { mutableStateOf<Long?>(null) }
@@ -165,6 +185,7 @@ internal fun LibraryPlayerControls(
 
             // Bottom: time, slim seek bar, time; then the small buttons.
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
+                if (scrubbing) StillBubble(still, fraction)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         DateUtils.formatElapsedTime(shownPosition.coerceAtLeast(0) / 1000),

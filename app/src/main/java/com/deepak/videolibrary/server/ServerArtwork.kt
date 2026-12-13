@@ -79,6 +79,9 @@ class ServerArtwork(
         }
     }
 
+    /** The version of a film's seek-bar stills on the server, or null when it has none (Phase 3B, D-108). */
+    fun stillsVersion(videoId: Long): Long? = itemOf(videoId)?.let { snapshot.entries[it]?.sprites?.version }
+
     /** A video's automatic thumbnail. */
     fun thumb(videoId: Long): SlotAnswer = slot(itemOf(videoId), "thumb", automatic = true)
 
