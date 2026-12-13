@@ -12,6 +12,8 @@ import java.util.concurrent.TimeUnit
 import com.deepak.videolibrary.artwork.online.MovieCandidate
 import org.json.JSONArray
 import org.json.JSONObject
+import com.deepak.videolibrary.server.ServerArtwork
+import com.deepak.videolibrary.server.SlotAnswer
 
 /** A folder whose movie was not certain: the likely movies to choose from. */
 data class MovieReviewItem(val identity: String, val name: String, val candidates: List<MovieCandidate>)
@@ -36,18 +38,30 @@ class MoviePosterCache(context: Context, libraryId: String) {
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
             .take(16).joinToString("") { "%02x".format(it) }
 
-    fun fileFor(identity: String): File? {
+    /** A folder's movie poster; while attached, the server's for the folders it knows (Phase 3B, D-106). */
+    fun fileFor(identity: String): File? = when (val server = ServerArtwork.active()?.moviePoster(identity)) {
+        null, SlotAnswer.UseLocal -> localFileFor(identity)
+        is SlotAnswer.Picture -> server.file
+        else -> null
+    }
+
+    /** This device's own poster, the only one [save] replaces. */
+    private fun localFileFor(identity: String): File? {
         val name = prefs.getString("poster:" + digest(identity), null) ?: return null
         if (!name.matches(Regex("[a-f0-9-]+[.]jpg"))) return null
         return File(root, name).takeIf { it.isFile }
     }
 
-    /** The movie title behind a folder's poster, for showing where it came from. */
-    fun titleFor(identity: String): String? = prefs.getString("title:" + digest(identity), null)
+    /** The movie title behind a folder's poster, for showing where it came from (the server's while attached). */
+    fun titleFor(identity: String): String? = when (val server = ServerArtwork.active()?.moviePoster(identity)) {
+        null, SlotAnswer.UseLocal -> prefs.getString("title:" + digest(identity), null)
+        is SlotAnswer.Picture -> server.title
+        else -> null
+    }
 
     fun save(identity: String, image: Bitmap, movieId: String, title: String) {
         val target = File(root, digest(identity) + "-" + digest(movieId) + ".jpg")
-        val previous = fileFor(identity)
+        val previous = localFileFor(identity)
         ArtworkFiles.publish(target) { output -> check(image.compress(Bitmap.CompressFormat.JPEG, 88, output)) }
         prefs.edit()
             .putString("poster:" + digest(identity), target.name)

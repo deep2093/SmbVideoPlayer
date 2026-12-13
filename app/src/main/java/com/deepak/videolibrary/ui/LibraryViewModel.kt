@@ -1712,8 +1712,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** A picture of a video to put into a collage: its automatic thumbnail (never a moving cover). */
     fun stillOf(video: VideoEntity): File? =
-        ThumbStore.thumbFile(services.artworkContext, video.id).takeIf { it.isFile }
-            ?: com.deepak.videolibrary.thumbs.CustomThumbs.fileFor(services.artworkContext, video.id)
+        when (val server = com.deepak.videolibrary.server.ServerArtwork.active()?.thumb(video.id)) {
+            // While attached, the server's thumbnail for the videos it has (Phase 3B, D-106).
+            null, com.deepak.videolibrary.server.SlotAnswer.UseLocal -> ThumbStore.thumbFile(services.artworkContext, video.id).takeIf { it.isFile }
+            is com.deepak.videolibrary.server.SlotAnswer.Picture -> server.file
+            else -> null
+        } ?: com.deepak.videolibrary.thumbs.CustomThumbs.fileFor(services.artworkContext, video.id)
 
     /** A collage of the videos you picked, saved as this folder's cover. */
     suspend fun applyChosenCollage(key: String, videos: List<VideoEntity>): Boolean {

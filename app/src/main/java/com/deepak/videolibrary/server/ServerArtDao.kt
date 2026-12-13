@@ -148,7 +148,30 @@ abstract class ServerArtDao {
 
     @Query("DELETE FROM pending_choices WHERE ownerKind = :kind AND ownerId = :id AND slot = :slot")
     abstract suspend fun deleteChoice(kind: String, id: String, slot: String)
+
+    @Query("SELECT * FROM pending_choices")
+    abstract suspend fun allChoices(): List<PendingChoiceEntity>
+
+    // What links the server's owners to the app's targets (Task 6).
+
+    @Query("SELECT id, serverId FROM videos WHERE serverId IS NOT NULL")
+    abstract suspend fun linkedVideos(): List<LinkedVideo>
+
+    @Query("SELECT id, appPath FROM server_folders")
+    abstract suspend fun folderPaths(): List<FolderPath>
+
+    @Query("SELECT * FROM server_names")
+    abstract suspend fun allNames(): List<ServerNameEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putName(row: ServerNameEntity)
 }
+
+/** A video row the server has: its id and the server's item id. */
+data class LinkedVideo(val id: Long, val serverId: String)
+
+/** A server folder and its path in the app. */
+data class FolderPath(val id: String, val appPath: String)
 
 /** The feed's entry of one owner as the server sent it, or null when the feed has not named it (or removed it). */
 suspend fun ServerArtDao.ownerEntry(kind: String, id: String): ArtworkEntry? =

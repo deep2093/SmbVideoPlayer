@@ -71,7 +71,21 @@ object CustomThumbs {
         index(context)
     }
 
-    fun fileFor(context: Context, videoId: Long): File? = if (videoId <= 0) null else index(context)[videoId]
+    /** The chosen frame of a video; while attached, the server's for the videos it has (Phase 3B, D-106). */
+    fun fileFor(context: Context, videoId: Long): File? {
+        if (videoId <= 0) return null
+        when (val server = com.deepak.videolibrary.server.ServerArtwork.active()?.frame(videoId)) {
+            null, com.deepak.videolibrary.server.SlotAnswer.UseLocal -> Unit
+            is com.deepak.videolibrary.server.SlotAnswer.Picture -> return server.file
+            else -> return null
+        }
+        return index(context)[videoId]
+    }
+
+    /** The server's pictures changed (Phase 3B): cards keyed on [revision] draw again. */
+    fun serverChanged() {
+        changes.value++
+    }
 
     fun has(context: Context, videoId: Long): Boolean = fileFor(context, videoId) != null
 

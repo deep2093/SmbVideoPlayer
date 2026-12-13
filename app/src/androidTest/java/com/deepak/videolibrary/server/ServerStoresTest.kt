@@ -35,6 +35,14 @@ class ServerStoresTest {
         assertEquals(attachment.copy(importDone = true), AttachmentStore(prefs).read())
     }
 
+    /** Phase 3B (Task 6): until the artwork import is done, the app's own stores answer (D-106). */
+    @Test fun artworkImportDoneRoundTrips() {
+        AttachmentStore(prefs).write(attachment)
+        assertFalse(AttachmentStore(prefs).read()!!.artworkImportDone)
+        AttachmentStore(prefs).write(attachment.copy(artworkImportDone = true))
+        assertEquals(attachment.copy(artworkImportDone = true), AttachmentStore(prefs).read())
+    }
+
     /** Phase 3B (Task 4): the review pop-up shows the last counts the artwork feed sent, also while the server is away. */
     @Test fun reviewCountsAreKeptUntilCleared() {
         val store = AttachmentStore(prefs)

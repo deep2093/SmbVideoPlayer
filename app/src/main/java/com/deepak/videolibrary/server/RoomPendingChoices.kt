@@ -65,19 +65,8 @@ class RoomPendingChoices(private val db: LibraryDatabase, private val pendingDir
         return dropped.size
     }
 
-    private suspend fun settled(row: PendingChoiceEntity): Boolean {
-        val entry = art.ownerEntry(row.ownerKind, row.ownerId) ?: return true
-        val picture = if (row.slot == PendingChoice.FRAME) entry.frame else entry.cover
-        val at = if (row.slot == PendingChoice.FRAME) picture?.choiceUpdatedAt else entry.coverUpdatedAt
-        return when {
-            // The server has no frame: a reset (ours, or a later one of another device's) is what it holds.
-            at == null -> true
-            at > row.updatedAt -> true
-            at < row.updatedAt -> false
-            picture == null -> true
-            else -> art.file(row.ownerKind, row.ownerId, row.slot, false)?.version == picture.version
-        }
-    }
+    private suspend fun settled(row: PendingChoiceEntity): Boolean =
+        choiceSettled(row, art.ownerEntry(row.ownerKind, row.ownerId), art.file(row.ownerKind, row.ownerId, row.slot, false)?.version)
 
     private fun filesOf(row: PendingChoiceEntity): List<File> =
         listOfNotNull(row.wide, row.tall, row.moving, row.frame).map { File(pendingDir, it) }

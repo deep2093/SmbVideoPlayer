@@ -126,6 +126,10 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
 
     private fun buildServer() = com.deepak.videolibrary.server.ServerServices(
         appContext, libraryId, serverAttachment, db, ::serverScope, keptAssignments, connectionKey, ::smbHosts, artworkContext.filesDir,
+        onArtworkChanged = {
+            artwork.settingsChanged()
+            com.deepak.videolibrary.thumbs.CustomThumbs.serverChanged()
+        },
     )
 
     companion object {

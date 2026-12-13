@@ -6,8 +6,17 @@ import com.skywing.client.connect.ServerProfile
 import com.skywing.client.connect.ServerProfileStore
 import com.skywing.client.skywing.PathMapping
 
-/** A library attached to a SkyWing Server: how its paths map, when it attached, whether its old hides went up. */
-data class Attachment(val mapping: PathMapping, val attachedAt: Long, val importDone: Boolean, val deviceName: String)
+/**
+ * A library attached to a SkyWing Server: how its paths map, when it attached, whether its old hides went up, and
+ * whether its artwork history went up ([artworkImportDone], Phase 3B: until then the app's own stores answer, D-106).
+ */
+data class Attachment(
+    val mapping: PathMapping,
+    val attachedAt: Long,
+    val importDone: Boolean,
+    val deviceName: String,
+    val artworkImportDone: Boolean = false,
+)
 
 /**
  * The attachment of one library and its server profile, in the preferences file `server-<libraryId>` (D-080).
@@ -23,6 +32,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
             prefs.getLong(ATTACHED_AT, 0),
             prefs.getBoolean(IMPORT_DONE, false),
             prefs.getString(DEVICE_NAME, null).orEmpty(),
+            prefs.getBoolean(ARTWORK_IMPORT_DONE, false),
         )
     }
 
@@ -34,6 +44,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
                 .putLong(ATTACHED_AT, attachment.attachedAt)
                 .putBoolean(IMPORT_DONE, attachment.importDone)
                 .putString(DEVICE_NAME, attachment.deviceName)
+                .putBoolean(ARTWORK_IMPORT_DONE, attachment.artworkImportDone)
                 .commit(),
         ) { "Could not save the server attachment" }
     }
@@ -110,6 +121,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         const val ATTACHED_AT = "attachedAt"
         const val IMPORT_DONE = "importDone"
         const val DEVICE_NAME = "deviceName"
+        const val ARTWORK_IMPORT_DONE = "artworkImportDone"
         const val SERVER_ID = "profile.serverId"
         const val HOME_ADDRESS = "profile.homeAddress"
         const val HOME_PORT = "profile.homePort"

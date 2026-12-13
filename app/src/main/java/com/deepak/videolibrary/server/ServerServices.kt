@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
 import java.io.File
+import kotlinx.coroutines.launch
 import java.time.Clock
 
 /**
@@ -48,6 +49,8 @@ class ServerServices(
     private val smbHosts: () -> List<String>,
     filesDir: File,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The server's pictures changed: the app's screens draw their cards and covers again (Phase 3B). */
+    onArtworkChanged: () -> Unit = {},
 ) {
     private val app = context.applicationContext
     private val job = SupervisorJob()
@@ -64,6 +67,14 @@ class ServerServices(
     val userDataSync = UserDataSync(userData, RoomUserDataSink(db, scope, connectionKey), pending)
     val hideWriter = HideWriter(db, connectionKey, clock)
 
+    /** What the library shows from the server's artwork (Phase 3B, D-106), read by the app's display code. */
+    val artwork = ServerArtwork(
+        db,
+        File(filesDir, "server-art"),
+        importDone = { attachment.read()?.artworkImportDone == true },
+        onChanged = onArtworkChanged,
+    )
+
     /** The SMB address answers (a TCP connect only, never a session or the drive). */
     val smbAnswers = FallbackProbe { SmbReachability(app).isDirectlyReachable(smbHosts(), SMB_PROBE_MS) }
 
@@ -75,6 +86,10 @@ class ServerServices(
 
     /** Every sync, import and resync of this library, the attach screen's too. */
     val syncLock = Mutex()
+
+    init {
+        background.launch { runCatching { artwork.reload() } }
+    }
 
     private val _status = MutableStateFlow(SyncStatus(at = null, action = null, removed = false))
     val status: StateFlow<SyncStatus> = _status.asStateFlow()

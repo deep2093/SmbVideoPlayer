@@ -12,7 +12,10 @@ import java.io.File
 internal class ArtworkController(private val services: ServiceLocator) {
     private val files = android.util.LruCache<String,File>(100)
     var revision by mutableIntStateOf(0)
-    fun key(name: String,count: Int,done: Int,modified: Long) = "${services.libraryId}:$name:$count:$done:$modified:$revision:${services.artwork.revision.value}:${services.scenePosters.revision.value}:${services.moviePosters.revision.value}"
+    fun key(name: String,count: Int,done: Int,modified: Long) = "${services.libraryId}:$name:$count:$done:$modified:$revision:${services.artwork.revision.value}:${services.scenePosters.revision.value}:${services.moviePosters.revision.value}:${serverRevision()}"
+
+    /** The server's pictures changed (Phase 3B): every cover is looked at again, as after [invalidate]. */
+    private fun serverRevision(): Int = services.server?.artwork?.revision?.value ?: 0
     fun cached(key: String): File? = files.get(key)?.takeIf { it.isFile }
     /**
      * The last cover built for each folder and what it was built from. When artwork changes somewhere else (a
@@ -100,7 +103,7 @@ internal class ArtworkController(private val services: ServiceLocator) {
                 }
             }
             val tiles = art.settings.value.collageTiles
-            val signature = "$decision|$style|$tiles|${ids.size}|${ids.hashCode()}"
+            val signature = "$decision|$style|$tiles|${ids.size}|${ids.hashCode()}|${serverRevision()}"
             built[identity]?.takeIf { it.first == signature && it.second.isFile }?.let { (_, file) ->
                 files.put(key, file)
                 return file
