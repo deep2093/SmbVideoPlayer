@@ -5,6 +5,9 @@ import com.skywing.api.ReviewCounts
 import com.skywing.client.connect.ServerProfile
 import com.skywing.client.connect.ServerProfileStore
 import com.skywing.client.skywing.PathMapping
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * A library attached to a SkyWing Server: how its paths map, when it attached, whether its old hides went up, and
@@ -95,12 +98,21 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         override fun toString(): String = "ServerProfileStore(***)"
     }
 
-    /** The review counts the artwork feed sent last (Phase 3B): the review pop-up shows them, also while the server is away. */
-    fun reviewCounts(): ReviewCounts = ReviewCounts(
-        scenes = prefs.getInt(REVIEW_SCENES, 0),
-        portraits = prefs.getInt(REVIEW_PORTRAITS, 0),
-        movies = prefs.getInt(REVIEW_MOVIES, 0),
+    private val reviewCountsState = MutableStateFlow(
+        ReviewCounts(
+            scenes = prefs.getInt(REVIEW_SCENES, 0),
+            portraits = prefs.getInt(REVIEW_PORTRAITS, 0),
+            movies = prefs.getInt(REVIEW_MOVIES, 0),
+        ),
     )
+
+    /**
+     * The review counts the artwork feed sent last (Phase 3B): the review pop-up shows them, also while the server is
+     * away, and sees new ones at once (device check, 2026-12-14: the phone's showed none until the app restarted).
+     */
+    val reviewCountsFlow: StateFlow<ReviewCounts> = reviewCountsState.asStateFlow()
+
+    fun reviewCounts(): ReviewCounts = reviewCountsState.value
 
     fun saveReviewCounts(counts: ReviewCounts) {
         prefs.edit()
@@ -108,6 +120,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
             .putInt(REVIEW_PORTRAITS, counts.portraits)
             .putInt(REVIEW_MOVIES, counts.movies)
             .apply()
+        reviewCountsState.value = counts
     }
 
     /** The names report's last accepted hash and time, and the waiting renames (Phase 3B, D-109). */

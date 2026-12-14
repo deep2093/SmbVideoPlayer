@@ -561,17 +561,20 @@ private fun SceneLengthBadge(milliseconds: Long?, modifier: Modifier = Modifier)
 
 /** Untrusted scene images are fetched with the app's existing HTTPS and image-size safeguards. */
 @Composable
-internal fun ProviderSceneThumbnail(url: String?, durationMs: Long?) {
+internal fun ProviderSceneThumbnail(url: String?, durationMs: Long?, vm: LibraryViewModel? = null) {
     val preview by produceState<ImageBitmap?>(null, url) {
-        value = if (ImageUrlPolicy.isAllowed(url)) {
-            try {
-                withContext(Dispatchers.IO) { ArtworkHttp.downloadImage(url!!, 480).asImageBitmap() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-        } else null
+        // While attached a result's picture is the server's candidate, fetched from the server (device check, 2026-12-14).
+        value = try {
+            com.deepak.videolibrary.server.sceneImage(
+                url,
+                server = { candidate -> vm?.downloadPortrait(candidate, 480)?.asImageBitmap() },
+                internet = { address -> withContext(Dispatchers.IO) { ArtworkHttp.downloadImage(address, 480).asImageBitmap() } },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
     Box(
         Modifier.fillMaxWidth().aspectRatio(16f / 9f)

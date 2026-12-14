@@ -38,7 +38,6 @@ internal fun FileActionsMenu(
     details: String = path,
     onRemoveContinue: (() -> Unit)? = null,
     selectionScope: String = "videos",
-    onChangeThumbnail: (() -> Unit)? = null,
     onChangeCover: (() -> Unit)? = null,
     onSelect: (() -> Unit)? = null,
     onFetchPosters: (() -> Unit)? = null,
@@ -94,12 +93,6 @@ internal fun FileActionsMenu(
             DropdownMenuItem(text = { Text("Fetch scenes") }, onClick = {
                 dismiss()
                 onFetchScenes()
-            })
-        }
-        if (onChangeThumbnail != null) {
-            DropdownMenuItem(text = { Text("Change thumbnail") }, onClick = {
-                dismiss()
-                onChangeThumbnail()
             })
         }
         if (onSelect != null) {

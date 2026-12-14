@@ -78,3 +78,10 @@ object ArtworkResolver {
         }
     }
 }
+
+/**
+ * Whether a hand cover keeps a frame chosen for a video from showing on its card: a picture of its own, or no cover
+ * (device check, 2026-12-14: a chosen frame stayed behind a hand-chosen picture until Reset).
+ */
+fun chosenFrameIsHidden(own: ArtworkOverride?): Boolean = own != null && own.manual &&
+    (own.mode == ArtworkMode.NONE || ((own.mode == ArtworkMode.CUSTOM || own.mode == ArtworkMode.PORTRAIT) && own.imageName != null))

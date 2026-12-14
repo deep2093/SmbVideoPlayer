@@ -1479,16 +1479,27 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** Saves [frame] as the video's custom thumbnail and refreshes thumbnails and folder covers. */
     suspend fun saveCustomThumbnail(video: VideoEntity, frame: android.graphics.Bitmap) {
+        val key = com.deepak.videolibrary.artwork.ArtworkKeys.video(video.id)
+        // A hand-chosen cover picture would hide the frame: the frame replaces it (device check, 2026-12-14).
+        val coverGoes = com.deepak.videolibrary.artwork.chosenFrameIsHidden(services.artwork.row(key))
         val server = services.server
         val itemId = video.serverId
         if (server != null && itemId != null) {
             // While attached, the frame goes to the server (Phase 3B, D-097).
             server.choiceWriter.frame(itemId, frame)
+            if (coverGoes) {
+                server.choiceWriter.reset(com.deepak.videolibrary.server.ServerOwner("item", itemId))
+                coverRevision++
+            }
             artwork.invalidate()
             notice = "Thumbnail updated."
             return
         }
         withContext(Dispatchers.IO) { com.deepak.videolibrary.thumbs.CustomThumbs.save(services.artworkContext, video.id, frame) }
+        if (coverGoes) {
+            services.artwork.clear(listOf(key))
+            coverRevision++
+        }
         artwork.invalidate()
         notice = "Thumbnail updated."
     }
@@ -2527,6 +2538,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** While attached, the review pop-up counts what the artwork feed said waits on the server (Phase 3B); else null. */
     fun serverReviewCounts(): com.skywing.api.ReviewCounts? = services.server?.attachment?.reviewCounts()
+
+    /** The server's review counts as each sync brings them; null while not attached (device check, 2026-12-14). */
+    fun serverReviewCountsFlow(): StateFlow<com.skywing.api.ReviewCounts>? = services.server?.attachment?.reviewCountsFlow
 
     /** "Choose cover image from my phone" in the scene review while attached: the film's frame; null when it worked. */
     internal suspend fun chooseReviewFrame(row: ReviewRow, picture: android.graphics.Bitmap): String? {

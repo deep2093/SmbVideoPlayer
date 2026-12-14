@@ -182,3 +182,14 @@ class ServerSearch(
         const val KEEP_MS = 120_000L
     }
 }
+
+/**
+ * A scene picture for Change cover's search results: a server candidate's from the server, an allowed internet address
+ * as before, else none (device check, 2026-12-14: while attached the previews showed "No image available").
+ */
+suspend fun <T> sceneImage(url: String?, server: suspend (String) -> T?, internet: suspend (String) -> T?): T? = when {
+    url == null -> null
+    candidateRefOf(url) != null -> server(url)
+    com.deepak.videolibrary.artwork.online.ImageUrlPolicy.isAllowed(url) -> internet(url)
+    else -> null
+}

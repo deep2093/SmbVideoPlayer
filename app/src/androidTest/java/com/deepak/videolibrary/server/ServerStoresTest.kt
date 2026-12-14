@@ -88,4 +88,14 @@ class ServerStoresTest {
         assertFalse(store.toString().contains("sample-name"))
         assertFalse(store.profiles.toString().contains("sample-name"))
     }
+
+    // The phone's review button said nothing waited until the app restarted: saved counts are seen at once.
+    @Test fun savedReviewCountsAreSeenAtOnce() {
+        val store = AttachmentStore(prefs)
+        val counts = store.reviewCountsFlow
+        assertEquals(com.skywing.api.ReviewCounts(), counts.value)
+        store.saveReviewCounts(com.skywing.api.ReviewCounts(scenes = 3, portraits = 2, movies = 1))
+        assertEquals(com.skywing.api.ReviewCounts(scenes = 3, portraits = 2, movies = 1), counts.value)
+    }
 }
+

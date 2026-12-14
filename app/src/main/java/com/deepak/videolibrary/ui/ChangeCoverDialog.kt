@@ -416,7 +416,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                         if (file != null) {
                                             FileImage(file, Modifier.fillMaxWidth().heightIn(max = 148.dp))
                                         } else {
-                                            ProviderSceneThumbnail(scene.imageUrl, null)
+                                            ProviderSceneThumbnail(scene.imageUrl, null, vm)
                                         }
                                         OutlinedButton(
                                             enabled = !busy && (file != null || scene.imageUrl != null),

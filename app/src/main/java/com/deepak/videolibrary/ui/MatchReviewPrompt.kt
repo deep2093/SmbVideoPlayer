@@ -77,7 +77,10 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
         }
     }
 
-    LaunchedEffect(changes, settled) {
+    // While attached, new counts from each sync show at once, without restarting the app (device check, 2026-12-14).
+    val countsFlow = remember(vm) { vm.serverReviewCountsFlow() }
+    val fedCounts = countsFlow?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(changes, settled, fedCounts) {
         serverCounts = vm.serverReviewCounts()
         serverCounts?.let { counts ->
             scenesWaiting = counts.scenes
