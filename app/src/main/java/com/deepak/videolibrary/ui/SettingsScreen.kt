@@ -556,9 +556,11 @@ private fun GridSizeSetting(vm: LibraryViewModel, folders: Boolean) {
             Switch(checked = list, onCheckedChange = { if (folders) vm.chooseFolderListMode(it) else vm.chooseVideoListMode(it) })
         }
         if (!list) {
+            // Upright or sideways is how the device is held, not the shape of the cards (that's in each page's ⋮).
+            val sidewaysNow = isLandscape()
             for (landscape in listOf(false, true)) {
                 Text(
-                    if (landscape) "Columns in landscape" else "Columns in portrait",
+                    gridColumnsLabel(sideways = landscape, now = landscape == sidewaysNow),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -581,3 +583,6 @@ private fun GridSizeSetting(vm: LibraryViewModel, folders: Boolean) {
     }
 }
 
+/** The heading over one row of column choices: how the device is held, and "(now)" on the one in use. */
+internal fun gridColumnsLabel(sideways: Boolean, now: Boolean): String =
+    (if (sideways) "Columns when turned sideways" else "Columns when held upright") + if (now) " (now)" else ""
