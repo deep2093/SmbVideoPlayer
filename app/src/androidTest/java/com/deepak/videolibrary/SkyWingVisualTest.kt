@@ -87,6 +87,10 @@ class SkyWingVisualTest {
                     }
                 }
             }
+            fun back() {
+                InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                rule.waitForIdle()
+            }
             fun capture(name: String) {
                 rule.waitForIdle()
                 Thread.sleep(700) // let the screen finish drawing (and the status bar change colour)
@@ -107,6 +111,17 @@ class SkyWingVisualTest {
                 listOf("Videos", "Files", "Settings").forEach { label ->
                     rule.onAllNodesWithText(label).onLast().performClick()
                     capture(label.lowercase())
+                    if (label == "Videos") {
+                        // The long-press menu, its More… page, and the top bar's ⋮ menu (design phase checks).
+                        rule.onAllNodesWithText("Mountain - 1.mp4").onFirst().performTouchInput { longClick() }
+                        capture("videos-menu")
+                        rule.onNodeWithText("More…").performClick()
+                        capture("videos-menu-more")
+                        back()
+                        rule.onNodeWithContentDescription("More options").performClick()
+                        capture("videos-overflow")
+                        back()
+                    }
                 }
                 rule.onNodeWithText("Connection").performClick()
                 rule.onNodeWithText("Server & account").performClick()
