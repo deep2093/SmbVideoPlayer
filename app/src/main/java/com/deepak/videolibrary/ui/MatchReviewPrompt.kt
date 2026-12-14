@@ -24,8 +24,9 @@ import kotlinx.coroutines.withContext
 /**
  * Asks you to decide the scene matches, performer portraits and movie posters that were not clear enough to apply by themselves, in one
  * pop-up: when the app opens, and again whenever new ones turn up while you are using it (after the lookup has gone
- * quiet, never while a video is playing). Each button opens the same review as in Settings. "Later" asks again only
- * when more are waiting than the last time you were asked.
+ * quiet, never while a video is playing). Each button opens the same review as in Settings. "Later" keeps it away for
+ * [REVIEW_LATER_MS], even across restarts (owner, 2026-12-14); after that it asks again when more are waiting than the
+ * last time you were asked. Settings > Review all opens it at once.
  */
 @Composable
 internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreviewVideo: (VideoEntity) -> Unit) {
@@ -39,11 +40,20 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
     var scenesWaiting by remember { mutableIntStateOf(0) }
     var portraitReviewOpen by remember { mutableStateOf(false) }
     var askedAt by rememberSaveable { mutableIntStateOf(0) }
+    val prefs = remember(context) { context.getSharedPreferences("match_review", android.content.Context.MODE_PRIVATE) }
+    var quietUntil by remember { mutableStateOf(prefs.getLong("later_until", 0L)) }
     // While attached, the counts are the server's, as the artwork feed last sent them (Phase 3B, D-110).
     var serverCounts by remember { mutableStateOf(vm.serverReviewCounts()) }
     val portraitsWaiting = serverCounts?.portraits ?: portraits.size
     val moviesWaiting = serverCounts?.movies ?: movies.size
     val waiting = scenesWaiting + portraitsWaiting + moviesWaiting
+    // "Later": away for four hours, remembered across restarts.
+    fun later() {
+        askedAt = waiting
+        forced = false
+        quietUntil = System.currentTimeMillis() + REVIEW_LATER_MS
+        prefs.edit().putLong("later_until", quietUntil).apply()
+    }
     // Settings > Review all asks for this window even after Later.
     var seenRequest by remember { mutableIntStateOf(vm.ui.reviewRequest) }
     LaunchedEffect(vm.ui.reviewRequest) {
@@ -94,9 +104,11 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
     }
     LaunchedEffect(waiting) { askedAt = minOf(askedAt, waiting) }
 
-    if (canShow && !vm.ui.metadataReviewOpen && !portraitReviewOpen && !movieReviewOpen && (forced || (settled && waiting > askedAt))) {
+    if (canShow && !vm.ui.metadataReviewOpen && !portraitReviewOpen && !movieReviewOpen &&
+        reviewPromptDue(forced, settled, waiting, askedAt, System.currentTimeMillis(), quietUntil)
+    ) {
         AlertDialog(
-            onDismissRequest = { askedAt = waiting; forced = false },
+            onDismissRequest = ::later,
             title = { Text("Matches need your review") },
             text = {
                 Text(
@@ -124,7 +136,9 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
                     }) { Text("Review movie posters") }
                 }
             },
-            dismissButton = { TextButton(onClick = { askedAt = waiting; forced = false }) { Text(if (waiting == 0) "Close" else "Later") } },
+            dismissButton = {
+                TextButton(onClick = { if (waiting == 0) { askedAt = waiting; forced = false } else later() }) { Text(if (waiting == 0) "Close" else "Later") }
+            },
         )
     }
     if (canShow && portraitReviewOpen) ReviewPortraitsDialog(vm, onDismiss = { portraitReviewOpen = false })
@@ -140,3 +154,10 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
         )
     }
 }
+
+/** How long "Later" keeps the review pop-up away. */
+internal const val REVIEW_LATER_MS = 4 * 60 * 60 * 1000L
+
+/** Whether the review pop-up asks now: on request, or once lookups settle with more waiting, unless "Later" is in force. */
+internal fun reviewPromptDue(forced: Boolean, settled: Boolean, waiting: Int, askedAt: Int, now: Long, quietUntil: Long): Boolean =
+    forced || (settled && waiting > askedAt && now >= quietUntil)
