@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
@@ -411,6 +412,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                             val sceneGrid: @Composable (List<SceneCoverOption>) -> Unit = { scenes ->
                                 PictureGrid(
                                     items = scenes, minWidth = SCENE_MIN_WIDTH, aspect = 16f / 9f, enabled = !busy,
+                                    isChoosable = { it.localFile != null || it.imageUrl != null },
                                     picture = { scene, modifier ->
                                         val file = scene.localFile
                                         if (file != null) FileImage(file, modifier) else Box(modifier) { ProviderSceneThumbnail(scene.imageUrl, null, vm) }
@@ -506,8 +508,9 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                     PictureGrid(
                                         items = movies, minWidth = POSTER_MIN_WIDTH, aspect = 2f / 3f, enabled = !busy,
                                         picture = { movie, modifier -> RemoteThumb(vm, movie.previewUrl, modifier, maxWidth = 480) },
-                                        caption = { movie -> listOfNotNull(movie.title, movie.year).joinToString(" · ") },
-                                        onChoose = { movie -> movie.posterUrl?.let { load(null, it) } ?: run { error = "This movie has no poster." } },
+                                        caption = ::movieCaption,
+                                        isChoosable = { it.posterUrl != null },
+                                        onChoose = { movie -> movie.posterUrl?.let { load(null, it) } },
                                     )
                                 }
                             }
@@ -586,12 +589,12 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                         PictureGrid(
                                             items = people, minWidth = POSTER_MIN_WIDTH, aspect = 3f / 4f, enabled = !busy,
                                             picture = { candidate, modifier -> RemoteThumb(vm, candidate.previewUrl, modifier, maxWidth = 480) },
-                                            caption = { c -> c.name + if (c.images.size > 1) " · ${c.images.size} photos" else " · ${c.providerName}" },
+                                            caption = ::personCaption,
+                                            isChoosable = { it.imageUrl != null },
                                             onChoose = { candidate ->
                                                 val url = candidate.imageUrl
                                                 if (candidate.images.size > 1) photosOf = candidate
                                                 else if (url != null) load(candidate, url)
-                                                else error = "This match has no picture."
                                             },
                                         )
                                     }
@@ -701,6 +704,17 @@ private fun PhotoChoice(vm: LibraryViewModel, candidate: PerformerCandidate, ena
 internal val SCENE_MIN_WIDTH = 280.dp
 internal val POSTER_MIN_WIDTH = 140.dp
 
+/** One line under a person: what tells same-name people apart (else the provider), and how many photos there are. */
+internal fun personCaption(c: com.deepak.videolibrary.artwork.online.PerformerCandidate): String = listOfNotNull(
+    c.name,
+    c.disambiguation?.takeIf { it.isNotBlank() } ?: c.providerName,
+    if (c.images.size > 1) "${c.images.size} photos" else null,
+).joinToString(" · ")
+
+/** One line under a movie poster: title, year and site. */
+internal fun movieCaption(m: com.deepak.videolibrary.artwork.online.MovieCandidate): String =
+    listOfNotNull(m.title, m.year, m.site).filter { it.isNotBlank() }.joinToString(" · ")
+
 /** How many pictures fit across [width] at [minWidth] each: at least one, at most four. */
 internal fun pictureColumns(width: Dp, minWidth: Dp): Int = (width / minWidth).toInt().coerceIn(1, 4)
 
@@ -717,6 +731,8 @@ internal fun <T> PictureGrid(
     picture: @Composable (T, Modifier) -> Unit,
     caption: (T) -> String,
     onChoose: (T) -> Unit,
+    /** False for a result with no picture: drawn faded and can't be tapped, like the old disabled button. */
+    isChoosable: (T) -> Boolean = { true },
 ) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = pictureColumns(maxWidth, minWidth)
@@ -725,9 +741,11 @@ internal fun <T> PictureGrid(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { item ->
                         val line = caption(item)
+                        val choosable = isChoosable(item)
                         Column(
                             Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                .clickable(enabled = enabled, onClickLabel = "Use this picture") { onChoose(item) }
+                                .alpha(if (choosable) 1f else 0.4f)
+                                .clickable(enabled = enabled && choosable, onClickLabel = "Use this picture") { onChoose(item) }
                                 .semantics(mergeDescendants = true) { contentDescription = "Use this picture: $line" },
                         ) {
                             picture(item, Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(12.dp)))

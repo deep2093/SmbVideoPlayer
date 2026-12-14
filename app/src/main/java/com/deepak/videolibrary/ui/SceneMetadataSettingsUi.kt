@@ -675,7 +675,18 @@ internal fun SceneMetadataReviewDialog(
                     var searchText by remember(record.path) { mutableStateOf(record.path.substringAfterLast('/').substringBeforeLast('.')) }
                     var searchNote by remember(record.path) { mutableStateOf<String?>(null) }
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(record.path.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium)
+                        // The file's name with "Reject all" beside it, as in the server's review window (design phase).
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(record.path.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            OutlinedButton(
+                                onClick = {
+                                    service.sceneMetadataStore.dismiss(record.path)
+                                    refresh++
+                                },
+                                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                            ) { Text("Reject all") }
+                        }
                         val suggestions = remember(record.suggestions) {
                             runCatching { JSONArray(record.suggestions ?: "[]") }.getOrDefault(JSONArray())
                         }
@@ -706,8 +717,7 @@ internal fun SceneMetadataReviewDialog(
                         OutlinedButton(onClick = {
                             manualPath = record.path
                             chooser.launch("image/*")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Choose cover image from my phone") }
-                        Text("Search ThePornDB with another title. The name is tidied and shortened for you if the first try finds nothing.", style = MaterialTheme.typography.bodySmall)
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Photo from phone") }
                         val runSearch: () -> Unit = {
                             focus.clearFocus()
                             keyboard?.hide()
@@ -748,18 +758,8 @@ internal fun SceneMetadataReviewDialog(
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { runSearch() }),
                         )
-                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = searchText.isNotBlank(), onClick = runSearch) { Text("Search ThePornDB") }
+                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = searchText.isNotBlank(), onClick = runSearch) { Text("Search") }
                         searchNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-                        // Easy to see: an outlined button in the warning colour, full width.
-                        OutlinedButton(
-                            onClick = {
-                                service.sceneMetadataStore.dismiss(record.path)
-                                refresh++
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.error),
-                        ) { Text("Reject all suggestions for this file") }
                     }
                     HorizontalDivider()
                 }

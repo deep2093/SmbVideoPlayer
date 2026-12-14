@@ -235,7 +235,7 @@ internal fun LibraryPlayerControls(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     onSmooth?.let { callback ->
-                        ControlButton(if (smoothOn) "60 fps smoothing is on" else "Turn on 60 fps smoothing", icon = Icons.Filled.Animation, active = smoothOn) { callback(); onInteraction() }
+                        ControlButton(if (smoothOn) "60 fps smoothing is on" else "Turn on 60 fps smoothing", icon = Icons.Filled.Animation, text = "60", active = smoothOn) { callback(); onInteraction() }
                     }
                     if (onSpeed != null && speedLabel != null) {
                         ControlButton("Playback speed: $speedLabel", text = speedLabel) { onSpeed(); onInteraction() }
@@ -259,8 +259,8 @@ internal fun LibraryPlayerControls(
 }
 
 /**
- * A small button under the seek bar: an icon, or a short word for a setting with a value (speed, zoom); no pill, a
- * white disc only when [active]. 44 dp, so it stays easy to tap.
+ * A small button under the seek bar: an icon, a short word for a setting with a value (speed, zoom), or both (60 fps);
+ * no pill, a white disc only when [active]. 44 dp, so it stays easy to tap.
  */
 @Composable
 private fun ControlButton(description: String, icon: ImageVector? = null, text: String? = null, active: Boolean = false, onClick: () -> Unit) {
@@ -273,8 +273,10 @@ private fun ControlButton(description: String, icon: ImageVector? = null, text: 
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (text != null) Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-        else if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (text != null) 18.dp else 22.dp))
+            if (text != null) Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
     }
 }
 

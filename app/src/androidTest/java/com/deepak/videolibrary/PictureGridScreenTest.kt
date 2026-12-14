@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -34,5 +36,20 @@ class PictureGridScreenTest {
         rule.onNodeWithText("Choose").assertDoesNotExist()
         rule.onNodeWithContentDescription("Use this picture: Second · ThePornDB").performClick()
         rule.runOnIdle { assertEquals("Second", chosen) }
+    }
+
+    // Review finding 2: a result with no picture can't be chosen, as the old disabled button did.
+    @Test fun aResultWithNoPictureCannotBeChosen() {
+        rule.setContent {
+            VideoLibraryTheme {
+                PictureGrid(
+                    items = listOf("First", "Second"), minWidth = POSTER_MIN_WIDTH, aspect = 2f / 3f, enabled = true,
+                    picture = { _, modifier -> Box(modifier.background(Color.Gray)) },
+                    caption = { it }, onChoose = {}, isChoosable = { it != "Second" },
+                )
+            }
+        }
+        rule.onNodeWithContentDescription("Use this picture: First").assertIsEnabled()
+        rule.onNodeWithContentDescription("Use this picture: Second").assertIsNotEnabled()
     }
 }
