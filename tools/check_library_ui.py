@@ -125,6 +125,24 @@ def click(label,long=False,last=False):
         adb('shell','input','tap',x,y)
     time.sleep(.6)
 
+def menu_click(label):
+    """Choose a line in a long-press menu: menus show five lines, the rest behind More… (design phase 2026-12)."""
+    try:
+        find(label, timeout=2)
+    except AssertionError:
+        click('More…')
+    click(label)
+
+def theme_chosen(theme):
+    """The theme tile is the chosen one: its node is checked or selected (a radio-button tile)."""
+    end=time.monotonic()+10
+    while time.monotonic()<end:
+        node=next((n for n in tree().iter('node') if n.get('content-desc')==theme),None)
+        if node is not None and 'true' in (node.get('checked'),node.get('selected')):
+            return
+        time.sleep(.5)
+    raise AssertionError('Theme tile not chosen: '+theme)
+
 def screenshot(name):
     Path('preview/device-'+name+'.png').write_bytes(adb('exec-out','screencap','-p'))
 
@@ -204,15 +222,15 @@ try:
     scroll_to('Artwork');click('Artwork');click('Online matching');find('Match online')
     settings_index()
     scroll_to('Look & layout',up=True);click('Look & layout');click('Theme')
-    # Pixallery themes: round swatches (content description = theme name); the heading shows the chosen one.
-    for theme in ['Photo Night','Vivid Night','Calm Dark','Onyx','Onyx Vivid','Luminous Light','Liquid Day']:
-        # The heading may have scrolled off the top while reaching a lower row of swatches.
-        click_clear_of_toolbar(theme);scroll_to('Theme: '+theme,up=True)
-    screenshot('liquid-day-theme')
+    # Five themes (design phase 2026-12): preview tiles in one row, content description = theme name; the chosen tile
+    # is checked. The old eight were removed at the owner's request.
+    for theme in ['Midnight','Graphite','Ember','Liquid Glass','Daylight']:
+        click_clear_of_toolbar(theme);theme_chosen(theme)
+    screenshot('daylight-theme')
     adb('shell','am','force-stop',APP)
     adb('shell','am','start','-n',APP+'/com.deepak.videolibrary.MainActivity')
     find('Virtual folders')  # Wait for the fresh home frame after restart.
-    click('Settings');settings_index();click('Look & layout');click('Theme');find('Theme: Liquid Day')
+    click('Settings');settings_index();click('Look & layout');click('Theme');theme_chosen('Daylight')
     print('PASS: theme choices apply live and persist across restart')
     click('Folders')
     click('Original folders')
@@ -220,7 +238,7 @@ try:
     click('Add folders');click('Choose folder Movies');click('Done')
     find('Movies');screenshot('originals')
     # Holding a video opens its menu (the same as folders); Select starts selecting.
-    click('Videos');click(NAME,long=True,last=True);click('Select')
+    click('Videos');click(NAME,long=True,last=True);menu_click('Select')
     # Holding a video selects it; the header shows one Select all / Unselect all button and Delete.
     find('Delete selected')
     # With every video already ticked the same button reads Unselect all.
@@ -249,7 +267,7 @@ try:
         time.sleep(1)
     assert target.read_bytes()==(Path('/tmp/videolibrary-fixtures/Movies')/NAME).read_bytes()
     print('PASS: Select all in Videos -> shared Copy -> Paste from Original folders')
-    click('Videos');click(NAME,long=True);click('Remove / Hide')
+    click('Videos');click(NAME,long=True);menu_click('Hide')
     # Videos now lists two copies of NAME (Movies and the one pasted into Destination), and the long press can land on
     # either, so the hidden one must be missing from one of the two folders. Hiding is saved in the background, so
     # each folder gets up to 10 s.
