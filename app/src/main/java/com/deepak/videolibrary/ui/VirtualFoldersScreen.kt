@@ -187,7 +187,7 @@ private fun VirtualSetList(
             labelFor = { index -> shown.getOrNull(index)?.name?.let(::sectionLetter) },
             bottomInset = if (floatingPadding(vm)) 100.dp else 16.dp,
         ) {
-            LibraryPullRefresh(vm, Modifier.fillMaxSize()) { LazyVerticalGrid(
+            Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(if (vm.folderListMode) 1 else libraryColumns(vm, folders = true)),
                 horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
@@ -508,7 +508,7 @@ private fun VirtualSetPage(vm: LibraryViewModel, set: VirtualSet, allSets: List<
                 },
                 bottomInset = if (floatingPadding(vm)) 100.dp else 16.dp,
             ) {
-            LibraryPullRefresh(vm, Modifier.fillMaxSize()) { LazyVerticalGrid(
+            Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
                 state = gridState,
                 modifier = Modifier.fillMaxSize().testTag(if (groupId == null) "virtual-subfolder-grid" else "virtual-subfolder-videos"),
                 columns = GridCells.Fixed(if (vm.folderListMode) 1 else libraryColumns(vm, folders = true)),

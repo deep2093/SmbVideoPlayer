@@ -138,7 +138,7 @@ internal fun MatchingFoldersScreen(
             labelFor = { index -> (shownOwn.map { it.name } + folders.map { it.folder.name }).getOrNull(index)?.let(::sectionLetter) },
             bottomInset = if (floatingPadding(vm)) 100.dp else 16.dp,
         ) {
-            LibraryPullRefresh(vm, Modifier.fillMaxSize()) { LazyVerticalGrid(
+            Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
                 state = gridState,
                 modifier = Modifier.fillMaxSize().folderReorderGrid(reorder),
                 columns = GridCells.Fixed(if (vm.folderListMode) 1 else libraryColumns(vm, folders = true)),
@@ -408,7 +408,7 @@ private fun OwnFolderPage(vm: LibraryViewModel, folder: OwnFolder, allOwn: List<
                 Button(onClick = { edit = true }) { Text("Choose folders and files") }
             }
         }
-        LibraryPullRefresh(vm, Modifier.weight(1f).fillMaxWidth()) { LazyVerticalGrid(
+        Box(Modifier.weight(1f).fillMaxWidth()) { LazyVerticalGrid(
             state = gridState,
             modifier = Modifier.fillMaxSize(),
             columns = GridCells.Fixed(if (vm.folderListMode) 1 else libraryColumns(vm, folders = true)),

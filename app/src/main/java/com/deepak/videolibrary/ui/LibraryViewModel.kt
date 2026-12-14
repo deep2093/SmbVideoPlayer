@@ -2576,25 +2576,6 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
-    /** Pull down: look for missing scenes, posters and portraits again, without scanning the drive. */
-    fun lookUpMissing() {
-        services.server?.let { server ->
-            // While attached, the server looks again (Phase 3B, D-110).
-            viewModelScope.launch {
-                val result = withContext(Dispatchers.IO) { server.admin.recheck() }
-                notice = com.deepak.videolibrary.server.adminProblem(result) ?: "Looking for missing scenes and posters…"
-            }
-            return
-        }
-        viewModelScope.launch {
-            val started = withContext(Dispatchers.IO) {
-                com.deepak.videolibrary.metadata.MissingArtworkLookup.start(getApplication(), services, recheck = true, manual = true)
-            }
-            notice = if (started) "Looking for missing scenes and posters…"
-            else "Turn on scene matching or performer portraits in Settings to look up posters."
-        }
-    }
-
     /** Raised each time a server scan is asked for, so the Sync screen follows it again. */
     var serverScanRequests by mutableIntStateOf(0)
         private set

@@ -168,7 +168,7 @@ fun VideosScreen(
             },
             bottomInset = if (floatingPadding(vm)) 100.dp else 16.dp,
         ) {
-            LibraryPullRefresh(vm, Modifier.fillMaxSize()) { LazyVerticalGrid(
+            Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(if (vm.videoListMode) 1 else columns),
                 horizontalArrangement = Arrangement.spacedBy(GRID_GAP),

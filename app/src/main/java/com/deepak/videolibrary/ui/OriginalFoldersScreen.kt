@@ -159,7 +159,7 @@ fun OriginalFoldersScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<Video
             }
         } else if(!ready || videos.itemCount != listing.videoCount || videos.loadState.refresh is androidx.paging.LoadState.Loading) {
             Box(Modifier.fillMaxSize(), contentAlignment=Alignment.Center) { CircularProgressIndicator() }
-        } else LibraryPullRefresh(vm, Modifier.fillMaxSize()) { LazyVerticalGrid(
+        } else Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(if (vm.folderListMode)1 else libraryColumns(vm, folders = true)),
             horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
