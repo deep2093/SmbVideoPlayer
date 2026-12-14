@@ -36,6 +36,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -1495,6 +1497,16 @@ fun PlayerScreen(
         }
         if (showSettings && controlsVisible) {
             var showAdvanced by remember { mutableStateOf(false) }
+            // Opening Advanced scrolls the panel so its row is at the top and what it holds shows below (owner,
+            // 2026-12-14: it opened below the panel's edge, so nothing seemed to happen).
+            val panelScroll = androidx.compose.foundation.rememberScrollState()
+            var advancedTop by remember { mutableIntStateOf(0) }
+            LaunchedEffect(showAdvanced) {
+                if (showAdvanced) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    panelScroll.animateScrollTo(advancedTop)
+                }
+            }
             // Opens just under the top-right three-dot button.
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Column(
@@ -1505,7 +1517,7 @@ fun PlayerScreen(
                     .fillMaxWidth(0.9f)
                     .heightIn(max = (maxHeight - 64.dp).coerceIn(160.dp, 380.dp))
                     .background(Color(0xEE202020), RoundedCornerShape(12.dp))
-                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    .verticalScroll(panelScroll)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -1559,13 +1571,13 @@ fun PlayerScreen(
                         revealControls()
                     })
                 }
-                Row {
+                Row(Modifier.onGloballyPositioned { advancedTop = it.positionInParent().y.toInt() }) {
                     TextButton(onClick = {
                         zoom = 1f
                         aspectIndex = 0
                         revealControls()
                     }) { Text(stringResource(R.string.ui_reset_zoom_e573797), color = Color.White) }
-                    TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                    TextButton(onClick = { showAdvanced = !showAdvanced; revealControls() }) {
                         Text(if (showAdvanced) "Advanced ▾" else "Advanced ▸", color = Color.White)
                     }
                 }
