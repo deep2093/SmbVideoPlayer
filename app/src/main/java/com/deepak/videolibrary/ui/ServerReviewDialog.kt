@@ -20,7 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Button
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -163,7 +164,7 @@ private fun ServerReviewRow(
         }
     }
 
-    // "Choose cover image from my phone" (scenes): the picture becomes the film's frame, and the suggestions go.
+    // "Photo from phone" (scenes): the picture becomes the film's frame, and the suggestions go.
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         act(removeRow = true) {
@@ -186,13 +187,24 @@ private fun ServerReviewRow(
     }
 
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(row.label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        row.video?.let { video ->
-            Text(video.relativePath, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The file's name, with "Reject all" as a clear button beside it (the owner missed it at the bottom, 2026-12-14).
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(row.label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                row.video?.let { video ->
+                    Text(video.relativePath, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            OutlinedButton(
+                enabled = !busy,
+                onClick = { act(removeRow = true) { source.rejectAll(row) } },
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("Reject all") }
         }
         val suggestions: @Composable () -> Unit = {
             if (candidates.isEmpty()) {
-                Text("No suggestions available.", style = MaterialTheme.typography.bodySmall)
+                Text("No suggestions.", style = MaterialTheme.typography.bodySmall)
             } else {
                 // Every card has the same text height, so the buttons line up at the bottom.
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -209,11 +221,12 @@ private fun ServerReviewRow(
                                 reviewDetails(candidate).joinToString("\n"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                minLines = 6,
-                                maxLines = 6,
+                                minLines = 5,
+                                maxLines = 5,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            FilledTonalButton(
+                            // "Use this" filled in the theme's colour, "Not this one" plain (design phase, owner 2026-12-14).
+                            Button(
                                 enabled = !busy,
                                 onClick = { act(removeRow = true) { source.accept(row, candidate) } },
                                 modifier = Modifier.fillMaxWidth(),
@@ -244,7 +257,8 @@ private fun ServerReviewRow(
             }
             video != null -> {
                 Text("Your file", style = MaterialTheme.typography.labelLarge)
-                Column(Modifier.widthIn(max = 360.dp)) { LocalSceneThumbnail(service, vm, video.relativePath, onPreviewVideo) }
+                // Smaller on a phone, so the suggestions and their buttons stay in view.
+                Column(Modifier.widthIn(max = 220.dp)) { LocalSceneThumbnail(service, vm, video.relativePath, onPreviewVideo) }
                 Text("Suggestions", style = MaterialTheme.typography.labelLarge)
                 suggestions()
             }
@@ -252,12 +266,8 @@ private fun ServerReviewRow(
         }
         if (scenes) {
             OutlinedButton(enabled = !busy && row.video?.serverId != null, onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
-                Text("Choose cover image from my phone")
+                Text("Photo from phone")
             }
-            Text(
-                "Search ThePornDB with another title. The name is tidied and shortened for you if the first try finds nothing.",
-                style = MaterialTheme.typography.bodySmall,
-            )
             OutlinedTextField(
                 value = searchText,
                 onValueChange = { searchText = it },
@@ -273,14 +283,11 @@ private fun ServerReviewRow(
                     if (found.candidates.isNotEmpty()) candidates = found.candidates
                     busy = false
                 }
-            }) { Text("Search ThePornDB") }
+            }) { Text("Search") }
             searchNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         }
         if (busy) Text("Saving…", style = MaterialTheme.typography.bodySmall)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        TextButton(enabled = !busy, onClick = { act(removeRow = true) { source.rejectAll(row) } }) {
-            Text(if (scenes) "Reject all suggestions for this file" else "Reject all")
-        }
     }
 }
 

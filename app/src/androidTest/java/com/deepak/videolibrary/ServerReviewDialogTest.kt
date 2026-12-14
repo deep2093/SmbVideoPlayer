@@ -83,6 +83,10 @@ class ServerReviewDialogTest {
         assertEquals("every Use this button is at the same height: $tops", 1, tops.distinct().size)
         val rejects = rule.onAllNodesWithText("Not this one").fetchSemanticsNodes().map { it.positionInRoot.y }
         assertEquals("every Not this one button is at the same height: $rejects", 1, rejects.distinct().size)
+        // The owner missed "Reject all" (2026-12-14): a clear button at the top of the file, above the suggestions.
+        rule.onNodeWithText("Reject all suggestions for this file").assertDoesNotExist()
+        val rejectAll = rule.onNodeWithText("Reject all").fetchSemanticsNode().positionInRoot.y
+        assert(rejectAll < tops.first()) { "Reject all ($rejectAll) sits above the suggestions (${tops.first()})" }
 
         // A picture of the window for the owner's check, when asked for (adb pull from the app's files).
         if (InstrumentationRegistry.getArguments().getString("reviewShot") == "true") {
