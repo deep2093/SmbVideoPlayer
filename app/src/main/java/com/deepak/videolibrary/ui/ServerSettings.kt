@@ -6,7 +6,10 @@ import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.SegmentedButton
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -174,7 +177,7 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
                                 report(server.library.confirmMissing(), "Confirmed. The server is scanning again.")
                                 refresh++
                             }
-                        }, enabled = !busy) { Text("Confirm missing files") }
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Confirm missing files") }
                     }
                 }
             }
@@ -184,7 +187,7 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
                     message = if (result is ApiResult.Ok) "Scan started." else scanNotStarted(result)
                     refresh++
                 }
-            }, enabled = !busy) { Text("Scan now") }
+            }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Scan now") }
             message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             if (busy) CircularProgressIndicator()
         }
@@ -199,15 +202,17 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    TextButton(onClick = { renaming = device }, enabled = !busy) { Text("Rename") }
-                    // This device leaves with Stop using SkyWing Server instead.
+                    // Fixed places, so every row's buttons line up; this device leaves with Stop using SkyWing Server instead.
+                    TextButton(onClick = { renaming = device }, enabled = !busy, modifier = Modifier.width(DEVICE_BUTTON)) { Text("Rename") }
                     if (!device.thisDevice) {
                         TextButton(onClick = {
                             unlocked {
                                 report(admin.remove(device.id), "Removed ${device.name}.")
                                 refresh++
                             }
-                        }, enabled = !busy) { Text("Remove") }
+                        }, enabled = !busy, modifier = Modifier.width(DEVICE_BUTTON)) { Text("Remove") }
+                    } else {
+                        Spacer(Modifier.width(DEVICE_BUTTON))
                     }
                 }
             }
@@ -215,19 +220,30 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
     }
     SettingsStaticCard("Admin") {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { changingPassword = true }, enabled = !busy) { Text("Change admin password") }
-            OutlinedButton(onClick = {
-                unlocked {
-                    val result = admin.pairCode()
-                    if (result is ApiResult.Ok) {
-                        pairCode = pairCodeLine(result.value.code, result.value.expiresAt) { at -> time.format(Date(at)) }
-                    } else {
-                        report(result, "")
-                    }
-                }
-            }, enabled = !busy) { Text("Make a pairing code") }
+            EqualButtons(
+                listOf(
+                    "Change admin password" to { changingPassword = true },
+                    "Make a pairing code" to {
+                        unlocked {
+                            val result = admin.pairCode()
+                            if (result is ApiResult.Ok) {
+                                pairCode = pairCodeLine(result.value.code, result.value.expiresAt) { at -> time.format(Date(at)) }
+                            } else {
+                                report(result, "")
+                            }
+                        }
+                    },
+                ),
+                enabled = !busy,
+            )
             pairCode?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
-            OutlinedButton(onClick = { confirmStop = true }, enabled = !busy) { Text("Stop using SkyWing Server") }
+            OutlinedButton(
+                onClick = { confirmStop = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("Stop using SkyWing Server") }
         }
     }
 
@@ -527,6 +543,7 @@ private fun attachFlow(context: Context): AttachFlow {
 }
 
 private const val HOME_PORT = 8097
+private val DEVICE_BUTTON = 96.dp
 private const val UNLOCK_MS = 9 * 60_000L
 
 /**
@@ -534,6 +551,7 @@ private const val UNLOCK_MS = 9 * 60_000L
  * settings", the provider keys (saved and removed after the admin password), the older films' stills, and the four
  * maintenance runs. A key is typed here and sent once; it is never shown, logged or kept on this device.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun ArtworkAdminCard(
     server: ServerServices,
@@ -563,7 +581,9 @@ private fun ArtworkAdminCard(
                 com.deepak.videolibrary.server.artworkJobLines(art).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
             Text(com.deepak.videolibrary.server.reviewCountsText(server.attachment.reviewCounts()), style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = { confirmCopy = true }, enabled = !busy) { Text(com.deepak.videolibrary.server.COPY_SETTINGS_BUTTON) }
+            OutlinedButton(onClick = { confirmCopy = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(com.deepak.videolibrary.server.COPY_SETTINGS_BUTTON, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
             ServerKeyRow("StashDB", "stashdb", keys?.stashdb == true, busy, run, unlocked, report, onMessage) {
                 keys = server.savedServerSettings()?.keys
             }
@@ -571,40 +591,49 @@ private fun ArtworkAdminCard(
                 keys = server.savedServerSettings()?.keys
             }
             Text("Older films' seek-bar stills", style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                com.deepak.videolibrary.server.STILLS_BACKFILL_CHOICES.forEach { choice ->
-                    val label = com.deepak.videolibrary.server.stillsBackfillLabel(choice)
-                    if (stills == choice) {
-                        Button(onClick = {}, enabled = !busy) { Text(label) }
-                    } else {
-                        OutlinedButton(onClick = {
-                            run {
+            // One two-part switch: equal halves, the chosen one filled.
+            val choices = com.deepak.videolibrary.server.STILLS_BACKFILL_CHOICES
+            androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                choices.forEachIndexed { index, choice ->
+                    SegmentedButton(
+                        selected = stills == choice,
+                        onClick = {
+                            if (stills != choice) run {
                                 val result = admin.setStillsBackfill(choice)
                                 if (result is ApiResult.Ok) stills = result.value.value
                                 report(result, "Saved.")
                             }
-                        }, enabled = !busy) { Text(label) }
+                        },
+                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(index, choices.size),
+                        enabled = !busy,
+                        icon = {},
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(com.deepak.videolibrary.server.stillsBackfillLabel(choice), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
                     }
                 }
             }
-            OutlinedButton(onClick = {
+            // The four maintenance runs, two to a row.
+            fun started(call: suspend () -> ApiResult<com.skywing.api.ArtworkRunStarted>): () -> Unit = {
                 run {
-                    val result = admin.clearCache()
-                    onMessage(if (result is ApiResult.Ok) com.deepak.videolibrary.server.cacheClearedText(result.value.removed) else adminProblem(result) ?: "")
+                    val result = call()
+                    onMessage(if (result is ApiResult.Ok) com.deepak.videolibrary.server.runStartedText(result.value.queued) else adminProblem(result) ?: "")
                 }
-            }, enabled = !busy) { Text("Clear cache") }
-            listOf(
-                "Retry failed" to suspend { admin.retryFailed() },
-                "Rebuild thumbnails" to suspend { admin.rebuildThumbnails() },
-                "Recheck unconfirmed" to suspend { admin.recheck() },
-            ).forEach { (label, call) ->
-                OutlinedButton(onClick = {
-                    run {
-                        val result = call()
-                        onMessage(if (result is ApiResult.Ok) com.deepak.videolibrary.server.runStartedText(result.value.queued) else adminProblem(result) ?: "")
-                    }
-                }, enabled = !busy) { Text(label) }
             }
+            EqualButtons(
+                listOf(
+                    "Clear cache" to {
+                        run {
+                            val result = admin.clearCache()
+                            onMessage(if (result is ApiResult.Ok) com.deepak.videolibrary.server.cacheClearedText(result.value.removed) else adminProblem(result) ?: "")
+                        }
+                    },
+                    "Retry failed" to started { admin.retryFailed() },
+                    "Rebuild thumbnails" to started { admin.rebuildThumbnails() },
+                    "Recheck unconfirmed" to started { admin.recheck() },
+                ),
+                enabled = !busy,
+            )
         }
     }
     if (confirmCopy) {
@@ -656,8 +685,9 @@ private fun ServerKeyRow(
         visualTransformation = PasswordVisualTransformation(),
         modifier = Modifier.fillMaxWidth(),
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = {
+    // Three equal buttons in one row; Remove stays in its place, greyed while no key is saved.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(modifier = Modifier.weight(1f), onClick = {
             val typed = key.trim()
             key = ""
             unlocked {
@@ -665,21 +695,19 @@ private fun ServerKeyRow(
                 server.refreshServerSettings()
                 onChanged()
             }
-        }, enabled = key.isNotBlank() && !busy) { Text("Save key") }
-        TextButton(onClick = {
+        }, enabled = key.isNotBlank() && !busy) { Text("Save key", maxLines = 1) }
+        OutlinedButton(modifier = Modifier.weight(1f), onClick = {
             run {
                 val result = server.admin.testKey(provider)
                 onMessage(if (result is ApiResult.Ok) result.value.message else adminProblem(result) ?: "")
             }
-        }, enabled = saved && !busy) { Text("Test") }
-        if (saved) {
-            TextButton(onClick = {
-                unlocked {
-                    report(server.admin.removeKey(provider), "Key removed.")
-                    server.refreshServerSettings()
-                    onChanged()
-                }
-            }, enabled = !busy) { Text("Remove") }
-        }
+        }, enabled = saved && !busy) { Text("Test", maxLines = 1) }
+        OutlinedButton(modifier = Modifier.weight(1f), onClick = {
+            unlocked {
+                report(server.admin.removeKey(provider), "Key removed.")
+                server.refreshServerSettings()
+                onChanged()
+            }
+        }, enabled = saved && !busy) { Text("Remove", maxLines = 1) }
     }
 }
