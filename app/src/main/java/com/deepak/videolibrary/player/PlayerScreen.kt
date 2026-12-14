@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -350,6 +351,13 @@ fun PlayerScreen(
             playWhenReady = false
         }
     }
+    // Picture in picture now: the Start button in the options (design phase: no longer in the top bar).
+    val enterPip: (() -> Unit)? = if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) ({
+        val size = player.videoSize
+        val ratio = if (size.height > 0) size.width.toFloat() * size.pixelWidthHeightRatio / size.height else 16f / 9f
+        runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.39f) * 1000).roundToInt(), 1000)).build()) }
+    }) else null
     /** Recreates the player at the same video and moment; it gets smoothing only if smoothing is on at that point. */
     fun rebuildPlayer() {
         restartAt = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0L)
@@ -1366,12 +1374,6 @@ fun PlayerScreen(
                     revealControls()
                 },
                 onAspect = { aspectIndex = (aspectIndex + 1) % aspectModes.size; zoom = 1f; revealControls() },
-                onPip = if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) ({
-                    val size = player.videoSize
-                    val ratio = if (size.height > 0) size.width.toFloat() * size.pixelWidthHeightRatio / size.height else 16f / 9f
-                    runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.39f) * 1000).roundToInt(), 1000)).build()) }
-                }) else null,
                 onQueue = { showQueue = true; revealControls() },
                 speedLabel = speedText(speed),
                 onSpeed = {
@@ -1499,7 +1501,7 @@ fun PlayerScreen(
                 Modifier
                     .align(Alignment.TopEnd)
                     .padding(end = 8.dp, top = 56.dp)
-                    .widthIn(max = 320.dp)
+                    .widthIn(max = 280.dp)
                     .fillMaxWidth(0.9f)
                     .heightIn(max = (maxHeight - 64.dp).coerceIn(160.dp, 380.dp))
                     .background(Color(0xEE202020), RoundedCornerShape(12.dp))
@@ -1507,11 +1509,12 @@ fun PlayerScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                // Compact (design phase, owner 2026-12-14): short names, no explanations, the rarely used parts under Advanced.
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Settings", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { showSettings = false }) { Text(stringResource(R.string.ui_close_bbfa773), color = Color.White) }
+                    Text("Playback", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { showSettings = false }) { Icon(Icons.Filled.Close, stringResource(R.string.ui_close_bbfa773), tint = Color.White) }
                 }
-                Text(stringResource(R.string.ui_hold_to_fast_forward_5f7f116), color = Color.White, style = MaterialTheme.typography.bodySmall)
+                Text("Hold to speed up", color = Color.White, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(1.5f, 1.75f, 2f).forEach { speed ->
                         FilterChip(selected = holdSpeed == speed, onClick = {
@@ -1523,6 +1526,7 @@ fun PlayerScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.ui_picture_in_picture_7a61e37), color = Color.White, modifier = Modifier.weight(1f))
+                    enterPip?.let { start -> TextButton(onClick = { showSettings = false; start() }) { Text("Start", color = Color.White) } }
                     Switch(checked = pipEnabled, onCheckedChange = {
                         pipEnabled = it
                         prefs.edit().putBoolean("pip_enabled", it).apply()
@@ -1530,10 +1534,7 @@ fun PlayerScreen(
                     })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Keep playing during calls", color = Color.White)
-                        Text("Off: the video pauses when a call starts.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                    }
+                    Text("Keep playing in calls", color = Color.White, modifier = Modifier.weight(1f))
                     Switch(checked = playDuringCalls, onCheckedChange = {
                         playDuringCalls = it
                         prefs.edit().putBoolean("play_during_calls", it).apply()
@@ -1541,10 +1542,7 @@ fun PlayerScreen(
                     })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Smooth HDR videos (test)", color = Color.White)
-                        Text("HDR10, HLG and Dolby Vision. May show slight banding.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                    }
+                    Text("Smooth HDR (test)", color = Color.White, modifier = Modifier.weight(1f))
                     Switch(checked = hdrSmoothPref, onCheckedChange = {
                         hdrSmoothPref = it
                         prefs.edit().putBoolean("experimental_hdr_smoothing", it).apply()
@@ -1552,51 +1550,6 @@ fun PlayerScreen(
                         smoothFailedPath = null
                         revealControls()
                     })
-                }
-                if (smooth60 && nativeAvailable) {
-                    Text("Smoothing quality: ${NativeSvpTuning.LEVEL_NAMES[quality.coerceAtMost(maxStop)]}${if (quality == 3 && gpuAllowed < 3) " (sharp)" else ""}", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                    var sliderPos by remember(quality, maxStop) { mutableFloatStateOf(quality.coerceAtMost(maxStop).toFloat()) }
-                    Slider(
-                        value = sliderPos,
-                        onValueChange = { sliderPos = it.coerceAtMost(maxStop.toFloat()) },
-                        onValueChangeFinished = {
-                            val level = sliderPos.toInt().coerceIn(0, maxStop)
-                            sliderPos = level.toFloat()
-                            quality = level
-                            sessionCap = 3
-                            prefs.edit().putInt("native_quality", level).apply()
-                            revealControls()
-                        },
-                        valueRange = 0f..3f,
-                        steps = 2,
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        NativeSvpTuning.LEVEL_NAMES.forEachIndexed { index, name ->
-                            Text(name, color = if (index <= maxStop) Color.White else Color.Gray, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
-                        listOf("Battery", "Balanced", "Quality").forEachIndexed { index, label ->
-                            FilterChip(
-                                selected = powerMode == index,
-                                onClick = {
-                                    powerMode = index
-                                    prefs.edit().putInt("native_power_mode", index).apply()
-                                    revealControls()
-                                },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                    val qualityNote = buildString {
-                        append("Now: ${NativeSvpTuning.LEVEL_NAMES[gpuLevel]}")
-                        if (sharp) append(" smoothed, sharpened to the screen")
-                        if (heatCap < 3) append(" · lowered by heat")
-                        else if (modeCap < 3 && quality > modeCap) append(" · limited by the power mode")
-                        else if (sessionCap < minOf(quality, gpuAllowed)) append(" (lowered for this session)")
-                        if (gpuAllowed < 2) append(" · higher levels are too heavy for this device")
-                    }
-                    Text(qualityNote, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Show frame rate", color = Color.White, modifier = Modifier.weight(1f))
@@ -1613,10 +1566,55 @@ fun PlayerScreen(
                         revealControls()
                     }) { Text(stringResource(R.string.ui_reset_zoom_e573797), color = Color.White) }
                     TextButton(onClick = { showAdvanced = !showAdvanced }) {
-                        Text(if (showAdvanced) "Hide tests" else "Tests & report", color = Color.White)
+                        Text(if (showAdvanced) "Advanced ▾" else "Advanced ▸", color = Color.White)
                     }
                 }
                 if (showAdvanced) {
+                    if (smooth60 && nativeAvailable) {
+                        Text("Smoothing quality: ${NativeSvpTuning.LEVEL_NAMES[quality.coerceAtMost(maxStop)]}${if (quality == 3 && gpuAllowed < 3) " (sharp)" else ""}", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        var sliderPos by remember(quality, maxStop) { mutableFloatStateOf(quality.coerceAtMost(maxStop).toFloat()) }
+                        Slider(
+                            value = sliderPos,
+                            onValueChange = { sliderPos = it.coerceAtMost(maxStop.toFloat()) },
+                            onValueChangeFinished = {
+                                val level = sliderPos.toInt().coerceIn(0, maxStop)
+                                sliderPos = level.toFloat()
+                                quality = level
+                                sessionCap = 3
+                                prefs.edit().putInt("native_quality", level).apply()
+                                revealControls()
+                            },
+                            valueRange = 0f..3f,
+                            steps = 2,
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            NativeSvpTuning.LEVEL_NAMES.forEachIndexed { index, name ->
+                                Text(name, color = if (index <= maxStop) Color.White else Color.Gray, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+                            listOf("Battery", "Balanced", "Quality").forEachIndexed { index, label ->
+                                FilterChip(
+                                    selected = powerMode == index,
+                                    onClick = {
+                                        powerMode = index
+                                        prefs.edit().putInt("native_power_mode", index).apply()
+                                        revealControls()
+                                    },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                        val qualityNote = buildString {
+                            append("Now: ${NativeSvpTuning.LEVEL_NAMES[gpuLevel]}")
+                            if (sharp) append(" smoothed, sharpened to the screen")
+                            if (heatCap < 3) append(" · lowered by heat")
+                            else if (modeCap < 3 && quality > modeCap) append(" · limited by the power mode")
+                            else if (sessionCap < minOf(quality, gpuAllowed)) append(" (lowered for this session)")
+                            if (gpuAllowed < 2) append(" · higher levels are too heavy for this device")
+                        }
+                        Text(qualityNote, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                    }
                     if (nativeAvailable) TextButton(enabled = !gpuChecking, onClick = {
                         player.pause()
                         gpuChecking = true

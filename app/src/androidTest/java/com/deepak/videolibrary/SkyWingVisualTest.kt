@@ -82,7 +82,7 @@ class SkyWingVisualTest {
                             LibraryPlayerControls(title = "SkyWing controls preview", position = 85_000, duration = 360_000,
                                 isPlaying = true, canNext = true, queueLabel = "1 / 12", aspectLabel = "Fit",
                                 onBack = {}, onTogglePlayback = {}, onSeek = {}, onTracks = {}, onOptions = {},
-                                onRotate = {}, onPip = {}, onQueue = {})
+                                onRotate = {}, onQueue = {})
                         } else AppRoot(vm)
                     }
                 }

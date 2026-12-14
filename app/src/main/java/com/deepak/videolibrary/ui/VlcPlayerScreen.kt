@@ -577,9 +577,6 @@ internal fun VlcPlayerScreen(
                 onRotate = { orientation.rotate() },
                 aspectLabel = "Zoom ${(zoom * 100).toInt()}%",
                 onAspect = { zoom = if (zoom > 1f) 1f else 1.5f },
-                onPip = if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) ({
-                    runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
-                }) else null,
                 onQueue = { showQueue = true },
                 onLock = {
                     locked = true
@@ -634,6 +631,13 @@ internal fun VlcPlayerScreen(
                 Row { listOf(0.75f, 1f, 1.5f, 2f).forEach { speed -> TextButton(onClick = { player.rate = speed }) { Text("$speed×") } } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.ui_picture_in_picture_89f875f))
+                    // Picture in picture now (design phase: no longer in the top bar).
+                    if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) {
+                        TextButton(onClick = {
+                            options = false
+                            runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+                        }) { Text("Start") }
+                    }
                     Switch(pip, {
                         pip = it
                         prefs.edit().putBoolean("pip_enabled", it).apply()
