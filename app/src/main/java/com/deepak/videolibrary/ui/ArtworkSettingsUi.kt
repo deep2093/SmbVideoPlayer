@@ -35,7 +35,6 @@ private fun selectionNote(selection: PortraitSelection): String = when (selectio
 internal fun ArtworkSettingsSection(vm: LibraryViewModel, part: String = "artwork") {
     AttachedSettingsPrompts()
     val settings by vm.artworkSettings.collectAsStateWithLifecycle()
-    var reviewOpen by remember { mutableStateOf(false) }
     val s = settings
     val portraitsOn = s.enabled && s.adultConsent
 
@@ -63,10 +62,10 @@ internal fun ArtworkSettingsSection(vm: LibraryViewModel, part: String = "artwor
         // What the last background lookup did.
         val note = remember(settings) { vm.artworkBackgroundNote() }
         SettingsGroup(footer = note) {
-            RowGo("Folder portraits", value = if (waiting > 0) "$waiting waiting" else "None", enabled = waiting > 0) { reviewOpen = true }
+            // The window itself is shown by MatchReviewPrompt, so it survives playing a video from it.
+            RowGo("Folder portraits", value = if (waiting > 0) "$waiting waiting" else "None", enabled = waiting > 0) { vm.ui.portraitReviewOpen = true }
         }
     }
-    if (reviewOpen) ReviewPortraitsDialog(vm, onDismiss = { reviewOpen = false })
 }
 
 /**

@@ -109,6 +109,9 @@ class ServerArtwork(
     /** The server owner of a folder key, or of [videoId] when given. */
     fun ownerOf(appKey: String, videoId: Long?): ServerOwner? = if (videoId != null) itemOf(videoId) else ownerOfKey(appKey)
 
+    /** The app's folders a server folder or name stands for: the review plays a video from them. */
+    fun appKeysOf(owner: ServerOwner): List<String> = snapshot.let { appKeysOf(owner, it.folderOfPath, it.nameOfKey) }
+
     /**
      * The app's stored-artwork row for [key] as the server answers it (D-106), or [local] (the app's own row) when the
      * app's stores answer: a hand cover first, else an automatic portrait. Pictures are named `srv:<file>`, which

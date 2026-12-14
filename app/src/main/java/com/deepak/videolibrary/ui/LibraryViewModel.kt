@@ -2093,6 +2093,19 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
+    /**
+     * A video to play before answering a review row from SkyWing Server (owner, 2026-12-15: "so i can be sure is it
+     * this person"): the row's own film, or the first video of the folder the row is about. Null when this device has
+     * none for it.
+     */
+    internal suspend fun reviewFolderVideo(row: ReviewRow): VideoEntity? {
+        row.video?.let { return it }
+        val keys = services.server?.artwork?.appKeysOf(com.deepak.videolibrary.server.ServerOwner(row.ownerKind, row.ownerId)).orEmpty()
+        // One folder at a time, and no further than the first that has a video.
+        for (key in keys) portraitSources(listOf(key))[key]?.files?.firstOrNull()?.let { return it }
+        return null
+    }
+
     /** Where a folder's suggestions come from: a name for it and some of its files (full name and path). */
     internal class PortraitSource(val title: String?, val files: List<VideoEntity>, val total: Int)
 

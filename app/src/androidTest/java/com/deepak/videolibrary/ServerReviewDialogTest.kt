@@ -2,7 +2,10 @@ package com.deepak.videolibrary
 
 import android.app.Application
 import android.graphics.Bitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -45,13 +48,44 @@ class ServerReviewDialogTest {
     private fun candidate(id: String, performers: List<String>) =
         ReviewCandidate(id, "Sample scene $id", "ThePornDB", studio = "Sample studio", performers = performers, date = "2026-01-01", method = "name")
 
-    private fun source(row: ReviewRow) = object : ReviewSource {
-        override val group = "scene"
+    private fun source(row: ReviewRow, group: String = "scene") = object : ReviewSource {
+        override val group = group
         override suspend fun page(cursor: String?) = ReviewRows(listOf(row), null)
         override suspend fun accept(row: ReviewRow, candidate: ReviewCandidate): String? = null
         override suspend fun reject(row: ReviewRow, candidate: ReviewCandidate): String? = null
         override suspend fun rejectAll(row: ReviewRow): String? = null
         override suspend fun searchAgain(row: ReviewRow, text: String) = SearchAgainResult("", emptyList())
+    }
+
+    /** A portrait or poster is about a folder: one of its videos comes first and plays (owner, 2026-12-15). */
+    @Test fun aFolderRowPlaysAVideoFromThatFolder() {
+        val video = runBlocking {
+            val row = VideoEntity(
+                relativePath = "Films/Alpha/One.mp4", name = "One.mp4", parentDir = "Films/Alpha", size = 100_000, modified = 1,
+                groupKey = "Alpha", thumbStatus = "DONE", lastSeenSession = 1, addedAt = 1, serverId = "itm_2",
+            )
+            row.copy(id = services.db.dao().insertVideo(row))
+        }
+        val row = ReviewRow("rev_2", "portrait", "folder", "fld_1", "Alpha", null, listOf(candidate("a", emptyList())), updatedAt = 1)
+        var played: VideoEntity? = null
+        rule.setContent {
+            VideoLibraryTheme {
+                ServerReviewDialog(
+                    vm, source(row, "portrait"), "Review suggestions", "Tap the right picture.",
+                    onPreviewVideo = { played = it }, onDismiss = {}, folderVideo = { video },
+                )
+            }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Play video") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("A video from this folder").assertIsDisplayed()
+        rule.onNodeWithText("Your file").assertDoesNotExist()
+        val play = rule.onNodeWithText("Play video").fetchSemanticsNode().positionInRoot
+        val use = rule.onNodeWithText("Use this").fetchSemanticsNode().positionInRoot
+        assert(play.y < use.y || play.x < use.x) { "the video ($play) comes before the suggestion ($use)" }
+
+        rule.onNodeWithText("Play video").performClick()
+        rule.waitForIdle()
+        assertEquals(video, played)
     }
 
     @Test fun yourFilePlaysAndTheButtonsLineUp() {

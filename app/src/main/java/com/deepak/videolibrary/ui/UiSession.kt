@@ -33,6 +33,9 @@ class UiSession {
     /** Preserve metadata review across the normal full-screen player replacing Settings composition. */
     var metadataReviewOpen by mutableStateOf(false)
 
+    /** The portrait review, kept the same way: it hides while one of the folder's videos plays and comes back after. */
+    var portraitReviewOpen by mutableStateOf(false)
+
     /** The What's new notes, opened from Settings. */
     var whatsNewOpen by mutableStateOf(false)
 

@@ -38,7 +38,6 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
     var movieReviewOpen by remember { mutableStateOf(false) }
     var forced by remember { mutableStateOf(false) }
     var scenesWaiting by remember { mutableIntStateOf(0) }
-    var portraitReviewOpen by remember { mutableStateOf(false) }
     var askedAt by rememberSaveable { mutableIntStateOf(0) }
     val prefs = remember(context) { context.getSharedPreferences("match_review", android.content.Context.MODE_PRIVATE) }
     var quietUntil by remember { mutableStateOf(prefs.getLong("later_until", 0L)) }
@@ -106,7 +105,7 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
     }
     LaunchedEffect(waiting) { askedAt = minOf(askedAt, waiting) }
 
-    if (canShow && !vm.ui.metadataReviewOpen && !portraitReviewOpen && !movieReviewOpen &&
+    if (canShow && !vm.ui.metadataReviewOpen && !vm.ui.portraitReviewOpen && !movieReviewOpen &&
         reviewPromptDue(forced, settled, waiting, askedAt, System.currentTimeMillis(), quietUntil)
     ) {
         AlertDialog(
@@ -130,7 +129,7 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
                     }) { Text("Review scenes") }
                     if (portraitsWaiting > 0) TextButton(onClick = {
                         askedAt = waiting; forced = false
-                        portraitReviewOpen = true
+                        vm.ui.portraitReviewOpen = true
                     }) { Text("Review portraits") }
                     if (moviesWaiting > 0) TextButton(onClick = {
                         askedAt = waiting; forced = false
@@ -143,7 +142,10 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
             },
         )
     }
-    if (canShow && portraitReviewOpen) ReviewPortraitsDialog(vm, onDismiss = { portraitReviewOpen = false })
+    // Shown here for Settings too: the player takes Settings off the screen, and this window must come back after.
+    if (canShow && vm.ui.portraitReviewOpen) {
+        ReviewPortraitsDialog(vm, onPreviewVideo = onPreviewVideo, onDismiss = { vm.ui.portraitReviewOpen = false })
+    }
     if (canShow && movieReviewOpen) ReviewMoviesDialog(vm, onPreviewVideo = onPreviewVideo, onDismiss = { movieReviewOpen = false })
     // The review window is shown here (not inside Settings) so the pop-up works from any page. It hides while a
     // video plays and returns at the same file afterwards.

@@ -29,6 +29,16 @@ fun ownerKindOf(appKey: String): String? = when {
 }
 
 /**
+ * The app's folder keys a server owner stands for, the other way round from [ownerKindOf]: a `folder` is the Original
+ * folder at its path, a `name` is every folder that goes by that name. A film (`item`) is no folder: none.
+ */
+fun appKeysOf(owner: ServerOwner, folderOfPath: Map<String, String>, nameOfKey: Map<String, String>): List<String> = when (owner.kind) {
+    "folder" -> folderOfPath.filterValues { it == owner.id }.keys.map { "original:$it" }
+    "name" -> nameOfKey.filterValues { it == owner.id }.keys.toList()
+    else -> emptyList()
+}
+
+/**
  * A server candidate goes by its id only while the server's consent for its kind is on ([portrait]: portraits, else
  * scenes and movie posters); after "Allow this one search", or before the server's settings were read, the device's
  * own crop goes as a picture.

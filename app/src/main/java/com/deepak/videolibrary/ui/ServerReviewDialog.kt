@@ -64,6 +64,8 @@ internal fun ServerReviewDialog(
     intro: String,
     onPreviewVideo: (com.deepak.videolibrary.data.VideoEntity) -> Unit,
     onDismiss: () -> Unit,
+    // A video to play for a row that is about a folder (a portrait, a movie poster), not about one film.
+    folderVideo: suspend (ReviewRow) -> com.deepak.videolibrary.data.VideoEntity? = { vm.reviewFolderVideo(it) },
 ) {
     val scope = rememberCoroutineScope()
     val service = vm.serviceLocator
@@ -73,6 +75,8 @@ internal fun ServerReviewDialog(
     DisposableEffect(listState, source.group) {
         onDispose { vm.ui.serverReviewPlace[source.group] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
     }
+    // Looked up once per row: a row that scrolls away and comes back does not read its folder again.
+    val folderVideos = remember(source) { HashMap<String, com.deepak.videolibrary.data.VideoEntity?>() }
     val rows = remember(source) { mutableStateListOf<ReviewRow>() }
     var next by remember(source) { mutableStateOf<String?>(null) }
     var loaded by remember(source) { mutableStateOf(false) }
@@ -109,7 +113,7 @@ internal fun ServerReviewDialog(
                         val wide = maxWidth >= 720.dp
                         LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(rows, key = { it.id }) { row ->
-                                ServerReviewRow(vm, service, source, row, wide, onPreviewVideo, onDone = { rows.remove(row) })
+                                ServerReviewRow(vm, service, source, row, wide, onPreviewVideo, folderVideo, folderVideos, onDone = { rows.remove(row) })
                                 HorizontalDivider()
                             }
                             if (next != null) item { TextButton(onClick = { load(next) }) { Text("Show more") } }
@@ -133,6 +137,8 @@ private fun ServerReviewRow(
     row: ReviewRow,
     wide: Boolean,
     onPreviewVideo: (com.deepak.videolibrary.data.VideoEntity) -> Unit,
+    folderVideo: suspend (ReviewRow) -> com.deepak.videolibrary.data.VideoEntity?,
+    folderVideos: MutableMap<String, com.deepak.videolibrary.data.VideoEntity?>,
     onDone: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -241,13 +247,23 @@ private fun ServerReviewRow(
                 }
             }
         }
-        val video = row.video
+        // A row about one film shows that film. A row about a folder (a portrait, a movie poster) shows one of the
+        // folder's own videos, so you can check who is in it before you confirm (owner, 2026-12-15).
+        val found by androidx.compose.runtime.produceState(row.video ?: folderVideos[row.id], row.id) {
+            if (value == null && row.id !in folderVideos) {
+                value = folderVideo(row)
+                folderVideos[row.id] = value
+            }
+        }
+        val video = found
+        val fileLabel = if (row.video != null) "Your file" else "A video from this folder"
         when {
             // Your own file beside the suggestions: its picture plays it, to compare with what is suggested.
             video != null && wide -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Your file", style = MaterialTheme.typography.labelLarge)
+                    Text(fileLabel, style = MaterialTheme.typography.labelLarge)
                     LocalSceneThumbnail(service, vm, video.relativePath, onPreviewVideo)
+                    if (row.video == null) Text(video.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(android.text.format.Formatter.formatShortFileSize(LocalContext.current, video.size), style = MaterialTheme.typography.labelSmall)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -256,9 +272,10 @@ private fun ServerReviewRow(
                 }
             }
             video != null -> {
-                Text("Your file", style = MaterialTheme.typography.labelLarge)
+                Text(fileLabel, style = MaterialTheme.typography.labelLarge)
                 // Smaller on a phone, so the suggestions and their buttons stay in view.
                 Column(Modifier.widthIn(max = 220.dp)) { LocalSceneThumbnail(service, vm, video.relativePath, onPreviewVideo) }
+                if (row.video == null) Text(video.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("Suggestions", style = MaterialTheme.typography.labelLarge)
                 suggestions()
             }
