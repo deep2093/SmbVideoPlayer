@@ -10,14 +10,17 @@ import org.junit.Test
 class GlassLookTest {
     private val look = themeFamilies.first { it.key == "OCEAN" }.night
 
+    /** Colours keep their see-through amount in 256 steps, so a thinned film lands within one step. */
+    private val STEP = 1f / 255f
+
     @Test fun tintedIsTheThemeItself() {
         assertSame(look, glassLook(look, glassOn = true, clear = false))
     }
 
     @Test fun clearThinsTheFilmsOverBarsAndPanels() {
         val clear = glassLook(look, glassOn = true, clear = true)
-        assertEquals(look.glassTint.alpha * CLEAR_FILM, clear.glassTint.alpha, 0.001f)
-        assertEquals(look.panelFill!!.alpha * CLEAR_FILM, clear.panelFill!!.alpha, 0.001f)
+        assertEquals(look.glassTint.alpha * CLEAR_FILM, clear.glassTint.alpha, STEP)
+        assertEquals(look.panelFill!!.alpha * CLEAR_FILM, clear.panelFill!!.alpha, STEP)
         assertTrue(clear.glassTint.alpha < look.glassTint.alpha)
     }
 
