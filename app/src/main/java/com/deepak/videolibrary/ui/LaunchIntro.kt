@@ -38,8 +38,9 @@ import kotlinx.coroutines.flow.first
 
 /** Colours of the launcher icon, so the system splash, this intro and the icon read as one piece. */
 internal val LaunchBackground = Color(0xFF11192A)
-private val IntroBlue = Color(0xFF3184F7)
-private val IntroPurple = Color(0xFFAE50F9)
+private val IconSkyLight = Color(0xFF93A0FF)
+private val IconSky = Color(0xFF474BF6)
+private val IconSkyDeep = Color(0xFF2320C4)
 
 /** The intro plays once per app start, not when the screen rotates or the theme changes. */
 internal object LaunchIntroState {
@@ -107,7 +108,7 @@ internal fun LaunchIntro(content: @Composable (reveal: () -> Float) -> Unit) {
                         val filled = size.width * bar.value
                         if (filled > 0f) {
                             drawRoundRect(
-                                Brush.horizontalGradient(listOf(IntroBlue, IntroPurple), 0f, size.width),
+                                Brush.horizontalGradient(listOf(IconSky, IconSkyLight), 0f, size.width),
                                 size = Size(filled, size.height),
                                 cornerRadius = r,
                             )
@@ -126,11 +127,13 @@ internal const val APP_NAME = "SkyWing"
 @Composable
 internal fun AppIconMark(size: androidx.compose.ui.unit.Dp = 30.dp, modifier: Modifier = Modifier) {
     Box(modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape)) {
-        val dark = androidx.compose.foundation.isSystemInDarkTheme()
-        Box(Modifier.fillMaxSize().background(Brush.linearGradient(
-            if (dark) listOf(Color(0xFF12356A), Color(0xFF08132F), Color(0xFF25134F))
-            else listOf(Color(0xFFF8FBFF), Color(0xFFD9F3FF), Color(0xFFEAE4FF)),
-        )))
+        // The icon's blue, lit from the upper right: the part of the background layer a launcher shows.
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.radialGradient(
+                0f to IconSkyLight, 0.4f to IconSky, 1f to IconSkyDeep,
+                center = Offset(this.size.width * 0.83f, 0f), radius = this.size.width * 1.67f,
+            ))
+        }
         // The foreground layer keeps its art inside the middle two-thirds; enlarge it to fill the round mark.
         androidx.compose.foundation.Image(
             androidx.compose.ui.res.painterResource(com.deepak.videolibrary.R.drawable.ic_launcher_foreground),
