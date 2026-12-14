@@ -58,6 +58,12 @@ sealed interface TestState {
     data class Failure(val message: String) : TestState
 }
 
+/**
+ * Library pages hold a place for every video (owner, 2026-12-14): fast scroll spans the whole list and can jump far,
+ * instead of ending at the last video loaded so far.
+ */
+internal val LIBRARY_PAGING = PagingConfig(pageSize = 60, initialLoadSize = 90, enablePlaceholders = true, jumpThreshold = 180)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryViewModel @JvmOverloads constructor(app: Application, private val services: ServiceLocator = ServiceLocator.get(app)) : AndroidViewModel(app) {
     val artworkContext get() = services.artworkContext
@@ -300,7 +306,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     private fun pages(scopes: Flow<LibraryScope>) = scopes
         .flatMapLatest { scope ->
-            Pager(PagingConfig(pageSize = 60, initialLoadSize = 90, enablePlaceholders = false), pagingSourceFactory = {
+            Pager(LIBRARY_PAGING, pagingSourceFactory = {
                 stateDao.pages(LibraryQueries.videos(scope))
             }).flow
         }.cachedIn(viewModelScope)
@@ -391,7 +397,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun originalPagesFor(path: String, text: String, roots: List<String>): Flow<androidx.paging.PagingData<VideoEntity>> {
         val page = OriginalPage(path, text, path == settings.rootPath.trim('/'), roots, namespace.value, videoSort.name, sortDescending)
         val scope = originalVideoScope(page)
-        return Pager(PagingConfig(pageSize=60,initialLoadSize=90,enablePlaceholders=true,jumpThreshold=180),pagingSourceFactory={stateDao.pages(LibraryQueries.videos(scope))}).flow
+        return Pager(LIBRARY_PAGING,pagingSourceFactory={stateDao.pages(LibraryQueries.videos(scope))}).flow
     }
 
     /** Whether [path] can be shown in Original folders: the top, or a folder inside one you added. */

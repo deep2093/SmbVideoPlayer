@@ -202,8 +202,7 @@ fun OriginalFoldersScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<Video
                         vm.playLibrary("originals", video, onPlay)
                     }, vm = vm, listMode = vm.folderListMode, selectionScope = "originals", aspect = aspect)
                 } else {
-                    if(vm.folderListMode) Box(Modifier.fillMaxWidth().height(68.dp))
-                    else Column { Box(Modifier.fillMaxWidth().aspectRatio(aspect)); Text("", maxLines=1, style=CardTitleStyle()); Text("",style=CardDetailStyle()) }
+                    VideoCardPlaceholder(vm.folderListMode, aspect)
                 }
             }
             // The totals sit at the end of the list.
@@ -277,4 +276,11 @@ private fun OriginalFolderCard(vm: LibraryViewModel, folder: DirectorySummary, a
             vm.renameOriginalDisplay(folder.path, it)
         }
     }
+}
+
+/** The space of a video card not loaded yet, so the grid keeps its shape while a far jump loads. */
+@Composable
+internal fun VideoCardPlaceholder(listMode: Boolean, aspect: Float) {
+    if (listMode) Box(Modifier.fillMaxWidth().height(68.dp))
+    else Column { Box(Modifier.fillMaxWidth().aspectRatio(aspect)); Text("", maxLines = 1, style = CardTitleStyle()); Text("", style = CardDetailStyle()) }
 }

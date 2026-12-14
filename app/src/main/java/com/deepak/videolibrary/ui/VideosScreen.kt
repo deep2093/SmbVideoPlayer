@@ -229,7 +229,9 @@ fun VideosScreen(
                     }
                 }
                 items(count = videos.itemCount, key = videos.itemKey { it.relativePath }, contentType = { "video" }) { index ->
-                    videos[index]?.let { video ->
+                    val video = videos[index]
+                    if (video == null) VideoCardPlaceholder(vm.videoListMode, aspect)
+                    else run {
                         VideoCard(video, onClick = {
                             if (group != null ||
                                 matchFolder != null ||
