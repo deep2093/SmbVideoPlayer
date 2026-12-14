@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -64,6 +65,10 @@ internal fun FloatingLibraryNavigation(
         .themedOutline(shape)
     val shrink by animateFloatAsState(if (shrunk) 1f else 0f, spring(dampingRatio = 0.78f, stiffness = 380f), label = "bar shrink")
     val haptics = rememberHaptics()
+    // Cinema Glass: one film of glass marks the chosen tab; it slides between tabs and follows a dragging finger.
+    val liquid = theme.liquid && glass
+    val dock = remember { LiquidDockState() }
+    val film = if (liquid) rememberLiquidFilm(selected, dock) else null
     BoxWithConstraints(modifier.widthIn(max = 460.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
         val full = maxWidth
         val itemWidth = (full - 12.dp) / labels.size
@@ -80,6 +85,8 @@ internal fun FloatingLibraryNavigation(
                     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
                 }
                 .then(surface)
+                // A tick each time the film passes onto another tab; lifting the finger chooses that tab.
+                .liquidDockDrag(dock, selected, labels.size, inset = 6.dp, enabled = liquid && !shrunk, onCross = { haptics.tick() }, onSelect = onSelect)
                 .padding(6.dp),
         ) {
             // The whole bar, kept at full width and clipped by the glass as it narrows, fading out; hidden from
@@ -89,10 +96,14 @@ internal fun FloatingLibraryNavigation(
                     .wrapContentWidth(Alignment.Start, unbounded = true)
                     .requiredWidth(full - 12.dp)
                     .graphicsLayer { alpha = 1f - shrink }
+                    .then(
+                        // Inside the row's own layer, so it fades with the row as the bar shrinks.
+                        if (film != null) Modifier.liquidFilm(film, labels.size, theme.accentSurface, theme.rim) else Modifier,
+                    )
                     .then(if (shrunk) Modifier.clearAndSetSemantics { } else Modifier),
             ) {
                 labels.forEachIndexed { index, label ->
-                    NavTab(icons[index], label, selected == index, glass, theme, Modifier.weight(1f)) { haptics.tick(); onSelect(index) }
+                    NavTab(icons[index], label, selected == index, glass, theme, Modifier.weight(1f), ownLens = film == null) { haptics.tick(); onSelect(index) }
                 }
             }
             if (shrink > 0.01f) {
@@ -106,12 +117,24 @@ internal fun FloatingLibraryNavigation(
     }
 }
 
-/** One tab of the bar: icon and name; the chosen one sits in the frosted lens. */
+/**
+ * One tab of the bar: icon and name; the chosen one sits in the frosted lens. [ownLens] false: the bar draws one
+ * sliding film for the chosen tab instead (Cinema Glass), so the tab paints none of its own.
+ */
 @Composable
-private fun NavTab(icon: ImageVector, label: String, isSelected: Boolean, glass: Boolean, theme: LibraryTheme, modifier: Modifier, onClick: () -> Unit) {
+private fun NavTab(
+    icon: ImageVector,
+    label: String,
+    isSelected: Boolean,
+    glass: Boolean,
+    theme: LibraryTheme,
+    modifier: Modifier,
+    ownLens: Boolean = true,
+    onClick: () -> Unit,
+) {
     // Frosted selection (Pixallery): a see-through white film with a fine bright edge, not a colour.
     val lensColor = when {
-        !isSelected -> Color.Transparent
+        !isSelected || !ownLens -> Color.Transparent
         glass -> theme.accentFill ?: theme.accent.copy(alpha = 0.3f)
         else -> theme.accent.copy(alpha = 0.22f)
     }
@@ -123,7 +146,7 @@ private fun NavTab(icon: ImageVector, label: String, isSelected: Boolean, glass:
     Column(
         modifier.heightIn(min = 56.dp)
             .clip(RoundedCornerShape(percent = 50)).background(lens)
-            .then(if (isSelected && glass) Modifier.frostedEdge(RoundedCornerShape(percent = 50)) else Modifier)
+            .then(if (isSelected && glass && ownLens) Modifier.frostedEdge(RoundedCornerShape(percent = 50)) else Modifier)
             .selectable(selected = isSelected, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 2.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

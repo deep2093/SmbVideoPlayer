@@ -142,6 +142,8 @@ fun Modifier.glassChrome(shape: Shape, hazeState: HazeState?, elevation: Dp = 16
                 else -> Modifier.background(fallback)
             },
         )
+        // Cinema Glass: the glass lights up under the finger (over its tint, under its words).
+        .then(if (theme.liquid && glassOn) Modifier.touchLight() else Modifier)
         .then(if (glassOn) Modifier.glassDepth() else Modifier)
         .glassRim(shape)
 }
@@ -214,7 +216,7 @@ fun DepthText(
 internal const val LENS_TINT_ALPHA = 0.42f
 
 /** The film over a lens bar: a light one in Clear, the theme's thick frost in Tinted. */
-internal fun lensTint(theme: LibraryTheme): Color = if (theme.tinted) theme.glassTint else theme.glassTint.copy(alpha = LENS_TINT_ALPHA)
+internal fun lensTint(theme: LibraryTheme): Color = if (theme.tinted) theme.glassTint else theme.glassTint.copy(alpha = theme.lensTintAlpha)
 
 /**
  * Lens glass (Pixallery, Android 13+): the content behind a floating bar is recorded once, and the bar draws it bent like
@@ -256,7 +258,9 @@ private class AndroidLensGlass(private val sourceLayer: GraphicsLayer) : SkyWing
         val effectLayer = rememberGraphicsLayer()
         val shader = remember { RuntimeShader(LENS_SHADER) }
         var barOrigin by remember { mutableStateOf(Offset.Zero) }
-        val applied = remember { FloatArray(4) { -1f } }
+        val applied = remember { FloatArray(5) { -1f } }
+        // Cinema Glass: colours look richer through the glass, as through a real lens (1 = as they are).
+        val saturation = LocalLibraryTheme.current.lensSaturation
         // The bar blurs what's behind it as much as the other themes' bars do (owner, 2026-12-15: "make blur toolbar
         // when glass effects on"); the lens still bends it at the edges.
         val blurPx = with(androidx.compose.ui.platform.LocalDensity.current) { LocalLibraryTheme.current.blurRadius.toPx() }.coerceAtLeast(1f)
@@ -272,18 +276,26 @@ private class AndroidLensGlass(private val sourceLayer: GraphicsLayer) : SkyWing
                 }
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val radius = if (outline is Outline.Rounded) outline.roundRect.topLeftCornerRadius.x else 0f
-                if (applied[0] != size.width || applied[1] != size.height || applied[2] != radius || applied[3] != blurPx) {
+                if (applied[0] != size.width || applied[1] != size.height || applied[2] != radius || applied[3] != blurPx || applied[4] != saturation) {
                     shader.setFloatUniform("size", size.width, size.height)
                     shader.setFloatUniform("radius", radius)
                     shader.setFloatUniform("bevel", minOf(size.height * 0.5f, 36.dp.toPx()))
-                    effectLayer.renderEffect = RenderEffect.createChainEffect(
+                    val bent = RenderEffect.createChainEffect(
                         RenderEffect.createRuntimeShaderEffect(shader, "content"),
                         RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP),
+                    )
+                    effectLayer.renderEffect = (
+                        if (saturation == 1f) bent
+                        else RenderEffect.createColorFilterEffect(
+                            android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(saturation) }),
+                            bent,
+                        )
                     ).asComposeRenderEffect()
                     applied[0] = size.width
                     applied[1] = size.height
                     applied[2] = radius
                     applied[3] = blurPx
+                    applied[4] = saturation
                 }
                 effectLayer.record {
                     translate(sourceOrigin.x - barOrigin.x, sourceOrigin.y - barOrigin.y) { drawLayer(sourceLayer) }

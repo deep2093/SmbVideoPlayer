@@ -88,6 +88,16 @@ data class LibraryTheme(
     val lens: Boolean = false,
     /** Glass set to Tinted: the bars carry a thick frost (see [glassLook]). */
     val tinted: Boolean = false,
+    // ---- Cinema Glass (owner, 2026-12-15) ----
+    /**
+     * Liquid glass: the bottom bar's chosen-tab film slides on a spring and follows a finger dragged across the bar,
+     * and floating glass lights up where it is touched.
+     */
+    val liquid: Boolean = false,
+    /** How much of the theme's tint lies over a lens bar in Clear (see [lensTint]). */
+    val lensTintAlpha: Float = LENS_TINT_ALPHA,
+    /** How much richer colours look through a lens bar (1 = as they are; Android 13+). */
+    val lensSaturation: Float = 1f,
 )
 
 /** What a selected pill, button or tick is filled with: the frosted film where the theme has one, else the accent. */
@@ -171,8 +181,32 @@ private val CLEAR_GLASS_DAY = LIQUID_GLASS_DAY.copy(
 )
 
 /**
+ * Cinema Glass by night (owner, 2026-12-15: "go ahead with the new theme, name it Cinema Glass"), the approved mockup's
+ * colours: a cinema's near-black with two faint lights at the top of the page, soft white words, blue for actions.
+ * Liquid glass: the bar bends and enriches the covers behind it, lights up where touched, and its chosen tab's film
+ * slides and follows a drag.
+ */
+private val CINEMA_GLASS_NIGHT = LibraryTheme(
+    id = "CINEMA_GLASS_NIGHT", label = "Cinema Glass Night", background = c(0xFF0A0A0E), surface = c(0xFF1C1C22), card = c(0x19FFFFFF),
+    accent = c(0xFF68B9FF), glass = true, wallpaper = listOf(c(0xFF0A0A0E), c(0xFF0A0A0E), c(0xFF0C0C11)),
+    glows = listOf(g(0.68f, -0.02f, 0.42f, 0x77324560), g(0.15f, 0f, 0.38f, 0x5E532640)),
+    glassTint = c(0x821D1D23), menu = c(0xFF1C1C22), light = false, rim = Color.White, rimStrength = 1.25f,
+    glassFallback = c(0xFF2A2A30), blurRadius = 14.dp, accentFill = c(0x33FFFFFF), panelFill = c(0x19FFFFFF),
+    ink = c(0xFFFAFAFC), inkSecondary = c(0xFFAEACB6), lens = true, liquid = true, lensTintAlpha = 0.5f, lensSaturation = 1.45f,
+)
+
+/** Cinema Glass by day: cool white with one pale blue light, dark words, a deeper blue for actions. */
+private val CINEMA_GLASS_DAY = CINEMA_GLASS_NIGHT.copy(
+    id = "CINEMA_GLASS_DAY", label = "Cinema Glass Day", light = true, background = c(0xFFF0F3FA), surface = c(0xFFF6F8FF), card = c(0xCBFFFFFF),
+    accent = c(0xFF0063C6), wallpaper = listOf(c(0xFFF0F3FA), c(0xFFF0F3FA), c(0xFFEBEFF8)), glows = listOf(g(0.62f, -0.01f, 0.5f, 0xFFC6DCFF)),
+    glassTint = c(0xAEF5F7FA), menu = c(0xFFF6F8FF), rimStrength = 1f, glassFallback = c(0xFFF6F8FF),
+    accentFill = c(0xBAFFFFFF), panelFill = c(0xCBFFFFFF), ink = c(0xFF12151D), inkSecondary = c(0xFF525965), lensTintAlpha = 0.68f,
+)
+
+/**
  * Pixallery's themes (owner, 2026-12-15: "take all themes from pixallery", "remove aurora theme"): six families, each
  * a day and a night look, every one of them glass. Liquid Glass first, and for everyone who hasn't picked one.
+ * Cinema Glass is the seventh, added beside them: nothing about the six changed.
  */
 val themeFamilies: List<ThemeFamily> = listOf(
     ThemeFamily(
@@ -250,6 +284,11 @@ val themeFamilies: List<ThemeFamily> = listOf(
             glassFallback = c(0xFF1C1C1E), accentFill = c(0xF72C2C2E), panelFill = c(0xF217171A),
             ink = Color.White, inkSecondary = c(0xFFEBEBF5),
         ),
+    ),
+    ThemeFamily(
+        "CINEMA_GLASS", "Cinema Glass", "A cinema's dark at night, cool white by day. Glass that bends your covers and lights up under your finger, and a bar you can slide across",
+        CINEMA_GLASS_DAY,
+        CINEMA_GLASS_NIGHT,
     ),
 ).map { family -> family.copy(day = family.day.copy(description = family.description), night = family.night.copy(description = family.description)) }
 
@@ -624,9 +663,16 @@ private fun LookPreview(look: LibraryTheme, modifier: Modifier) {
 private fun ThemeSwatchRow(families: List<ThemeFamily>, selected: String, onSelect: (String) -> Unit) {
     val ring = MaterialTheme.colorScheme.onSurface
     val tile = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
-    // Scrolls sideways on narrow phones instead of squeezing the tiles.
+    // Scrolls sideways on narrow phones instead of squeezing the tiles, and opens with the chosen tile in view (the
+    // tile before it peeks in, so it is plain there are more to the left).
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    val step = with(androidx.compose.ui.platform.LocalDensity.current) { 94.dp.roundToPx() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val chosen = families.indexOfFirst { it.key == selected }
+        if (chosen > 0) scroll.scrollTo((chosen * step - step / 2).coerceAtLeast(0))
+    }
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().horizontalScroll(scroll).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         families.forEach { family ->

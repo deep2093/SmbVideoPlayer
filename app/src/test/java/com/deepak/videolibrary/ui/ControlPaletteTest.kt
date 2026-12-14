@@ -13,7 +13,7 @@ import org.junit.Test
  * the opposite shade of the page, so it never depends on a theme's accent; a switch is green when on and grey when off.
  */
 class ControlPaletteTest {
-    /** All 12 looks, each with glass Clear, glass Tinted and the glass effect off. */
+    /** All 14 looks, each with glass Clear, glass Tinted and the glass effect off. */
     private val variants: List<Pair<String, LibraryTheme>> = libraryThemes.flatMap { look ->
         listOf(
             "${look.id} clear" to glassLook(look, glassOn = true, tinted = false),
@@ -23,7 +23,7 @@ class ControlPaletteTest {
     }
 
     @Test fun everyLookIsChecked() {
-        assertEquals(36, variants.size)
+        assertEquals(42, variants.size)
     }
 
     @Test fun theChosenPartStandsOutFromTheOthersInEveryLook() {
