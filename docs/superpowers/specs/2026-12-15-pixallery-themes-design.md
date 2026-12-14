@@ -40,8 +40,9 @@ mostly a port of Pixallery's newer values and rules onto SkyWing's `LibraryTheme
 ## Glass, in every theme
 
 - **Glass effect** switch (on by default). Off: solid bars, menus and panels, no blur.
-- **Clear / Tinted** (two-part switch) for every theme, shown while glass is on. Tinted: the theme's calm frost (words
-  read over any cover). Clear: a thin film, more see-through. Default Tinted (my call: readable first).
+- **Clear / Tinted** (two-part switch) for every theme, shown while glass is on, as Pixallery does it: Clear is the
+  theme's own see-through glass (default); Tinted puts a thick frost of the theme's colour under the bars' words (90%),
+  readable over any cover. On Liquid Glass and Clear Glass it changes the film over the lens bars the same way.
 - **The bottom bar blurs what scrolls under it whenever glass is on**, in every theme. Liquid Glass and Clear Glass keep
   their bending lens edges on Android 13+ and blur as well. The top bars sit above the page (nothing scrolls under
   them), so there is nothing for them to blur; they stay as they are.
@@ -50,8 +51,8 @@ mostly a port of Pixallery's newer values and rules onto SkyWing's `LibraryTheme
 
 ## The shrinking bottom bar, in every theme
 
-- Scrolling down a library page shrinks the bottom bar to one pill: the page you are on. Scrolling up or tapping the
-  pill brings the whole bar back. A switch in Look & layout, **Shrink the bottom bar while scrolling**, on by default.
+- Scrolling down a library page shrinks the bottom bar to one pill: the page you are on. Scrolling up, tapping the
+  pill or opening any other page (a section, a folder, a Folders tab, Downloads) brings the whole bar back. A switch in Look & layout, **Shrink the bottom bar while scrolling**, on by default.
 - Pixallery also shows a Search circle beside the pill; SkyWing's search lives in each page's top bar, which stays on
   screen, so no Search circle (my call).
 

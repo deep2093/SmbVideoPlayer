@@ -120,7 +120,7 @@ fun Modifier.glassChrome(shape: Shape, hazeState: HazeState?, elevation: Dp = 16
         .shadow(elevation, shape, ambientColor = shadowColor, spotColor = shadowColor)
         .clip(shape)
         // Always in place when a lens exists (it only draws while active), so switching it on needs no re-attach.
-        .then(if (lens != null) lens.lens(shape, theme.glassTint.copy(alpha = LENS_TINT_ALPHA), lensActive) else Modifier)
+        .then(if (lens != null) lens.lens(shape, lensTint(theme), lensActive) else Modifier)
         .then(
             when {
                 lensActive -> Modifier
@@ -211,7 +211,10 @@ fun DepthText(
 }
 
 /** Lens glass is more see-through than the normal blur; labels lean on the soft shadow under them. */
-private const val LENS_TINT_ALPHA = 0.42f
+internal const val LENS_TINT_ALPHA = 0.42f
+
+/** The film over a lens bar: a light one in Clear, the theme's thick frost in Tinted. */
+internal fun lensTint(theme: LibraryTheme): Color = if (theme.tinted) theme.glassTint else theme.glassTint.copy(alpha = LENS_TINT_ALPHA)
 
 /**
  * Lens glass (Pixallery, Android 13+): the content behind a floating bar is recorded once, and the bar draws it bent like

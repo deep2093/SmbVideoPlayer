@@ -87,6 +87,8 @@ data class LibraryTheme(
     val lustre: List<Color>? = null,
     /** Liquid Glass and Clear Glass: bars bend what's behind them at their edges (Android 13+), as well as blurring it. */
     val lens: Boolean = false,
+    /** Glass set to Tinted: the bars carry a thick frost (see [glassLook]). */
+    val tinted: Boolean = false,
 )
 
 /** What a selected pill, button or tick is filled with: the frosted film where the theme has one, else the accent. */
@@ -363,17 +365,13 @@ private fun rememberThemeChoice(): State<String> = rememberAppearanceValue("them
 private fun rememberThemeMode(): State<ThemeMode> =
     rememberAppearanceValue("theme_mode") { saved -> ThemeMode.entries.firstOrNull { it.name == saved } ?: ThemeMode.SYSTEM }
 
-/** How see-through glass is made in Clear: the films over bars and panels keep this share of their colour. */
-internal const val CLEAR_FILM = 0.45f
-
-/** A look with the glass effect off (solid bars and panels) or in Clear (thinner films); Tinted is the look itself. */
-internal fun glassLook(look: LibraryTheme, glassOn: Boolean, clear: Boolean): LibraryTheme = when {
+/**
+ * A look with the glass effect off (solid bars and panels) or Tinted (Pixallery: a thick frost of the theme's own colour
+ * under the bars' words, readable over any cover); Clear is the look itself, its see-through glass as designed.
+ */
+internal fun glassLook(look: LibraryTheme, glassOn: Boolean, tinted: Boolean): LibraryTheme = when {
     !glassOn -> look.copy(card = look.menu, surface = look.menu, glassTint = look.menu, reduceTransparency = true, panelFill = null)
-    clear -> look.copy(
-        glassTint = look.glassTint.copy(alpha = look.glassTint.alpha * CLEAR_FILM),
-        panelFill = look.panelFill?.let { it.copy(alpha = it.alpha * CLEAR_FILM) },
-        card = look.card.copy(alpha = look.card.alpha * CLEAR_FILM),
-    )
+    tinted -> look.copy(glassTint = look.glassFallback.copy(alpha = maxOf(0.9f, look.glassTint.alpha)), tinted = true)
     else -> look
 }
 
@@ -398,7 +396,7 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
     val mode by rememberThemeMode()
     // "Glass effect" off (stored under its old name, Reduce transparency): solid bars and panels, no blur.
     val reduceTransparency by rememberAppearanceFlag("reduce_transparency")
-    val clear by rememberAppearanceFlag("glass_clear")
+    val tinted by rememberAppearanceFlag("glass_tinted")
     val selected = lookFor(choice, mode, androidx.compose.foundation.isSystemInDarkTheme())
     val glassSettings = GlassSettings(
         glassOn = !reduceTransparency,
@@ -406,7 +404,7 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
         // Liquid Glass and Clear Glass: bars bend what's behind them at their edges (Android 13+), and blur it too.
         lensOn = !reduceTransparency && selected.lens && android.os.Build.VERSION.SDK_INT >= 33,
     )
-    val chosen = glassLook(selected, glassOn = !reduceTransparency, clear = clear)
+    val chosen = glassLook(selected, glassOn = !reduceTransparency, tinted = tinted)
     // Adaptive themes: colours follow the covers on screen, and so does the accent.
     val adaptiveStyle = chosen.adaptive
     val adaptiveColors = if (adaptiveStyle != null) rememberAdaptiveColors(adaptiveStyle) else null
@@ -561,7 +559,7 @@ internal fun ThemeSettings() {
     val choice by rememberThemeChoice()
     val mode by rememberThemeMode()
     val reduceTransparency by rememberAppearanceFlag("reduce_transparency")
-    val clear by rememberAppearanceFlag("glass_clear")
+    val tinted by rememberAppearanceFlag("glass_tinted")
     val current = themeFamilies.first { it.key == choice }
     val haptics = rememberHaptics()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -584,10 +582,10 @@ internal fun ThemeSettings() {
                     prefs.edit().putBoolean("reduce_transparency", !on).apply()
                 }, modifier = Modifier.semantics { contentDescription = "Glass effect" })
             }
-            // Clear or Tinted (Pixallery's Clear Glass choice, in every theme): a thin film, or the theme's frost.
+            // Clear or Tinted (Pixallery's Clear Glass choice, in every theme): the theme's see-through glass, or a thick frost.
             if (!reduceTransparency) {
                 Spacer(Modifier.height(8.dp))
-                TwoWayChoice(listOf("Clear", "Tinted"), if (clear) 0 else 1) { i -> prefs.edit().putBoolean("glass_clear", i == 0).apply() }
+                TwoWayChoice(listOf("Clear", "Tinted"), if (tinted) 1 else 0) { i -> prefs.edit().putBoolean("glass_tinted", i == 1).apply() }
             }
         }
         val barShrinks by rememberBarShrinkSetting()

@@ -241,7 +241,8 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
     val barShrink = androidx.compose.runtime.remember { BarShrink(barShrinkDistance) }
     val barShrinkOn = rememberBarShrinkSetting().value
     androidx.compose.runtime.SideEffect { barShrink.enabled = barShrinkOn }
-    androidx.compose.runtime.LaunchedEffect(tab) { barShrink.expand() }
+    // Any other page (a section, a folder, a Folders tab, Downloads) starts with the whole bar.
+    androidx.compose.runtime.LaunchedEffect(tab, folderDetails, vm.downloadsOpen, vm.foldersTab) { barShrink.expand() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val tabletLayout = maxWidth >= 700.dp
         val useDock = floating || (glassTheme && !tabletLayout)
