@@ -215,7 +215,7 @@ private const val LENS_TINT_ALPHA = 0.42f
 
 /**
  * Lens glass (Pixallery, Android 13+): the content behind a floating bar is recorded once, and the bar draws it bent like
- * the thick edge of a piece of glass, with a light blur, instead of only blurring it.
+ * the thick edge of a piece of glass, blurred as much as the theme's other glass.
  */
 interface SkyWingLensGlass {
     /** On the content that scrolls behind the bar. Stays attached; only records while [active]. */
@@ -253,7 +253,10 @@ private class AndroidLensGlass(private val sourceLayer: GraphicsLayer) : SkyWing
         val effectLayer = rememberGraphicsLayer()
         val shader = remember { RuntimeShader(LENS_SHADER) }
         var barOrigin by remember { mutableStateOf(Offset.Zero) }
-        val applied = remember { FloatArray(3) { -1f } }
+        val applied = remember { FloatArray(4) { -1f } }
+        // The bar blurs what's behind it as much as the other themes' bars do (owner, 2026-12-15: "make blur toolbar
+        // when glass effects on"); the lens still bends it at the edges.
+        val blurPx = with(androidx.compose.ui.platform.LocalDensity.current) { LocalLibraryTheme.current.blurRadius.toPx() }.coerceAtLeast(1f)
         return Modifier
             .onGloballyPositioned {
                 val o = it.positionInRoot()
@@ -266,17 +269,18 @@ private class AndroidLensGlass(private val sourceLayer: GraphicsLayer) : SkyWing
                 }
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val radius = if (outline is Outline.Rounded) outline.roundRect.topLeftCornerRadius.x else 0f
-                if (applied[0] != size.width || applied[1] != size.height || applied[2] != radius) {
+                if (applied[0] != size.width || applied[1] != size.height || applied[2] != radius || applied[3] != blurPx) {
                     shader.setFloatUniform("size", size.width, size.height)
                     shader.setFloatUniform("radius", radius)
                     shader.setFloatUniform("bevel", minOf(size.height * 0.5f, 36.dp.toPx()))
                     effectLayer.renderEffect = RenderEffect.createChainEffect(
                         RenderEffect.createRuntimeShaderEffect(shader, "content"),
-                        RenderEffect.createBlurEffect(6f, 6f, Shader.TileMode.CLAMP),
+                        RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP),
                     ).asComposeRenderEffect()
                     applied[0] = size.width
                     applied[1] = size.height
                     applied[2] = radius
+                    applied[3] = blurPx
                 }
                 effectLayer.record {
                     translate(sourceOrigin.x - barOrigin.x, sourceOrigin.y - barOrigin.y) { drawLayer(sourceLayer) }
