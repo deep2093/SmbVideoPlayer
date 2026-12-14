@@ -561,40 +561,43 @@ internal fun ThemeSettings() {
     val tinted by rememberAppearanceFlag("glass_tinted")
     val current = themeFamilies.first { it.key == choice }
     val haptics = rememberHaptics()
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsStaticCard("Theme") {
-            Text(current.label, style = MaterialTheme.typography.titleMedium)
-            Text(current.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(8.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsGroup(footer = current.description, divided = false) {
+            Text(current.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
             ThemeSwatchRow(themeFamilies, choice) { key -> haptics.tick(); prefs.edit().putString("theme", key).apply() }
-            Spacer(Modifier.height(8.dp))
+        }
+        SettingsGroup {
             // Day or night (Pixallery): as the phone, or always one.
-            SkyChoice(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(mode)) { i ->
+            RowPick("Appearance", ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(mode)) { i ->
                 prefs.edit().putString("theme_mode", ThemeMode.entries[i].name).apply()
             }
         }
-        SettingsStaticCard("Glass") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("Glass effect", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                SkySwitch(checked = !reduceTransparency, onCheckedChange = { on ->
-                    prefs.edit().putBoolean("reduce_transparency", !on).apply()
-                }, modifier = Modifier.semantics { contentDescription = "Glass effect" })
-            }
+        SettingsGroup("Glass") {
+            SwitchRow("Glass effect", null, !reduceTransparency) { on -> prefs.edit().putBoolean("reduce_transparency", !on).apply() }
             // Clear or Tinted (Pixallery's Clear Glass choice, in every theme): the theme's see-through glass, or a thick frost.
             if (!reduceTransparency) {
-                Spacer(Modifier.height(8.dp))
-                SkyChoice(listOf("Clear", "Tinted"), if (tinted) 1 else 0) { i -> prefs.edit().putBoolean("glass_tinted", i == 1).apply() }
+                RowPick("Glass style", listOf("Clear", "Tinted"), if (tinted) 1 else 0) { i -> prefs.edit().putBoolean("glass_tinted", i == 1).apply() }
             }
         }
         val barShrinks by rememberBarShrinkSetting()
-        SettingsStaticCard("Bottom bar") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("Shrink while scrolling", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                SkySwitch(checked = barShrinks, onCheckedChange = { on -> prefs.edit().putBoolean("bar_shrink", on).apply() },
-                    modifier = Modifier.semantics { contentDescription = "Shrink the bottom bar while scrolling" })
-            }
+        SettingsGroup("Bottom bar") {
+            SwitchRow("Shrink bar while scrolling", null, barShrinks) { on -> prefs.edit().putBoolean("bar_shrink", on).apply() }
         }
     }
+}
+
+/** The theme and its look in a few words, for the Theme row on the Settings list: "Liquid Glass · Night". */
+@Composable
+internal fun themeSummary(): String {
+    val choice by rememberThemeChoice()
+    val mode by rememberThemeMode()
+    val family = themeFamilies.firstOrNull { it.key == choice }?.label ?: return ""
+    val night = when (mode) {
+        ThemeMode.DAY -> false
+        ThemeMode.NIGHT -> true
+        ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
+    }
+    return "$family · ${if (night) "Night" else "Day"}"
 }
 
 /** One half of a theme tile: the look's page with a small card of its words and its chosen-item film. */

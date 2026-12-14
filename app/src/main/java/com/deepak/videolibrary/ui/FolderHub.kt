@@ -270,19 +270,13 @@ object FolderSections {
 }
 
 /**
- * Settings › Appearance: which Folders tabs show and in what order. Untick a tab to hide it (one always stays);
- * the arrows move a tab left or right.
+ * Settings › Layout: which Folders tabs show and in what order, one row per tab. Untick a tab to hide it (one always
+ * stays); the arrows move a tab left or right. The group around the rows gives the heading and the help.
  */
 @Composable
 internal fun FolderTabsSetting(vm: LibraryViewModel) {
     val shown = vm.folderSections
     val rows = FolderSections.arranged(shown)
-    Text("Folders tabs", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "Choose which tabs Folders shows and their order. At least one stays on.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
     rows.forEach { section ->
         val on = section in shown
         val at = shown.indexOf(section)

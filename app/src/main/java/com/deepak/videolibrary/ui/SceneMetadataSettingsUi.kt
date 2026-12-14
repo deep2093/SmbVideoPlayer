@@ -1,15 +1,13 @@
 package com.deepak.videolibrary.ui
 
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -27,7 +25,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deepak.videolibrary.ServiceLocator
@@ -73,8 +70,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
 /**
- * Settings > Artwork, one sub-page at a time ([part]): "online" (matching on/off, provider, keys), "artwork" (the posters
- * and portraits switches), "advanced" (methods, recheck, clearing) and "review". Dialogs are shared by all parts.
+ * The rows of Settings > Artwork and Settings > Online matching, one part of a page at a time ([part]): "artwork" (what
+ * is shown, and the way to the review page), "movies" and "portraits" (the kinds of folder that get them), "review",
+ * "online" (the switch, providers, keys, network), "advanced" (methods, recheck, clearing) and "matching" ("online"
+ * then "advanced" in one call, for the Online matching page). The consent dialogs are shared by all parts.
  */
 @Composable
 internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: (VideoEntity) -> Unit = {}, part: String = "online") {
@@ -85,191 +84,200 @@ internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: 
     val options by prefs.settings.collectAsStateWithLifecycle()
     val keyRevision by vm.providerKeyRevision.collectAsStateWithLifecycle()
     var consentOpen by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf<String?>(null) }
-    var clearPrompt by remember { mutableStateOf<String?>(null) }
+    var recheckStatus by remember { mutableStateOf<String?>(null) }
+    var clearStatus by remember { mutableStateOf<String?>(null) }
+    var keySheet by remember { mutableStateOf<String?>(null) }
+    var addressSheet by remember { mutableStateOf(false) }
     val actionScope = rememberCoroutineScope()
 
     val artwork by vm.artworkSettings.collectAsStateWithLifecycle()
     var portraitConsent by remember { mutableStateOf(false) }
     var pendingPortraitSection by remember { mutableStateOf<String?>(null) }
-    MetadataPanel(part == "online", "Matching") {
-        SwitchRow(
-            "Match online",
-            "Names and fingerprints only. Never paths or passwords.",
-            options.enabled && options.allowedOnlineLookup,
-        ) { on ->
-            if (on) consentOpen = true
-            else {
-                prefs.update { it.copy(enabled = false, allowedOnlineLookup = false) }
-                SceneMetadataWorker.cancel(context, service.libraryId)
-            }
-        }
-        SettingsDivider()
-        SettingsLabel("Try first for portraits")
-        SkyChoice(listOf("ThePornDB", "StashDB"),
-            if (options.primary == SceneMetadataSettings.TPDB) 0 else 1) { index ->
-            prefs.update { it.copy(primary = if (index == 0) SceneMetadataSettings.TPDB else SceneMetadataSettings.STASHDB) }
-        }
-        SettingsDivider()
-        SettingsLabel("Provider keys")
-        if (service.server != null) {
-            // While attached, the server asks the providers with its own keys (Phase 3B, D-110).
-            Text(
-                "While this library uses SkyWing Server, the provider keys are on the server's admin page (Settings > SkyWing Server).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            SceneKeyEntry(vm, SceneMetadataSettings.STASHDB, "StashDB", keyRevision)
-            SceneKeyEntry(vm, SceneMetadataSettings.TPDB, "ThePornDB", keyRevision)
-        }
-        Text("Stored encrypted on this phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    // Posters and portraits all need Match online; portraits also need their own permission.
+    val online = options.enabled && options.allowedOnlineLookup
+    val portraitsOn = artwork.enabled && artwork.adultConsent && artwork.portraitsOnFolders
+    val showOnline = part == "online" || part == "matching"
+    val showAdvanced = part == "advanced" || part == "matching"
 
-    // One place for every automatic picture, each with a one-line note (details live in the consent pop-ups).
-    MetadataPanel(part == "artwork", "Automatic artwork") {
-        val online = options.enabled && options.allowedOnlineLookup
-        // All three need Match online, so the note sits at the top and the switches grey out while it's off.
-        if (!online) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Turn on Match online first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                TextButton(onClick = { vm.ui.settingsSection = "Artwork/Online" }) { Text("Online matching") }
+    // Artwork page: one place for every automatic picture, and the way to what waits for review.
+    if (part == "artwork") {
+        SettingsGroup("Show", footer = if (online) null else "Posters and portraits need online matching.") {
+            SwitchRow("Scene posters on videos", null, options.videoPosters, enabled = online) { on ->
+                prefs.update { it.copy(videoPosters = on) }
+                if (on) ScenePosterWorker.enqueue(context, service.libraryId)
             }
-            SettingsDivider()
+            // Movie posters and portraits go on folders: each opens a page to choose the kinds of folder (4 Nov 2026).
+            RowGo("Movie posters", value = sectionSummary(options.movieSections), enabled = online) {
+                vm.ui.settingsSection = "Artwork/Movies"
+            }
+            RowGo("Performer portraits", value = sectionSummary(if (portraitsOn) options.portraitSections else emptySet()), enabled = online) {
+                vm.ui.settingsSection = "Artwork/Portraits"
+            }
+            if (!online) RowGo("Online matching", value = "Off") { vm.ui.settingsSection = "Matching" }
         }
-        SwitchRow("Scene posters", "On videos", options.videoPosters, enabled = online) { on ->
-            prefs.update { it.copy(videoPosters = on) }; if (on) ScenePosterWorker.enqueue(context, service.libraryId)
-        }
-        SettingsDivider()
-        // Movie posters and portraits go on folders: each opens a page to choose the folder sections (4 Nov 2026).
-        val portraitsOn = artwork.enabled && artwork.adultConsent && artwork.portraitsOnFolders
-        SectionsRow("Movie posters", sectionSummary(options.movieSections), online) {
-            vm.ui.settingsSection = "Artwork/Automatic/Movies"
-        }
-        SettingsDivider()
-        SectionsRow("Performer portraits", sectionSummary(if (portraitsOn) options.portraitSections else emptySet()), online) {
-            vm.ui.settingsSection = "Artwork/Automatic/Portraits"
+        val waiting = rememberReviewWaiting(vm).total
+        SettingsGroup {
+            RowGo("Review matches", value = if (waiting > 0) "$waiting waiting" else "None") { vm.ui.settingsSection = "Artwork/Review" }
         }
     }
 
-    MetadataPanel(part == "movies", "Show movie posters in") {
-        val online = options.enabled && options.allowedOnlineLookup
-        if (!online) Text("Turn on Match online first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FOLDER_SECTIONS.forEachIndexed { index, (section, label, note) ->
-            if (index > 0) SettingsDivider()
-            SwitchRow(label, note, section in options.movieSections, enabled = online) { on ->
-                prefs.update { it.copy(movieSections = if (on) it.movieSections + section else it.movieSections - section) }
-                if (on) com.deepak.videolibrary.artwork.MoviePosterWorker.enqueue(context, service.libraryId)
-            }
-        }
-        Text("Found by the folder's name, then its videos' names.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-
-    MetadataPanel(part == "portraits", "Show performer portraits in") {
-        val online = options.enabled && options.allowedOnlineLookup
-        val portraitsOn = artwork.enabled && artwork.adultConsent && artwork.portraitsOnFolders
-        if (!online) Text("Turn on Match online first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FOLDER_SECTIONS.forEachIndexed { index, (section, label, note) ->
-            if (index > 0) SettingsDivider()
-            SwitchRow(label, note, portraitsOn && section in options.portraitSections, enabled = online) { on ->
-                if (on) {
-                    if (!artwork.adultConsent) {
-                        // Asked once; the section is turned on when you allow it.
-                        pendingPortraitSection = section
-                        portraitConsent = true
-                    } else {
-                        prefs.update { it.copy(portraitSections = (if (portraitsOn) it.portraitSections else emptySet()) + section) }
-                        vm.updateArtwork { it.copy(enabled = true, portraitsOnFolders = true, portraitsOnVideos = false) }
-                    }
-                } else {
-                    val left = options.portraitSections - section
-                    prefs.update { it.copy(portraitSections = left) }
-                    if (left.isEmpty()) vm.updateArtwork { it.copy(portraitsOnFolders = false) }
+    if (part == "movies") {
+        SettingsGroup(
+            "Movie posters on folders",
+            footer = "Show them on these kinds of folder. " +
+                if (online) "Found by the folder's name, then its videos' names." else "Turn on Match online first.",
+        ) {
+            FOLDER_SECTIONS.forEach { (section, label, note) ->
+                SwitchRow(label, note, section in options.movieSections, enabled = online) { on ->
+                    prefs.update { it.copy(movieSections = if (on) it.movieSections + section else it.movieSections - section) }
+                    if (on) com.deepak.videolibrary.artwork.MoviePosterWorker.enqueue(context, service.libraryId)
                 }
             }
         }
-        Text("Found by the folder's name, for folders named after a person.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
-    MetadataPanel(part == "advanced", "Matching methods") {
-        SwitchRow("File name only", "Lets the drive sleep. Less exact.", options.nameOnly) { enabled ->
-            prefs.update { old -> old.copy(nameOnly = enabled) }
+    if (part == "portraits") {
+        SettingsGroup(
+            "Performer portraits on folders",
+            footer = "Show them on these kinds of folder. " +
+                if (online) "Found by the folder's name, for folders named after a person." else "Turn on Match online first.",
+        ) {
+            FOLDER_SECTIONS.forEach { (section, label, note) ->
+                SwitchRow(label, note, portraitsOn && section in options.portraitSections, enabled = online) { on ->
+                    if (on) {
+                        if (!artwork.adultConsent) {
+                            // Asked once; the section is turned on when you allow it.
+                            pendingPortraitSection = section
+                            portraitConsent = true
+                        } else {
+                            prefs.update { it.copy(portraitSections = (if (portraitsOn) it.portraitSections else emptySet()) + section) }
+                            vm.updateArtwork { it.copy(enabled = true, portraitsOnFolders = true, portraitsOnVideos = false) }
+                        }
+                    } else {
+                        val left = options.portraitSections - section
+                        prefs.update { it.copy(portraitSections = left) }
+                        if (left.isEmpty()) vm.updateArtwork { it.copy(portraitsOnFolders = false) }
+                    }
+                }
+            }
         }
-        SwitchRow("Video pHash", "Experimental, slower. Always reviewed.", options.phash) { enabled ->
-            prefs.update { old -> old.copy(phash = enabled) }
+    }
+
+    // The review window itself is shown by MatchReviewPrompt at the top of the app, so its pop-up and this row open
+    // the same one.
+    if (part == "review") {
+        val waiting = rememberReviewWaiting(vm)
+        val unclear = waiting.scenes + waiting.movies
+        SettingsGroup(footer = "Matches that weren't clear enough to apply.") {
+            RowGo("Scene and poster matches", value = if (unclear > 0) "$unclear waiting" else "None") { vm.ui.reviewRequest++ }
         }
-        OutlinedButton(
-            onClick = {
+    }
+
+    if (showOnline) {
+        SettingsGroup(
+            footer = "Sends cleaned video and folder names, and file fingerprints, to ThePornDB and StashDB. " +
+                "Your drive address, sign-in and full file paths are never sent.",
+        ) {
+            SwitchRow("Match online", "Finds scenes, posters and portraits", online) { on ->
+                if (on) consentOpen = true
+                else {
+                    prefs.update { it.copy(enabled = false, allowedOnlineLookup = false) }
+                    SceneMetadataWorker.cancel(context, service.libraryId)
+                }
+            }
+        }
+        // While attached, the server asks the providers with its own keys (Phase 3B, D-110): they are set on the
+        // SkyWing Server page, after the admin password.
+        val attached = service.server != null
+        SettingsGroup(
+            "Providers",
+            footer = if (attached) "While this library uses SkyWing Server, the server looks things up with its own keys. Set them in Settings > SkyWing Server."
+                else "Keys are stored encrypted on this phone.",
+        ) {
+            RowPick(
+                "Try first", listOf("ThePornDB", "StashDB"), if (options.primary == SceneMetadataSettings.TPDB) 0 else 1,
+                note = "For performer portraits. Scenes and posters use ThePornDB only.",
+            ) { index ->
+                prefs.update { it.copy(primary = if (index == 0) SceneMetadataSettings.TPDB else SceneMetadataSettings.STASHDB) }
+            }
+            if (!attached) {
+                ProviderKeyRow(vm, SceneMetadataSettings.STASHDB, keyRevision) { keySheet = SceneMetadataSettings.STASHDB }
+                ProviderKeyRow(vm, SceneMetadataSettings.TPDB, keyRevision) { keySheet = SceneMetadataSettings.TPDB }
+            }
+            RowGo(
+                "StashDB address",
+                value = if (artwork.customEndpoints[com.deepak.videolibrary.artwork.ProviderIds.STASH_DB].isNullOrBlank()) "Default" else "Custom",
+                note = "For performer portraits",
+            ) { addressSheet = true }
+        }
+        ArtworkNetworkGroup(vm)
+        keySheet?.let { provider -> ProviderKeySheet(vm, provider, keyRevision) { keySheet = null } }
+        if (addressSheet) StashDbAddressSheet(vm) { addressSheet = false }
+    }
+
+    if (showAdvanced) {
+        SettingsGroup("Matching methods") {
+            SwitchRow("File name only", "Reads nothing from the drive. Less exact.", options.nameOnly) { on ->
+                prefs.update { old -> old.copy(nameOnly = on) }
+            }
+            SwitchRow(
+                "Video fingerprint",
+                if (options.nameOnly) "Not used while File name only is on." else "Experimental, slower. Always reviewed.",
+                options.phash,
+            ) { on ->
+                prefs.update { old -> old.copy(phash = on) }
+            }
+        }
+        SettingsGroup(footer = recheckStatus) {
+            RowDo(
+                "Recheck unmatched videos", note = "Looks them up again, including the ones waiting for review.",
+                enabled = options.allowedOnlineLookup,
+            ) {
                 val count = service.sceneMetadataStore.retryUnresolved()
                 SceneMetadataWorker.enqueue(context, service.libraryId, manual = true)
-                status = "Rechecking " + count + " unresolved entries."
-            },
-            enabled = options.allowedOnlineLookup,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Recheck unconfirmed") }
-    }
-    MetadataPanel(part == "advanced", "Clear saved results") {
-        Text("Only SkyWing's own data. Your videos and chosen covers stay.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedButton(onClick = { clearPrompt = "scene" }, modifier = Modifier.fillMaxWidth()) {
-            Text("Clear scene matches…")
+                recheckStatus = "Cleared $count earlier results. Rechecking now."
+            }
         }
-        OutlinedButton(onClick = { clearPrompt = "poster" }, modifier = Modifier.fillMaxWidth()) {
-            Text("Clear downloaded scene posters…")
-        }
-        OutlinedButton(onClick = { clearPrompt = "portrait" }, modifier = Modifier.fillMaxWidth()) {
-            Text("Clear fetched performer portraits…")
-        }
-        status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    }
-
-    if (part == "review") MetadataPanel(true, "Scenes & movie posters") {
-        Text("Matches that weren't clear enough to apply.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedButton(onClick = { vm.ui.reviewRequest++ }, modifier = Modifier.fillMaxWidth()) { Text("Review matches") }
-    }
-
-    if (clearPrompt != null) {
-        val selected = clearPrompt!!
-        val title = when (selected) {
-            "scene" -> "Clear saved scene matches?"
-            "poster" -> "Clear downloaded scene posters?"
-            else -> "Clear downloaded performer portraits?"
-        }
-        AlertDialog(
-            onDismissRequest = { clearPrompt = null },
-            title = { Text(title) },
-            text = { Text(
-                "This removes only this library's saved " + when (selected) {
-                    "scene" -> "scene identification results and suggestions. They may be looked up again."
-                    "poster" -> "automatic scene posters and approval flags. Confirmed scene metadata stays saved."
-                    else -> "automatically fetched performer portraits. Hand-picked covers remain saved."
-                } + " Nothing on your SMB server is deleted."
-            ) },
-            confirmButton = {
-                TextButton(onClick = {
-                    clearPrompt = null
-                    actionScope.launch {
-                        val amount = when (selected) {
-                            "scene" -> {
-                                SceneMetadataWorker.cancel(context, service.libraryId)
-                                withContext(Dispatchers.IO) { service.sceneMetadataStore.clearMatches() }
-                            }
-                            "poster" -> {
-                                androidx.work.WorkManager.getInstance(context).cancelUniqueWork(
-                                    ScenePosterWorker.workName(service.libraryId)
-                                )
-                                withContext(Dispatchers.IO) { service.scenePosters.clearDownloaded() }
-                            }
-                            else -> {
-                                vm.clearFetchedPortraits()
-                                -1
-                            }
-                        }
-                        status = if (amount >= 0) "Removed $amount saved items." else "Portrait cleanup requested."
+        val clear: (String) -> Unit = { what ->
+            actionScope.launch {
+                val amount = when (what) {
+                    "scene" -> {
+                        SceneMetadataWorker.cancel(context, service.libraryId)
+                        withContext(Dispatchers.IO) { service.sceneMetadataStore.clearMatches() }
                     }
-                }) { Text("Clear saved data") }
-            },
-            dismissButton = { TextButton(onClick = { clearPrompt = null }) { Text("Cancel") } },
-        )
+                    "poster" -> {
+                        androidx.work.WorkManager.getInstance(context).cancelUniqueWork(
+                            ScenePosterWorker.workName(service.libraryId)
+                        )
+                        withContext(Dispatchers.IO) { service.scenePosters.clearDownloaded() }
+                    }
+                    else -> {
+                        vm.clearFetchedPortraits()
+                        -1
+                    }
+                }
+                clearStatus = if (amount >= 0) "Removed $amount saved items." else "Removing the fetched portraits."
+            }
+        }
+        SettingsGroup(
+            footer = listOfNotNull("Only SkyWing's own data. Your videos and the covers you chose stay.", clearStatus).joinToString(" "),
+        ) {
+            RowAsk(
+                "Clear scene matches",
+                question = "Removes this library's saved scene matches, suggestions and rejections. They can be looked up again. Nothing on your drive is deleted.",
+                confirm = "Clear",
+            ) { clear("scene") }
+            RowAsk(
+                "Clear downloaded posters",
+                question = "Removes this library's downloaded scene posters. Scene matches stay saved. Nothing on your drive is deleted.",
+                confirm = "Clear",
+            ) { clear("poster") }
+            RowAsk(
+                "Clear portraits",
+                question = "Removes the performer portraits SkyWing fetched for this library. Covers you picked stay. Nothing on your drive is deleted.",
+                confirm = "Clear",
+            ) { clear("portrait") }
+        }
     }
 
     if (portraitConsent) AlertDialog(
@@ -299,8 +307,6 @@ internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: 
         }) { Text("Allow lookups") } },
         dismissButton = { TextButton(onClick = { consentOpen = false }) { Text("Cancel") } },
     )
-    // The review window itself is shown by MatchReviewPrompt at the top of the app, so the pop-up and this button
-    // open the same one.
 }
 
 /** The folder sections movie posters and portraits can go in: saved id, name, one-line note. */
@@ -314,77 +320,93 @@ private val FOLDER_SECTIONS = listOf(
 private fun sectionSummary(sections: Set<String>): String =
     FOLDER_SECTIONS.filter { it.first in sections }.joinToString(", ") { it.second.substringBefore(' ') }.ifEmpty { "Off" }
 
-/** A row that opens its own page, with what is chosen there underneath. */
-@Composable
-private fun SectionsRow(title: String, summary: String, enabled: Boolean, onOpen: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Choose folders for $title", onClick = onOpen),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.ChevronRight, contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+/** What waits for your choice: scene matches, folder portraits and movie posters. */
+internal data class ReviewWaiting(val scenes: Int, val portraits: Int, val movies: Int) {
+    val total: Int get() = scenes + portraits + movies
 }
 
-/** One flat section of an Artwork sub-page; shown only on its own page ([visible]). */
+/**
+ * The numbers the review pop-up counts (MatchReviewPrompt): this device's own, or while attached the server's, as the
+ * artwork feed last sent them (Phase 3B, D-110). Only counts; nothing is applied or changed here.
+ */
 @Composable
-private fun MetadataPanel(visible: Boolean, title: String, body: @Composable () -> Unit) {
-    if (visible) SettingsStaticCard(title) { body() }
-}
-
-@Composable
-private fun SceneKeyEntry(vm: LibraryViewModel, provider: String, label: String, revision: Int) {
+internal fun rememberReviewWaiting(vm: LibraryViewModel): ReviewWaiting {
     val context = LocalContext.current
     val service = remember(context) { ServiceLocator.get(context) }
+    val changes by service.sceneMetadataStore.revision.collectAsStateWithLifecycle()
+    val portraits by vm.portraitReview.collectAsStateWithLifecycle()
+    val movies by vm.movieReview.collectAsStateWithLifecycle()
+    val countsFlow = remember(vm) { vm.serverReviewCountsFlow() }
+    val server = countsFlow?.collectAsStateWithLifecycle()?.value ?: vm.serverReviewCounts()
+    val attached = server != null
+    val ownScenes by produceState(0, changes, attached) {
+        if (!attached) value = withContext(Dispatchers.IO) { service.sceneMetadataStore.reviewCount() }
+    }
+    return ReviewWaiting(
+        scenes = server?.scenes ?: ownScenes,
+        portraits = server?.portraits ?: portraits.size,
+        movies = server?.movies ?: movies.size,
+    )
+}
+
+private fun providerLabel(provider: String): String = if (provider == SceneMetadataSettings.TPDB) "ThePornDB" else "StashDB"
+
+/** A provider's key row: whether a key is saved (never the key itself), and the way to its sheet. */
+@Composable
+private fun ProviderKeyRow(vm: LibraryViewModel, provider: String, revision: Int, onOpen: () -> Unit) {
+    val saved = remember(provider, revision) { vm.providerHasKey(provider) }
+    RowGo(providerLabel(provider) + " key", value = if (saved) "Key saved" else "Not set", onClick = onOpen)
+}
+
+/** One provider's key: type and save a key, test the saved one, remove it. A saved key is never shown. */
+@Composable
+private fun ProviderKeySheet(vm: LibraryViewModel, provider: String, revision: Int, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val service = remember(context) { ServiceLocator.get(context) }
+    val label = providerLabel(provider)
     var key by remember(provider) { mutableStateOf("") }
     var result by remember(provider) { mutableStateOf<String?>(null) }
     var testing by remember(provider) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val saved = remember(provider, revision) { vm.providerHasKey(provider) }
-    var expanded by remember(provider) { mutableStateOf(false) }
-    androidx.compose.material3.Surface(shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer, border = settingsCardBorder()) {
-        Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { expanded = !expanded }
-            .heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Text(if (saved) "Key saved" else "API key", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            androidx.compose.material3.Icon(
-                if (expanded) androidx.compose.material.icons.Icons.Filled.ExpandMore else androidx.compose.material.icons.Icons.Filled.ChevronRight,
-                contentDescription = if (expanded) "Close $label" else "Open $label")
-        }
-    }
-    if (expanded) {
-        OutlinedTextField(
-            value = key, onValueChange = { key = it }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            label = { Text(if (saved) "Key saved. Type to replace." else "API key") },
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = {
-                if (vm.saveProviderKey(provider, key)) { key = ""; result = "Key saved securely." }
-                else result = "Couldn't save key. Check its format and device Keystore."
-            }, enabled = key.isNotBlank()) { Text("Save key") }
-            TextButton(onClick = {
+    SettingsSheet("$label key", onDismiss, note = if (saved) "A key is saved. Type a new one to replace it." else null) {
+        PasswordPillField(key, { key = it }, "API key", Modifier.fillMaxWidth())
+        Button(
+            onClick = {
+                if (vm.saveProviderKey(provider, key)) {
+                    key = ""
+                    result = "Key saved."
+                } else {
+                    result = "Couldn't save the key. Check it has no spaces and try again."
+                }
+            },
+            enabled = key.isNotBlank(), shape = CircleShape, modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) { Text("Save") }
+        result?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        SettingsRows {
+            RowDo("Test key", note = "Checks the saved key with $label", enabled = saved, busy = testing) {
                 testing = true
                 scope.launch {
                     result = try {
                         val ok = withContext(Dispatchers.IO) { SceneMetadataClient(service.providerKeys).test(provider) }
-                        if (ok) "Connected successfully." else "The provider did not confirm this key."
-                    } catch (e: CancellationException) { throw e
-                    } catch (e: com.deepak.videolibrary.artwork.online.ProviderException) { "Provider error: " + e.failure.message }
-                    catch (_: Exception) { "Connection failed. Check the key, network, and GraphQL provider settings." }
+                        if (ok) "The key works." else "$label did not accept this key."
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: com.deepak.videolibrary.artwork.online.ProviderException) {
+                        "$label: " + e.failure.message
+                    } catch (_: Exception) {
+                        "Couldn't connect. Check the key and your connection."
+                    }
                     testing = false
                 }
-            }, enabled = saved && !testing) { Text(if (testing) "Testing…" else "Test") }
-            if (saved) TextButton(onClick = { vm.clearProviderKey(provider); result = "Key removed." }) { Text("Remove") }
+            }
+            if (saved) {
+                RowDo("Remove key", danger = true) {
+                    vm.clearProviderKey(provider)
+                    result = "Key removed."
+                }
+            }
         }
-        result?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -746,7 +768,7 @@ internal fun SceneMetadataReviewDialog(
                                     searchNote = message
                                 } catch (e: CancellationException) { throw e
                                 } catch (_: Exception) {
-                                    message = "ThePornDB search failed. Check the API key under Scene metadata."
+                                    message = "ThePornDB search failed. Check the ThePornDB key in Settings > Online matching."
                                     searchNote = message
                                 }
                             }

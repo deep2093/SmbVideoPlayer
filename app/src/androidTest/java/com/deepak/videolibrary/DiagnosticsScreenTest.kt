@@ -13,7 +13,7 @@ class DiagnosticsScreenTest {
 
     @Test fun showsTheSwitchAndButtonsWithoutTechnicalFigures() {
         compose.setContent { MaterialTheme { DiagnosticsSettings() } }
-        compose.onNodeWithText("Enable diagnostics").assertExists()
+        compose.onNodeWithText("Record diagnostics").assertExists()
         compose.onNodeWithText("Export report").assertExists()
         compose.onNodeWithText("Java heap", substring = true).assertDoesNotExist()
         compose.onNodeWithText("refresh rate", substring = true).assertDoesNotExist()

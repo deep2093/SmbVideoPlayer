@@ -3,40 +3,25 @@ package com.deepak.videolibrary.ui
 import androidx.compose.ui.res.stringResource
 import com.deepak.videolibrary.R
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,196 +29,289 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deepak.videolibrary.data.ScanErrorEntity
+import com.deepak.videolibrary.data.ScanSessionEntity
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.scan.ScanMode
 import com.deepak.videolibrary.scan.ScanStatus
 
 /**
- * Sync and thumbnails, shown inside Settings: automatic sync status, the library scan with its actions and errors,
- * and thumbnail generation.
+ * Scan and thumbnails, shown inside Settings as groups of rows: the library scan with its state, actions and errors
+ * ([scan]), the automatic refresh line under it ([refresh]), and thumbnail making ([thumbnails]).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SyncAndThumbnailsSettings(vm: LibraryViewModel, scan: Boolean = true, thumbnails: Boolean = true, refresh: Boolean = scan) {
+    if (scan) {
+        // Attached to SkyWing Server: the server's scan instead (doc 06 section 4).
+        val serverContext = LocalContext.current.applicationContext
+        val server = remember { com.deepak.videolibrary.ServiceLocator.get(serverContext).server }
+        if (server != null) ServerScanGroup(vm, server) else LibraryScanGroups(vm)
+        if (refresh) AutomaticSyncSummary()
+    }
+    if (thumbnails) ThumbnailGroup(vm)
+}
+
+private const val MAX_SHOWN_ERRORS = 200
+
+/** The device's own scan: how the library is doing with the one button for it, then the less used actions. */
+@Composable
+private fun LibraryScanGroups(vm: LibraryViewModel) {
     val session by vm.session.collectAsStateWithLifecycle()
     val pending by vm.pendingDirs.collectAsStateWithLifecycle()
     val errors by vm.errors.collectAsStateWithLifecycle()
     val active by vm.scanActive.collectAsStateWithLifecycle()
     val total by vm.videoCount.collectAsStateWithLifecycle()
     val thumbsActive by vm.thumbsActive.collectAsStateWithLifecycle()
+    val busy = active || thumbsActive || vm.artworkMaintenance
+    var confirmEmpty by remember { mutableStateOf(false) }
+    var showErrors by rememberSaveable { mutableStateOf(false) }
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+
+    val s = session
+    // A session still marked running with no scan at work was cut off.
+    val shownStatus = when {
+        s == null -> null
+        s.status == ScanStatus.RUNNING && !active -> ScanStatus.INTERRUPTED
+        else -> s.status
+    }
+    val headline = if (s == null || shownStatus == null) null else scanHeadline(s, shownStatus, active, thumbsActive, total)
+    // Stop ends a scan and thumbnail making alike, so it takes the button while either runs.
+    val working = active || thumbsActive
+
+    SettingsGroup {
+        RowState(
+            title = headline?.title ?: if (active) "Scanning" else "No scan yet",
+            detail = if (headline != null) headline.detail
+            else if (active) null
+            else "Set up the network drive first, then scan.",
+            ok = headline?.ok,
+            action = if (working) stringResource(R.string.ui_stop_9e25347) else "Scan now",
+            actionEnabled = working || !busy,
+            onAction = { if (working) vm.stopScan() else vm.startScan(if (s == null) ScanMode.INITIAL else ScanMode.REFRESH) },
+        )
+        if (active) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (s != null && s.currentDir.isNotEmpty()) {
+                    Text(
+                        "Scanning: ${s.currentDir}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (s != null && s.status == ScanStatus.EMPTY_SOURCE) {
+            RowDo(
+                title = "Remove missing entries",
+                note = "The earlier list was kept in case your drive is unavailable",
+                enabled = !busy,
+                danger = true,
+            ) { confirmEmpty = true }
+        }
+    }
+
+    // Nothing to offer before the first scan: no empty group.
+    val canResume = pending > 0 && !active
+    if (canResume || errors.isNotEmpty() || s != null) SettingsGroup("More") {
+        if (canResume) {
+            RowDo("Resume interrupted scan", enabled = !busy) { vm.startScan(ScanMode.RESUME) }
+        }
+        if (errors.isNotEmpty()) {
+            RowDo("Retry scan errors", note = "Reads the folders that failed again", enabled = !busy) { vm.startScan(ScanMode.RETRY) }
+            RowGo("Scan errors", value = errors.size.toString()) { showErrors = true }
+        }
+        if (s != null) {
+            RowGo("Scan details", value = prettyStatus(shownStatus ?: s.status)) { showDetails = true }
+        }
+    }
+
+    // The sheet goes with its last error, and does not come back by itself with the next one.
+    if (showErrors && errors.isEmpty()) androidx.compose.runtime.SideEffect { showErrors = false }
+    if (showErrors && errors.isNotEmpty()) ScanErrorsSheet(errors) { showErrors = false }
+
+    if (showDetails && s != null) {
+        SettingsSheet("Scan details", onDismiss = { showDetails = false }) {
+            SettingsRows(Modifier.verticalScroll(rememberScrollState())) {
+                RowInfo("Status", prettyStatus(shownStatus ?: s.status))
+                RowInfo("Folders read", s.dirsScanned.toString())
+                RowInfo("Folders waiting", pending.toString())
+                RowInfo("Errors", s.errorCount.toString())
+                RowInfo("Videos found", s.videosFound.toString())
+                RowInfo("In library", total.toString())
+                RowInfo("Finished", s.finishedAt?.let(::shortAgo) ?: "—")
+            }
+        }
+    }
+
+    if (confirmEmpty) {
+        AlertDialog(
+            onDismissRequest = { confirmEmpty = false },
+            title = { Text("Remove missing library entries?") },
+            text = { Text("This clears the retained index and its video assignments. Files on your drive stay untouched. Export your library first if these files may reappear.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    session?.let { vm.confirmEmptyLibrary(it.id) }
+                    confirmEmpty = false
+                }) { Text("Remove entries") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEmpty = false }) { Text("Keep index") } },
+        )
+    }
+}
+
+/** The words and the dot of the scan's state row. */
+private class ScanHeadline(val title: String, val detail: String?, val ok: Boolean?)
+
+private fun scanHeadline(s: ScanSessionEntity, status: String, active: Boolean, thumbsActive: Boolean, total: Int): ScanHeadline {
+    val count = "$total videos"
+    val title = when {
+        active -> "Scanning"
+        status == ScanStatus.INTERRUPTED -> "Scan interrupted"
+        status == ScanStatus.FAILED -> "Scan failed"
+        status == ScanStatus.EMPTY_SOURCE -> "No videos found on the drive"
+        else -> count
+    }
+    val detail = listOfNotNull(
+        if (title == count) null else if (status == ScanStatus.EMPTY_SOURCE) "$count kept" else count,
+        if (active) null else (s.finishedAt?.let { "last scan " + shortAgo(it).lowercase() } ?: "not finished"),
+        if (s.errorCount > 0) (if (s.errorCount == 1) "1 error" else "${s.errorCount} errors") else null,
+        if (thumbsActive && !active) "making thumbnails" else null,
+    ).joinToString(" · ").replaceFirstChar { it.uppercase() }.takeIf { it.isNotEmpty() }
+    val ok: Boolean? = when {
+        active -> null
+        s.errorCount > 0 -> false
+        status == ScanStatus.COMPLETED -> true
+        status == ScanStatus.INTERRUPTED || status == ScanStatus.FAILED ||
+            status == ScanStatus.COMPLETED_WITH_ERRORS || status == ScanStatus.EMPTY_SOURCE -> false
+        else -> null
+    }
+    return ScanHeadline(title, detail, ok)
+}
+
+/** The scan's errors, newest first: the folder or file, then what went wrong. */
+@Composable
+private fun ScanErrorsSheet(errors: List<ScanErrorEntity>, onDismiss: () -> Unit) {
+    val shown = errors.take(MAX_SHOWN_ERRORS)
+    SettingsSheet(
+        "Scan errors",
+        onDismiss = onDismiss,
+        note = if (errors.size > shown.size) "Showing the latest ${shown.size}." else null,
+    ) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+            items(shown, key = { it.id }) { e ->
+                Column(Modifier.padding(vertical = 2.dp)) {
+                    Text(
+                        e.path.ifEmpty { "(connection)" },
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(e.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    HorizontalDivider(Modifier.padding(top = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Thumbnails: how many are ready, the one common action, the failed ones, and the rarely used actions in a sheet. */
+@Composable
+private fun ThumbnailGroup(vm: LibraryViewModel) {
+    val active by vm.scanActive.collectAsStateWithLifecycle()
+    val thumbsActive by vm.thumbsActive.collectAsStateWithLifecycle()
     val thumbsDone by vm.thumbsDone.collectAsStateWithLifecycle()
     val thumbsPending by vm.thumbsPending.collectAsStateWithLifecycle()
     val thumbsFailed by vm.thumbsFailed.collectAsStateWithLifecycle()
     val visibleFailures by vm.visibleFailedThumbnails.collectAsStateWithLifecycle()
     val busy = active || thumbsActive || vm.artworkMaintenance
-    var confirmEmpty by remember { androidx.compose.runtime.mutableStateOf(false) }
-    var scanMenu by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    var showFailures by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    var showErrors by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    var showDetails by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var showFailures by rememberSaveable { mutableStateOf(false) }
+    var showMaintenance by rememberSaveable { mutableStateOf(false) }
+    val all = thumbsDone + thumbsPending + thumbsFailed
 
-    if(confirmEmpty) androidx.compose.material3.AlertDialog(
-        onDismissRequest={confirmEmpty=false},
-        title={Text("Remove missing library entries?")},
-        text={Text("This clears the retained index and its video assignments. Files on your drive stay untouched. Export your library first if these files may reappear.")},
-        confirmButton={TextButton(onClick={session?.let { vm.confirmEmptyLibrary(it.id) };confirmEmpty=false}){Text("Remove entries")}},
-        dismissButton={TextButton(onClick={confirmEmpty=false}){Text("Keep index")}},
-    )
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // ---- Automatic sync ----
-            if (scan && refresh) AutomaticSyncSummary()
+    SettingsGroup("Thumbnails") {
+        RowInfo(
+            "Ready",
+            "$thumbsDone of $all",
+            note = if (thumbsPending > 0 || thumbsFailed > 0) "$thumbsPending waiting · $thumbsFailed failed" else null,
+        )
+        if (busy && thumbsPending > 0) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                FillBar(thumbsDone.toFloat() / all.coerceAtLeast(1), Modifier.fillMaxWidth())
+            }
+        }
+        RowDo(
+            title = "Make missing thumbnails",
+            enabled = !active && !vm.artworkMaintenance && thumbsPending > 0,
+            busy = thumbsActive,
+        ) { vm.startThumbnails() }
+        if (visibleFailures.isNotEmpty()) {
+            RowGo("Failed thumbnails", value = visibleFailures.size.toString()) { showFailures = true }
+        }
+        RowGo("Thumbnail maintenance", value = if (vm.artworkMaintenance) "Clearing…" else "2 actions") { showMaintenance = true }
+    }
 
-            // ---- Library scan: status, numbers, actions ----
-            // Attached to SkyWing Server: the server's scan instead (doc 06 section 4).
-            val serverContext = LocalContext.current.applicationContext
-            val server = remember { com.deepak.videolibrary.ServiceLocator.get(serverContext).server }
-            if (scan && server != null) ServerScanSection(vm, server)
-            if (scan && server == null) run {
-                ScanSection("Library scan") {
-                    val s = session
-                    if (s == null) {
-                        Text(stringResource(R.string.ui_no_scan_has_run_yet_save_your_server_in_se_1e216fb),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        val shownStatus = if (s.status == ScanStatus.RUNNING && !active) "INTERRUPTED" else s.status
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text(
-                                prettyStatus(shownStatus),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = when (shownStatus) {
-                                    ScanStatus.RUNNING -> MaterialTheme.colorScheme.primary
-                                    ScanStatus.FAILED -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (active) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text(
-                            "$total videos · " + (s.finishedAt?.let { "finished " + shortAgo(it).lowercase() } ?: "not finished") +
-                                if (s.errorCount > 0) " · ${s.errorCount} errors" else "",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (s.errorCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        )
-                        TextButton(onClick = { showDetails = !showDetails }) { Text(if (showDetails) "Hide details" else "Details") }
-                        if (showDetails) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ScanStat("Folders", s.dirsScanned.toString(), Modifier.weight(1f))
-                            ScanStat("Waiting", pending.toString(), Modifier.weight(1f))
-                            ScanStat("Errors", s.errorCount.toString(), Modifier.weight(1f), warn = s.errorCount > 0)
-                        }
-                        if (showDetails) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ScanStat("Found", s.videosFound.toString(), Modifier.weight(1f))
-                            ScanStat("In library", total.toString(), Modifier.weight(1f))
-                            ScanStat("Finished", s.finishedAt?.let(::shortAgo) ?: "—", Modifier.weight(1f))
-                        }
-                        if (active && s.currentDir.isNotEmpty()) {
-                            Text(
-                                "Scanning: ${s.currentDir}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    if(s?.status==ScanStatus.EMPTY_SOURCE) {
-                        Text("No videos found. The previous index was kept in case your drive is unavailable.",color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(enabled=!busy,onClick={confirmEmpty=true}){Text("Remove missing entries…")}
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { vm.startScan(if (session == null) ScanMode.INITIAL else ScanMode.REFRESH) }, enabled = !busy) {
-                            Text(if (session == null) "Scan library" else "Refresh library")
-                        }
-                        if (active || thumbsActive) OutlinedButton(onClick = vm::stopScan) { Text(stringResource(R.string.ui_stop_9e25347)) }
-                        Box {
-                            TextButton(onClick = { scanMenu = true }, enabled = !busy) { Text(stringResource(R.string.ui_more_actions_a1e34f9)) }
-                            androidx.compose.material3.DropdownMenu(scanMenu, { scanMenu = false }) {
-                                listOf("Full scan" to ScanMode.INITIAL, "Resume interrupted scan" to ScanMode.RESUME, "Retry scan errors" to ScanMode.RETRY).forEach { (label, mode) ->
-                                    androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { scanMenu = false; vm.startScan(mode) })
-                                }
-                            }
-                        }
-                    }
+    if (showMaintenance) {
+        SettingsSheet("Thumbnail maintenance", onDismiss = { showMaintenance = false }) {
+            SettingsRows {
+                RowDo(
+                    title = stringResource(R.string.ui_retry_failed_7b6ca4d),
+                    note = "Tries again for videos that got no thumbnail",
+                    enabled = !busy && thumbsFailed > 0,
+                ) {
+                    showMaintenance = false
+                    vm.retryFailedThumbnails()
+                }
+                RowDo(
+                    title = if (vm.artworkMaintenance) "Clearing…" else "Clear cache",
+                    note = "Deletes the automatic thumbnails and folder covers on this device. Ones you picked are kept.",
+                    enabled = !busy,
+                    danger = true,
+                    busy = vm.artworkMaintenance,
+                ) {
+                    showMaintenance = false
+                    vm.clearThumbnailCache()
                 }
             }
+        }
+    }
 
-            // ---- Scan errors ----
-            if (scan && server == null && errors.isNotEmpty()) {
-                TextButton(onClick = { showErrors = !showErrors }) { Text(if (showErrors) "Hide scan errors" else "View scan errors (${errors.size})") }
-                if (showErrors) errors.take(MAX_SHOWN_ERRORS).forEach { e ->
-                    Column(Modifier.padding(vertical = 2.dp)) {
-                        Text(
-                            e.path.ifEmpty { "(connection)" },
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(e.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        HorizontalDivider(Modifier.padding(top = 8.dp))
-                    }
-                }
+    if (showFailures && visibleFailures.isEmpty()) androidx.compose.runtime.SideEffect { showFailures = false }
+    if (showFailures && visibleFailures.isNotEmpty()) {
+        SettingsSheet(
+            "Failed thumbnails",
+            onDismiss = { showFailures = false },
+            note = "Tap a name for the reason. The X takes one off this list. No video is deleted.",
+        ) {
+            DismissibleThumbnailFailures(vm, visibleFailures, onLeave = { showFailures = false })
+            RowDo("Clear list", note = "Takes all of them off this list") {
+                vm.dismissThumbnailFailures(visibleFailures.map { it.relativePath })
+                showFailures = false
             }
-
-            // ---- Thumbnails ----
-            if (thumbnails) run {
-                val all = thumbsDone + thumbsPending + thumbsFailed
-                ScanSection("Thumbnails") {
-                    Text(
-                        "$thumbsDone ready · $thumbsPending waiting · $thumbsFailed failed",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (visibleFailures.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    )
-                    if (busy && thumbsPending > 0) {
-                        FillBar(thumbsDone.toFloat() / all.coerceAtLeast(1), Modifier.fillMaxWidth())
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = vm::startThumbnails, enabled = !busy && thumbsPending > 0) { Text(stringResource(R.string.ui_generate_fc45f9b)) }
-                        OutlinedButton(onClick = vm::retryFailedThumbnails, enabled = !busy && thumbsFailed > 0) { Text(stringResource(R.string.ui_retry_failed_7b6ca4d)) }
-                        TextButton(onClick = vm::clearThumbnailCache, enabled = !busy) { Text(if(vm.artworkMaintenance) "Clearing…" else "Clear cache") }
-                    }
-                    if (visibleFailures.isNotEmpty()) {
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            TextButton(onClick = { showFailures = !showFailures }, modifier = Modifier.weight(1f)) {
-                                Text(if (showFailures) "Hide failed thumbnails" else "View failed thumbnails")
-                            }
-                            TextButton(onClick = { vm.dismissThumbnailFailures(visibleFailures.map { it.relativePath }) }) {
-                                Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Clear")
-                            }
-                        }
-                        if (showFailures) DismissibleThumbnailFailures(vm, visibleFailures)
-                    }
-                }
-            }
-
+        }
     }
 }
 
-private const val MAX_SHOWN_ERRORS = 200
-
-/** Failed-thumbnail list with a per-item dismiss button. Dismissing only hides the entry; no video is deleted. */
+/**
+ * Failed-thumbnail list with a per-item dismiss button. Dismissing only hides the entry; no video is deleted.
+ * [onLeave] runs when the list should close because the app is going to the folder.
+ */
 @Composable
-private fun DismissibleThumbnailFailures(vm: LibraryViewModel, failures: List<VideoEntity>) {
+private fun DismissibleThumbnailFailures(vm: LibraryViewModel, failures: List<VideoEntity>, onLeave: () -> Unit) {
     var selected by remember { mutableStateOf<VideoEntity?>(null) }
-    Text("Failed thumbnails (${failures.size})", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "Tap a filename for the reason. Use the X to remove an entry from this list, or Clear to remove all of them.",
-        style = MaterialTheme.typography.bodySmall,
-    )
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
         items(failures, key = { it.id }) { video ->
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { selected = video }, modifier = Modifier.weight(1f)) {
                     Text(video.name, modifier = Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -260,6 +338,7 @@ private fun DismissibleThumbnailFailures(vm: LibraryViewModel, failures: List<Vi
                 TextButton(onClick = {
                     vm.openFailureFolder(video.relativePath)
                     selected = null
+                    onLeave()
                 }) { Text("Open folder in File Explorer") }
             },
             dismissButton = {
@@ -288,71 +367,44 @@ internal fun ScanSection(title: String, content: @Composable androidx.compose.fo
     SettingsStaticCard(title, content)
 }
 
-/** Compact value-over-label tile used for scan and thumbnail counters. */
-@Composable
-private fun ScanStat(label: String, value: String, modifier: Modifier = Modifier, warn: Boolean = false) {
-    Column(
-        modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(14.dp))
-            // Glass themes: a darker inset keeps white numbers and labels readable on the frosted card.
-            .background(
-                if (LocalLibraryTheme.current.light) Color.White.copy(alpha = 0.7f)
-                else if (LocalLibraryTheme.current.glass) Color.Black.copy(alpha = 0.24f)
-                else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Text(
-            value,
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
+/** One line for the refresh the app does by itself, with what it last did and a sentence on when it runs. */
 @Composable
 internal fun AutomaticSyncSummary() {
     val context = LocalContext.current
-    val dao = remember(context) { com.deepak.videolibrary.ServiceLocator.get(context).db.dao() }
+    val services = remember(context) { com.deepak.videolibrary.ServiceLocator.get(context) }
+    val dao = remember(services) { services.db.dao() }
     val latest by dao.observeLatestSession().collectAsStateWithLifecycle(null)
     val lastFinished by produceState<Long?>(null, latest?.id, latest?.status) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dao.lastFinishedScanAt() }
     }
-    val status = when (latest?.status) {
-        "RUNNING" -> "Scanning…"
-        "COMPLETED" -> "Up to date"
-        "COMPLETED_WITH_ERRORS" -> "Finished with scan errors"
-        "EMPTY_SOURCE" -> "Drive empty · index retained"
-        "INTERRUPTED" -> "Interrupted · use Resume"
-        "FAILED" -> "Couldn't finish · use Resume or Refresh"
-        else -> "Not scanned yet"
-    }
-    ScanSection("Automatic refresh") {
-        Text(
-            "Refreshes by itself when you open the app and the last scan is over 12 hours old. Otherwise the drive is left alone.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "$status · last scan " + (lastFinished?.let { shortAgo(it).lowercase() } ?: "never"),
-            style = MaterialTheme.typography.bodyMedium,
-        )
+    if (services.server != null) {
+        // Attached: every open pulls the server's changes and the drive is never scanned from here (AutoRefresh).
+        SettingsGroup(footer = "Gets the changes from SkyWing Server each time you open the app. The server scans the drive.") {
+            RowInfo("Automatic refresh", "On open")
+        }
+    } else {
+        val status = when (latest?.status) {
+            "RUNNING" -> "Scanning…"
+            "COMPLETED" -> "Up to date"
+            "COMPLETED_WITH_ERRORS" -> "Finished with errors"
+            "EMPTY_SOURCE" -> "Drive empty, earlier list kept"
+            "INTERRUPTED" -> "Interrupted"
+            "FAILED" -> "Couldn't finish"
+            else -> "Not scanned yet"
+        }
+        SettingsGroup(footer = "Runs when you open the app and the last scan is over 12 hours old. Otherwise the drive is left alone.") {
+            RowInfo(
+                "Automatic refresh",
+                "After 12 hours",
+                note = "$status · last scan " + (lastFinished?.let { shortAgo(it).lowercase() } ?: "never"),
+            )
+        }
     }
 }
 
 /** The server's scan, followed every 5 s while this screen is open; when it ends the sync job brings the changes. */
 @Composable
-private fun ServerScanSection(vm: LibraryViewModel, server: com.deepak.videolibrary.server.ServerServices) {
+private fun ServerScanGroup(vm: LibraryViewModel, server: com.deepak.videolibrary.server.ServerServices) {
     val context = LocalContext.current.applicationContext
     val watch = remember(server) {
         com.deepak.videolibrary.server.ServerScanWatch(
@@ -365,31 +417,30 @@ private fun ServerScanSection(vm: LibraryViewModel, server: com.deepak.videolibr
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { watch.follow() }
     }
     val report by watch.report.collectAsStateWithLifecycle()
-    ScanSection("Library scan") {
-        Text("SkyWing Server scans this library.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val r = report
-        val running = r?.state == com.deepak.videolibrary.server.ServerScanWatch.RUNNING
-        Text(
-            when {
+    val r = report
+    val running = r?.state == com.deepak.videolibrary.server.ServerScanWatch.RUNNING
+    val finishedAt = r?.scan?.finishedAt
+    val counts = r?.scan?.counts
+    SettingsGroup(footer = "SkyWing Server scans this library.") {
+        RowState(
+            title = when {
                 r == null -> "Checking the server…"
                 running -> "Scanning on the server"
-                else -> r.scan?.finishedAt?.let { "Last scan " + shortAgo(it).lowercase() } ?: "No scan has run yet"
+                else -> finishedAt?.let { "Last scan " + shortAgo(it).lowercase() } ?: "No scan has run yet"
             },
-            style = MaterialTheme.typography.titleSmall,
+            detail = counts?.let { c ->
+                "${c.seen} videos · ${c.added} new · ${c.changed} changed · ${c.removed} removed" + if (c.errors > 0) " · ${c.errors} errors" else ""
+            },
+            ok = if (running || finishedAt == null) null else counts?.let { c -> !(c.errors > 0) },
+            action = "Scan now",
+            actionEnabled = !running,
+            busy = running,
+            onAction = { vm.startScan(ScanMode.REFRESH) },
         )
-        if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
-        r?.scan?.counts?.let { c ->
-            Text(
-                "${c.seen} videos · ${c.added} new · ${c.changed} changed · ${c.removed} removed" + if (c.errors > 0) " · ${c.errors} errors" else "",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (c.errors > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        Button(onClick = { vm.startScan(ScanMode.REFRESH) }, enabled = !running) { Text("Refresh library") }
     }
 }
 
-/** "Just now", "15 min ago", "3 h ago", "2 d ago": short enough for one line in a tile. */
+/** "Just now", "15 min ago", "3 h ago", "2 d ago": short enough for one line in a row. */
 private fun shortAgo(time: Long): String {
     val minutes = ((System.currentTimeMillis() - time) / 60_000L).coerceAtLeast(0)
     return when {

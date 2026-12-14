@@ -63,7 +63,7 @@ class ServerSearchTest {
         assertTrue(outcome.text.contains("Allow this one search"))
         reply = ApiResult.Refused("no_key")
         val noKey = assertThrows(ProviderException::class.java) { runBlocking { search.scenes("Sample", allowOnce = false) } }
-        assertEquals("Add your ThePornDB key in Settings > Artwork & scene metadata first.", noKey.text)
+        assertEquals("Add the ThePornDB key in Settings > SkyWing Server first.", noKey.text)
     }
 
     @Test fun candidatesKeepTheirServerIds() = runBlocking {

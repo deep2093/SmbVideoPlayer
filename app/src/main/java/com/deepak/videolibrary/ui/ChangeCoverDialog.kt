@@ -286,7 +286,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                         collage.addAll(pictures.take(com.deepak.videolibrary.artwork.PhotoCollage.MAX_PHOTOS - collage.size))
                         if (pictures.size < videos.size) error = "Some videos have no thumbnail yet."
                     } else {
-                        if (vm.applyChosenCollage(target.key, videos)) onDismiss() else error = "Those videos have no thumbnails yet. Generate thumbnails first."
+                        if (vm.applyChosenCollage(target.key, videos)) onDismiss() else error = "Those videos have no thumbnails yet. Make them first in Settings > Artwork."
                     }
                 } catch (e: CancellationException) {
                     throw e

@@ -131,18 +131,17 @@ class SkyWingVisualTest {
                         rule.waitForIdle()
                     }
                 }
-                rule.onNodeWithText("Connection").performClick()
-                rule.onNodeWithText("Server & account").performClick()
+                capture("settings-list")
+                rule.onNodeWithText("Network drive").performClick()
                 rule.onNodeWithText("Other addresses (optional)").assertExists()
                 capture("settings-connection")
                 rule.onNodeWithContentDescription("Back to Settings").performClick()
-                rule.onNodeWithContentDescription("Back to Settings").performClick()
-                rule.onNodeWithText("Look & layout").performClick()
+                rule.onNodeWithText("Layout").performScrollTo().performClick()
                 capture("settings-appearance")
-                // The Theme page: the six day-and-night tiles, Day/Night, Glass effect and Clear/Tinted.
-                rule.onNodeWithText("Theme").performClick()
-                capture("settings-theme")
                 rule.onNodeWithContentDescription("Back to Settings").performClick()
+                // The Theme page: the six day-and-night tiles, Day/Night, Glass effect and Clear/Tinted.
+                rule.onNodeWithText("Theme").performScrollTo().performClick()
+                capture("settings-theme")
                 rule.onNodeWithContentDescription("Back to Settings").performClick()
                 rule.runOnIdle { player.value = true }
                 capture("player-chrome-preview")

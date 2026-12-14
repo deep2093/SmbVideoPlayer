@@ -3,16 +3,9 @@ package com.deepak.videolibrary.ui
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -32,7 +24,10 @@ import com.deepak.videolibrary.vpn.VpnState
 import com.deepak.videolibrary.vpn.WireGuardManager
 import kotlinx.coroutines.launch
 
-/** Settings > VPN: import a WireGuard .conf, connect/disconnect, Auto Connect and app-only routing. */
+/**
+ * Settings > Remote access: the WireGuard switch with its state, the configuration (import, replace, remove) in a
+ * sheet, and how the VPN behaves (connect by itself, disconnect on exit, this app only).
+ */
 @Composable
 fun VpnSettings() {
     val context = LocalContext.current
@@ -48,6 +43,7 @@ fun VpnSettings() {
     var messageIsError by remember { mutableStateOf(false) }
     var askDisconnectAnyway by remember { mutableStateOf(false) }
     var askRemove by remember { mutableStateOf(false) }
+    var showConfig by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -91,113 +87,96 @@ fun VpnSettings() {
     val hasConfig = state != VpnState.NoConfig
     val busy = state == VpnState.Connecting
     val active = state is VpnState.Connected
+    val status = describe(state)
 
-    SettingsPanel {
-        SettingsGroupHeading("WireGuard VPN")
-        Text(
-            "Reach your drive away from home with WireGuard.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+    // The switch is today's Connect and Disconnect: on while connected (and while connecting, when it can't be
+    // tapped), off otherwise. The line under it says what is really going on.
+    SettingsGroup(footer = if (playing && active) "Video is playing. The VPN stays on until playback ends." else null) {
+        SwitchRow(
+            title = "WireGuard",
+            note = "Reach your drive away from home",
+            checked = active || busy,
+            enabled = active || (hasConfig && !busy),
+            onChange = { on -> if (on) connect() else disconnect() },
         )
+        RowState(status.title, status.detail, ok = status.ok, busy = busy)
+    }
 
-        val (statusText, isProblem) = describe(state)
-        Text(
-            "Status: $statusText",
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (isProblem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-        )
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (playing && active) {
-            Text(
-                "Video is playing. The VPN stays up until playback ends.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    SettingsGroup {
+        RowGo("Configuration", value = if (hasConfig) "Imported" else "None") { showConfig = true }
+        // What the last import or removal said.
         message?.let {
             Text(
                 it,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(vertical = 10.dp),
             )
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (active) {
-                Button(onClick = ::disconnect) { Text("Disconnect") }
-            } else {
-                Button(onClick = ::connect, enabled = hasConfig && !busy) { Text("Connect") }
-            }
-            OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) {
-                Text(if (hasConfig) "Replace config" else "Import .conf")
-            }
-        }
-        if (hasConfig) {
-            TextButton(onClick = { askRemove = true }, enabled = !busy) { Text("Remove configuration") }
         }
     }
 
-    SettingsPanel {
-        SettingsGroupHeading("VPN preferences")
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Auto Connect VPN")
-                Text(
-                    "When the app opens and the server can't be reached directly, connect the VPN first. " +
-                        "Not used when you are on the home network.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            SkySwitch(
-                checked = autoConnect,
-                enabled = hasConfig,
-                onCheckedChange = {
-                    autoConnect = it
-                    vpn.prefs.autoConnect = it
-                },
-            )
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Disconnect VPN when I leave the app")
-                Text(
-                    "Disconnects right away when you close the app, or 5 minutes after you leave it or lock the phone. Never during playback.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            SkySwitch(
-                checked = autoDisconnect,
-                onCheckedChange = {
-                    autoDisconnect = it
-                    vpn.prefs.autoDisconnect = it
-                },
-            )
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Use VPN for this app only")
-                Text(
-                    "Other apps keep their normal connection. Applies the next time the VPN connects.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            SkySwitch(
-                checked = appOnly,
-                onCheckedChange = {
-                    appOnly = it
-                    vpn.prefs.appOnly = it
-                },
-            )
-        }
+    SettingsGroup("Behaviour", footer = "\"This app only\" applies the next time the VPN connects.") {
+        SwitchRow(
+            title = "Connect automatically",
+            note = "When the drive can't be reached directly",
+            checked = autoConnect,
+            enabled = hasConfig,
+            onChange = {
+                autoConnect = it
+                vpn.prefs.autoConnect = it
+            },
+        )
+        SwitchRow(
+            title = "Disconnect on exit",
+            note = "Also 5 minutes after you leave the app or lock the phone. Waits for playback to end.",
+            checked = autoDisconnect,
+            onChange = {
+                autoDisconnect = it
+                vpn.prefs.autoDisconnect = it
+            },
+        )
+        SwitchRow(
+            title = "This app only",
+            note = "Other apps stay off the VPN",
+            checked = appOnly,
+            onChange = {
+                appOnly = it
+                vpn.prefs.appOnly = it
+            },
+        )
         if (!appOnly) {
             Text(
-                "With this off, the tunnel follows the routes in your WireGuard file and may carry other apps' traffic.",
-                style = MaterialTheme.typography.labelSmall,
+                "With this off, the VPN follows the routes in your WireGuard file and may carry other apps' traffic.",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(vertical = 10.dp),
             )
+        }
+    }
+
+    if (showConfig) {
+        SettingsSheet("Configuration", onDismiss = { showConfig = false }) {
+            SettingsRows {
+                RowDo(
+                    title = if (hasConfig) "Replace configuration" else "Import configuration",
+                    note = if (hasConfig) "Turns the VPN off and stores the new file" else "Choose your WireGuard .conf file",
+                    enabled = !busy,
+                ) {
+                    showConfig = false
+                    picker.launch(arrayOf("*/*"))
+                }
+                if (hasConfig) {
+                    RowDo(
+                        title = "Remove configuration",
+                        note = "Deletes the stored file and its private key from this device",
+                        enabled = !busy,
+                        danger = true,
+                    ) {
+                        showConfig = false
+                        askRemove = true
+                    }
+                }
+            }
         }
     }
 
@@ -242,17 +221,26 @@ fun VpnSettings() {
     }
 }
 
-/** Status line and whether it should be drawn as a problem. */
-private fun describe(state: VpnState): Pair<String, Boolean> = when (state) {
-    VpnState.NoConfig -> "No configuration. Import your WireGuard .conf file." to false
-    VpnState.Disconnected -> "Disconnected" to false
-    VpnState.Connecting -> "Connecting..." to false
-    is VpnState.Connected -> when (state.serverReachable) {
-        true -> "Connected. The server answers through the tunnel." to false
-        false -> "Connected, but the SMB server did not answer through the tunnel. Check that the server is on and that your WireGuard AllowedIPs include its address." to true
-        null -> "Connected" to false
-    }
-    VpnState.NeedsPermission -> "Android needs your permission to create a VPN. Tap Connect and accept the request." to true
-    is VpnState.Error -> state.message to true
-}
+/** The state line under the switch: a few words, an optional longer line, and the dot (green, red, or grey for null). */
+private class VpnStatus(val title: String, val detail: String? = null, val ok: Boolean? = null)
 
+private fun describe(state: VpnState): VpnStatus = when (state) {
+    VpnState.NoConfig -> VpnStatus("No configuration", "Import your WireGuard .conf file under Configuration.")
+    VpnState.Disconnected -> VpnStatus("Disconnected")
+    VpnState.Connecting -> VpnStatus("Connecting…")
+    is VpnState.Connected -> when (state.serverReachable) {
+        true -> VpnStatus("Connected", "Your drive answers through the VPN.", ok = true)
+        false -> VpnStatus(
+            "Connected, but your drive did not answer",
+            "Check that the drive is on and that AllowedIPs in your WireGuard file include its address.",
+            ok = false,
+        )
+        null -> VpnStatus("Connected", ok = true)
+    }
+    VpnState.NeedsPermission -> VpnStatus(
+        "Permission needed",
+        "Android needs your permission to create a VPN. Turn WireGuard on and accept the request.",
+        ok = false,
+    )
+    is VpnState.Error -> VpnStatus("VPN problem", state.message, ok = false)
+}

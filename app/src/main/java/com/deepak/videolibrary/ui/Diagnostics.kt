@@ -157,29 +157,19 @@ fun DiagnosticsSettings() {
             refresh++
         }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            stringResource(R.string.ui_off_by_default_records_limited_playback_an_685dd71),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text(stringResource(R.string.ui_enable_diagnostics_bc3f246), modifier = Modifier.weight(1f))
-            SkySwitch(checked = enabled, onCheckedChange = {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsGroup(footer = stringResource(R.string.ui_off_by_default_records_limited_playback_an_685dd71)) {
+            SwitchRow("Record diagnostics", null, enabled) {
                 enabled = it
                 AppDiagnostics.setEnabled(context, it)
                 refresh++
-            })
+            }
         }
         // Memory and frame figures go only into the exported report (device check, 2026-12-14).
         val scope = rememberCoroutineScope()
         ServerDiagnostics(refresh)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                AppDiagnostics.clear()
-                refresh++
-            }) { Text(stringResource(R.string.ui_clear_719ea39)) }
-            Button(onClick = {
+        SettingsGroup {
+            RowDo(stringResource(R.string.ui_export_report_0ddb744)) {
                 scope.launch {
                     val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppDiagnostics.report(context) }
                     val send = Intent(Intent.ACTION_SEND).apply {
@@ -189,7 +179,11 @@ fun DiagnosticsSettings() {
                     }
                     context.startActivity(Intent.createChooser(send, "Share diagnostics"))
                 }
-            }) { Text(stringResource(R.string.ui_export_report_0ddb744)) }
+            }
+            RowAsk("Clear recorded data", question = "What has been recorded so far is removed from this device.", confirm = "Clear") {
+                AppDiagnostics.clear()
+                refresh++
+            }
         }
     }
 }

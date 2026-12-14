@@ -28,7 +28,7 @@ internal object WhatsNew {
         "One review list" to "Scene matches, portraits and movie posters that need you are the same on every device. Change cover searches through the server, with its keys.",
         "Stills while you drag" to "On films the server has stills for, a small picture shows above the seek bar while you drag it.",
         "Artwork on the admin page" to "The server's artwork settings, provider keys, jobs and \"Use this device's artwork settings\" are on the SkyWing Server page. Folders can be marked as organized, so their covers stay as they are.",
-        "SkyWing Server" to "Attach this library to your SkyWing Server in Settings > Connection > SkyWing Server. The server scans the drive, and this device fills its library from the server.",
+        "SkyWing Server" to "Attach this library to your SkyWing Server in Settings > SkyWing Server. The server scans the drive, and this device fills its library from the server.",
         "Play from the server, at home and away" to "Videos play from the server, also away from home. If the server goes away during a film, it carries on over the drive from the same moment. A note tells you once when a large video may pause away from home.",
         "Hides follow you" to "Hiding and unhiding are sent to the server, so your other devices see them too. Taps made while the server is away are sent later.",
         "Downloads from the server" to "Downloads come from the server when it is there, and carry on where they stopped.",

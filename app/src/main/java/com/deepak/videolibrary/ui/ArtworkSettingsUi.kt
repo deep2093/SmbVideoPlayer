@@ -1,83 +1,40 @@
 package com.deepak.videolibrary.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deepak.videolibrary.artwork.ArtworkScope
-import com.deepak.videolibrary.artwork.ArtworkSettings
+import com.deepak.videolibrary.artwork.PortraitSelection
 import com.deepak.videolibrary.artwork.ProviderIds
 import com.deepak.videolibrary.artwork.online.EndpointPolicy
 
-/** Automatic / Manual / Custom for one kind of folder, with the meaning of the current choice underneath. */
-@Composable
-private fun SelectionPicker(label: String, current: com.deepak.videolibrary.artwork.PortraitSelection, enabled: Boolean, onPick: (com.deepak.videolibrary.artwork.PortraitSelection) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    androidx.compose.foundation.layout.Box {
-        OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Text("$label: ${current.label}", maxLines = 1)
-        }
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            com.deepak.videolibrary.artwork.PortraitSelection.entries.forEach { option ->
-                androidx.compose.material3.DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(option.label + if (option == current) " ✓" else "")
-                            Text(option.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    },
-                    onClick = {
-                        open = false
-                        onPick(option)
-                    },
-                )
-            }
-        }
-    }
-    Text(current.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-/** One flat section of an Artwork sub-page, shown only on its own page ([visible]). */
-@Composable
-private fun ArtworkGroup(visible: Boolean, title: String, content: @Composable () -> Unit) {
-    if (visible) SettingsStaticCard(title) { content() }
+/** What the chosen way of picking portraits does, in one line under the choice. */
+private fun selectionNote(selection: PortraitSelection): String = when (selection) {
+    PortraitSelection.AUTOMATIC -> "Uses a picture when one match is clear. Unclear ones wait in Review matches."
+    PortraitSelection.MANUAL -> "Finds suggestions, and uses none until you pick one in Review matches."
+    PortraitSelection.CUSTOM -> "No search in the background. You pick a picture in Change cover."
 }
 
 /**
- * Settings > Artwork, kept short: one switch, then four groups that open in place (covers, internet portraits,
- * naming, tools). Everything is optional and off by default: until the switch is on the app shows exactly what it
- * always has, and nothing touches the internet.
+ * The artwork rows of two Settings pages ([part]): "artwork" (how portraits are chosen, shown once portraits are
+ * allowed) and "review" (the folder portraits that wait for you). Everything is optional and off by default: nothing
+ * here touches the internet until portraits are allowed on the Performer portraits page.
  */
 @Composable
 internal fun ArtworkSettingsSection(vm: LibraryViewModel, part: String = "artwork") {
     AttachedSettingsPrompts()
     val settings by vm.artworkSettings.collectAsStateWithLifecycle()
-    val sceneSettings by vm.metadataSettings.collectAsStateWithLifecycle()
-    val review by vm.portraitReview.collectAsStateWithLifecycle()
-    var consentDialog by remember { mutableStateOf(false) }
     var reviewOpen by remember { mutableStateOf(false) }
     val s = settings
     val portraitsOn = s.enabled && s.adultConsent
@@ -85,80 +42,83 @@ internal fun ArtworkSettingsSection(vm: LibraryViewModel, part: String = "artwor
     // The old "Enable existing artwork overrides" switch is gone: cover rules are always on (the view model turns the
     // saved flag on), and anything that uses the internet still needs its own permission.
     // The Covers page is gone (4 Nov 2026): folders keep their saved default; a cover you pick still wins.
-
-    ArtworkGroup(part == "artwork" && portraitsOn, "Portrait options") {
-        SelectionPicker("Virtual folders", s.virtualFolderSelection, portraitsOn) { sel -> vm.updateArtwork { it.withSelection(ArtworkScope.VIRTUAL_FOLDER, sel) } }
-        SwitchRow("Wi-Fi only", null, s.wifiOnly, portraitsOn) { on -> vm.updateArtwork { it.copy(wifiOnly = on) } }
-        PortraitProviderAdvanced(vm, s, portraitsOn)
-    }
-
     // The names sent to the search are set in Settings > Auto grouping.
 
-    ArtworkGroup(part == "review", "Folder portraits") {
-        OutlinedButton(onClick = { reviewOpen = true }, enabled = review.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-            Text(if (review.isEmpty()) "Nothing to review" else "Review portraits (${review.size})")
+    if (part == "artwork" && portraitsOn) {
+        val choices = PortraitSelection.entries
+        SettingsGroup("How portraits are chosen") {
+            // One rule for Virtual and Custom folders alike: every folder that is not an Original folder.
+            RowPick(
+                "Virtual and custom folders", choices.map { it.label }, choices.indexOf(s.virtualFolderSelection),
+                note = selectionNote(s.virtualFolderSelection),
+            ) { index ->
+                val picked = choices[index]
+                if (picked != s.virtualFolderSelection) vm.updateArtwork { it.withSelection(ArtworkScope.VIRTUAL_FOLDER, picked) }
+            }
         }
+    }
+
+    if (part == "review") {
+        val waiting = rememberReviewWaiting(vm).portraits
+        // What the last background lookup did.
         val note = remember(settings) { vm.artworkBackgroundNote() }
-        if (note != null) Hint(note)
+        SettingsGroup(footer = note) {
+            RowGo("Folder portraits", value = if (waiting > 0) "$waiting waiting" else "None", enabled = waiting > 0) { reviewOpen = true }
+        }
     }
     if (reviewOpen) ReviewPortraitsDialog(vm, onDismiss = { reviewOpen = false })
+}
 
-    if (consentDialog) {
-        AlertDialog(
-            onDismissRequest = { consentDialog = false },
-            title = { Text("Allow internet portraits?") },
-            text = {
-                Text(
-                    "When you search for a portrait, the app sends only a cleaned name to the metadata providers you've configured (StashDB or ThePornDB). No SMB paths, server addresses or passwords are sent. You can turn this off at any time.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    consentDialog = false
-                    vm.updateArtwork { it.copy(adultConsent = true) }
-                }) { Text("I understand, allow") }
-            },
-            dismissButton = { TextButton(onClick = { consentDialog = false }) { Text("Cancel") } },
-        )
+/**
+ * Which connections lookups may use. The two rules cover portrait lookups and the searches and downloads you start
+ * yourself (NetworkPolicy); scene and poster matching in the background does not ask them.
+ */
+@Composable
+internal fun ArtworkNetworkGroup(vm: LibraryViewModel) {
+    val settings by vm.artworkSettings.collectAsStateWithLifecycle()
+    SettingsGroup(
+        "Network",
+        footer = "For portrait lookups and searches you start yourself. Scene and poster matching in the background uses any connection.",
+    ) {
+        SwitchRow("Wi-Fi only", "No lookups over mobile data", settings.wifiOnly) { on -> vm.updateArtwork { it.copy(wifiOnly = on) } }
+        SwitchRow("Allow metered connections", "Off blocks lookups on metered networks", settings.allowMetered) { on ->
+            vm.updateArtwork { old -> old.copy(allowMetered = on) }
+        }
     }
 }
 
+/** The optional own address for StashDB (a server of your own, or a mirror), used for performer portraits. HTTPS only. */
 @Composable
-private fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-/** Advanced portrait network and self-hosted endpoint choices. Keys are only managed in Scene metadata. */
-@Composable
-private fun PortraitProviderAdvanced(vm: LibraryViewModel, s: ArtworkSettings, enabled: Boolean) {
-    var advanced by vm.ui.flagState("artwork.providerAdvanced")
-    TextButton(onClick = { advanced = !advanced }, enabled = enabled) {
-        Text(if (advanced) "Hide advanced portrait network options" else "Advanced portrait network options")
-    }
-    if (!advanced || !enabled) return
-    SwitchRow("Allow metered connections", "Off blocks portrait searches on metered networks.", s.allowMetered) { enabled ->
-        vm.updateArtwork { old -> old.copy(allowMetered = enabled) }
-    }
+internal fun StashDbAddressSheet(vm: LibraryViewModel, onDismiss: () -> Unit) {
+    val settings by vm.artworkSettings.collectAsStateWithLifecycle()
     val id = ProviderIds.STASH_DB
-    var endpoint by remember(s.customEndpoints[id]) { mutableStateOf(s.customEndpoints[id].orEmpty()) }
+    val saved = settings.customEndpoints[id].orEmpty()
+    var endpoint by remember(saved) { mutableStateOf(saved) }
     val endpointOk = endpoint.isBlank() || EndpointPolicy.isAllowed(endpoint)
-    PillTextField(
-        value = endpoint,
-        onValueChange = { endpoint = it },
-        label = "Custom StashDB HTTPS endpoint (optional)",
-        modifier = Modifier.fillMaxWidth(),
-    )
-    if (!endpointOk) Hint("The endpoint must be a valid https:// address.")
-    OutlinedButton(
-        enabled = endpointOk && endpoint.trim() != s.customEndpoints[id].orEmpty(),
-        modifier = Modifier.fillMaxWidth(),
-        onClick = {
-            vm.updateArtwork { current ->
-                current.copy(customEndpoints =
-                    if (endpoint.isBlank()) current.customEndpoints - id
-                    else current.customEndpoints + (id to endpoint.trim().trimEnd('/'))
-                )
-            }
-        },
-    ) { Text(if (endpoint.isBlank()) "Use default StashDB endpoint" else "Save endpoint") }
+    SettingsSheet(
+        "StashDB address", onDismiss,
+        note = "For a StashDB server of your own, or a mirror. Leave it empty to use StashDB itself.",
+    ) {
+        PillTextField(value = endpoint, onValueChange = { endpoint = it }, label = "https:// address (optional)", modifier = Modifier.fillMaxWidth())
+        if (!endpointOk) {
+            Text(
+                "The address must be a valid https:// address.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Button(
+            onClick = {
+                vm.updateArtwork { current ->
+                    current.copy(
+                        customEndpoints =
+                            if (endpoint.isBlank()) current.customEndpoints - id
+                            else current.customEndpoints + (id to endpoint.trim().trimEnd('/')),
+                    )
+                }
+                onDismiss()
+            },
+            enabled = endpointOk && endpoint.trim() != saved,
+            shape = CircleShape, modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) { Text(if (endpoint.isBlank()) "Use the default address" else "Save address") }
+    }
 }

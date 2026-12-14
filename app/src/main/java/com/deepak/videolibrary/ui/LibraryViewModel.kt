@@ -475,8 +475,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             val name = path.substringAfterLast('/')
             notice = when {
                 !options.enabled || !options.allowedOnlineLookup ->
-                    "Online lookups are off. Turn them on in Settings > Artwork & scene metadata first."
-                !hasKey -> "Add your ThePornDB key in Settings > Artwork & scene metadata first."
+                    "Online lookups are off. Turn them on in Settings > Online matching first."
+                !hasKey -> "Add your ThePornDB key in Settings > Online matching first."
                 else -> {
                     val context = getApplication<android.app.Application>()
                     com.deepak.videolibrary.artwork.MoviePosterWorker.enqueue(
@@ -496,9 +496,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         val name = path.substringAfterLast('/')
         return when {
             saved != null && !saved.settings.matchOnline ->
-                "Online lookups are off. Turn them on in Settings > Artwork & scene metadata first."
+                "Online lookups are off. Turn them on in Settings > Online matching first."
             saved != null && !com.deepak.videolibrary.server.serverHasLookupKey(saved.keys) ->
-                "Add your ThePornDB key in Settings > Artwork & scene metadata first."
+                "Add your ThePornDB key in Settings > Online matching first."
             else -> {
                 val folderId = services.db.serverArtDao().folderIdOf(path)
                     ?: return "SkyWing Server does not have this folder yet. Try again after the next sync."
@@ -2434,7 +2434,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             try {
             ThumbnailWorker.cancel(getApplication())
             artwork.clear()
-            notice = "Artwork cache cleared. Generate thumbnails when ready."
+            notice = "Artwork cache cleared. Make missing thumbnails when ready."
             } catch(e: CancellationException) { throw e } catch(_: Exception) { notice = "Could not clear artwork. Check free space and try again." }
             finally { artworkMaintenance = false }
         }
@@ -2533,7 +2533,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     init {
         if (settingsStore.savedPasswordUnreadable) {
-            notice = "Your saved password couldn't be read on this phone (this can happen after a restore or a lock screen change). Enter it again in Settings > Connection."
+            notice = "Your saved password couldn't be read on this phone (this can happen after a restore or a lock screen change). Enter it again in Settings > Network drive."
         }
     }
 
@@ -2605,7 +2605,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         viewModelScope.launch {
             val reason = withContext(Dispatchers.IO) {
                 when {
-                    mode == ScanMode.RESUME && (dao.latestResumableSession() == null || dao.pendingCountNow() == 0) -> "There is no interrupted scan to resume. Use Refresh instead."
+                    mode == ScanMode.RESUME && (dao.latestResumableSession() == null || dao.pendingCountNow() == 0) -> "There is no interrupted scan to resume. Use Scan now instead."
                     mode == ScanMode.RETRY &&
                         (
                             dao.latestSession()?.let {

@@ -99,6 +99,8 @@ internal fun SettingsPanel(modifier: Modifier = Modifier, emphasised: Boolean = 
 
 /** One UI style icon colours, by the same kinds as [settingsIcon]. */
 internal fun settingsIconColor(title: String): Color = when {
+    title.contains("drive", true) -> Color(0xFF2F7CF6)
+    title.contains("layout", true) -> Color(0xFF0EA5E9)
     title.contains("key", true) || title.contains("Server", true) -> Color(0xFF3E8BFF)
     title.contains("remote", true) || title.contains("VPN", true) -> Color(0xFF14B8A6)
     title.contains("Connection", true) || title.contains("online", true) -> Color(0xFF2F7CF6)
@@ -119,6 +121,8 @@ internal fun settingsIconColor(title: String): Color = when {
 }
 
 internal fun settingsIcon(title: String): ImageVector = when {
+    title.contains("drive", true) -> Icons.Outlined.Storage
+    title.contains("layout", true) -> Icons.Outlined.GridView
     title.contains("Server", true) -> Icons.Outlined.Dns
     title.contains("key", true) -> Icons.Outlined.Key
     title.contains("remote", true) || title.contains("VPN", true) -> Icons.Outlined.VpnKey
