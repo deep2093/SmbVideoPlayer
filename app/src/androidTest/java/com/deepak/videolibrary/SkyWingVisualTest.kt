@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.*
@@ -74,6 +73,8 @@ class SkyWingVisualTest {
             val set = vm.createVirtualSet("Demo library")!!
             vm.setVirtualSetMembers(set, listOf("Demo"), emptyList())
             vm.openVirtualSetId = set
+            // The release notes would sit on top of every screen.
+            com.deepak.videolibrary.ui.WhatsNew.markSeen(app)
             rule.setContent {
                 if (showing.value) key(theme.value, player.value) {
                     VideoLibraryTheme {
@@ -88,7 +89,10 @@ class SkyWingVisualTest {
             }
             fun capture(name: String) {
                 rule.waitForIdle()
-                rule.onRoot().captureToImage().asAndroidBitmap().let { bitmap ->
+                Thread.sleep(700) // let the screen finish drawing (and the status bar change colour)
+                // The whole screen as the phone shows it (open menus and windows too); the node copy fails on
+                // software-drawn emulators.
+                InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { bitmap ->
                     File(output, "$device-${theme.value}-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
