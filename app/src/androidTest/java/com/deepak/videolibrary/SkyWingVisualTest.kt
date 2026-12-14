@@ -124,6 +124,11 @@ class SkyWingVisualTest {
                         rule.onNodeWithContentDescription("More options").performClick()
                         capture("videos-overflow")
                         back()
+                        // Scrolled down: the bottom bar shrinks to the page you're on; a tap on it brings it back.
+                        rule.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }
+                        capture("videos-shrunk")
+                        rule.onAllNodesWithText("Videos").onLast().performClick()
+                        rule.waitForIdle()
                     }
                 }
                 rule.onNodeWithText("Connection").performClick()

@@ -350,6 +350,10 @@ private fun <T> rememberAppearanceValue(key: String, read: (String?) -> T): Stat
     return value
 }
 
+/** "Shrink the bottom bar while scrolling" (on unless turned off). */
+@Composable
+internal fun rememberBarShrinkSetting(): State<Boolean> = rememberAppearanceFlag("bar_shrink", default = true)
+
 /** The chosen family; earlier themes move to their nearest family. */
 @Composable
 private fun rememberThemeChoice(): State<String> = rememberAppearanceValue("theme", ::familyKeyFor)
@@ -374,13 +378,13 @@ internal fun glassLook(look: LibraryTheme, glassOn: Boolean, clear: Boolean): Li
 }
 
 @Composable
-private fun rememberAppearanceFlag(key: String): State<Boolean> {
+private fun rememberAppearanceFlag(key: String, default: Boolean = false): State<Boolean> {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
-    val value = remember(prefs, key) { mutableStateOf(prefs.getBoolean(key, false)) }
+    val value = remember(prefs, key) { mutableStateOf(prefs.getBoolean(key, default)) }
     DisposableEffect(prefs, key) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
-            if (changed == key) value.value = prefs.getBoolean(key, false)
+            if (changed == key) value.value = prefs.getBoolean(key, default)
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
@@ -582,6 +586,14 @@ internal fun ThemeSettings() {
             if (!reduceTransparency) {
                 Spacer(Modifier.height(8.dp))
                 TwoWayChoice(listOf("Clear", "Tinted"), if (clear) 0 else 1) { i -> prefs.edit().putBoolean("glass_clear", i == 0).apply() }
+            }
+        }
+        val barShrinks by rememberBarShrinkSetting()
+        SettingsStaticCard("Bottom bar") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Shrink while scrolling", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Switch(checked = barShrinks, onCheckedChange = { on -> prefs.edit().putBoolean("bar_shrink", on).apply() },
+                    modifier = Modifier.semantics { contentDescription = "Shrink the bottom bar while scrolling" })
             }
         }
     }

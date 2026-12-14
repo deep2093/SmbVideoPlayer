@@ -14,7 +14,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -37,6 +44,9 @@ internal fun FloatingLibraryNavigation(
     icons: List<ImageVector>,
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
+    /** Scrolled down (Pixallery's shrinking bar): only the page you're on, in a pill; tapping it calls [onExpand]. */
+    shrunk: Boolean = false,
+    onExpand: () -> Unit = {},
     onSelect: (Int) -> Unit,
 ) {
     val theme = LocalLibraryTheme.current
@@ -52,43 +62,80 @@ internal fun FloatingLibraryNavigation(
         .clip(shape)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .themedOutline(shape)
-    Row(
-        modifier.widthIn(max = 460.dp).fillMaxWidth().padding(horizontal = 16.dp)
-            .then(surface)
-            .padding(6.dp),
-    ) {
-        labels.forEachIndexed { index, label ->
-            val isSelected = selected == index
-            // Frosted selection (Pixallery): a see-through white film with a fine bright edge, not a colour.
-            val lensColor = when {
-                !isSelected -> Color.Transparent
-                glass -> theme.accentFill ?: theme.accent.copy(alpha = 0.3f)
-                else -> theme.accent.copy(alpha = 0.22f)
-            }
-            val lens by animateColorAsState(
-                lensColor,
-                animationSpec = tween(220),
-                label = "nav_lens",
-            )
-            Column(
-                Modifier.weight(1f).heightIn(min = 56.dp)
-                    .clip(RoundedCornerShape(percent = 50)).background(lens)
-                    .then(if (isSelected && glass) Modifier.frostedEdge(RoundedCornerShape(percent = 50)) else Modifier)
-                    .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(index) })
-                    .padding(horizontal = 2.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-            ) {
-                val ink = when {
-                    glass && isSelected -> theme.ink
-                    isSelected -> theme.accent
-                    glass -> theme.ink.copy(alpha = 0.82f)
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+    val shrink by animateFloatAsState(if (shrunk) 1f else 0f, spring(dampingRatio = 0.78f, stiffness = 380f), label = "bar shrink")
+    BoxWithConstraints(modifier.widthIn(max = 460.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
+        val full = maxWidth
+        val itemWidth = (full - 12.dp) / labels.size
+        val density = LocalDensity.current
+        val fullPx = with(density) { full.toPx() }
+        val compactPx = with(density) { (itemWidth + 12.dp).toPx() }
+        Box(
+            Modifier
+                // The bar narrows from its full width to one page's pill (read while laying out, so shrinking never
+                // composes it again).
+                .layout { measurable, constraints ->
+                    val width = (fullPx + (compactPx - fullPx) * shrink).roundToInt().coerceIn(0, constraints.maxWidth)
+                    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
                 }
-                DepthIcon(icons[index], null, tint = ink, modifier = Modifier.size(22.dp))
-                DepthText(label, color = ink, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                .then(surface)
+                .padding(6.dp),
+        ) {
+            // The whole bar, kept at full width and clipped by the glass as it narrows, fading out; hidden from
+            // screen readers while shrunk.
+            Row(
+                Modifier
+                    .wrapContentWidth(Alignment.Start, unbounded = true)
+                    .requiredWidth(full - 12.dp)
+                    .graphicsLayer { alpha = 1f - shrink }
+                    .then(if (shrunk) Modifier.clearAndSetSemantics { } else Modifier),
+            ) {
+                labels.forEachIndexed { index, label ->
+                    NavTab(icons[index], label, selected == index, glass, theme, Modifier.weight(1f)) { onSelect(index) }
+                }
+            }
+            if (shrink > 0.01f) {
+                NavTab(
+                    icons[selected], labels[selected], true, glass, theme,
+                    Modifier.width(itemWidth).graphicsLayer { alpha = shrink },
+                    onClick = onExpand,
+                )
             }
         }
+    }
+}
+
+/** One tab of the bar: icon and name; the chosen one sits in the frosted lens. */
+@Composable
+private fun NavTab(icon: ImageVector, label: String, isSelected: Boolean, glass: Boolean, theme: LibraryTheme, modifier: Modifier, onClick: () -> Unit) {
+    // Frosted selection (Pixallery): a see-through white film with a fine bright edge, not a colour.
+    val lensColor = when {
+        !isSelected -> Color.Transparent
+        glass -> theme.accentFill ?: theme.accent.copy(alpha = 0.3f)
+        else -> theme.accent.copy(alpha = 0.22f)
+    }
+    val lens by animateColorAsState(
+        lensColor,
+        animationSpec = tween(220),
+        label = "nav_lens",
+    )
+    Column(
+        modifier.heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(percent = 50)).background(lens)
+            .then(if (isSelected && glass) Modifier.frostedEdge(RoundedCornerShape(percent = 50)) else Modifier)
+            .selectable(selected = isSelected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+    ) {
+        val ink = when {
+            glass && isSelected -> theme.ink
+            isSelected -> theme.accent
+            glass -> theme.ink.copy(alpha = 0.82f)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        DepthIcon(icon, null, tint = ink, modifier = Modifier.size(22.dp))
+        DepthText(label, color = ink, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import com.deepak.videolibrary.R
 
@@ -254,6 +255,12 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
     // Lens glass (Android 13+, Blur at 0): the dock bends the recorded content behind it.
     val lensGlass = rememberLensGlass()
     val lensOn = LocalGlassSettings.current.lensOn
+    // The shrinking bottom bar: scrolling a page down shrinks it to the page you're on (Settings can turn this off).
+    val barShrinkDistance = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.toPx() }
+    val barShrink = androidx.compose.runtime.remember { BarShrink(barShrinkDistance) }
+    val barShrinkOn = rememberBarShrinkSetting().value
+    androidx.compose.runtime.SideEffect { barShrink.enabled = barShrinkOn }
+    androidx.compose.runtime.LaunchedEffect(tab) { barShrink.expand() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val tabletLayout = maxWidth >= 700.dp
         val useDock = floating || (glassTheme && !tabletLayout)
@@ -319,7 +326,8 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         // Sections and folder pages slide in the direction of travel and fade, like VLC.
                         AnimatedContent(
                             targetState = tab,
-                            modifier = Modifier.weight(1f).sectionSwipe(onNext = nextSection, onPrevious = previousSection),
+                            modifier = Modifier.weight(1f).sectionSwipe(onNext = nextSection, onPrevious = previousSection)
+                                .nestedScroll(barShrink.connection),
                             transitionSpec = {
                                 val forward = targetState > initialState
                                 val enter = slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { width ->
@@ -421,6 +429,8 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         TAB_ICONS,
                         Modifier.align(androidx.compose.ui.Alignment.BottomCenter).windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBarsIgnoringVisibility).padding(bottom = 12.dp),
                         hazeState = if (glassTheme) hazeState else null,
+                        shrunk = barShrink.shrunk,
+                        onExpand = barShrink::expand,
                         onSelect = onTabTapped,
                     )
                 }
