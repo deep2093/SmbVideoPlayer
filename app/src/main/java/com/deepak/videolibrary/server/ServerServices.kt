@@ -299,14 +299,10 @@ class ServerServices(
     /** Up to 20 hidden paths the last hide import could not match: shown in Diagnostics on this device only, never logged. */
     val importUnmatched: StateFlow<List<String>> = _importUnmatched.asStateFlow()
 
-    private val _artworkNotice = MutableStateFlow<String?>(null)
+    /** The notice on Home after the artwork import, until it is closed (Phase 3B): how many couldn't be matched. */
+    val artworkImportNotice: StateFlow<Int?> get() = attachment.artworkImportNotice
 
-    /** The notice on Home after the artwork import, until it is closed (Phase 3B). */
-    val artworkImportNotice: StateFlow<String?> = _artworkNotice.asStateFlow()
-
-    fun closeArtworkNotice() {
-        _artworkNotice.value = null
-    }
+    fun closeArtworkNotice() = attachment.artworkNoticeSeen()
 
     /**
      * The one-time artwork import (D-098), after the names report: this device's history goes up once; on `Ok` the
@@ -318,7 +314,7 @@ class ServerServices(
         val result = ArtworkImport(artworkApi, attached.mapping).run(local)
         if (result is ApiResult.Ok) {
             attachment.read()?.let { attachment.write(it.copy(artworkImportDone = true)) }
-            _artworkNotice.value = artworkImportNotice(result.value.unmatched)
+            attachment.saveArtworkImport(result.value.unmatched)
             artwork.reload()
         }
         return result

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
@@ -119,12 +120,17 @@ private fun ServerDiagnostics(refresh: Int) {
             services.db.serverDao().unmatchedVideoCount() to server.pending.count()
         }
     }
+    val history = com.deepak.videolibrary.server.artworkHistoryLine(
+        done = server.attachment.read()?.artworkImportDone == true,
+        unmatched = server.attachment.artworkImportUnmatched(),
+    )
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("SkyWing Server", style = MaterialTheme.typography.titleSmall)
         counts?.let { (videos, hides) ->
             Text("Videos the server doesn't have: $videos", style = MaterialTheme.typography.bodySmall)
-            Text("Hides waiting to be sent: $hides", style = MaterialTheme.typography.bodySmall)
+            if (hides > 0) Text("Hides waiting to be sent: $hides", style = MaterialTheme.typography.bodySmall)
         }
+        Text(history, style = MaterialTheme.typography.bodySmall)
         val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
         Text(com.deepak.videolibrary.server.lastSyncLine(status) { time.format(Date(it)) }, style = MaterialTheme.typography.bodySmall)
         status.stopped?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -165,10 +171,8 @@ fun DiagnosticsSettings() {
                 refresh++
             })
         }
-        val report by produceState("Preparing report…", refresh, enabled) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppDiagnostics.report(context) }
-        }
-        Text(report, style = MaterialTheme.typography.bodySmall)
+        // Memory and frame figures go only into the exported report (device check, 2026-12-14).
+        val scope = rememberCoroutineScope()
         ServerDiagnostics(refresh)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
@@ -176,12 +180,15 @@ fun DiagnosticsSettings() {
                 refresh++
             }) { Text(stringResource(R.string.ui_clear_719ea39)) }
             Button(onClick = {
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "SkyWing diagnostics")
-                    putExtra(Intent.EXTRA_TEXT, report)
+                scope.launch {
+                    val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppDiagnostics.report(context) }
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "SkyWing diagnostics")
+                        putExtra(Intent.EXTRA_TEXT, report)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share diagnostics"))
                 }
-                context.startActivity(Intent.createChooser(send, "Share diagnostics"))
             }) { Text(stringResource(R.string.ui_export_report_0ddb744)) }
         }
     }

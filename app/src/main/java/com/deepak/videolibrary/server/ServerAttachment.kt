@@ -55,6 +55,8 @@ class AttachmentStore(private val prefs: SharedPreferences) {
     /** Forgets the attachment and the profile (the same file). */
     fun clear() {
         check(prefs.edit().clear().commit()) { "Could not clear the server attachment" }
+        reviewCountsState.value = ReviewCounts()
+        importNoticeState.value = null
     }
 
     /** The kit's profile store over the same file, keys `profile.*`. */
@@ -114,6 +116,30 @@ class AttachmentStore(private val prefs: SharedPreferences) {
 
     fun reviewCounts(): ReviewCounts = reviewCountsState.value
 
+    /** How many items the artwork import couldn't match (Phase 3B); null until it has run here. */
+    fun artworkImportUnmatched(): Int? =
+        if (prefs.contains(ARTWORK_IMPORT_UNMATCHED)) prefs.getInt(ARTWORK_IMPORT_UNMATCHED, 0) else null
+
+    private val importNoticeState = MutableStateFlow(
+        artworkImportUnmatched()?.takeUnless { prefs.getBoolean(ARTWORK_NOTICE_SEEN, false) },
+    )
+
+    /**
+     * The notice after the artwork import, once (device check, 2026-12-14: it was never shown): how many couldn't be
+     * matched, until it is seen, also across restarts; null otherwise.
+     */
+    val artworkImportNotice: StateFlow<Int?> = importNoticeState.asStateFlow()
+
+    fun saveArtworkImport(unmatched: Int) {
+        prefs.edit().putInt(ARTWORK_IMPORT_UNMATCHED, unmatched).putBoolean(ARTWORK_NOTICE_SEEN, false).apply()
+        importNoticeState.value = unmatched
+    }
+
+    fun artworkNoticeSeen() {
+        prefs.edit().putBoolean(ARTWORK_NOTICE_SEEN, true).apply()
+        importNoticeState.value = null
+    }
+
     fun saveReviewCounts(counts: ReviewCounts) {
         prefs.edit()
             .putInt(REVIEW_SCENES, counts.scenes)
@@ -165,6 +191,8 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         const val IMPORT_DONE = "importDone"
         const val DEVICE_NAME = "deviceName"
         const val ARTWORK_IMPORT_DONE = "artworkImportDone"
+        const val ARTWORK_IMPORT_UNMATCHED = "artwork.import.unmatched"
+        const val ARTWORK_NOTICE_SEEN = "artwork.import.noticeSeen"
         const val NAMES_HASH = "names.hash"
         const val NAMES_AT = "names.reportedAt"
         const val NAME_MOVES = "names.moves"

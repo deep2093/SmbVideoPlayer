@@ -97,5 +97,22 @@ class ServerStoresTest {
         store.saveReviewCounts(com.skywing.api.ReviewCounts(scenes = 3, portraits = 2, movies = 1))
         assertEquals(com.skywing.api.ReviewCounts(scenes = 3, portraits = 2, movies = 1), counts.value)
     }
+
+    // The import's notice was never shown (device check, 2026-12-14): its result is kept, and its notice shows once.
+    @Test fun anImportResultIsKeptAndItsNoticeShowsOnce() {
+        val store = AttachmentStore(prefs)
+        assertEquals(null, store.artworkImportUnmatched())
+        assertEquals(null, store.artworkImportNotice.value)
+        store.saveArtworkImport(unmatched = 3)
+        assertEquals(3, store.artworkImportNotice.value)
+        assertEquals(3, AttachmentStore(prefs).artworkImportNotice.value)
+        store.artworkNoticeSeen()
+        assertEquals(null, store.artworkImportNotice.value)
+        val later = AttachmentStore(prefs)
+        assertEquals("seen stays seen after the app restarts", null, later.artworkImportNotice.value)
+        assertEquals(3, later.artworkImportUnmatched())
+        later.clear()
+        assertEquals(null, later.artworkImportUnmatched())
+    }
 }
 

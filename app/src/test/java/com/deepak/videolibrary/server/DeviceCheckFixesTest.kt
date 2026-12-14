@@ -34,4 +34,13 @@ class DeviceCheckFixesTest {
         assertFalse(chosenFrameIsHidden(ArtworkOverride("video:1", ArtworkMode.CUSTOM, manual = false, imageName = "a.jpg")))
         assertFalse(chosenFrameIsHidden(ArtworkOverride("video:1", ArtworkMode.FRAME, manual = true)))
     }
+
+    // Diagnostics showed nothing about the artwork history going up (device check, 2026-12-14).
+    @Test fun diagnosticsSaysWhetherTheArtworkHistoryWentUp() {
+        assertEquals("Artwork history: not sent yet", artworkHistoryLine(done = false, unmatched = null))
+        assertEquals("Artwork history: sent", artworkHistoryLine(done = true, unmatched = null))
+        assertEquals("Artwork history: sent, everything matched", artworkHistoryLine(done = true, unmatched = 0))
+        assertEquals("Artwork history: sent, 4 couldn't be matched", artworkHistoryLine(done = true, unmatched = 4))
+    }
 }
+

@@ -105,6 +105,14 @@ fun moviePosterEntries(target: ImportTarget, file: File?, title: String?, reject
 fun artworkImportNotice(unmatched: Int): String =
     "Covers and matches from this device were copied to SkyWing Server." + if (unmatched > 0) " $unmatched could not be matched." else ""
 
+/** Diagnostics' line on this device's artwork history going up to the server (device check, 2026-12-14). */
+fun artworkHistoryLine(done: Boolean, unmatched: Int?): String = when {
+    !done -> "Artwork history: not sent yet"
+    unmatched == null -> "Artwork history: sent"
+    unmatched == 0 -> "Artwork history: sent, everything matched"
+    else -> "Artwork history: sent, $unmatched couldn't be matched"
+}
+
 /** The frame count of a moving strip named `…strip<N>.jpg`, or null. */
 fun stripFrames(name: String): Int? = STRIP.find(name)?.groupValues?.get(1)?.toIntOrNull()
 
