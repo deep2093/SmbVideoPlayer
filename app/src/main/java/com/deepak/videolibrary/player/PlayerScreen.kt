@@ -1338,6 +1338,8 @@ fun PlayerScreen(
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)),
         ) {
             LibraryPlayerControls(
+                // While attached, the server's stills above the seek bar (Phase 3B, D-108).
+                stillAt = remember(activeVideo.id) { vm.stillsFor(activeVideo) },
                 title = activeVideo.name,
                 position = position,
                 duration = duration,

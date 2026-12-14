@@ -86,6 +86,7 @@ private fun ArtworkGroup(visible: Boolean, title: String, content: @Composable (
  */
 @Composable
 internal fun ArtworkSettingsSection(vm: LibraryViewModel, part: String = "artwork") {
+    AttachedSettingsPrompts()
     val settings by vm.artworkSettings.collectAsStateWithLifecycle()
     val sceneSettings by vm.metadataSettings.collectAsStateWithLifecycle()
     val review by vm.portraitReview.collectAsStateWithLifecycle()

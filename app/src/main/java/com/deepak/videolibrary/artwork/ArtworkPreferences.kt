@@ -10,7 +10,21 @@ import kotlinx.coroutines.flow.asStateFlow
 class ArtworkPreferences(context: Context, libraryId: String) {
     private val prefs = context.applicationContext.getSharedPreferences("artwork-settings-$libraryId", Context.MODE_PRIVATE)
     private val state = MutableStateFlow(read())
-    val settings: StateFlow<ArtworkSettings> = state.asStateFlow()
+
+    /** What the app uses: the device's own, or while attached the server's shared row over it (Phase 3B, D-107). */
+    private val shown = MutableStateFlow(state.value)
+    val settings: StateFlow<ArtworkSettings> = shown.asStateFlow()
+
+    /** The device's own settings, also while attached ("Use this device's artwork settings"). */
+    val deviceSettings: StateFlow<ArtworkSettings> = state.asStateFlow()
+
+    /** While attached and the server's row is known: where [update] sends a change instead of saving it here. */
+    @Volatile var attachedUpdate: ((ArtworkSettings) -> Unit)? = null
+
+    /** Shows [server] (the server's row over the device's own), or the device's own when null. */
+    fun showServer(server: ArtworkSettings?) {
+        shown.value = server ?: state.value
+    }
 
     /** A short note about the last background lookup (shown in Settings), or null. Never holds keys or paths. */
     var lastBackgroundNote: String?
@@ -19,11 +33,22 @@ class ArtworkPreferences(context: Context, libraryId: String) {
             prefs.edit().putString("last_background_note", value).apply()
         }
 
-    @Synchronized
     fun update(change: (ArtworkSettings) -> ArtworkSettings) {
+        attachedUpdate?.let { send ->
+            send(sanitize(change(shown.value)))
+            return
+        }
+        updateDevice(change)
+    }
+
+    /** Saves a change of the device's own settings (what [update] does while not attached). */
+    @Synchronized
+    fun updateDevice(change: (ArtworkSettings) -> ArtworkSettings) {
         val next = sanitize(change(state.value))
         write(next)
+        val showingDevice = shown.value == state.value
         state.value = next
+        if (showingDevice || attachedUpdate == null) shown.value = next
     }
 
     private fun read(): ArtworkSettings {

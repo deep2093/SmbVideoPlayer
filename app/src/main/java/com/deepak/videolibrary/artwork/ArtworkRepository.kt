@@ -3,6 +3,8 @@ package com.deepak.videolibrary.artwork
 import android.content.Context
 import android.graphics.Bitmap
 import com.deepak.videolibrary.data.VideoEntity
+import com.deepak.videolibrary.server.ServerArtwork
+import com.deepak.videolibrary.server.SlotAnswer
 import com.deepak.videolibrary.thumbs.ArtworkFiles
 import com.deepak.videolibrary.thumbs.CustomThumbs
 import com.deepak.videolibrary.thumbs.ImageMemoryCache
@@ -75,21 +77,35 @@ class ArtworkRepository(
         changes.value++
     }
 
-    fun row(key: String): ArtworkOverride? = rows[key]
+    /** The stored choice for [key]; while attached, the server's for the targets it knows (Phase 3B, D-106). */
+    fun row(key: String): ArtworkOverride? {
+        val server = ServerArtwork.active() ?: return rows[key]
+        return server.rowFor(key) { rows[key] }
+    }
 
     /**
      * The stored choice for a folder. A Virtual subfolder ("vset:<folder>:<name>") with nothing of its own uses the
      * cover its name had in the earlier Virtual folders ("virtual:<name>"), so covers chosen or found before are
-     * shown again and never looked up a second time.
+     * shown again and never looked up a second time. While attached, the server answers first (Phase 3B).
      */
     fun effectiveRow(key: String): ArtworkOverride? {
+        val server = ServerArtwork.active() ?: return localEffectiveRow(key)
+        return server.rowFor(key) { localEffectiveRow(key) }
+    }
+
+    /** The device's own stored choice for [key], with a Virtual subfolder's fallback to its name; never the server's. */
+    fun localEffectiveRow(key: String): ArtworkOverride? {
         rows[key]?.let { return it }
         if (!key.startsWith("vset:")) return null
         val name = key.removePrefix("vset:").substringAfter(':', "")
         return if (name.isEmpty()) null else rows["virtual:$name"]
     }
 
-    fun imageFile(name: String?): File? = name?.let { File(imageDir(), it) }?.takeIf { it.isFile }
+    /** A stored image; a `srv:` name is one of the server's pictures on this device (Phase 3B), null when not attached. */
+    fun imageFile(name: String?): File? {
+        if (name != null && name.startsWith(ServerArtwork.SERVER_IMAGE)) return ServerArtwork.active()?.fileOf(name)
+        return name?.let { File(imageDir(), it) }?.takeIf { it.isFile }
+    }
 
     // ---- Deciding what to show ----
 
@@ -118,7 +134,7 @@ class ArtworkRepository(
         val group: ArtworkOverride? = null
         val decision = ArtworkResolver.decide(
             ArtworkScope.VIDEO,
-            rows[ArtworkKeys.video(video.id)],
+            row(ArtworkKeys.video(video.id)),
             group,
             CustomThumbs.has(context, video.id),
             s,
@@ -126,7 +142,11 @@ class ArtworkRepository(
         return when (decision.source) {
             ArtworkSource.IMAGE -> imageFile(decision.imageName) ?: legacy()
             ArtworkSource.NONE -> null
-            ArtworkSource.FRAME -> ThumbStore.thumbFile(context, video.id).takeIf { video.thumbStatus == "DONE" && it.isFile }
+            ArtworkSource.FRAME -> when (val server = ServerArtwork.active()?.thumb(video.id)) {
+                null, SlotAnswer.UseLocal -> ThumbStore.thumbFile(context, video.id).takeIf { video.thumbStatus == "DONE" && it.isFile }
+                is SlotAnswer.Picture -> server.file
+                else -> null
+            }
             else -> legacy()
         }
     }
@@ -319,6 +339,9 @@ class ArtworkRepository(
 
     /** Every stored key (for keeping covers of removed items). */
     fun allKeys(): Set<String> = rows.keys.toSet()
+
+    /** This device's own stored row for [key], never the server's (the artwork import reads it, Phase 3B). */
+    fun localRow(key: String): ArtworkOverride? = rows[key]
 
     /** Removes every stored cover choice, crop and fetched portrait, kept ones included. Thumbnails are not touched. */
     suspend fun clearAll(): Int = clear(rows.keys.toList())

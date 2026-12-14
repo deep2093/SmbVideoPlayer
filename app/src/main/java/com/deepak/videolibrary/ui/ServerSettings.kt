@@ -189,6 +189,7 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
             if (busy) CircularProgressIndicator()
         }
     }
+    ArtworkAdminCard(server, adminStatus, busy, refresh, run = ::run, unlocked = ::unlocked, report = ::report, onMessage = { message = it })
     SettingsStaticCard("Paired devices") {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             devices.forEach { device ->
@@ -511,7 +512,8 @@ private fun attachFlow(context: Context): AttachFlow {
             attachment.write(Attachment(mapping, System.currentTimeMillis(), importDone = false, deviceName = pairedName))
             services.startServer()
         },
-        syncAll = { services.startServer().syncAll() },
+        // The library and hides only: the artwork comes with the sync job that follows (final review I1).
+        syncAll = { services.startServer().syncAll(withArtwork = false) },
         leave = {
             val left = runCatching { session().leave() }.getOrDefault(LeaveResult.ServerNotReached)
             services.stopServer()
@@ -526,3 +528,158 @@ private fun attachFlow(context: Context): AttachFlow {
 
 private const val HOME_PORT = 8097
 private const val UNLOCK_MS = 9 * 60_000L
+
+/**
+ * The admin page's artwork part (Phase 3B, D-107, D-110): the jobs and the review counts, "Use this device's artwork
+ * settings", the provider keys (saved and removed after the admin password), the older films' stills, and the four
+ * maintenance runs. A key is typed here and sent once; it is never shown, logged or kept on this device.
+ */
+@Composable
+private fun ArtworkAdminCard(
+    server: ServerServices,
+    adminStatus: AdminStatus?,
+    busy: Boolean,
+    refresh: Int,
+    run: (suspend () -> Unit) -> Unit,
+    unlocked: (suspend () -> Unit) -> Unit,
+    report: (ApiResult<*>, String) -> Unit,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val admin = server.admin
+    var keys by remember { mutableStateOf(server.savedServerSettings()?.keys) }
+    var stills by remember { mutableStateOf<String?>(null) }
+    var confirmCopy by remember { mutableStateOf(false) }
+    LaunchedEffect(refresh) {
+        withContext(Dispatchers.IO) {
+            (admin.stillsBackfill() as? ApiResult.Ok)?.let { stills = it.value.value }
+            server.refreshServerSettings()
+            keys = server.savedServerSettings()?.keys
+        }
+    }
+    SettingsStaticCard("Artwork") {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            adminStatus?.artwork?.let { art ->
+                com.deepak.videolibrary.server.artworkJobLines(art).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+            Text(com.deepak.videolibrary.server.reviewCountsText(server.attachment.reviewCounts()), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { confirmCopy = true }, enabled = !busy) { Text(com.deepak.videolibrary.server.COPY_SETTINGS_BUTTON) }
+            ServerKeyRow("StashDB", "stashdb", keys?.stashdb == true, busy, run, unlocked, report, onMessage) {
+                keys = server.savedServerSettings()?.keys
+            }
+            ServerKeyRow("ThePornDB", "tpdb", keys?.tpdb == true, busy, run, unlocked, report, onMessage) {
+                keys = server.savedServerSettings()?.keys
+            }
+            Text("Older films' seek-bar stills", style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.deepak.videolibrary.server.STILLS_BACKFILL_CHOICES.forEach { choice ->
+                    val label = com.deepak.videolibrary.server.stillsBackfillLabel(choice)
+                    if (stills == choice) {
+                        Button(onClick = {}, enabled = !busy) { Text(label) }
+                    } else {
+                        OutlinedButton(onClick = {
+                            run {
+                                val result = admin.setStillsBackfill(choice)
+                                if (result is ApiResult.Ok) stills = result.value.value
+                                report(result, "Saved.")
+                            }
+                        }, enabled = !busy) { Text(label) }
+                    }
+                }
+            }
+            OutlinedButton(onClick = {
+                run {
+                    val result = admin.clearCache()
+                    onMessage(if (result is ApiResult.Ok) com.deepak.videolibrary.server.cacheClearedText(result.value.removed) else adminProblem(result) ?: "")
+                }
+            }, enabled = !busy) { Text("Clear cache") }
+            listOf(
+                "Retry failed" to suspend { admin.retryFailed() },
+                "Rebuild thumbnails" to suspend { admin.rebuildThumbnails() },
+                "Recheck unconfirmed" to suspend { admin.recheck() },
+            ).forEach { (label, call) ->
+                OutlinedButton(onClick = {
+                    run {
+                        val result = call()
+                        onMessage(if (result is ApiResult.Ok) com.deepak.videolibrary.server.runStartedText(result.value.queued) else adminProblem(result) ?: "")
+                    }
+                }, enabled = !busy) { Text(label) }
+            }
+        }
+    }
+    if (confirmCopy) {
+        AlertDialog(
+            onDismissRequest = { confirmCopy = false },
+            text = { Text(com.deepak.videolibrary.server.COPY_SETTINGS_CONFIRM) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmCopy = false
+                    run {
+                        val attached = ServiceLocator.get(context).attachedSettings
+                        val result = attached?.copyDevice() ?: com.deepak.videolibrary.server.SettingsWrite.Failed(com.deepak.videolibrary.server.NEEDS_SERVER)
+                        onMessage(
+                            when (result) {
+                                com.deepak.videolibrary.server.SettingsWrite.Saved -> "The server now uses this device's artwork settings."
+                                com.deepak.videolibrary.server.SettingsWrite.NeedsPassword -> "Enter the admin password again."
+                                is com.deepak.videolibrary.server.SettingsWrite.Failed -> result.text
+                            },
+                        )
+                    }
+                }) { Text("Use them") }
+            },
+            dismissButton = { TextButton(onClick = { confirmCopy = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** One provider key on the server, with today's labels; the key itself never comes back. */
+@Composable
+private fun ServerKeyRow(
+    label: String,
+    provider: String,
+    saved: Boolean,
+    busy: Boolean,
+    run: (suspend () -> Unit) -> Unit,
+    unlocked: (suspend () -> Unit) -> Unit,
+    report: (ApiResult<*>, String) -> Unit,
+    onMessage: (String) -> Unit,
+    onChanged: suspend () -> Unit,
+) {
+    val server = ServiceLocator.get(LocalContext.current).server ?: return
+    var key by remember(provider) { mutableStateOf("") }
+    Text(label, style = MaterialTheme.typography.bodyMedium)
+    androidx.compose.material3.OutlinedTextField(
+        value = key,
+        onValueChange = { key = it },
+        label = { Text(if (saved) "Key saved. Type to replace." else "API key") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = {
+            val typed = key.trim()
+            key = ""
+            unlocked {
+                report(server.admin.saveKey(provider, typed), "Key saved.")
+                server.refreshServerSettings()
+                onChanged()
+            }
+        }, enabled = key.isNotBlank() && !busy) { Text("Save key") }
+        TextButton(onClick = {
+            run {
+                val result = server.admin.testKey(provider)
+                onMessage(if (result is ApiResult.Ok) result.value.message else adminProblem(result) ?: "")
+            }
+        }, enabled = saved && !busy) { Text("Test") }
+        if (saved) {
+            TextButton(onClick = {
+                unlocked {
+                    report(server.admin.removeKey(provider), "Key removed.")
+                    server.refreshServerSettings()
+                    onChanged()
+                }
+            }, enabled = !busy) { Text("Remove") }
+        }
+    }
+}

@@ -47,6 +47,17 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun ReviewPortraitsDialog(vm: LibraryViewModel, onDismiss: () -> Unit) {
+    // While attached, the list comes from SkyWing Server (Phase 3B, D-110).
+    val server = remember { vm.reviewSource("portrait") }
+    if (server != null) {
+        ServerReviewDialog(
+            vm, server, "Review suggestions",
+            "Tap the right picture to use it. Reject all keeps the automatic thumbnail and stops suggesting this one.",
+            onPreviewVideo = {},
+            onDismiss = onDismiss,
+        )
+        return
+    }
     val queue by vm.portraitReview.collectAsStateWithLifecycle()
     val labels by produceState(emptyMap<String, String>(), queue) { value = vm.artworkLabels(queue.map { it.key }) }
     val sources by produceState(emptyMap<String, LibraryViewModel.PortraitSource>(), queue) { value = vm.portraitSources(queue.map { it.key }) }

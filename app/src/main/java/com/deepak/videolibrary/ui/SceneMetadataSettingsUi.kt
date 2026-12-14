@@ -2,6 +2,7 @@ package com.deepak.videolibrary.ui
 
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,6 +46,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
@@ -76,6 +78,7 @@ import androidx.activity.result.contract.ActivityResultContracts
  */
 @Composable
 internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: (VideoEntity) -> Unit = {}, part: String = "online") {
+    AttachedSettingsPrompts()
     val context = LocalContext.current
     val service = remember(vm, context) { ServiceLocator.get(context) }
     val prefs = service.sceneMetadataPreferences
@@ -109,8 +112,17 @@ internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: 
         }
         SettingsDivider()
         SettingsLabel("Provider keys")
-        SceneKeyEntry(vm, SceneMetadataSettings.STASHDB, "StashDB", keyRevision)
-        SceneKeyEntry(vm, SceneMetadataSettings.TPDB, "ThePornDB", keyRevision)
+        if (service.server != null) {
+            // While attached, the server asks the providers with its own keys (Phase 3B, D-110).
+            Text(
+                "While this library uses SkyWing Server, the provider keys are on the server's admin page (Settings > SkyWing Server).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            SceneKeyEntry(vm, SceneMetadataSettings.STASHDB, "StashDB", keyRevision)
+            SceneKeyEntry(vm, SceneMetadataSettings.TPDB, "ThePornDB", keyRevision)
+        }
         Text("Stored encrypted on this phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
@@ -485,9 +497,9 @@ private fun SceneMatchCandidate(
     }
 }
 
-/** Existing Skywing thumbnail opens the same full-screen SMB player as Videos. */
+/** Existing Skywing thumbnail opens the same full-screen SMB player as Videos (also in the attached review window). */
 @Composable
-private fun LocalSceneThumbnail(
+internal fun LocalSceneThumbnail(
     service: ServiceLocator,
     vm: LibraryViewModel,
     path: String,
@@ -512,6 +524,15 @@ private fun LocalSceneThumbnail(
             },
     ) {
         FileImage(source, Modifier.fillMaxSize())
+        // The picture plays the film: a play mark says so.
+        if (video != null) androidx.compose.material3.Icon(
+            androidx.compose.material.icons.Icons.Filled.PlayArrow,
+            contentDescription = null,
+            tint = androidx.compose.ui.graphics.Color.White,
+            modifier = Modifier.align(Alignment.Center).size(48.dp)
+                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f), androidx.compose.foundation.shape.CircleShape)
+                .padding(8.dp),
+        )
         SceneLengthBadge(length, Modifier.align(Alignment.BottomEnd))
     }
     TextButton(
@@ -540,17 +561,20 @@ private fun SceneLengthBadge(milliseconds: Long?, modifier: Modifier = Modifier)
 
 /** Untrusted scene images are fetched with the app's existing HTTPS and image-size safeguards. */
 @Composable
-internal fun ProviderSceneThumbnail(url: String?, durationMs: Long?) {
+internal fun ProviderSceneThumbnail(url: String?, durationMs: Long?, vm: LibraryViewModel? = null) {
     val preview by produceState<ImageBitmap?>(null, url) {
-        value = if (ImageUrlPolicy.isAllowed(url)) {
-            try {
-                withContext(Dispatchers.IO) { ArtworkHttp.downloadImage(url!!, 480).asImageBitmap() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-        } else null
+        // While attached a result's picture is the server's candidate, fetched from the server (device check, 2026-12-14).
+        value = try {
+            com.deepak.videolibrary.server.sceneImage(
+                url,
+                server = { candidate -> vm?.downloadPortrait(candidate, 480)?.asImageBitmap() },
+                internet = { address -> withContext(Dispatchers.IO) { ArtworkHttp.downloadImage(address, 480).asImageBitmap() } },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
     Box(
         Modifier.fillMaxWidth().aspectRatio(16f / 9f)
@@ -575,6 +599,12 @@ internal fun SceneMetadataReviewDialog(
     onPreviewVideo: (VideoEntity) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // While attached, the list comes from SkyWing Server (Phase 3B, D-110).
+    val server = remember { vm.reviewSource("scene") }
+    if (server != null) {
+        ServerReviewDialog(vm, server, "Review scene matches", "Choose the right scene for each file, or reject the suggestions.", onPreviewVideo, onDismiss)
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }

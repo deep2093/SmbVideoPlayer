@@ -1,0 +1,162 @@
+package com.deepak.videolibrary.server
+
+import com.deepak.videolibrary.artwork.ArtworkPreferences
+import com.deepak.videolibrary.artwork.ArtworkSettings
+import com.deepak.videolibrary.metadata.SceneMetadataPreferences
+import com.deepak.videolibrary.metadata.SceneMetadataSettings
+import com.skywing.client.connect.ApiResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The artwork settings while attached (Phase 3B, D-107): once the server's row is known, both settings stores show it
+ * over the device's own, and a change goes to the server ([SharedSettings]); the device-only fields stay the device's.
+ * A consent or StashDB address change waits for the admin password ([passwordNeeded]); a write without an answer keeps
+ * nothing and says so ([notice]).
+ */
+class AttachedSettings(
+    private val art: ArtworkPreferences,
+    private val scenes: SceneMetadataPreferences,
+    val shared: SharedSettings,
+    private val unlock: suspend (CharArray) -> ApiResult<*>,
+    private val scope: CoroutineScope,
+    private val onChanged: () -> Unit,
+) {
+    private val _passwordNeeded = MutableStateFlow(false)
+    val passwordNeeded: StateFlow<Boolean> = _passwordNeeded.asStateFlow()
+
+    private val _notice = MutableStateFlow<String?>(null)
+    val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    @Volatile private var waiting: Pair<ArtworkSettings, SceneMetadataSettings>? = null
+
+    /**
+     * The newest values asked for in both stores, until the server has them: one tap can change both stores, and each
+     * send carries both halves (final review I5). Sends go one at a time.
+     */
+    private val wanted = AtomicReference<Pair<ArtworkSettings, SceneMetadataSettings>?>(null)
+    private val sending = Mutex()
+
+    /** Shows the server's row (when known) and sends changes there; else the device's own, as before. */
+    fun refresh() {
+        val effective = shared.effective(art.deviceSettings.value, scenes.deviceSettings.value)
+        art.attachedUpdate = if (effective != null) ::requestArt else null
+        scenes.attachedUpdate = if (effective != null) ::requestScenes else null
+        art.showServer(effective?.first)
+        scenes.showServer(effective?.second)
+        onChanged()
+    }
+
+    /** After detaching: the device's own settings again. */
+    fun stop() {
+        art.attachedUpdate = null
+        scenes.attachedUpdate = null
+        art.showServer(null)
+        scenes.showServer(null)
+        onChanged()
+    }
+
+    fun closeNotice() {
+        _notice.value = null
+    }
+
+    /** The admin password for the waiting change; null when it was sent, else the text to show. */
+    suspend fun unlockAndSend(password: CharArray): String? {
+        val result = try {
+            unlock(password)
+        } finally {
+            password.fill('\u0000')
+        }
+        if (result !is ApiResult.Ok) return adminProblem(result) ?: NEEDS_SERVER
+        shared.unlocked()
+        _passwordNeeded.value = false
+        val change = waiting ?: return null
+        waiting = null
+        wanted.set(change)
+        send()
+        return null
+    }
+
+    /** The password was not given: the change is dropped and the server's row shows again. */
+    fun cancelPassword() {
+        waiting = null
+        _passwordNeeded.value = false
+        refresh()
+    }
+
+    /** "Use this device's artwork settings" (the admin page). */
+    suspend fun copyDevice(): SettingsWrite =
+        shared.copyDevice(art.deviceSettings.value, scenes.deviceSettings.value).also { if (it == SettingsWrite.Saved) refresh() }
+
+    private fun requestArt(next: ArtworkSettings) {
+        art.updateDevice { own -> deviceOnly(own, next) }
+        wanted.updateAndGet { now -> next to (now?.second ?: scenes.settings.value) }
+        send()
+    }
+
+    private fun requestScenes(next: SceneMetadataSettings) {
+        scenes.updateDevice { own -> deviceOnly(own, next) }
+        wanted.updateAndGet { now -> (now?.first ?: art.settings.value) to next }
+        send()
+    }
+
+    /** Sends the newest wanted values, after any send still on its way; nothing when another send already took them. */
+    private fun send() {
+        scope.launch {
+            sending.withLock {
+                val change = wanted.get() ?: return@withLock
+                // A device-only change (Wi-Fi only, provider order, ...) leaves the shared row as it is: nothing to send,
+                // so a device that is not the admin shows no error for it (final review M6).
+                if (ServerArtSettings.toServer(change.first, change.second) == ServerArtSettings.toServer(art.settings.value, scenes.settings.value)) {
+                    wanted.compareAndSet(change, null)
+                    refresh()
+                    return@withLock
+                }
+                val result = shared.write(change.first, change.second)
+                // A change asked for while this one was on its way stays wanted, for the send that follows it.
+                wanted.compareAndSet(change, null)
+                when (result) {
+                    SettingsWrite.Saved -> refresh()
+                    SettingsWrite.NeedsPassword -> {
+                        waiting = change
+                        _passwordNeeded.value = true
+                    }
+                    is SettingsWrite.Failed -> {
+                        _notice.value = result.text
+                        refresh()
+                    }
+                }
+            }
+        }
+    }
+
+    private companion object {
+        /** The device-only artwork fields of [next] over [own]; the shared ones stay the device's own. */
+        fun deviceOnly(own: ArtworkSettings, next: ArtworkSettings) = own.copy(
+            wifiOnly = next.wifiOnly,
+            allowMetered = next.allowMetered,
+            autoFetchOnScan = next.autoFetchOnScan,
+            portraitsOnVideos = next.portraitsOnVideos,
+            providerOrder = next.providerOrder,
+        )
+
+        /** The device-only scene fields of [next] over [own]. */
+        fun deviceOnly(own: SceneMetadataSettings, next: SceneMetadataSettings) = own.copy(
+            automatic = next.automatic,
+            reviewUncertain = next.reviewUncertain,
+            posterMode = next.posterMode,
+            folderPosters = next.folderPosters,
+            originalFolderCover = next.originalFolderCover,
+            customFolderCover = next.customFolderCover,
+            virtualFolderCover = next.virtualFolderCover,
+            generatedFolderCover = next.generatedFolderCover,
+            virtualGeneratedFolderCover = next.virtualGeneratedFolderCover,
+        )
+    }
+}

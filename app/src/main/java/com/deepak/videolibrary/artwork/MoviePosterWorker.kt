@@ -48,6 +48,8 @@ class MoviePosterWorker(context: Context, params: WorkerParameters) : CoroutineW
         val started = System.currentTimeMillis()
         val services = ServiceLocator.get(applicationContext)
         if (inputData.getString("libraryId") != services.libraryId) return Result.failure()
+        // While attached, SkyWing Server looks artwork up; the app's own look-ups stand aside (Phase 3B, D-110).
+        if (!com.deepak.videolibrary.server.ownLookupsRun(attached = services.server != null)) return Result.success()
         val options = services.sceneMetadataPreferences.settings.value
         if (!options.enabled || !options.allowedOnlineLookup) return Result.success()
         val providers = options.sceneProviders().filter { services.providerKeys.get(it) != null }

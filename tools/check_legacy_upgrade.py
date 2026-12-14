@@ -79,11 +79,15 @@ for _ in range(40):
     time.sleep(1)
 else:
     raise AssertionError('Database history migration did not finish')
-time.sleep(5)  # The existing history flag does not prove Room has opened schema 6.
+time.sleep(5)  # The existing history flag does not prove Room has opened schema 7.
 stop()
 with tempfile.TemporaryDirectory() as folder:
     db=database(folder)
-    assert db.execute('PRAGMA user_version').fetchone()[0]==6
+    assert db.execute('PRAGMA user_version').fetchone()[0]==7
+    # Schema 7 (SkyWing Server artwork, Phase 3B): the four artwork tables exist, and an upgraded library is not
+    # attached, so they are empty.
+    for table in ('server_art_owners','server_art_files','server_names','pending_choices'):
+        assert db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]==0, table
     # Schema 6 (SkyWing Server, Phase 2B): an upgraded library is not attached, so no row has a server link.
     assert db.execute('SELECT serverId,serverDurationMs,serverMark FROM videos WHERE relativePath=?',(VIDEO,)).fetchone()==(None,None,0)
     assert db.execute('SELECT id,thumbStatus,customGroup FROM videos WHERE relativePath=?',(VIDEO,)).fetchone()==(9001,'DONE','Favourites')

@@ -199,11 +199,12 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                     takePicture(still, candidate)
                     return@launch
                 }
-                takePicture(vm.downloadPortrait(url), candidate)
+                // The chosen photo travels with the candidate, so a server candidate's picture number is known (Phase 3B).
+                takePicture(vm.downloadPortrait(url), candidate?.copy(imageUrl = url))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ProviderException) {
-                error = if (fromWeb) "That picture can't be used. Open it first (tap it in Google), then hold the larger picture." else e.failure.message
+                error = if (fromWeb) "That picture can't be used. Open it first (tap it in Google), then hold the larger picture." else e.text
             } finally {
                 busy = false
             }
@@ -415,7 +416,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                         if (file != null) {
                                             FileImage(file, Modifier.fillMaxWidth().heightIn(max = 148.dp))
                                         } else {
-                                            ProviderSceneThumbnail(scene.imageUrl, null)
+                                            ProviderSceneThumbnail(scene.imageUrl, null, vm)
                                         }
                                         OutlinedButton(
                                             enabled = !busy && (file != null || scene.imageUrl != null),
@@ -455,13 +456,13 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                     sceneResults = null
                                     scope.launch {
                                         try {
-                                            val found = vm.searchSceneCovers(sceneQuery.trim())
+                                            val found = vm.searchSceneCovers(sceneQuery.trim(), allowOnce = oneOff)
                                             sceneResults = found
                                             if (found.isEmpty()) error = "No scenes found. Try the scene's title, or fewer words."
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (e: ProviderException) {
-                                            error = e.failure.message
+                                            error = e.text
                                         } finally {
                                             busy = false
                                         }
@@ -513,13 +514,13 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                     movieResults = null
                                     scope.launch {
                                         try {
-                                            val found = vm.searchMovies(query.trim())
+                                            val found = vm.searchMovies(query.trim(), allowOnce = oneOff)
                                             movieResults = found
                                             if (found.isEmpty()) error = "No movies found. Try the movie's title, or a file name."
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (e: ProviderException) {
-                                            error = e.failure.message
+                                            error = e.text
                                         } finally {
                                             busy = false
                                         }
@@ -579,7 +580,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                         }
                                         scope.launch {
                                             try {
-                                                var outcome = vm.searchPerformersFrom(if (tab == CoverTab.TPDB) com.deepak.videolibrary.artwork.ProviderIds.TPDB else com.deepak.videolibrary.artwork.ProviderIds.STASH_DB, query.trim(), page)
+                                                var outcome = vm.searchPerformersFrom(if (tab == CoverTab.TPDB) com.deepak.videolibrary.artwork.ProviderIds.TPDB else com.deepak.videolibrary.artwork.ProviderIds.STASH_DB, query.trim(), page, allowOnce = oneOff)
                                                 // A video tries the name before the first comma, then the name before the hyphen.
                                                 val terms = if (target.video != null) com.deepak.videolibrary.artwork.online.NameCleaner.videoTerms(target.label) else emptyList()
                                                 val fallback = terms.getOrNull(1)
@@ -588,11 +589,11 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                                     first is SearchOutcome.Found && first.candidates.isEmpty()
                                                 ) {
                                                     query = fallback
-                                                    outcome = vm.searchPerformersFrom(if (tab == CoverTab.TPDB) com.deepak.videolibrary.artwork.ProviderIds.TPDB else com.deepak.videolibrary.artwork.ProviderIds.STASH_DB, fallback, page)
+                                                    outcome = vm.searchPerformersFrom(if (tab == CoverTab.TPDB) com.deepak.videolibrary.artwork.ProviderIds.TPDB else com.deepak.videolibrary.artwork.ProviderIds.STASH_DB, fallback, page, allowOnce = oneOff)
                                                 }
                                                 when (outcome) {
                                                     is SearchOutcome.Failed -> {
-                                                        error = outcome.failure.message
+                                                        error = outcome.text
                                                     }
                                                     is SearchOutcome.Found -> {
                                                         val shown = if (next) results.orEmpty() else emptyList()
@@ -754,13 +755,13 @@ private fun CandidateRow(vm: LibraryViewModel, candidate: PerformerCandidate, en
 
 /** A small picture loaded from an address (bounded, HTTPS only). Shows a plain box while loading or on failure. */
 @Composable
-internal fun RemoteThumb(vm: LibraryViewModel, url: String?, modifier: Modifier) {
+internal fun RemoteThumb(vm: LibraryViewModel, url: String?, modifier: Modifier, maxWidth: Int = 240) {
     val image by produceState<ImageBitmap?>(null, url) {
         value = if (url == null) {
             null
         } else {
             try {
-                vm.downloadPortrait(url, 240).asImageBitmap()
+                vm.downloadPortrait(url, maxWidth).asImageBitmap()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

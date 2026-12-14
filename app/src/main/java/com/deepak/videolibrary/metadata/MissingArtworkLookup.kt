@@ -15,6 +15,8 @@ object MissingArtworkLookup {
      */
     fun start(context: Context, services: ServiceLocator, recheck: Boolean, manual: Boolean = false): Boolean {
         if (!manual && RemoteAccess.active(context)) return false
+        // While attached, SkyWing Server looks artwork up (Phase 3B, D-110).
+        if (!com.deepak.videolibrary.server.ownLookupsRun(attached = services.server != null)) return false
         val libraryId = services.libraryId
         var started = false
         val art = services.artwork.settings.value

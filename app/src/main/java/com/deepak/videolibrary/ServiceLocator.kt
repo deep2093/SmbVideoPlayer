@@ -19,7 +19,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     }
     val db: LibraryDatabase = Room.databaseBuilder(context, LibraryDatabase::class.java,
         if (legacy) "library.db" else "library-$libraryId.db")
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
     val virtualSets = VirtualSetStore(context)
     /** Custom folders of videos a scan removed, given back when the file returns (renamed, moved back, re-cased). */
     val keptAssignments = KeptAssignments(File(artworkContext.filesDir, "kept-assignments.json"))
@@ -31,7 +31,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         ::virtualRoots,
         keptAssignments,
     )
-    val thumbnails = ThumbnailGenerator(artworkContext, db)
+    val thumbnails = ThumbnailGenerator(artworkContext, db) { server != null }
     val lengthBackfill = com.deepak.videolibrary.thumbs.VideoLengthBackfill(artworkContext, db)
     val covers = CoverBuilder(artworkContext, db)
 
@@ -58,6 +58,13 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     val serverAttachment = com.deepak.videolibrary.server.AttachmentStore(
         context.getSharedPreferences(com.deepak.videolibrary.server.ServerServices.prefsName(libraryId), Context.MODE_PRIVATE),
     )
+    /** Where attached settings changes are sent from (they outlive a screen). Declared before [server]. */
+    private val settingsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** The artwork settings while attached (Phase 3B, D-107); null while not attached. Declared before [server]. */
+    @Volatile var attachedSettings: com.deepak.videolibrary.server.AttachedSettings? = null
+        private set
+
     /**
      * The server's services while this library is attached; null means the drive only, exactly as before. Built with
      * the library (off the main thread); one that can't be built (a Keystore that refuses) leaves the drive only, so
@@ -84,6 +91,8 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
 
     /** After detaching: the app's own scans are back. */
     @Synchronized fun stopServer() {
+        attachedSettings?.stop()
+        attachedSettings = null
         server?.close()
         server = null
     }
@@ -97,13 +106,20 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         androidx.work.WorkManager.getInstance(appContext)
             .cancelUniqueWork(com.deepak.videolibrary.server.ServerSyncWorker.name(libraryId))
         return com.deepak.videolibrary.server.Detach(
-            flush = { running.syncLock.withLock { running.userDataSync.flush() } },
+            flush = { running.flushBeforeLeaving() },
             leave = { running.session.leave() },
             // A Keystore that refuses only leaves an unused key behind.
             forgetKey = { runCatching { com.deepak.videolibrary.server.ServerServices.deviceKey(libraryId).forget() } },
             clearSecrets = { com.deepak.videolibrary.server.ServerServices.secrets(libraryId, artworkContext.filesDir).clear() },
             clearAttachment = { serverAttachment.clear() },
-            clearServerData = { running.syncLock.withLock { db.serverDao().clearServerData() } },
+            clearServerData = {
+                running.syncLock.withLock {
+                    db.serverDao().clearServerData()
+                    com.deepak.videolibrary.server.forgetServerArtwork(db, java.io.File(artworkContext.filesDir, "server-art")) { id ->
+                        com.deepak.videolibrary.thumbs.ThumbStore.thumbFile(artworkContext, id).isFile
+                    }
+                }
+            },
             close = { stopServer() },
         ).run()
     }
@@ -126,7 +142,37 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
 
     private fun buildServer() = com.deepak.videolibrary.server.ServerServices(
         appContext, libraryId, serverAttachment, db, ::serverScope, keptAssignments, connectionKey, ::smbHosts, artworkContext.filesDir,
-    )
+        onArtworkChanged = {
+            artwork.settingsChanged()
+            com.deepak.videolibrary.thumbs.CustomThumbs.serverChanged()
+        },
+        localArtwork = { labels ->
+            com.deepak.videolibrary.server.LocalArtworkCollector(
+                artworkContext, db, artwork, sceneMetadataStore, moviePosters, java.io.File(artworkContext.filesDir, "server-art/import-stills"),
+            ).collect(labels)
+        },
+        deviceArtSettings = {
+            com.deepak.videolibrary.server.ServerArtSettings.toServer(artwork.settings.value, sceneMetadataPreferences.settings.value)
+        },
+        nameFolders = { nameFolders?.invoke() },
+        onServerSettings = { attachedSettings?.refresh() },
+    ).also { built ->
+        attachedSettings = com.deepak.videolibrary.server.AttachedSettings(
+            artwork.preferences,
+            sceneMetadataPreferences,
+            com.deepak.videolibrary.server.SharedSettings(
+                kept = { built.savedServerSettings() },
+                save = { row -> built.admin.saveSettings(row).also { if (it is com.skywing.client.connect.ApiResult.Ok) built.keepServerSettings(it.value) } },
+                keep = {},
+            ),
+            unlock = { password -> built.session.admin.unlock(password) },
+            scope = settingsScope,
+            onChanged = { artwork.settingsChanged() },
+        ).also { it.refresh() }
+    }
+
+    /** The library screen's Virtual and Custom folders for the names report (Phase 3B); set while that screen exists. */
+    @Volatile var nameFolders: (suspend () -> List<com.deepak.videolibrary.server.AppNameFolder>)? = null
 
     companion object {
         /** True while an activity is started (process-wide), so an attached library's server checks only then. */

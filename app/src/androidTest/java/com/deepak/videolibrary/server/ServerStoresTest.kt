@@ -35,6 +35,24 @@ class ServerStoresTest {
         assertEquals(attachment.copy(importDone = true), AttachmentStore(prefs).read())
     }
 
+    /** Phase 3B (Task 6): until the artwork import is done, the app's own stores answer (D-106). */
+    @Test fun artworkImportDoneRoundTrips() {
+        AttachmentStore(prefs).write(attachment)
+        assertFalse(AttachmentStore(prefs).read()!!.artworkImportDone)
+        AttachmentStore(prefs).write(attachment.copy(artworkImportDone = true))
+        assertEquals(attachment.copy(artworkImportDone = true), AttachmentStore(prefs).read())
+    }
+
+    /** Phase 3B (Task 4): the review pop-up shows the last counts the artwork feed sent, also while the server is away. */
+    @Test fun reviewCountsAreKeptUntilCleared() {
+        val store = AttachmentStore(prefs)
+        assertEquals(com.skywing.api.ReviewCounts(), store.reviewCounts())
+        store.saveReviewCounts(com.skywing.api.ReviewCounts(scenes = 3, portraits = 1, movies = 2))
+        assertEquals(com.skywing.api.ReviewCounts(scenes = 3, portraits = 1, movies = 2), AttachmentStore(prefs).reviewCounts())
+        store.clear()
+        assertEquals(com.skywing.api.ReviewCounts(), AttachmentStore(prefs).reviewCounts())
+    }
+
     @Test fun pairedButNotAttachedHasAProfileOnly() {
         AttachmentStore(prefs).profiles.write(profile)
         assertNull(AttachmentStore(prefs).read())
@@ -70,4 +88,31 @@ class ServerStoresTest {
         assertFalse(store.toString().contains("sample-name"))
         assertFalse(store.profiles.toString().contains("sample-name"))
     }
+
+    // The phone's review button said nothing waited until the app restarted: saved counts are seen at once.
+    @Test fun savedReviewCountsAreSeenAtOnce() {
+        val store = AttachmentStore(prefs)
+        val counts = store.reviewCountsFlow
+        assertEquals(com.skywing.api.ReviewCounts(), counts.value)
+        store.saveReviewCounts(com.skywing.api.ReviewCounts(scenes = 3, portraits = 2, movies = 1))
+        assertEquals(com.skywing.api.ReviewCounts(scenes = 3, portraits = 2, movies = 1), counts.value)
+    }
+
+    // The import's notice was never shown (device check, 2026-12-14): its result is kept, and its notice shows once.
+    @Test fun anImportResultIsKeptAndItsNoticeShowsOnce() {
+        val store = AttachmentStore(prefs)
+        assertEquals(null, store.artworkImportUnmatched())
+        assertEquals(null, store.artworkImportNotice.value)
+        store.saveArtworkImport(unmatched = 3)
+        assertEquals(3, store.artworkImportNotice.value)
+        assertEquals(3, AttachmentStore(prefs).artworkImportNotice.value)
+        store.artworkNoticeSeen()
+        assertEquals(null, store.artworkImportNotice.value)
+        val later = AttachmentStore(prefs)
+        assertEquals("seen stays seen after the app restarts", null, later.artworkImportNotice.value)
+        assertEquals(3, later.artworkImportUnmatched())
+        later.clear()
+        assertEquals(null, later.artworkImportUnmatched())
+    }
 }
+

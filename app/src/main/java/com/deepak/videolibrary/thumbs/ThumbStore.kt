@@ -3,6 +3,8 @@ package com.deepak.videolibrary.thumbs
 import android.content.Context
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
+import com.deepak.videolibrary.server.ServerArtwork
+import com.deepak.videolibrary.server.SlotAnswer
 import java.io.File
 
 /** Where thumbnails and folder covers live. Both are in the app's private storage. */
@@ -15,13 +17,22 @@ object ThumbStore {
 
     fun thumbFile(context: Context, videoId: Long) = File(thumbDir(context), "$videoId.jpg")
 
-    /** What to show for a video: the user's custom thumbnail first, then the automatic one when it is ready. */
+    /**
+     * What to show for a video: the user's custom thumbnail first, then the automatic one when it is ready. While the
+     * library is attached to SkyWing Server, the server answers both for the videos it has (Phase 3B, D-106).
+     */
     fun displayFile(context: Context, videoId: Long, thumbStatus: String): File? =
-        CustomThumbs.fileFor(context, videoId) ?: if (thumbStatus == "DONE") thumbFile(context, videoId) else null
+        CustomThumbs.fileFor(context, videoId) ?: when (val server = ServerArtwork.active()?.thumb(videoId)) {
+            null, SlotAnswer.UseLocal -> if (thumbStatus == "DONE") thumbFile(context, videoId) else null
+            is SlotAnswer.Picture -> server.file
+            else -> null
+        }
 
-    /** Thumbnail used when building folder covers: custom first, automatic otherwise. */
+    /** Thumbnail used when building folder covers: custom first, automatic otherwise (the server's while attached). */
     fun coverSourceFile(context: Context, videoId: Long): File =
-        CustomThumbs.fileFor(context, videoId) ?: thumbFile(context, videoId)
+        CustomThumbs.fileFor(context, videoId)
+            ?: (ServerArtwork.active()?.thumb(videoId) as? SlotAnswer.Picture)?.file
+            ?: thumbFile(context, videoId)
 
     private val AUTOMATIC_THUMB = Regex("(\\d+)\\.jpg")
 

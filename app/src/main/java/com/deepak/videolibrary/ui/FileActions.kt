@@ -38,7 +38,6 @@ internal fun FileActionsMenu(
     details: String = path,
     onRemoveContinue: (() -> Unit)? = null,
     selectionScope: String = "videos",
-    onChangeThumbnail: (() -> Unit)? = null,
     onChangeCover: (() -> Unit)? = null,
     onSelect: (() -> Unit)? = null,
     onFetchPosters: (() -> Unit)? = null,
@@ -75,6 +74,15 @@ internal fun FileActionsMenu(
                 onChangeCover()
             })
         }
+        // While attached, an Original folder the server has can be marked organized (Phase 3B, D-110).
+        if (directory && !virtual) {
+            vm.organizedState("original:$path")?.let { organized ->
+                DropdownMenuItem(text = { Text(com.deepak.videolibrary.server.organizedLabel(organized)) }, onClick = {
+                    dismiss()
+                    vm.setOrganized("original:$path", !organized)
+                })
+            }
+        }
         if (onFetchPosters != null) {
             DropdownMenuItem(text = { Text("Fetch posters") }, onClick = {
                 dismiss()
@@ -85,12 +93,6 @@ internal fun FileActionsMenu(
             DropdownMenuItem(text = { Text("Fetch scenes") }, onClick = {
                 dismiss()
                 onFetchScenes()
-            })
-        }
-        if (onChangeThumbnail != null) {
-            DropdownMenuItem(text = { Text("Change thumbnail") }, onClick = {
-                dismiss()
-                onChangeThumbnail()
             })
         }
         if (onSelect != null) {

@@ -17,8 +17,12 @@ import androidx.room.RoomDatabase
         com.deepak.videolibrary.server.ServerFolderEntity::class,
         com.deepak.videolibrary.server.ServerSyncEntity::class,
         com.deepak.videolibrary.server.PendingHideEntity::class,
+        com.deepak.videolibrary.server.ServerArtOwnerEntity::class,
+        com.deepak.videolibrary.server.ServerArtFileEntity::class,
+        com.deepak.videolibrary.server.ServerNameEntity::class,
+        com.deepak.videolibrary.server.PendingChoiceEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class LibraryDatabase : RoomDatabase() {
@@ -26,6 +30,30 @@ abstract class LibraryDatabase : RoomDatabase() {
     abstract fun libraryState(): LibraryStateDao
     /** Only used while the library is attached to a SkyWing Server. */
     abstract fun serverDao(): com.deepak.videolibrary.server.ServerDao
+    /** The server picture cache and the choice queue (Phase 3B, D-106); only used while attached. */
+    abstract fun serverArtDao(): com.deepak.videolibrary.server.ServerArtDao
+}
+
+/** Phase 3B (D-106): the server picture cache, the reported names and the queue of hand choices. New tables only. */
+val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS server_art_owners (ownerKind TEXT NOT NULL, ownerId TEXT NOT NULL, entry TEXT NOT NULL, " +
+                "changeSeq INTEGER NOT NULL, mark INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (ownerKind, ownerId))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS server_art_files (ownerKind TEXT NOT NULL, ownerId TEXT NOT NULL, slot TEXT NOT NULL, " +
+                "tall INTEGER NOT NULL, version INTEGER NOT NULL, file TEXT NOT NULL, PRIMARY KEY (ownerKind, ownerId, slot, tall))",
+        )
+        db.execSQL("CREATE TABLE IF NOT EXISTS server_names (appKey TEXT NOT NULL PRIMARY KEY, nameId TEXT NOT NULL, section TEXT NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_server_names_nameId ON server_names (nameId)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS pending_choices (ownerKind TEXT NOT NULL, ownerId TEXT NOT NULL, slot TEXT NOT NULL, " +
+                "updatedAt INTEGER NOT NULL, cover TEXT, wide TEXT, tall TEXT, moving TEXT, frame TEXT, queuedAt INTEGER NOT NULL, " +
+                "sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (ownerKind, ownerId, slot))",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_pending_choices_queuedAt ON pending_choices (queuedAt)")
+    }
 }
 
 /** SkyWing Server attachment (D-080): the server's item id on videos, server folders, the feeds' state, pending hides. */

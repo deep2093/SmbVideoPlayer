@@ -6,7 +6,8 @@ import kotlinx.coroutines.CancellationException
 /** The outcome of searching the enabled providers for a name. */
 sealed class SearchOutcome {
     data class Found(val candidates: List<PerformerCandidate>, val failures: List<Pair<String, ProviderFailure>>) : SearchOutcome()
-    data class Failed(val failure: ProviderFailure) : SearchOutcome()
+    /** [text] is what the tab shows: the failure's own text, or SkyWing Server's while attached (Phase 3B). */
+    data class Failed(val failure: ProviderFailure, val text: String = failure.message) : SearchOutcome()
 }
 
 /** Searches the enabled providers in the user's order. Providers without a key are skipped. */

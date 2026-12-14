@@ -13,6 +13,8 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import com.deepak.videolibrary.server.ServerArtwork
+import com.deepak.videolibrary.server.SlotAnswer
 
 private val POSTER_NAME = Regex("[a-z0-9-]+[.]jpg")
 
@@ -35,7 +37,15 @@ class ScenePosterCache(context: Context, private val libraryId: String) {
     private fun keyOf(path: String, size: Long, modified: Long) = digest(path) + "-$size-$modified"
     private fun cacheKey(video: VideoEntity) = "poster:" + key(video)
 
-    fun fileFor(video: VideoEntity): File? {
+    /** A video's scene poster; while attached, the server's for the videos it has (Phase 3B, D-106). */
+    fun fileFor(video: VideoEntity): File? = when (val server = ServerArtwork.active()?.scenePoster(video.id)) {
+        null, SlotAnswer.UseLocal -> localFileFor(video)
+        is SlotAnswer.Picture -> server.file
+        else -> null
+    }
+
+    /** This device's own poster, the only one a fetch replaces. */
+    private fun localFileFor(video: VideoEntity): File? {
         val k = cacheKey(video)
         known[k]?.let { if (it.isFile) return it else known.remove(k) }
         val name = preferences.getString(k, null) ?: return null
@@ -110,7 +120,7 @@ class ScenePosterCache(context: Context, private val libraryId: String) {
         // previous suggestion is rejected and the user confirms a different scene.
         val target = File(root, key(video) + "-" + digest(provider + ":" + sceneId) + ".jpg")
         val indexKey = cacheKey(video)
-        val previous = fileFor(video)
+        val previous = localFileFor(video)
         if (previous == target && target.isFile) return true
         // An image that failed recently is not downloaded again on every run.
         val failKey = "failed:" + target.name

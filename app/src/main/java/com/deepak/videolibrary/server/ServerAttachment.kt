@@ -1,12 +1,25 @@
 package com.deepak.videolibrary.server
 
 import android.content.SharedPreferences
+import com.skywing.api.ReviewCounts
 import com.skywing.client.connect.ServerProfile
 import com.skywing.client.connect.ServerProfileStore
 import com.skywing.client.skywing.PathMapping
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-/** A library attached to a SkyWing Server: how its paths map, when it attached, whether its old hides went up. */
-data class Attachment(val mapping: PathMapping, val attachedAt: Long, val importDone: Boolean, val deviceName: String)
+/**
+ * A library attached to a SkyWing Server: how its paths map, when it attached, whether its old hides went up, and
+ * whether its artwork history went up ([artworkImportDone], Phase 3B: until then the app's own stores answer, D-106).
+ */
+data class Attachment(
+    val mapping: PathMapping,
+    val attachedAt: Long,
+    val importDone: Boolean,
+    val deviceName: String,
+    val artworkImportDone: Boolean = false,
+)
 
 /**
  * The attachment of one library and its server profile, in the preferences file `server-<libraryId>` (D-080).
@@ -22,6 +35,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
             prefs.getLong(ATTACHED_AT, 0),
             prefs.getBoolean(IMPORT_DONE, false),
             prefs.getString(DEVICE_NAME, null).orEmpty(),
+            prefs.getBoolean(ARTWORK_IMPORT_DONE, false),
         )
     }
 
@@ -33,6 +47,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
                 .putLong(ATTACHED_AT, attachment.attachedAt)
                 .putBoolean(IMPORT_DONE, attachment.importDone)
                 .putString(DEVICE_NAME, attachment.deviceName)
+                .putBoolean(ARTWORK_IMPORT_DONE, attachment.artworkImportDone)
                 .commit(),
         ) { "Could not save the server attachment" }
     }
@@ -40,6 +55,8 @@ class AttachmentStore(private val prefs: SharedPreferences) {
     /** Forgets the attachment and the profile (the same file). */
     fun clear() {
         check(prefs.edit().clear().commit()) { "Could not clear the server attachment" }
+        reviewCountsState.value = ReviewCounts()
+        importNoticeState.value = null
     }
 
     /** The kit's profile store over the same file, keys `profile.*`. */
@@ -83,14 +100,102 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         override fun toString(): String = "ServerProfileStore(***)"
     }
 
+    private val reviewCountsState = MutableStateFlow(
+        ReviewCounts(
+            scenes = prefs.getInt(REVIEW_SCENES, 0),
+            portraits = prefs.getInt(REVIEW_PORTRAITS, 0),
+            movies = prefs.getInt(REVIEW_MOVIES, 0),
+        ),
+    )
+
+    /**
+     * The review counts the artwork feed sent last (Phase 3B): the review pop-up shows them, also while the server is
+     * away, and sees new ones at once (device check, 2026-12-14: the phone's showed none until the app restarted).
+     */
+    val reviewCountsFlow: StateFlow<ReviewCounts> = reviewCountsState.asStateFlow()
+
+    fun reviewCounts(): ReviewCounts = reviewCountsState.value
+
+    /** How many items the artwork import couldn't match (Phase 3B); null until it has run here. */
+    fun artworkImportUnmatched(): Int? =
+        if (prefs.contains(ARTWORK_IMPORT_UNMATCHED)) prefs.getInt(ARTWORK_IMPORT_UNMATCHED, 0) else null
+
+    private val importNoticeState = MutableStateFlow(
+        artworkImportUnmatched()?.takeUnless { prefs.getBoolean(ARTWORK_NOTICE_SEEN, false) },
+    )
+
+    /**
+     * The notice after the artwork import, once (device check, 2026-12-14: it was never shown): how many couldn't be
+     * matched, until it is seen, also across restarts; null otherwise.
+     */
+    val artworkImportNotice: StateFlow<Int?> = importNoticeState.asStateFlow()
+
+    fun saveArtworkImport(unmatched: Int) {
+        prefs.edit().putInt(ARTWORK_IMPORT_UNMATCHED, unmatched).putBoolean(ARTWORK_NOTICE_SEEN, false).apply()
+        importNoticeState.value = unmatched
+    }
+
+    fun artworkNoticeSeen() {
+        prefs.edit().putBoolean(ARTWORK_NOTICE_SEEN, true).apply()
+        importNoticeState.value = null
+    }
+
+    fun saveReviewCounts(counts: ReviewCounts) {
+        prefs.edit()
+            .putInt(REVIEW_SCENES, counts.scenes)
+            .putInt(REVIEW_PORTRAITS, counts.portraits)
+            .putInt(REVIEW_MOVIES, counts.movies)
+            .apply()
+        reviewCountsState.value = counts
+    }
+
+    /** The names report's last accepted hash and time, and the waiting renames (Phase 3B, D-109). */
+    fun namesHash(): String? = prefs.getString(NAMES_HASH, null)
+
+    fun namesReportedAt(): Long = prefs.getLong(NAMES_AT, 0)
+
+    fun saveNamesReported(hash: String, at: Long) {
+        prefs.edit().putString(NAMES_HASH, hash).putLong(NAMES_AT, at).apply()
+    }
+
+    fun nameMoves(): List<WaitingMove> {
+        val array = runCatching { org.json.JSONArray(prefs.getString(NAME_MOVES, "[]")) }.getOrNull() ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            array.optJSONObject(index)?.let { WaitingMove(it.getString("appKey"), it.getString("toLabel"), it.getLong("updatedAt")) }
+        }
+    }
+
+    fun saveNameMoves(moves: List<WaitingMove>) {
+        val array = org.json.JSONArray()
+        moves.forEach { array.put(org.json.JSONObject().put("appKey", it.appKey).put("toLabel", it.toLabel).put("updatedAt", it.updatedAt)) }
+        prefs.edit().putString(NAME_MOVES, array.toString()).apply()
+    }
+
+    /** The server's artwork settings reply as last read (JSON), for Settings while the server is away (Phase 3B). */
+    fun serverArtSettings(): String? = prefs.getString(SERVER_ART_SETTINGS, null)
+
+    fun saveServerArtSettings(json: String) {
+        prefs.edit().putString(SERVER_ART_SETTINGS, json).apply()
+    }
+
     override fun toString(): String = "AttachmentStore(***)"
 
     private companion object {
+        const val SERVER_ART_SETTINGS = "artwork.settings"
+        const val REVIEW_SCENES = "review.scenes"
+        const val REVIEW_PORTRAITS = "review.portraits"
+        const val REVIEW_MOVIES = "review.movies"
         const val APP_PREFIX = "mapping.appPrefix"
         const val SERVER_PREFIX = "mapping.serverPrefix"
         const val ATTACHED_AT = "attachedAt"
         const val IMPORT_DONE = "importDone"
         const val DEVICE_NAME = "deviceName"
+        const val ARTWORK_IMPORT_DONE = "artworkImportDone"
+        const val ARTWORK_IMPORT_UNMATCHED = "artwork.import.unmatched"
+        const val ARTWORK_NOTICE_SEEN = "artwork.import.noticeSeen"
+        const val NAMES_HASH = "names.hash"
+        const val NAMES_AT = "names.reportedAt"
+        const val NAME_MOVES = "names.moves"
         const val SERVER_ID = "profile.serverId"
         const val HOME_ADDRESS = "profile.homeAddress"
         const val HOME_PORT = "profile.homePort"

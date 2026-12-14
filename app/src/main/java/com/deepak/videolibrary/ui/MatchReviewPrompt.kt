@@ -39,7 +39,11 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
     var scenesWaiting by remember { mutableIntStateOf(0) }
     var portraitReviewOpen by remember { mutableStateOf(false) }
     var askedAt by rememberSaveable { mutableIntStateOf(0) }
-    val waiting = scenesWaiting + portraits.size + movies.size
+    // While attached, the counts are the server's, as the artwork feed last sent them (Phase 3B, D-110).
+    var serverCounts by remember { mutableStateOf(vm.serverReviewCounts()) }
+    val portraitsWaiting = serverCounts?.portraits ?: portraits.size
+    val moviesWaiting = serverCounts?.movies ?: movies.size
+    val waiting = scenesWaiting + portraitsWaiting + moviesWaiting
     // Settings > Review all asks for this window even after Later.
     var seenRequest by remember { mutableIntStateOf(vm.ui.reviewRequest) }
     LaunchedEffect(vm.ui.reviewRequest) {
@@ -73,7 +77,15 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
         }
     }
 
-    LaunchedEffect(changes, settled) {
+    // While attached, new counts from each sync show at once, without restarting the app (device check, 2026-12-14).
+    val countsFlow = remember(vm) { vm.serverReviewCountsFlow() }
+    val fedCounts = countsFlow?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(changes, settled, fedCounts) {
+        serverCounts = vm.serverReviewCounts()
+        serverCounts?.let { counts ->
+            scenesWaiting = counts.scenes
+            return@LaunchedEffect
+        }
         scenesWaiting = withContext(Dispatchers.IO) {
             // Scenes left waiting by an older build are checked again with today's rules; only unclear ones stay.
             service.sceneMetadataStore.autoApplyPending(service.sceneMetadataPreferences.settings.value.sceneProviders())
@@ -91,8 +103,8 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
                     if (waiting == 0) "Nothing is waiting. Matches that are clear are applied automatically."
                     else listOfNotNull(
                         scenesWaiting.takeIf { it > 0 }?.let { if (it == 1) "1 scene match" else "$it scene matches" },
-                        portraits.size.takeIf { it > 0 }?.let { if (it == 1) "1 performer portrait" else "$it performer portraits" },
-                        movies.size.takeIf { it > 0 }?.let { if (it == 1) "1 movie poster" else "$it movie posters" },
+                        portraitsWaiting.takeIf { it > 0 }?.let { if (it == 1) "1 performer portrait" else "$it performer portraits" },
+                        moviesWaiting.takeIf { it > 0 }?.let { if (it == 1) "1 movie poster" else "$it movie posters" },
                     ).joinToString(", ") + " were not clear enough to apply automatically. Everything else was applied already.",
                 )
             },
@@ -102,11 +114,11 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
                         askedAt = waiting; forced = false
                         vm.ui.metadataReviewOpen = true
                     }) { Text("Review scenes") }
-                    if (portraits.isNotEmpty()) TextButton(onClick = {
+                    if (portraitsWaiting > 0) TextButton(onClick = {
                         askedAt = waiting; forced = false
                         portraitReviewOpen = true
                     }) { Text("Review portraits") }
-                    if (movies.isNotEmpty()) TextButton(onClick = {
+                    if (moviesWaiting > 0) TextButton(onClick = {
                         askedAt = waiting; forced = false
                         movieReviewOpen = true
                     }) { Text("Review movie posters") }

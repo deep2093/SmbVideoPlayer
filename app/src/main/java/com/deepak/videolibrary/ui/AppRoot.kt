@@ -393,8 +393,22 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         vm.ui.whatsNewOpen = false
                     })
                 }
-                LookupConditionPrompt(canShow = playing == null && !whatsNewShowing)
-                MatchReviewPrompt(vm, canShow = playing == null && !whatsNewShowing, onPreviewVideo = { video ->
+                // Once, after this device's covers and matches went up to SkyWing Server (device check, 2026-12-14).
+                val noticeServer = com.deepak.videolibrary.ServiceLocator.get(appContext).server
+                val importUnmatched = noticeServer?.artworkImportNotice?.collectAsState()?.value
+                val importNoticeShowing = importUnmatched != null && !whatsNewShowing
+                if (importNoticeShowing && playing == null) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { noticeServer?.closeArtworkNotice() },
+                        title = { Text("SkyWing Server") },
+                        text = { Text(com.deepak.videolibrary.server.artworkImportNotice(importUnmatched ?: 0)) },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = { noticeServer?.closeArtworkNotice() }) { Text("OK") }
+                        },
+                    )
+                }
+                LookupConditionPrompt(canShow = playing == null && !whatsNewShowing && !importNoticeShowing)
+                MatchReviewPrompt(vm, canShow = playing == null && !whatsNewShowing && !importNoticeShowing, onPreviewVideo = { video ->
                     vm.resetPlaybackQueue()
                     playQueue = listOf(video)
                     closing = false

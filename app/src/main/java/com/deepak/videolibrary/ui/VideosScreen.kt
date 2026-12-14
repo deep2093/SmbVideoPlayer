@@ -423,7 +423,6 @@ internal fun VideoCard(
             onPlayFromStart = { vm.playFromStart(video.relativePath, onClick) },
             onRemoveContinue = onRemoveFromContinue,
             details = "${video.name}\n${Formatter.formatFileSize(context,video.size)}\n${vm.originalVideoLocation(video.relativePath)}",
-            onChangeThumbnail = if (video.id > 0) ({ pickThumbnail = true }) else null,
             onChangeCover = if (video.id > 0) ({ changeCover = true }) else null,
         )
     }
