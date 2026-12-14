@@ -134,7 +134,8 @@ internal fun FoldersHub(
             }
         }
         }
-        HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
+        // No side swipe between the tabs (owner, 2026-12-15): the tabs above change page.
+        HorizontalPager(state = pager, modifier = Modifier.weight(1f), userScrollEnabled = false) { page ->
             // A focused search field asks its ancestors to scroll it into view when the keyboard opens.
             // The pager would answer by sliding to a neighbouring tab, so the request stops at the page.
             Box(Modifier.fillMaxSize().stopBringIntoViewPropagation()) {

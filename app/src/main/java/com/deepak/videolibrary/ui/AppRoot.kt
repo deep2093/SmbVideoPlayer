@@ -231,25 +231,6 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
             vm.matchFolderFilter.value = null
         }
     }
-    val nextSection: () -> Unit = {
-        when {
-            tab == FOLDERS_TAB && vm.foldersTab < vm.folderSections.lastIndex -> Unit
-            tab < TAB_LABELS.lastIndex -> selectSection(tab + 1)
-            else -> Unit
-        }
-    }
-    val previousSection: () -> Unit = {
-        when {
-            tab == PHONE_TAB -> Unit
-            tab == FOLDERS_TAB -> if (vm.foldersTab == 0) selectSection(PHONE_TAB) else Unit
-            tab == VIDEOS_TAB && folderDetails -> selectSection(FOLDERS_TAB) // Back to the folder list it was opened from.
-            tab == VIDEOS_TAB -> {
-                vm.foldersTab = vm.folderSections.lastIndex
-                selectSection(FOLDERS_TAB)
-            }
-            else -> selectSection(tab - 1)
-        }
-    }
     val glassTheme = LocalLibraryTheme.current.glass
     val hazeState = androidx.compose.runtime.remember { dev.chrisbanes.haze.HazeState() }
     // Lens glass (Android 13+, Blur at 0): the dock bends the recorded content behind it.
@@ -326,8 +307,7 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         // Sections and folder pages slide in the direction of travel and fade, like VLC.
                         AnimatedContent(
                             targetState = tab,
-                            modifier = Modifier.weight(1f).sectionSwipe(onNext = nextSection, onPrevious = previousSection)
-                                .nestedScroll(barShrink.connection),
+                            modifier = Modifier.weight(1f).nestedScroll(barShrink.connection),
                             transitionSpec = {
                                 val forward = targetState > initialState
                                 val enter = slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { width ->
