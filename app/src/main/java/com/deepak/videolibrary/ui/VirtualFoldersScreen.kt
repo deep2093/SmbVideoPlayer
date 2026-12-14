@@ -307,16 +307,16 @@ private fun VirtualSetCard(vm: LibraryViewModel, set: VirtualSet, aspect: Float,
             onRename = { rename = true },
             selected = selected,
         )
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; vm.openVirtualSetId = set.id })
-            DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; vm.ui.toggleFolder(selectPage, set.id) })
-            DropdownMenuItem(text = { Text("Choose folders and files") }, onClick = { menu = false; edit = true })
-            DropdownMenuItem(text = { Text("Scan now") }, onClick = { menu = false; vm.rescanVirtual() })
-            if (artworkOn) DropdownMenuItem(text = { Text("Change cover") }, onClick = { menu = false; changeCover = true })
-            DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; vm.downloadVirtualSet(set) })
-            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; rename = true })
-            DropdownMenuItem(text = { Text("Take out of Virtual folders…") }, onClick = { menu = false; remove = true })
-        }
+        // In order of use; a tap opens the folder (design phase, owner 2026-12-14).
+        CompactMenu(menu, { menu = false }, buildList {
+            if (artworkOn) add(MenuAction("Change cover") { changeCover = true })
+            add(MenuAction("Choose folders and files") { edit = true })
+            add(MenuAction("Download") { vm.downloadVirtualSet(set) })
+            add(MenuAction("Rename") { rename = true })
+            add(MenuAction("Select") { vm.ui.toggleFolder(selectPage, set.id) })
+            add(MenuAction("Scan now") { vm.rescanVirtual() })
+            add(MenuAction("Remove from list…") { remove = true })
+        })
     }
     if (rename) RenameDialog("Rename virtual folder", set.name, "Only the name in this app changes.", { rename = false }) { vm.renameVirtualSet(set.id, it) }
     if (edit) VirtualFolderPicker(vm, set) { edit = false }
@@ -606,20 +606,17 @@ private fun VirtualGroupCard(
             onRename = { rename = true },
             selected = selected,
         )
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; onOpen() })
-            if (artworkOn) DropdownMenuItem(text = { Text("Change cover") }, onClick = { menu = false; changeCover = true })
-            DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; onSelect() })
-            DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; vm.downloadVirtualGroup(group.title, group.videos) })
-            DropdownMenuItem(text = { Text("Cut") }, onClick = { menu = false; vm.stageVideos(group.videos, true) })
-            DropdownMenuItem(text = { Text("Copy") }, onClick = { menu = false; vm.stageVideos(group.videos, false) })
-            if (vm.explorerClipboard != null) {
-                DropdownMenuItem(text = { Text("Paste") }, onClick = { menu = false; vm.pasteDestination = vm.settings.rootPath })
-            }
-            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; rename = true })
-            DropdownMenuItem(text = { Text("Details") }, onClick = { menu = false; details = true })
-            DropdownMenuItem(text = { Text("Take out of this folder") }, onClick = { menu = false; vm.hideVirtualSubfolders(set.id, listOf(group.identity)) })
-        }
+        CompactMenu(menu, { menu = false }, buildList {
+            if (artworkOn) add(MenuAction("Change cover") { changeCover = true })
+            add(MenuAction("Download") { vm.downloadVirtualGroup(group.title, group.videos) })
+            add(MenuAction("Rename") { rename = true })
+            add(MenuAction("Select") { onSelect() })
+            add(MenuAction("Details") { details = true })
+            add(MenuAction("Cut") { vm.stageVideos(group.videos, true) })
+            add(MenuAction("Copy") { vm.stageVideos(group.videos, false) })
+            if (vm.explorerClipboard != null) add(MenuAction("Paste") { vm.pasteDestination = vm.settings.rootPath })
+            add(MenuAction("Remove from folder") { vm.hideVirtualSubfolders(set.id, listOf(group.identity)) })
+        })
     }
     if (rename) {
         RenameDialog(

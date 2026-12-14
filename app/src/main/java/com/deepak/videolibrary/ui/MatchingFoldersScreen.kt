@@ -256,22 +256,19 @@ private fun OwnFolderCard(vm: LibraryViewModel, folder: OwnFolder, aspect: Float
             onRename = { rename = true },
             selected = selected,
         )
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; vm.openOwnFolderId = folder.id })
-            DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; vm.ui.toggleFolder(SelectionPages.CUSTOM, "own:" + folder.id) })
-            DropdownMenuItem(text = { Text("Choose folders and files") }, onClick = { menu = false; edit = true })
-            if (artworkOn) DropdownMenuItem(text = { Text("Change cover") }, onClick = { menu = false; changeCover = true })
+        // In order of use; a tap opens the folder (design phase, owner 2026-12-14).
+        CompactMenu(menu, { menu = false }, buildList {
+            if (artworkOn) add(MenuAction("Change cover") { changeCover = true })
+            add(MenuAction("Choose folders and files") { edit = true })
+            add(MenuAction("Download") { vm.downloadOwnFolder(folder) })
+            add(MenuAction("Rename") { rename = true })
+            add(MenuAction("Select") { vm.ui.toggleFolder(SelectionPages.CUSTOM, "own:" + folder.id) })
             // While attached, a folder the server knows can be marked organized (Phase 3B, D-110).
-            vm.organizedState("own:" + folder.id)?.let { organized ->
-                DropdownMenuItem(text = { Text(com.deepak.videolibrary.server.organizedLabel(organized)) }, onClick = {
-                    menu = false
-                    vm.setOrganized("own:" + folder.id, !organized)
-                })
+            vm.organizedState("own:" + folder.id)?.let { on ->
+                add(MenuAction(com.deepak.videolibrary.server.organizedLabel(on)) { vm.setOrganized("own:" + folder.id, !on) })
             }
-            DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; vm.downloadOwnFolder(folder) })
-            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; rename = true })
-            DropdownMenuItem(text = { Text("Take out of Custom folders…") }, onClick = { menu = false; remove = true })
-        }
+            add(MenuAction("Remove from list…") { remove = true })
+        })
     }
     if (rename) {
         RenameDialog("Rename folder", folder.name, "Only the name in this app changes.", { rename = false }) { vm.renameOwnFolder(folder.id, it) }
@@ -524,12 +521,11 @@ private fun FileGroupCard(
             onLongPress = { if (selected != null) { onSelect() } else { menu = true } },
             selected = selected,
         )
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; onOpen() })
-            DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; onSelect() })
-            if (artworkOn) DropdownMenuItem(text = { Text("Change cover") }, onClick = { menu = false; changeCover = true })
-            DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; vm.downloadFiles(videos.map { it.relativePath }) })
-        }
+        CompactMenu(menu, { menu = false }, buildList {
+            if (artworkOn) add(MenuAction("Change cover") { changeCover = true })
+            add(MenuAction("Download") { vm.downloadFiles(videos.map { it.relativePath }) })
+            add(MenuAction("Select") { onSelect() })
+        })
     }
     if (changeCover) {
         // Same cover as the library's virtual folder of this name.
@@ -578,13 +574,13 @@ private fun DriveFolderCard(
             onRename = { rename = true },
             selected = selected,
         )
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; onSelect() })
-            if (artworkOn) DropdownMenuItem(text = { Text("Change cover") }, onClick = { menu = false; changeCover = true })
-            DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; vm.downloadDirectory(path) })
-            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; rename = true })
-            DropdownMenuItem(text = { Text("Take out of this folder") }, onClick = { menu = false; onTakeOut() })
-        }
+        CompactMenu(menu, { menu = false }, buildList {
+            if (artworkOn) add(MenuAction("Change cover") { changeCover = true })
+            add(MenuAction("Download") { vm.downloadDirectory(path) })
+            add(MenuAction("Rename") { rename = true })
+            add(MenuAction("Select") { onSelect() })
+            add(MenuAction("Remove from folder") { onTakeOut() })
+        })
     }
     if (changeCover) {
         ChangeCoverDialog(vm, CoverTarget(ArtworkKeys.originalFolder(path), title, path.substringAfterLast('/'), null), null) { changeCover = false }
@@ -641,69 +637,29 @@ private fun MatchingFolderCard(
         if (changeCover) {
             ChangeCoverDialog(vm, CoverTarget(ArtworkKeys.matchFolder(folder.id), folder.name, folder.name, null), null) { changeCover = false }
         }
-        DropdownMenu(menu, { menu = false }) {
-            // While attached, a folder the server knows can be marked organized (Phase 3B, D-110).
-            vm.organizedState(ArtworkKeys.matchFolder(folder.id))?.let { organized ->
-                DropdownMenuItem(text = { Text(com.deepak.videolibrary.server.organizedLabel(organized)) }, onClick = {
-                    menu = false
-                    vm.setOrganized(ArtworkKeys.matchFolder(folder.id), !organized)
-                })
-            }
-            if (artworkOn) {
-                DropdownMenuItem(text = { Text("Change cover") }, onClick = {
-                    menu = false
-                    changeCover = true
-                })
-            }
-            DropdownMenuItem(text = { Text("Download") }, onClick = {
-                menu = false
-                vm.downloadMatchingFolder(folder)
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_play_all_ebb2ffd)) }, onClick = {
-                menu = false
+        CompactMenu(menu, { menu = false }, buildList {
+            if (artworkOn) add(MenuAction("Change cover") { changeCover = true })
+            add(MenuAction(stringResource(R.string.ui_play_all_ebb2ffd)) {
                 vm.matchFolderFilter.value = folder
                 vm.groupFilter.value = null
                 vm.query.value = ""
                 vm.playLibrary("videos", onPlay = onPlay)
             })
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_select_8598222)) }, onClick = {
-                menu = false
-                vm.ui.toggleFolder(SelectionPages.CUSTOM, selectKey)
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_cut_38d13bd)) }, onClick = {
-                menu = false
-                vm.stageMatchingFolder(folder, true)
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_copy_af74f7c)) }, onClick = {
-                menu = false
-                vm.stageMatchingFolder(folder, false)
-            })
-            if (vm.explorerClipboard != null) DropdownMenuItem(text = { Text(stringResource(R.string.ui_paste_9db2f69)) }, onClick = {
-                menu = false
-                vm.pasteDestination = vm.settings.rootPath
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_rename_d3f4cb8)) }, onClick = {
-                menu = false
-                startRename()
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_merge_into_56f0e1a)) }, onClick = {
-                menu = false
-                name = ""
-                dialog = "Merge"
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_details_dc3decb)) }, onClick = {
-                menu = false
-                dialog = "Details"
-            })
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_remove_hide_3c3e1da)) }, onClick = {
-                menu = false
-                vm.hideMatchingFolder(folder)
-            })
-            DropdownMenuItem(text = { Text("Take out of Custom folders…") }, onClick = {
-                menu = false
-                dialog = "Remove"
-            })
-        }
+            add(MenuAction("Download") { vm.downloadMatchingFolder(folder) })
+            add(MenuAction(stringResource(R.string.ui_rename_d3f4cb8)) { startRename() })
+            add(MenuAction(stringResource(R.string.ui_select_8598222)) { vm.ui.toggleFolder(SelectionPages.CUSTOM, selectKey) })
+            add(MenuAction(stringResource(R.string.ui_details_dc3decb)) { dialog = "Details" })
+            add(MenuAction(stringResource(R.string.ui_cut_38d13bd)) { vm.stageMatchingFolder(folder, true) })
+            add(MenuAction(stringResource(R.string.ui_copy_af74f7c)) { vm.stageMatchingFolder(folder, false) })
+            if (vm.explorerClipboard != null) add(MenuAction(stringResource(R.string.ui_paste_9db2f69)) { vm.pasteDestination = vm.settings.rootPath })
+            add(MenuAction(stringResource(R.string.ui_merge_into_56f0e1a)) { name = ""; dialog = "Merge" })
+            // While attached, a folder the server knows can be marked organized (Phase 3B, D-110).
+            vm.organizedState(ArtworkKeys.matchFolder(folder.id))?.let { on ->
+                add(MenuAction(com.deepak.videolibrary.server.organizedLabel(on)) { vm.setOrganized(ArtworkKeys.matchFolder(folder.id), !on) })
+            }
+            add(MenuAction("Hide") { vm.hideMatchingFolder(folder) })
+            add(MenuAction("Remove from list…") { dialog = "Remove" })
+        })
     }
     if (dialog.isNotEmpty()) {
         AlertDialog(
