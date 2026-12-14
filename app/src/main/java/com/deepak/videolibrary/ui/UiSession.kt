@@ -40,6 +40,8 @@ class UiSession {
     var reviewRequest by mutableStateOf(0)
     var metadataReviewIndex = 0
     var metadataReviewOffset = 0
+    /** The attached review window's place per group (Phase 3B): it hides while a film plays and comes back there. */
+    val serverReviewPlace = HashMap<String, Pair<Int, Int>>()
     var movieReviewIndex = 0
     var movieReviewOffset = 0
 

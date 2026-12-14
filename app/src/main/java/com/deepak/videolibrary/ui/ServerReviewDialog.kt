@@ -3,7 +3,9 @@ package com.deepak.videolibrary.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,9 +16,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -25,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -51,8 +56,22 @@ import kotlinx.coroutines.withContext
  * with the rows and answers from SkyWing Server and the texts of the dialogs it stands in for.
  */
 @Composable
-internal fun ServerReviewDialog(vm: LibraryViewModel, source: ReviewSource, title: String, intro: String, onDismiss: () -> Unit) {
+internal fun ServerReviewDialog(
+    vm: LibraryViewModel,
+    source: ReviewSource,
+    title: String,
+    intro: String,
+    onPreviewVideo: (com.deepak.videolibrary.data.VideoEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
+    val service = vm.serviceLocator
+    // Playing a film hides this window for a moment; it comes back at the same place in the list.
+    val place = vm.ui.serverReviewPlace[source.group]
+    val listState = rememberLazyListState(place?.first ?: 0, place?.second ?: 0)
+    DisposableEffect(listState, source.group) {
+        onDispose { vm.ui.serverReviewPlace[source.group] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+    }
     val rows = remember(source) { mutableStateListOf<ReviewRow>() }
     var next by remember(source) { mutableStateOf<String?>(null) }
     var loaded by remember(source) { mutableStateOf(false) }
@@ -74,7 +93,7 @@ internal fun ServerReviewDialog(vm: LibraryViewModel, source: ReviewSource, titl
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.padding(16.dp).widthIn(max = 720.dp).fillMaxWidth()
+            modifier = Modifier.padding(16.dp).widthIn(max = 1200.dp).fillMaxWidth()
                 .heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.9f).dp),
         ) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -84,12 +103,16 @@ internal fun ServerReviewDialog(vm: LibraryViewModel, source: ReviewSource, titl
                 when {
                     !loaded -> Text("Loading…", style = MaterialTheme.typography.bodySmall)
                     rows.isEmpty() && problem == null -> Text("Nothing is waiting.", style = MaterialTheme.typography.bodyMedium)
-                    else -> LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(rows, key = { it.id }) { row ->
-                            ServerReviewRow(vm, source, row, onDone = { rows.remove(row) })
-                            HorizontalDivider()
+                    else -> BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                        // A wide window (a tablet) puts your file beside the suggestions; a narrow one (a phone) above them.
+                        val wide = maxWidth >= 720.dp
+                        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(rows, key = { it.id }) { row ->
+                                ServerReviewRow(vm, service, source, row, wide, onPreviewVideo, onDone = { rows.remove(row) })
+                                HorizontalDivider()
+                            }
+                            if (next != null) item { TextButton(onClick = { load(next) }) { Text("Show more") } }
                         }
-                        if (next != null) item { TextButton(onClick = { load(next) }) { Text("Show more") } }
                     }
                 }
                 Row(Modifier.fillMaxWidth()) {
@@ -102,7 +125,15 @@ internal fun ServerReviewDialog(vm: LibraryViewModel, source: ReviewSource, titl
 }
 
 @Composable
-private fun ServerReviewRow(vm: LibraryViewModel, source: ReviewSource, row: ReviewRow, onDone: () -> Unit) {
+private fun ServerReviewRow(
+    vm: LibraryViewModel,
+    service: com.deepak.videolibrary.ServiceLocator,
+    source: ReviewSource,
+    row: ReviewRow,
+    wide: Boolean,
+    onPreviewVideo: (com.deepak.videolibrary.data.VideoEntity) -> Unit,
+    onDone: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var candidates by remember(row.id) { mutableStateOf(row.candidates) }
@@ -154,34 +185,70 @@ private fun ServerReviewRow(vm: LibraryViewModel, source: ReviewSource, row: Rev
         }
     }
 
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(row.label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         row.video?.let { video ->
-            Text(video.name, style = MaterialTheme.typography.bodySmall)
-            Text(video.relativePath, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(video.relativePath, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (candidates.isEmpty()) {
-            Text("No suggestions available.", style = MaterialTheme.typography.bodySmall)
-        } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(candidates, key = { it.id }) { candidate ->
-                    Column(
-                        Modifier.width(132.dp).semantics { contentDescription = "${candidate.title} from ${candidate.provider}" },
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        val shape = if (scenes) Modifier.size(width = 132.dp, height = 74.dp) else Modifier.size(width = 96.dp, height = 128.dp)
-                        RemoteThumb(vm, candidate.pictureUrl, shape.clip(RoundedCornerShape(10.dp)))
-                        Text(candidate.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        reviewDetails(candidate).forEach { line ->
-                            Text(line, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        TextButton(enabled = !busy, onClick = { act(removeRow = true) { source.accept(row, candidate) } }) { Text("Use this") }
-                        TextButton(enabled = !busy, onClick = { act(removeRow = false, removed = candidate) { source.reject(row, candidate) } }) {
-                            Text("Not this one")
+        val suggestions: @Composable () -> Unit = {
+            if (candidates.isEmpty()) {
+                Text("No suggestions available.", style = MaterialTheme.typography.bodySmall)
+            } else {
+                // Every card has the same text height, so the buttons line up at the bottom.
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    candidates.forEach { candidate ->
+                        val cardWidth = if (scenes) 240.dp else 160.dp
+                        Column(
+                            Modifier.width(cardWidth).semantics { contentDescription = "${candidate.title} from ${candidate.provider}" },
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            val shape = if (scenes) Modifier.size(width = 240.dp, height = 135.dp) else Modifier.size(width = 160.dp, height = 213.dp)
+                            RemoteThumb(vm, candidate.pictureUrl, shape.clip(RoundedCornerShape(10.dp)), maxWidth = 480)
+                            Text(candidate.title, style = MaterialTheme.typography.titleSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                reviewDetails(candidate).joinToString("\n"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                minLines = 6,
+                                maxLines = 6,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            FilledTonalButton(
+                                enabled = !busy,
+                                onClick = { act(removeRow = true) { source.accept(row, candidate) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Use this") }
+                            OutlinedButton(
+                                enabled = !busy,
+                                onClick = { act(removeRow = false, removed = candidate) { source.reject(row, candidate) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Not this one") }
                         }
                     }
                 }
             }
+        }
+        val video = row.video
+        when {
+            // Your own file beside the suggestions: its picture plays it, to compare with what is suggested.
+            video != null && wide -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Your file", style = MaterialTheme.typography.labelLarge)
+                    LocalSceneThumbnail(service, vm, video.relativePath, onPreviewVideo)
+                    Text(android.text.format.Formatter.formatShortFileSize(LocalContext.current, video.size), style = MaterialTheme.typography.labelSmall)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Suggestions", style = MaterialTheme.typography.labelLarge)
+                    suggestions()
+                }
+            }
+            video != null -> {
+                Text("Your file", style = MaterialTheme.typography.labelLarge)
+                Column(Modifier.widthIn(max = 360.dp)) { LocalSceneThumbnail(service, vm, video.relativePath, onPreviewVideo) }
+                Text("Suggestions", style = MaterialTheme.typography.labelLarge)
+                suggestions()
+            }
+            else -> suggestions()
         }
         if (scenes) {
             OutlinedButton(enabled = !busy && row.video?.serverId != null, onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {

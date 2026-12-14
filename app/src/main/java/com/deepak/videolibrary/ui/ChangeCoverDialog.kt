@@ -755,13 +755,13 @@ private fun CandidateRow(vm: LibraryViewModel, candidate: PerformerCandidate, en
 
 /** A small picture loaded from an address (bounded, HTTPS only). Shows a plain box while loading or on failure. */
 @Composable
-internal fun RemoteThumb(vm: LibraryViewModel, url: String?, modifier: Modifier) {
+internal fun RemoteThumb(vm: LibraryViewModel, url: String?, modifier: Modifier, maxWidth: Int = 240) {
     val image by produceState<ImageBitmap?>(null, url) {
         value = if (url == null) {
             null
         } else {
             try {
-                vm.downloadPortrait(url, 240).asImageBitmap()
+                vm.downloadPortrait(url, maxWidth).asImageBitmap()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

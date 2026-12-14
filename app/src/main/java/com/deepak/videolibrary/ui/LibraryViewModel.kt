@@ -61,6 +61,8 @@ sealed interface TestState {
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryViewModel @JvmOverloads constructor(app: Application, private val services: ServiceLocator = ServiceLocator.get(app)) : AndroidViewModel(app) {
     val artworkContext get() = services.artworkContext
+    /** This view model's library, for screens that read it directly (the attached review window). */
+    internal val serviceLocator: ServiceLocator get() = services
     private val dao = services.db.dao()
     private val settingsStore = services.settings
     private val stateDao = services.db.libraryState()

@@ -53,7 +53,8 @@ internal fun ReviewPortraitsDialog(vm: LibraryViewModel, onDismiss: () -> Unit) 
         ServerReviewDialog(
             vm, server, "Review suggestions",
             "Tap the right picture to use it. Reject all keeps the automatic thumbnail and stops suggesting this one.",
-            onDismiss,
+            onPreviewVideo = {},
+            onDismiss = onDismiss,
         )
         return
     }

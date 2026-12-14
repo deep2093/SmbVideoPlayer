@@ -45,6 +45,7 @@ internal fun ReviewMoviesDialog(vm: LibraryViewModel, onPreviewVideo: (com.deepa
         ServerReviewDialog(
             vm, server, "Review movie posters",
             "Tap the right movie to use its poster. Reject all stops suggesting that folder for good.",
+            onPreviewVideo,
             onDismiss,
         )
         return

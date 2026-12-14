@@ -2,6 +2,7 @@ package com.deepak.videolibrary.ui
 
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,6 +46,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
@@ -495,9 +497,9 @@ private fun SceneMatchCandidate(
     }
 }
 
-/** Existing Skywing thumbnail opens the same full-screen SMB player as Videos. */
+/** Existing Skywing thumbnail opens the same full-screen SMB player as Videos (also in the attached review window). */
 @Composable
-private fun LocalSceneThumbnail(
+internal fun LocalSceneThumbnail(
     service: ServiceLocator,
     vm: LibraryViewModel,
     path: String,
@@ -522,6 +524,15 @@ private fun LocalSceneThumbnail(
             },
     ) {
         FileImage(source, Modifier.fillMaxSize())
+        // The picture plays the film: a play mark says so.
+        if (video != null) androidx.compose.material3.Icon(
+            androidx.compose.material.icons.Icons.Filled.PlayArrow,
+            contentDescription = null,
+            tint = androidx.compose.ui.graphics.Color.White,
+            modifier = Modifier.align(Alignment.Center).size(48.dp)
+                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f), androidx.compose.foundation.shape.CircleShape)
+                .padding(8.dp),
+        )
         SceneLengthBadge(length, Modifier.align(Alignment.BottomEnd))
     }
     TextButton(
@@ -588,7 +599,7 @@ internal fun SceneMetadataReviewDialog(
     // While attached, the list comes from SkyWing Server (Phase 3B, D-110).
     val server = remember { vm.reviewSource("scene") }
     if (server != null) {
-        ServerReviewDialog(vm, server, "Review scene matches", "Choose the right scene for each file, or reject the suggestions.", onDismiss)
+        ServerReviewDialog(vm, server, "Review scene matches", "Choose the right scene for each file, or reject the suggestions.", onPreviewVideo, onDismiss)
         return
     }
     val context = LocalContext.current
