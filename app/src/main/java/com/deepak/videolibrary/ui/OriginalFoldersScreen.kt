@@ -179,7 +179,7 @@ fun OriginalFoldersScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<Video
                             Button(onClick = { adding = true }) { Text("Add folders") }
                         }
                     } else Text(
-                        if (query.isBlank())"No visible indexed videos here. Pull down to refresh the library, or check Hidden items in Settings." else "No matching visible folders or videos.",
+                        if (query.isBlank())"No visible indexed videos here. Tap Refresh in ⋮ to scan the drive, or check Hidden items in Settings." else "No matching visible folders or videos.",
                     )
                 }
             }

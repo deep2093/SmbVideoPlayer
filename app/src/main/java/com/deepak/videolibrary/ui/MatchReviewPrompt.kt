@@ -54,6 +54,8 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
         quietUntil = System.currentTimeMillis() + REVIEW_LATER_MS
         prefs.edit().putLong("later_until", quietUntil).apply()
     }
+    // With nothing waiting it only closes: no quiet time, so new matches still ask (review I1).
+    fun closeOrLater() = if (waiting == 0) { askedAt = waiting; forced = false } else later()
     // Settings > Review all asks for this window even after Later.
     var seenRequest by remember { mutableIntStateOf(vm.ui.reviewRequest) }
     LaunchedEffect(vm.ui.reviewRequest) {
@@ -108,7 +110,7 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
         reviewPromptDue(forced, settled, waiting, askedAt, System.currentTimeMillis(), quietUntil)
     ) {
         AlertDialog(
-            onDismissRequest = ::later,
+            onDismissRequest = ::closeOrLater,
             title = { Text("Matches need your review") },
             text = {
                 Text(
@@ -137,7 +139,7 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
                 }
             },
             dismissButton = {
-                TextButton(onClick = { if (waiting == 0) { askedAt = waiting; forced = false } else later() }) { Text(if (waiting == 0) "Close" else "Later") }
+                TextButton(onClick = ::closeOrLater) { Text(if (waiting == 0) "Close" else "Later") }
             },
         )
     }

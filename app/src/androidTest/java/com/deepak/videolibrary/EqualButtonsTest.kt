@@ -33,4 +33,16 @@ class EqualButtonsTest {
         rule.onNodeWithText("Rebuild thumbnails").performClick()
         rule.runOnIdle { assertEquals("Rebuild thumbnails", clicked) }
     }
+
+    // A label that wraps doesn't make its button taller than its neighbour (review M1).
+    @Test fun aWrappedLabelKeepsItsRowOneHeight() {
+        rule.setContent {
+            VideoLibraryTheme {
+                EqualButtons(listOf("Scan" to {}, "Rebuild every thumbnail on the server now" to {}), enabled = true, modifier = Modifier.width(240.dp))
+            }
+        }
+        val short = rule.onNodeWithText("Scan").fetchSemanticsNode().boundsInRoot.height
+        val long = rule.onNodeWithText("Rebuild every thumbnail on the server now").fetchSemanticsNode().boundsInRoot.height
+        assert(kotlin.math.abs(short - long) < 1.5f) { "one height per row: $short vs $long" }
+    }
 }

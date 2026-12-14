@@ -1,6 +1,9 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,9 +28,10 @@ internal fun EqualButtons(
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         actions.chunked(perRow).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // One height per row, so a label that wraps doesn't make its button taller than its neighbour (review M1).
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { (label, onClick) ->
-                    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.weight(1f).fillMaxHeight()) {
                         Text(label, textAlign = TextAlign.Center, maxLines = 2)
                     }
                 }
