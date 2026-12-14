@@ -38,16 +38,18 @@ internal fun CompactMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List
     var more by remember { mutableStateOf(false) }
     LaunchedEffect(expanded) { if (!expanded) more = false }
     val (first, rest) = menuLines(actions)
+    val haptics = rememberHaptics()
     DropdownMenu(expanded = expanded, onDismissRequest = { more = false; onDismiss() }, shape = RoundedCornerShape(16.dp)) {
         if (more) {
             DropdownMenuItem(
                 text = { Text("Back") },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) },
-                onClick = { more = false },
+                onClick = { haptics.tap(); more = false },
             )
         }
         (if (more) rest else first).forEach { action ->
             DropdownMenuItem(text = { Text(action.label) }, onClick = {
+                haptics.tap()
                 more = false
                 onDismiss()
                 action.onClick()
@@ -57,7 +59,7 @@ internal fun CompactMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List
             DropdownMenuItem(
                 text = { Text("More…") },
                 trailingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
-                onClick = { more = true },
+                onClick = { haptics.tap(); more = true },
             )
         }
     }

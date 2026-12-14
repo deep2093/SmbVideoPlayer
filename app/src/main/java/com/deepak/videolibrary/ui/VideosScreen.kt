@@ -392,9 +392,11 @@ internal fun VideoCard(
             }
         }
     }
+    val haptics = rememberHaptics()
     Box(modifier) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = {
+                haptics.tap()
                 if (selectingHere) vm.toggleSelected(video.relativePath, selectionScope) else onClick()
             }, onLongClick = {
                 // Holding a video opens its menu, the same as folders (Select is in the menu). While selecting,

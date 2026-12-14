@@ -173,6 +173,9 @@ fun FastScrollBox(
 
         // Letter bubble beside the thumb while dragging a list sorted by name.
         val letter = if (dragging && target >= 0) label?.invoke(target) else null
+        // A light tick each time the letter changes.
+        val haptics = rememberHaptics()
+        androidx.compose.runtime.LaunchedEffect(letter) { if (letter != null) haptics.tick() }
         if (letter != null) {
             Box(
                 Modifier

@@ -563,12 +563,13 @@ internal fun ThemeSettings() {
     val reduceTransparency by rememberAppearanceFlag("reduce_transparency")
     val clear by rememberAppearanceFlag("glass_clear")
     val current = themeFamilies.first { it.key == choice }
+    val haptics = rememberHaptics()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsStaticCard("Theme") {
             Text(current.label, style = MaterialTheme.typography.titleMedium)
             Text(current.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
-            ThemeSwatchRow(themeFamilies, choice) { key -> prefs.edit().putString("theme", key).apply() }
+            ThemeSwatchRow(themeFamilies, choice) { key -> haptics.tick(); prefs.edit().putString("theme", key).apply() }
             Spacer(Modifier.height(8.dp))
             // Day or night (Pixallery): as the phone, or always one.
             TwoWayChoice(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(mode)) { i ->
@@ -579,6 +580,7 @@ internal fun ThemeSettings() {
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("Glass effect", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Switch(checked = !reduceTransparency, onCheckedChange = { on ->
+                    haptics.toggle(on)
                     prefs.edit().putBoolean("reduce_transparency", !on).apply()
                 }, modifier = Modifier.semantics { contentDescription = "Glass effect" })
             }
@@ -592,7 +594,7 @@ internal fun ThemeSettings() {
         SettingsStaticCard("Bottom bar") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("Shrink while scrolling", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Switch(checked = barShrinks, onCheckedChange = { on -> prefs.edit().putBoolean("bar_shrink", on).apply() },
+                Switch(checked = barShrinks, onCheckedChange = { on -> haptics.toggle(on); prefs.edit().putBoolean("bar_shrink", on).apply() },
                     modifier = Modifier.semantics { contentDescription = "Shrink the bottom bar while scrolling" })
             }
         }
@@ -617,11 +619,12 @@ internal fun choiceColors() = androidx.compose.material3.SegmentedButtonDefaults
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun TwoWayChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val haptics = rememberHaptics()
     androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed { index, label ->
             SegmentedButton(
                 selected = index == selected,
-                onClick = { if (index != selected) onSelect(index) },
+                onClick = { if (index != selected) { haptics.tick(); onSelect(index) } },
                 shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(index, options.size),
                 colors = choiceColors(),
                 icon = {},

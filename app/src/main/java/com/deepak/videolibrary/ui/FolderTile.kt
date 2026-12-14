@@ -176,7 +176,7 @@ internal fun FolderTile(
                 }
             }
             .combinedClickable(
-                onClick = onClick,
+                onClick = hapticClick(onClick),
                 // While a finger is down on a movable card, the hold only arms the move; what happens is decided when it
                 // slides (move) or lifts (options). Accessibility long-clicks have no finger down and act at once.
                 onLongClick = { if (canDrag && gesture.down) gesture.held = true else longAction() },

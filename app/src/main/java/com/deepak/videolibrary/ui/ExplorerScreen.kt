@@ -260,7 +260,7 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
                             } else {
                                 Modifier
                             },
-                        ).combinedClickable(onClick = { open(hit) }, onLongClick = { menu = true }, onLongClickLabel = "Options for ${entry.name}"),
+                        ).combinedClickable(onClick = hapticClick { open(hit) }, onLongClick = { menu = true }, onLongClickLabel = "Options for ${entry.name}"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val playable = isPlayable(entry)
@@ -349,7 +349,7 @@ private fun ExplorerGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (focused) Modifier.semantics { contentDescription = "Target file: ${entry.name}" } else Modifier)
-                .combinedClickable(onClick = onOpen, onLongClick = { menu = true }, onLongClickLabel = "Options for ${entry.name}"),
+                .combinedClickable(onClick = hapticClick(onOpen), onLongClick = { menu = true }, onLongClickLabel = "Options for ${entry.name}"),
         ) {
             Column {
                 Box(

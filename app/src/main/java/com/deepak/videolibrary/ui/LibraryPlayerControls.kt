@@ -268,7 +268,7 @@ private fun ControlButton(description: String, icon: ImageVector? = null, text: 
     Box(
         Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(50))
             .then(if (active) Modifier.background(Color.White) else Modifier)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = hapticClick(onClick))
             .semantics { contentDescription = description }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,

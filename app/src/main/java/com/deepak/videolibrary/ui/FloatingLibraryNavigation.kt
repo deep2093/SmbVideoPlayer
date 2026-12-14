@@ -63,6 +63,7 @@ internal fun FloatingLibraryNavigation(
         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         .themedOutline(shape)
     val shrink by animateFloatAsState(if (shrunk) 1f else 0f, spring(dampingRatio = 0.78f, stiffness = 380f), label = "bar shrink")
+    val haptics = rememberHaptics()
     BoxWithConstraints(modifier.widthIn(max = 460.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
         val full = maxWidth
         val itemWidth = (full - 12.dp) / labels.size
@@ -91,14 +92,14 @@ internal fun FloatingLibraryNavigation(
                     .then(if (shrunk) Modifier.clearAndSetSemantics { } else Modifier),
             ) {
                 labels.forEachIndexed { index, label ->
-                    NavTab(icons[index], label, selected == index, glass, theme, Modifier.weight(1f)) { onSelect(index) }
+                    NavTab(icons[index], label, selected == index, glass, theme, Modifier.weight(1f)) { haptics.tick(); onSelect(index) }
                 }
             }
             if (shrink > 0.01f) {
                 NavTab(
                     icons[selected], labels[selected], true, glass, theme,
                     Modifier.width(itemWidth).graphicsLayer { alpha = shrink },
-                    onClick = onExpand,
+                    onClick = { haptics.tick(); onExpand() },
                 )
             }
         }
@@ -148,6 +149,7 @@ internal fun LibrarySidebar(
     onSelect: (Int) -> Unit,
 ) {
     val theme = LocalLibraryTheme.current
+    val haptics = rememberHaptics()
     Column(modifier.then(if (theme.glass) Modifier.glassPanel(RoundedCornerShape(28.dp))
     else Modifier.background(MaterialTheme.colorScheme.background)).padding(16.dp)) {
         AppIconMark(40.dp, Modifier.padding(top = 12.dp, bottom = 12.dp))
@@ -161,7 +163,7 @@ internal fun LibrarySidebar(
                 Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(percent = 50))
                     .background(if (selected == index) (if (theme.glass) theme.accentSurface else MaterialTheme.colorScheme.surfaceVariant) else Color.Transparent)
                     .then(if (selected == index && theme.glass) Modifier.frostedEdge(RoundedCornerShape(percent = 50)) else Modifier)
-                    .selectable(selected = selected == index, role = Role.Tab, onClick = { onSelect(index) })
+                    .selectable(selected = selected == index, role = Role.Tab, onClick = { haptics.tick(); onSelect(index) })
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

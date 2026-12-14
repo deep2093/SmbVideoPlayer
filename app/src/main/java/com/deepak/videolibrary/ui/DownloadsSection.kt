@@ -119,7 +119,7 @@ internal fun IconAction(
         state = rememberTooltipState(),
     ) {
         Box {
-            IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = label) }
+            IconButton(onClick = hapticClick(onClick), enabled = enabled) { Icon(icon, contentDescription = label) }
             overlay()
         }
     }

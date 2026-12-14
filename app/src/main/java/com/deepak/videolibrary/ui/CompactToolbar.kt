@@ -73,7 +73,8 @@ internal fun RowScope.AdaptiveToolbarActions(actions: @Composable RowScope.() ->
     if (overflow.entries.isNotEmpty()) {
         Box {
             var open by remember { mutableStateOf(false) }
-            IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More options") }
+            val haptics = rememberHaptics()
+            IconButton(onClick = { haptics.tap(); open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More options") }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 overflow.entries.forEach { entry ->
                     DropdownMenuItem(
@@ -81,6 +82,7 @@ internal fun RowScope.AdaptiveToolbarActions(actions: @Composable RowScope.() ->
                         leadingIcon = { Icon(entry.icon, contentDescription = null) },
                         enabled = entry.enabled,
                         onClick = {
+                            haptics.tap()
                             open = false
                             entry.onClick.value()
                         },

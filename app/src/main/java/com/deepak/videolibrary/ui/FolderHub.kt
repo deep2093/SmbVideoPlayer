@@ -107,7 +107,7 @@ internal fun HubTab(
     var menu by remember { mutableStateOf(false) }
     Box(
         Modifier.fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = { menu = true }, onLongClickLabel = "Options for $title")
+            .combinedClickable(onClick = hapticClick(onClick), onLongClick = { menu = true }, onLongClickLabel = "Options for $title")
             .padding(vertical = 14.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
