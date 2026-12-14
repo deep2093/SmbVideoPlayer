@@ -51,7 +51,12 @@ class ServerPictures(
                 Outcome.SKIPPED -> skipped++
             }
         }
-        if (fetched > 0) onChanged()
+        if (fetched > 0) {
+            // One write for the batch's thumbnails, none for videos already done: each write to `videos` reloads the
+            // Videos grid, which flashed "Loading videos…" once per picture (device check, 2026-12-14).
+            art.markServerThumbsDone()
+            onChanged()
+        }
         return FillResult(fetched, failed, wants.size - fetched - skipped)
     }
 
@@ -112,15 +117,14 @@ class ServerPictures(
     }
 
     /**
-     * Records [name] for [want] if the feed still wants that version, and for an item's thumbnail marks its video row
-     * done (D-106), in one transaction. Returns the file it replaced ("" when none), or null when it recorded nothing.
+     * Records [name] for [want] if the feed still wants that version, in one transaction; [fillBatch] then marks the
+     * batch's thumbnails done (D-106). Returns the file it replaced ("" when none), or null when it recorded nothing.
      */
     private suspend fun record(want: PictureWant, name: String): String? = db.withTransaction {
         val picture = art.ownerEntry(want.ownerKind, want.ownerId)?.pictureOf(want.slot)
         if (picture?.version != want.version || (want.tall && !picture.hasTall)) return@withTransaction null
         val previous = art.file(want.ownerKind, want.ownerId, want.slot, want.tall)?.file.orEmpty()
         art.putFile(ServerArtFileEntity(want.ownerKind, want.ownerId, want.slot, want.tall, want.version, name))
-        if (want.slot == "thumb" && want.ownerKind == "item" && !want.tall) art.markThumbDone(want.ownerId)
         previous
     }
 

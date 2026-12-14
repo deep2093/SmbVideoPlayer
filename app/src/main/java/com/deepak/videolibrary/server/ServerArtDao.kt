@@ -96,10 +96,6 @@ abstract class ServerArtDao {
     @Query("SELECT * FROM server_art_owners")
     abstract suspend fun allOwners(): List<ServerArtOwnerEntity>
 
-    /** A server thumbnail is on the device: the folder covers, counts and the collage picker count only `DONE` rows (D-106). */
-    @Query("UPDATE videos SET thumbStatus = 'DONE' WHERE serverId = :serverId")
-    abstract suspend fun markThumbDone(serverId: String)
-
     // The pictures on the device (Tasks 4 and 5).
 
     @Query("SELECT * FROM server_art_files WHERE ownerKind = :kind AND ownerId = :id")
@@ -174,9 +170,13 @@ abstract class ServerArtDao {
     @Query("UPDATE videos SET thumbStatus = 'PENDING' WHERE id IN (:ids)")
     abstract suspend fun thumbsPending(ids: List<Long>)
 
-    /** After "Clear cache" while attached: the videos whose server thumbnail is on the device are done again. */
+    /**
+     * The videos whose server thumbnail is on the device are done (D-106: the folder covers, counts and the collage
+     * picker count only `DONE` rows): after a batch of pictures, and after "Clear cache" while attached. Rows already
+     * done are not written, as every write to `videos` reloads the library's lists.
+     */
     @Query(
-        "UPDATE videos SET thumbStatus = 'DONE' WHERE serverId IN " +
+        "UPDATE videos SET thumbStatus = 'DONE' WHERE thumbStatus != 'DONE' AND serverId IN " +
             "(SELECT ownerId FROM server_art_files WHERE ownerKind = 'item' AND slot = 'thumb')",
     )
     abstract suspend fun markServerThumbsDone(): Int

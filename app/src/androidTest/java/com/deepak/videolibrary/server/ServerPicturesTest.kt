@@ -12,6 +12,8 @@ import com.skywing.api.ReviewCounts
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
@@ -199,6 +201,29 @@ class ServerPicturesTest {
         val fill = pictures()
         assertEquals(FillResult(fetched = 0, failed = 1, left = 2), fill.fillBatch(max = 1))
         assertEquals(FillResult(fetched = 1, failed = 0, left = 1), fill.fillBatch(max = 1))
+    }
+
+    // Device check on the tablet (2026-12-14): copying thumbnails for videos already done wrote each video row, and
+    // every write reloaded the Videos grid, so "Loading videos…" flashed for a minute. Those rows are not written now.
+    @Test fun thumbnailsOfVideosAlreadyDoneWriteNoVideoRow() = runBlocking {
+        for (n in 1..3) {
+            db.dao().insertVideo(
+                VideoEntity(
+                    relativePath = "Films/$n.mkv", name = "$n.mkv", parentDir = "Films", size = 1, modified = 1, groupKey = "$n",
+                    lastSeenSession = 1, addedAt = 1, serverId = "itm_$n", thumbStatus = "DONE",
+                ),
+            )
+        }
+        feed(thumbOf("itm_1", 1), thumbOf("itm_2", 1), thumbOf("itm_3", 1))
+        val reloads = java.util.concurrent.atomic.AtomicInteger()
+        val watch = launch(Dispatchers.Default) { db.dao().observeVideoCount().collect { reloads.incrementAndGet() } }
+        withTimeout(5_000) { while (reloads.get() == 0) delay(10) }
+        delay(300)
+        val before = reloads.get()
+        assertEquals(3, pictures().fillBatch().fetched)
+        delay(500)
+        watch.cancel()
+        assertEquals("no video row was written", before, reloads.get())
     }
 }
 
