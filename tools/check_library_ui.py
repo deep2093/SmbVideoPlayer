@@ -222,15 +222,15 @@ try:
     scroll_to('Artwork');click('Artwork');click('Online matching');find('Match online')
     settings_index()
     scroll_to('Look & layout',up=True);click('Look & layout');click('Theme')
-    # Five themes (design phase 2026-12): preview tiles in one row, content description = theme name; the chosen tile
-    # is checked. The old eight were removed at the owner's request.
-    for theme in ['Midnight','Graphite','Ember','Liquid Glass','Daylight']:
+    # Pixallery's six themes (2026-12-15), each tile showing its day and night look; content description = theme name;
+    # the chosen tile is checked.
+    for theme in ['Ocean','Gallery','Prism','Clear Glass','Liquid Glass','Pearl']:
         click_clear_of_toolbar(theme);theme_chosen(theme)
-    screenshot('daylight-theme')
+    screenshot('pearl-theme')
     adb('shell','am','force-stop',APP)
     adb('shell','am','start','-n',APP+'/com.deepak.videolibrary.MainActivity')
     find('Virtual folders')  # Wait for the fresh home frame after restart.
-    click('Settings');settings_index();click('Look & layout');click('Theme');theme_chosen('Daylight')
+    click('Settings');settings_index();click('Look & layout');click('Theme');theme_chosen('Pearl')
     print('PASS: theme choices apply live and persist across restart')
     click('Folders')
     click('Original folders')

@@ -605,6 +605,7 @@ private fun ArtworkAdminCard(
                             }
                         },
                         shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(index, choices.size),
+                        colors = choiceColors(),
                         enabled = !busy,
                         icon = {},
                         modifier = Modifier.weight(1f),

@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.material3.SegmentedButton
 import androidx.compose.ui.res.stringResource
 import com.deepak.videolibrary.R
 
@@ -79,122 +80,215 @@ data class LibraryTheme(
     val flat: Boolean = false,
     /** One UI style (Onyx): black page, raised rounded groups without outlines, colourful round icons in Settings. */
     val grouped: Boolean = false,
+    // ---- Pixallery's themes (ported 2026-12-15) ----
+    /** Main buttons' fill where the theme has its own (Clear Glass: iOS blue); null: the usual rule. */
+    val prominent: Color? = null,
+    /** A faint band of colour across the page, like the sheen on a pearl (Pearl), three colours side to side. */
+    val lustre: List<Color>? = null,
+    /** Liquid Glass and Clear Glass: bars bend what's behind them at their edges (Android 13+), as well as blurring it. */
+    val lens: Boolean = false,
 )
 
 /** What a selected pill, button or tick is filled with: the frosted film where the theme has one, else the accent. */
 val LibraryTheme.accentSurface: Color get() = accentFill ?: accent
 
+/** One theme in its day and night looks (Pixallery, 18 Nov: "one theme can be switched to night and day"). */
+data class ThemeFamily(val key: String, val label: String, val description: String, val day: LibraryTheme, val night: LibraryTheme)
+
+/** Day or night: as the phone is set, or always one (Pixallery's three-way choice under the themes). */
+enum class ThemeMode(val label: String) { SYSTEM("As the phone"), DAY("Day"), NIGHT("Night") }
+
+private fun c(v: Long) = Color(v)
+
 /**
- * The Pixallery glass look, shared by every theme: clear see-through bars with a little frost and depth, frosted panels,
- * frosted selection (a white film, not a colour) and white text. Only the wallpaper differs. "Milky" is the
- * almost-untinted iOS-style glass of the deep light theme.
+ * A night look (Pixallery's `glass`): deep page, white words, clear see-through bars with a little frost tinted by the
+ * theme's own [smoke], frosted panels and selection (a white film, not a colour).
  */
-private fun glassTheme(
+private fun night(
     id: String,
     label: String,
-    description: String,
     wallpaper: List<Long>,
     glows: List<WallpaperGlow>,
     rim: Long,
-    milky: Boolean,
-    blur: Dp = 12.dp,
+    smoke: Long = 0x0C0D10,
+    solid: Long = 0x1A1C22,
     adaptive: AdaptiveStyle? = null,
 ): LibraryTheme {
-    val fallback = Color(if (milky) 0xE6505660 else 0xE61A1C22)
-    val base = Color(wallpaper.first())
-    val solid = fallback.compositeOver(base)
-    val panel = Color(if (milky) 0x1FFFFFFF else 0x1AFFFFFF)
+    val base = c(wallpaper.first())
+    val fallback = c(0xE6000000 or solid)
+    val opaque = fallback.compositeOver(base)
     return LibraryTheme(
-        id = id,
-        label = label,
-        background = base,
-        surface = solid,
-        card = panel,
-        accent = Color.White,
-        glass = true,
-        wallpaper = wallpaper.map { Color(it) },
-        glows = glows,
-        glassTint = Color(if (milky) 0x1F8A9098 else 0x730C0D10),
-        menu = solid,
-        light = false,
-        adaptive = adaptive,
-        description = description,
-        rim = Color(rim),
-        rimStrength = 1.1f,
-        glassFallback = fallback,
-        blurRadius = blur,
-        accentFill = Color(if (milky) 0x38FFFFFF else 0x33FFFFFF),
-        panelFill = panel,
-        ink = Color.White,
-        inkSecondary = Color(0xD9FFFFFF),
+        id = id, label = label, background = base, surface = opaque, card = c(0x1AFFFFFF), accent = Color.White,
+        glass = true, wallpaper = wallpaper.map(::c), glows = glows, glassTint = c(0x73000000L or smoke), menu = opaque,
+        light = false, adaptive = adaptive, rim = c(rim), rimStrength = 1.1f, glassFallback = fallback, blurRadius = 12.dp,
+        accentFill = c(0x33FFFFFF), panelFill = c(0x1AFFFFFF), ink = Color.White, inkSecondary = Color.White,
     )
 }
 
 /**
- * The five themes of the design phase (owner, 2026-12-14). Liquid Glass is frosted glass over colours taken from the
- * covers on screen, like liquidglass.onemorethink.dev (bars and the dock bend what's behind them on Android 13 and
- * newer); the others are solid: Midnight (pure black), Graphite (soft dark grey), Daylight (light), Ember (warm dark).
+ * A day look (Pixallery's `pale`): pale page and dark words; the bars' calm frost carries a hint of the theme's own
+ * [frost] colour and is white enough for dark words over any cover; the chosen item is a soft shade of the words.
  */
-val libraryThemes: List<LibraryTheme> = listOf(
-    glassTheme(
-        "LIQUID_GLASS", "Liquid Glass", "Frosted glass over colours from your covers",
-        wallpaper = listOf(0xFF12141A, 0xFF0A0B0F, 0xFF050507),
-        glows = emptyList(), rim = 0xFFFFFFFF, milky = false, blur = 18.dp,
-        adaptive = AdaptiveStyle(
-            listOf(0.36f, 0.18f, 0.05f), 0.55f, 0.9f, glow = 0.8f, scrim = 0.34f,
-            fallback = listOf(Color(0xFF1C2346), Color(0xFF0E1018), Color(0xFF050507)),
-            layout = AdaptiveLayout.NIGHT, opacity = 1f,
+private fun day(
+    id: String,
+    label: String,
+    wallpaper: List<Long>,
+    glows: List<WallpaperGlow>,
+    rim: Long,
+    ink: Long = 0xFF14171C,
+    frost: Long = 0xF7F8FA,
+    adaptive: AdaptiveStyle? = null,
+): LibraryTheme {
+    val base = c(wallpaper.first())
+    val fallback = c(0xDB000000 or frost)
+    val opaque = fallback.compositeOver(base)
+    return LibraryTheme(
+        id = id, label = label, background = base, surface = opaque, card = c(0x61FFFFFF), accent = c(ink),
+        glass = true, wallpaper = wallpaper.map(::c), glows = glows, glassTint = c(0xB8000000 or frost), menu = opaque,
+        light = true, adaptive = adaptive, rim = c(rim), rimStrength = 1.1f, glassFallback = fallback, blurRadius = 12.dp,
+        accentFill = c(ink).copy(alpha = 0.10f), panelFill = c(0x61FFFFFF), ink = c(ink), inkSecondary = c(ink),
+    )
+}
+
+private fun g(x: Float, y: Float, r: Float, color: Long) = WallpaperGlow(x, y, r, c(color))
+
+/** Liquid Glass by day: clear droplets over a neutral light page (Pixallery's own iOS-style theme). */
+private val LIQUID_GLASS_DAY = LibraryTheme(
+    id = "LIQUID_GLASS_DAY", label = "Liquid Glass Day", background = c(0xFFF8F9FB), surface = c(0xFFEFF2F7), card = c(0x54FFFFFF),
+    accent = c(0xFF171C24), glass = true, wallpaper = listOf(c(0xFFF8F9FB), c(0xFFEEF1F5), c(0xFFE6EAF0)),
+    glassTint = c(0xA4F8FAFD), menu = c(0xFFEFF2F7), light = true, rim = Color.White, rimStrength = 0.75f,
+    glassFallback = c(0xFFEFF2F7), blurRadius = 12.dp, accentFill = c(0x76FFFFFF), panelFill = c(0x54FFFFFF),
+    ink = c(0xFF171C24), inkSecondary = c(0xFF20262F), lens = true,
+)
+
+/** Clear Glass by day: a copy of iOS 26's clear glass on white, iOS blue for what's chosen. */
+private val CLEAR_GLASS_DAY = LIQUID_GLASS_DAY.copy(
+    id = "CLEAR_GLASS_DAY", label = "Clear Glass Day", background = Color.White, surface = c(0xFFF2F2F7), card = c(0xB3FFFFFF),
+    accent = c(0xFF007AFF), wallpaper = listOf(Color.White, c(0xFFF9F9FB), c(0xFFF2F2F7)), glassTint = c(0xA6FFFFFF),
+    menu = c(0xFFF2F2F7), glassFallback = c(0xFFF2F2F7), accentFill = c(0xEBFFFFFF), panelFill = c(0xB3FFFFFF),
+    ink = Color.Black, inkSecondary = c(0xFF242428), prominent = c(0xFF0068D6),
+)
+
+/**
+ * Pixallery's themes (owner, 2026-12-15: "take all themes from pixallery", "remove aurora theme"): six families, each
+ * a day and a night look, every one of them glass. Liquid Glass first, and for everyone who hasn't picked one.
+ */
+val themeFamilies: List<ThemeFamily> = listOf(
+    ThemeFamily(
+        "OCEAN", "Ocean", "Sky blue by day, a deep sea at night",
+        day("OCEAN_DAY", "Ocean Day", listOf(0xFFD9ECFA, 0xFFE9F4FD, 0xFFCFE4F6),
+            listOf(g(0.85f, 0.08f, 0.8f, 0x66FFD9A0), g(0.1f, 0.75f, 0.8f, 0x4D59C8FF)), rim = 0xFFFFFFFF, frost = 0xF1F7FD),
+        night("OCEAN_NIGHT", "Ocean Night", listOf(0xFF03192B, 0xFF062A42, 0xFF0A3A57),
+            listOf(g(0.85f, 0.06f, 0.55f, 0x29FFFFFF), g(0.1f, 0.65f, 0.8f, 0x4D2EC4D9), g(0.75f, 0.98f, 0.7f, 0x332E8BD9)),
+            rim = 0xFFFFFFFF, smoke = 0x05161F, solid = 0x0F2433),
+    ),
+    ThemeFamily(
+        "PEARL", "Pearl", "Pearl white by day, a black pearl's soft sheen at night",
+        day("PEARL_DAY", "Pearl Day", listOf(0xFFF6F7FB, 0xFFE9EBF3, 0xFFD9DEEA),
+            listOf(
+                g(0.85f, 0.06f, 0.75f, 0x4DFFD9A0), g(0.05f, 0.55f, 0.75f, 0x3359C8FF), g(0.85f, 1.0f, 0.7f, 0x40D9A6E0),
+                g(0.3f, 0.12f, 0.5f, 0xB3FFFFFF), g(1.0f, 1.05f, 0.75f, 0x1F4A5878), g(0.0f, 1.05f, 0.6f, 0x144A5878),
+            ),
+            rim = 0xFFD5DEE8, frost = 0xF8F9FB,
+        ).copy(lustre = listOf(c(0x26FFD6E8), c(0x40FFFFFF), c(0x26D6F2FF))),
+        night("PEARL_NIGHT", "Pearl Night", listOf(0xFF1C1F27, 0xFF13151B, 0xFF0B0C10),
+            listOf(g(0.85f, 0.05f, 0.5f, 0x1FFFFFFF), g(0.05f, 0.6f, 0.6f, 0x1F3CC8C0), g(0.85f, 0.98f, 0.6f, 0x24D985C0)),
+            rim = 0xFFD5DEE8, smoke = 0x0B0C10, solid = 0x1B1D24,
+        ).copy(lustre = listOf(c(0x0CE38AC4), c(0x10FFFFFF), c(0x0C6FD6CF))),
+    ),
+    ThemeFamily(
+        "GALLERY", "Gallery", "Warm paper by day, graphite at night, one soft light from your covers",
+        day("GALLERY_DAY", "Gallery Day", listOf(0xFFFAF7F2, 0xFFF5F0E8, 0xFFEFE8DD), emptyList(), rim = 0xFF6E8AA0, frost = 0xFBF8F3,
+            adaptive = AdaptiveStyle(
+                listOf(0.93f, 0.95f, 0.97f), 0.10f, 0.32f, glow = 0.75f, scrim = 0.25f,
+                fallback = listOf(c(0xFFF1E6D6), c(0xFFF5F0E8), c(0xFFFAF7F2)),
+                layout = AdaptiveLayout.NIGHT, opacity = 1f, light = true,
+            )),
+        night("GALLERY_NIGHT", "Gallery Night", listOf(0xFF2E2A26, 0xFF171512, 0xFF0A0A09), emptyList(), rim = 0xFF6E8AA0,
+            smoke = 0x0E0D0B, solid = 0x1E1C19,
+            adaptive = AdaptiveStyle(
+                listOf(0.30f, 0.12f, 0.04f), 0.25f, 0.55f, glow = 0.7f, scrim = 0.30f,
+                fallback = listOf(c(0xFF2E2A26), c(0xFF171512), c(0xFF0A0A09)),
+                layout = AdaptiveLayout.NIGHT, opacity = 1f,
+            )),
+    ),
+    ThemeFamily(
+        "PRISM", "Prism", "Colours from your covers: pastels by day, deep jewels at night",
+        day("PRISM_DAY", "Prism Day", listOf(0xFFF7DCEA, 0xFFE6DDF8, 0xFFD8F2EC), emptyList(), rim = 0xFF8AB6C8, frost = 0xFFFFFF,
+            adaptive = AdaptiveStyle(
+                listOf(0.91f, 0.88f, 0.93f), 0.36f, 0.55f, glow = 0.5f, scrim = 0.22f,
+                fallback = listOf(c(0xFFF7DCEA), c(0xFFE6DDF8), c(0xFFD8F2EC)),
+                layout = AdaptiveLayout.DIAGONAL, opacity = 1f, light = true,
+            )),
+        night("PRISM_NIGHT", "Prism Night", listOf(0xFF5E1250, 0xFF3A1F78, 0xFF0E4A63), emptyList(), rim = 0xFF8AB6C8,
+            smoke = 0x140A1C, solid = 0x22172B,
+            adaptive = AdaptiveStyle(
+                listOf(0.46f, 0.38f, 0.30f), 0.85f, 1.0f, glow = 0.5f, scrim = 0.48f,
+                fallback = listOf(c(0xFF5E1250), c(0xFF3A1F78), c(0xFF0E4A63)),
+                layout = AdaptiveLayout.DIAGONAL, opacity = 1f,
+            )),
+    ),
+    ThemeFamily(
+        "LIQUID_GLASS", "Liquid Glass", "Clear glass whose edges bend your covers like water droplets. Light by day, smoked at night",
+        LIQUID_GLASS_DAY,
+        LIQUID_GLASS_DAY.copy(
+            id = "LIQUID_GLASS_NIGHT", label = "Liquid Glass Night", light = false, background = c(0xFF101217),
+            surface = c(0xFF212730), card = c(0x15FFFFFF), accent = Color.White,
+            wallpaper = listOf(c(0xFF101217), c(0xFF171B22), c(0xFF1D232C)), glassTint = c(0xAB131720), menu = c(0xFF212730),
+            glassFallback = c(0xFF212730), accentFill = c(0x1FFFFFFF), panelFill = c(0x15FFFFFF),
+            ink = Color.White, inkSecondary = c(0xFFEFF2F7),
         ),
-    ).copy(
-        glassTint = Color(0x4D0B0C10), rimStrength = 1.35f,
-        card = Color(0x24FFFFFF), panelFill = Color(0x24FFFFFF), accentFill = Color(0x3DFFFFFF),
     ),
-    LibraryTheme(
-        id = "MIDNIGHT", label = "Midnight", description = "Pure black with electric blue",
-        background = Color(0xFF000000), surface = Color(0xFF111114), card = Color(0xFF17181C), accent = Color(0xFF4C8DFF),
-        menu = Color(0xFF141519), rim = Color(0xFF26282E), ink = Color(0xFFF4F5F7), inkSecondary = Color(0xFFA3A8B3),
-        grouped = true,
+    ThemeFamily(
+        "CLEAR_GLASS", "Clear Glass", "iOS 26's clear glass: white pages by day, black at night, iOS blue for what's chosen",
+        CLEAR_GLASS_DAY,
+        CLEAR_GLASS_DAY.copy(
+            id = "CLEAR_GLASS_NIGHT", label = "Clear Glass Night", light = false, background = Color.Black,
+            surface = c(0xFF1C1C1E), card = c(0xF217171A), accent = Color.White,
+            wallpaper = listOf(Color.Black, c(0xFF0A0A0C), c(0xFF1C1C1E)), glassTint = c(0xB31C1C1E), menu = c(0xFF1C1C1E),
+            glassFallback = c(0xFF1C1C1E), accentFill = c(0xF72C2C2E), panelFill = c(0xF217171A),
+            ink = Color.White, inkSecondary = c(0xFFEBEBF5),
+        ),
     ),
-    LibraryTheme(
-        id = "GRAPHITE", label = "Graphite", description = "Soft dark grey with calm teal",
-        background = Color(0xFF16181B), surface = Color(0xFF1E2024), card = Color(0xFF25282D), accent = Color(0xFF3DD6C6),
-        menu = Color(0xFF1E2024), rim = Color(0xFF34383E), ink = Color(0xFFE9EBEE), inkSecondary = Color(0xFFA2A8B0),
-    ),
-    LibraryTheme(
-        id = "DAYLIGHT", label = "Daylight", description = "Light and clean with indigo",
-        background = Color(0xFFF4F5F9), surface = Color(0xFFFFFFFF), card = Color(0xFFFFFFFF), accent = Color(0xFF4F5BD5),
-        menu = Color(0xFFFFFFFF), light = true, rim = Color(0xFFE2E4EA), ink = Color(0xFF15171C), inkSecondary = Color(0xFF5A5F6B),
-    ),
-    LibraryTheme(
-        id = "EMBER", label = "Ember", description = "Warm and cinematic, amber light",
-        background = Color(0xFF110C0A), surface = Color(0xFF1B1411), card = Color(0xFF241A16), accent = Color(0xFFFF8A4C),
-        glass = true,
-        wallpaper = listOf(Color(0xFF1F120C), Color(0xFF120C0A), Color(0xFF0A0706)),
-        glows = listOf(WallpaperGlow(0.85f, 0.05f, 0.75f, Color(0x59FF7A3D)), WallpaperGlow(0.1f, 0.75f, 0.8f, Color(0x40FF4F6D))),
-        glassTint = Color(0x8C140D0A), menu = Color(0xFF1B1411), rim = Color(0xFF4A3329), glassFallback = Color(0xE61B1411),
-        blurRadius = 16.dp, panelFill = Color(0xD9241A16), ink = Color(0xFFF7EFEA), inkSecondary = Color(0xFFC2B2A8),
-    ),
-)
+).map { family -> family.copy(day = family.day.copy(description = family.description), night = family.night.copy(description = family.description)) }
 
-/** Removed themes (all of them on 2026-12-14) and the new one a saved choice of them moves to. */
+/** Every look, day ones first. */
+val libraryThemes: List<LibraryTheme> = themeFamilies.map { it.day } + themeFamilies.map { it.night }
+
+/** Liquid Glass for everyone who hasn't picked a theme. */
+const val DEFAULT_FAMILY = "LIQUID_GLASS"
+
+/** Earlier themes and the family a saved choice of them moves to. */
 private val RETIRED_THEMES = mapOf(
-    "AURORA_GLASS_LIGHT" to "DAYLIGHT", "LIQUID_DAY" to "DAYLIGHT", "PEARL_MIST" to "DAYLIGHT", "CALM_LIGHT" to "DAYLIGHT",
-    "CRYSTAL_GLASS_LIGHT" to "LIQUID_GLASS", "ADAPTIVE_MIDNIGHT" to "LIQUID_GLASS", "ADAPTIVE_VIVID" to "LIQUID_GLASS",
-    "ONYX_VIVID" to "LIQUID_GLASS", "CALM_DARK" to "GRAPHITE", "ONYX" to "MIDNIGHT", "ONYX_SLATE" to "MIDNIGHT",
+    "MIDNIGHT" to "PEARL", "ONYX" to "PEARL", "ONYX_SLATE" to "PEARL", "ONYX_VIVID" to "PRISM",
+    "GRAPHITE" to "GALLERY", "CALM_DARK" to "GALLERY", "DAYLIGHT" to "PEARL", "LIQUID_DAY" to "PEARL", "PEARL_MIST" to "PEARL",
+    "CALM_LIGHT" to "PEARL", "AURORA_GLASS_LIGHT" to "PEARL", "EMBER" to "PRISM", "ADAPTIVE_VIVID" to "PRISM",
+    "ADAPTIVE_MIDNIGHT" to "GALLERY", "CRYSTAL_GLASS_LIGHT" to "GALLERY",
 )
 
-/** The theme a saved choice shows: itself, the new one a removed theme moved to, else [DEFAULT_THEME]. */
-fun themeIdFor(saved: String?): String =
-    saved?.let { RETIRED_THEMES[it] ?: it }?.takeIf { id -> libraryThemes.any { it.id == id } } ?: DEFAULT_THEME
+/** The family a saved choice shows: a family key, a look's id, an earlier theme's nearest family, else [DEFAULT_FAMILY]. */
+fun familyKeyFor(saved: String?): String {
+    saved ?: return DEFAULT_FAMILY
+    RETIRED_THEMES[saved]?.let { return it }
+    return themeFamilies.firstOrNull { it.key == saved || it.day.id == saved || it.night.id == saved }?.key ?: DEFAULT_FAMILY
+}
+
+/** The look of [familyKey] for the day-or-night [mode], following the phone when it's [ThemeMode.SYSTEM]. */
+fun lookFor(familyKey: String, mode: ThemeMode, systemDark: Boolean): LibraryTheme {
+    val family = themeFamilies.firstOrNull { it.key == familyKey } ?: themeFamilies.first { it.key == DEFAULT_FAMILY }
+    val dark = when (mode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.DAY -> false
+        ThemeMode.NIGHT -> true
+    }
+    return if (dark) family.night else family.day
+}
 
 /** Text and icons on a button filled with [accent]: black on light accents, white on dark ones (the higher contrast). */
 fun onAccentFor(accent: Color): Color = if (accent.luminance() > 0.179f) Color.Black else Color.White
 
-/** Liquid Glass for everyone who hasn't picked a theme. */
-const val DEFAULT_THEME = "LIQUID_GLASS"
-
 /** The active theme, for components that draw glass effects. */
-val LocalLibraryTheme = staticCompositionLocalOf { libraryThemes.first { it.id == DEFAULT_THEME } }
+val LocalLibraryTheme = staticCompositionLocalOf { lookFor(DEFAULT_FAMILY, ThemeMode.NIGHT, systemDark = true) }
 
 /** Paints a glass theme's wallpaper: the base gradient, its glows and a faint diagonal sheen. */
 internal fun DrawScope.drawGlassWallpaper(theme: LibraryTheme) {
@@ -208,16 +302,20 @@ internal fun DrawScope.drawGlassWallpaper(theme: LibraryTheme) {
             ),
         )
     }
-    drawRect(
-        Brush.linearGradient(
-            0f to Color.Transparent,
-            0.45f to Color(0x0FFFFFFF),
-            0.55f to Color(0x14FFFFFF),
-            0.65f to Color.Transparent,
-            start = Offset(0f, size.height * 0.2f),
-            end = Offset(size.width, size.height * 0.6f),
-        ),
-    )
+    // Pixallery's calm finish: no sheen, except Pearl's lustre, a faint band of colour across the page.
+    theme.lustre?.let { band ->
+        drawRect(
+            Brush.linearGradient(
+                0f to Color.Transparent,
+                0.35f to band[0],
+                0.5f to band[1],
+                0.65f to band[2],
+                1f to Color.Transparent,
+                start = Offset(0f, size.height * 0.15f),
+                end = Offset(size.width, size.height * 0.65f),
+            ),
+        )
+    }
 }
 
 /**
@@ -238,19 +336,41 @@ fun Modifier.themedOutline(shape: Shape, emphasised: Boolean = false): Modifier 
     }
 }
 
+/** A saved appearance text, kept current while it changes. */
 @Composable
-private fun rememberThemeChoice(): State<String> {
+private fun <T> rememberAppearanceValue(key: String, read: (String?) -> T): State<T> {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
-    // Removed themes move to their nearest new one.
-    fun read() = themeIdFor(prefs.getString("theme", null))
-    val selected = remember { mutableStateOf(read()) }
-    DisposableEffect(prefs) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "theme")selected.value = read() }
+    val prefs = remember(context) { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
+    val value = remember(prefs, key) { mutableStateOf(read(prefs.getString(key, null))) }
+    DisposableEffect(prefs, key) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed -> if (changed == key) value.value = read(prefs.getString(key, null)) }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    return selected
+    return value
+}
+
+/** The chosen family; earlier themes move to their nearest family. */
+@Composable
+private fun rememberThemeChoice(): State<String> = rememberAppearanceValue("theme", ::familyKeyFor)
+
+/** Day, night or as the phone (default). */
+@Composable
+private fun rememberThemeMode(): State<ThemeMode> =
+    rememberAppearanceValue("theme_mode") { saved -> ThemeMode.entries.firstOrNull { it.name == saved } ?: ThemeMode.SYSTEM }
+
+/** How see-through glass is made in Clear: the films over bars and panels keep this share of their colour. */
+internal const val CLEAR_FILM = 0.45f
+
+/** A look with the glass effect off (solid bars and panels) or in Clear (thinner films); Tinted is the look itself. */
+internal fun glassLook(look: LibraryTheme, glassOn: Boolean, clear: Boolean): LibraryTheme = when {
+    !glassOn -> look.copy(card = look.menu, surface = look.menu, glassTint = look.menu, reduceTransparency = true, panelFill = null)
+    clear -> look.copy(
+        glassTint = look.glassTint.copy(alpha = look.glassTint.alpha * CLEAR_FILM),
+        panelFill = look.panelFill?.let { it.copy(alpha = it.alpha * CLEAR_FILM) },
+        card = look.card.copy(alpha = look.card.alpha * CLEAR_FILM),
+    )
+    else -> look
 }
 
 @Composable
@@ -271,18 +391,18 @@ private fun rememberAppearanceFlag(key: String): State<Boolean> {
 @Composable
 fun VideoLibraryTheme(content: @Composable () -> Unit) {
     val choice by rememberThemeChoice()
-    // "Turn off glass effect" (stored under its old name, Reduce transparency): solid panels, no blur.
+    val mode by rememberThemeMode()
+    // "Glass effect" off (stored under its old name, Reduce transparency): solid bars and panels, no blur.
     val reduceTransparency by rememberAppearanceFlag("reduce_transparency")
+    val clear by rememberAppearanceFlag("glass_clear")
+    val selected = lookFor(choice, mode, androidx.compose.foundation.isSystemInDarkTheme())
     val glassSettings = GlassSettings(
         glassOn = !reduceTransparency,
         blurScale = 1f,
-        // Liquid Glass: bars and the dock bend what's behind them (Android 13+); elsewhere a frosted blur.
-        lensOn = !reduceTransparency && choice == "LIQUID_GLASS" && android.os.Build.VERSION.SDK_INT >= 33,
+        // Liquid Glass and Clear Glass: bars bend what's behind them at their edges (Android 13+), and blur it too.
+        lensOn = !reduceTransparency && selected.lens && android.os.Build.VERSION.SDK_INT >= 33,
     )
-    val selected = libraryThemes.first { it.id == choice }
-    val chosen = if (reduceTransparency && selected.glass) selected.copy(
-        card = selected.menu, surface = selected.menu, glassTint = selected.menu, reduceTransparency = true, panelFill = null,
-    ) else selected
+    val chosen = glassLook(selected, glassOn = !reduceTransparency, clear = clear)
     // Adaptive themes: colours follow the covers on screen, and so does the accent.
     val adaptiveStyle = chosen.adaptive
     val adaptiveColors = if (adaptiveStyle != null) rememberAdaptiveColors(adaptiveStyle) else null
@@ -290,7 +410,7 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
     val theme = if (adaptiveStyle != null && chosen.accentFill == null) chosen.copy(accent = rememberAdaptiveAccent(adaptiveStyle)) else chosen
     val ink = theme.ink
     // Solid themes fill buttons, switches and progress with their accent; frosted glass keeps white (or ink).
-    val primary = if (theme.accentFill == null) theme.accent else if (theme.light) ink else Color(0xFFF5F5F5)
+    val primary = theme.prominent ?: if (theme.accentFill == null) theme.accent else if (theme.light) ink else Color(0xFFF5F5F5)
     val colors = if (theme.light) lightColorScheme(
         primary = primary,
         onPrimary = onAccentFor(primary),
@@ -429,35 +549,98 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
     )
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun ThemeSettings() {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
     val choice by rememberThemeChoice()
+    val mode by rememberThemeMode()
     val reduceTransparency by rememberAppearanceFlag("reduce_transparency")
-    val current = libraryThemes.first { it.id == choice }
-    fun select(id: String) = prefs.edit().putString("theme", id).apply()
+    val clear by rememberAppearanceFlag("glass_clear")
+    val current = themeFamilies.first { it.key == choice }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsStaticCard("Theme") {
             Text(current.label, style = MaterialTheme.typography.titleMedium)
             Text(current.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
-            ThemeSwatchRow(libraryThemes, choice, ::select)
+            ThemeSwatchRow(themeFamilies, choice) { key -> prefs.edit().putString("theme", key).apply() }
+            Spacer(Modifier.height(8.dp))
+            // Day or night (Pixallery): as the phone, or always one.
+            TwoWayChoice(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(mode)) { i ->
+                prefs.edit().putString("theme_mode", ThemeMode.entries[i].name).apply()
+            }
         }
-        if (current.glass) SettingsStaticCard("Glass") {
+        SettingsStaticCard("Glass") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("Glass effect", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Switch(checked = !reduceTransparency, onCheckedChange = { on ->
                     prefs.edit().putBoolean("reduce_transparency", !on).apply()
                 }, modifier = Modifier.semantics { contentDescription = "Glass effect" })
             }
+            // Clear or Tinted (Pixallery's Clear Glass choice, in every theme): a thin film, or the theme's frost.
+            if (!reduceTransparency) {
+                Spacer(Modifier.height(8.dp))
+                TwoWayChoice(listOf("Clear", "Tinted"), if (clear) 0 else 1) { i -> prefs.edit().putBoolean("glass_clear", i == 0).apply() }
+            }
         }
     }
 }
 
-/** The theme tiles: each a small preview (page, a card with text, the accent), a ring and a tick on the chosen one. */
+/**
+ * The colours of a choice row: the chosen part filled solid in the theme's button colour, so it is plain which one is
+ * chosen (Pixallery, 21 Nov: "cannot see which option is selected" with a see-through marker).
+ */
 @Composable
-private fun ThemeSwatchRow(themes: List<LibraryTheme>, selected: String, onSelect: (String) -> Unit) {
+internal fun choiceColors() = androidx.compose.material3.SegmentedButtonDefaults.colors(
+    activeContainerColor = MaterialTheme.colorScheme.primary,
+    activeContentColor = MaterialTheme.colorScheme.onPrimary,
+    activeBorderColor = MaterialTheme.colorScheme.primary,
+    inactiveContainerColor = Color.Transparent,
+    inactiveContentColor = MaterialTheme.colorScheme.onSurface,
+    inactiveBorderColor = MaterialTheme.colorScheme.outline,
+)
+
+/** A choice of a few options in one row, equal parts, the chosen one filled. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun TwoWayChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, label ->
+            SegmentedButton(
+                selected = index == selected,
+                onClick = { if (index != selected) onSelect(index) },
+                shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(index, options.size),
+                colors = choiceColors(),
+                icon = {},
+                modifier = Modifier.weight(1f),
+            ) { Text(label, maxLines = 1) }
+        }
+    }
+}
+
+/** One half of a theme tile: the look's page with a small card of its words and its chosen-item film. */
+@Composable
+private fun LookPreview(look: LibraryTheme, modifier: Modifier) {
+    Box(modifier.background(Brush.linearGradient(look.wallpaper.ifEmpty { listOf(look.background, look.background) })).padding(6.dp)) {
+        Column(
+            Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).background(look.panelFill ?: look.card)
+                .border(1.dp, look.rim.copy(alpha = 0.35f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Box(Modifier.fillMaxWidth(0.85f).height(4.dp).clip(androidx.compose.foundation.shape.CircleShape).background(look.ink))
+            Box(Modifier.fillMaxWidth(0.55f).height(4.dp).clip(androidx.compose.foundation.shape.CircleShape).background(look.inkSecondary))
+        }
+        Box(
+            Modifier.align(androidx.compose.ui.Alignment.BottomStart).size(width = 18.dp, height = 10.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape).background(look.prominent ?: look.accentFill ?: look.accent),
+        )
+    }
+}
+
+/** The theme tiles: each split into its day (left) and night (right) look, a ring and a tick on the chosen one. */
+@Composable
+private fun ThemeSwatchRow(families: List<ThemeFamily>, selected: String, onSelect: (String) -> Unit) {
     val ring = MaterialTheme.colorScheme.onSurface
     val tile = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
     // Scrolls sideways on narrow phones instead of squeezing the tiles.
@@ -465,38 +648,26 @@ private fun ThemeSwatchRow(themes: List<LibraryTheme>, selected: String, onSelec
         Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        themes.forEach { option ->
-            val active = option.id == selected
-            Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, modifier = Modifier.width(72.dp)) {
+        families.forEach { family ->
+            val active = family.key == selected
+            Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, modifier = Modifier.width(84.dp)) {
                 Box(
-                    Modifier.size(width = 72.dp, height = 100.dp).clip(tile)
-                        .selectable(selected = active, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = { onSelect(option.id) })
-                        .semantics { contentDescription = option.label }
-                        .background(Brush.linearGradient(option.wallpaper.ifEmpty { listOf(option.background, option.background) }))
-                        .border(if (active) 3.dp else 1.dp, if (active) ring else ring.copy(alpha = 0.2f), tile)
-                        .padding(8.dp),
+                    Modifier.size(width = 84.dp, height = 100.dp).clip(tile)
+                        .selectable(selected = active, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = { onSelect(family.key) })
+                        .semantics { contentDescription = family.label }
+                        .border(if (active) 3.dp else 1.dp, if (active) ring else ring.copy(alpha = 0.2f), tile),
                 ) {
-                    val panel = (option.panelFill ?: option.card)
-                    Column(
-                        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(panel)
-                            .border(1.dp, option.rim.copy(alpha = if (option.glass) 0.35f else 0.6f), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                            .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box(Modifier.fillMaxWidth(0.8f).height(5.dp).clip(androidx.compose.foundation.shape.CircleShape).background(option.ink))
-                        Box(Modifier.fillMaxWidth(0.55f).height(5.dp).clip(androidx.compose.foundation.shape.CircleShape).background(option.inkSecondary))
+                    Row(Modifier.fillMaxSize()) {
+                        LookPreview(family.day, Modifier.weight(1f).fillMaxHeight())
+                        LookPreview(family.night, Modifier.weight(1f).fillMaxHeight())
                     }
-                    Box(
-                        Modifier.align(androidx.compose.ui.Alignment.BottomStart).size(width = 30.dp, height = 12.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape).background(option.accentFill ?: option.accent),
-                    )
                     if (active) Icon(
-                        androidx.compose.material.icons.Icons.Filled.Check, contentDescription = null, tint = option.ink,
-                        modifier = Modifier.align(androidx.compose.ui.Alignment.BottomEnd).size(18.dp),
+                        androidx.compose.material.icons.Icons.Filled.Check, contentDescription = null, tint = family.night.ink,
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(4.dp).size(18.dp),
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(option.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(family.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
     }

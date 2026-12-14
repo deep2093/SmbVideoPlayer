@@ -44,9 +44,10 @@ class SkyWingVisualTest {
             override fun <T : ViewModel> create(modelClass: Class<T>): T = LibraryViewModel(app, services) as T
         })[LibraryViewModel::class.java]
         val prefs = app.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE)
-        val prior = prefs.getString("theme", DEFAULT_THEME)
+        val prior = prefs.getString("theme", DEFAULT_FAMILY)
+        val priorMode = prefs.getString("theme_mode", null)
         val priorReduction = prefs.getBoolean("reduce_transparency", false)
-        val theme = mutableStateOf(DEFAULT_THEME)
+        val theme = mutableStateOf(DEFAULT_FAMILY)
         val player = mutableStateOf(false)
         val showing = mutableStateOf(true)
         val output = File(app.getExternalFilesDir(null), "skywing-visual").apply { mkdirs() }
@@ -102,7 +103,9 @@ class SkyWingVisualTest {
             }
             libraryThemes.forEach { palette ->
                 rule.runOnIdle {
-                    prefs.edit().putString("theme", palette.id).putBoolean("reduce_transparency", false).commit()
+                    val family = themeFamilies.first { palette == it.day || palette == it.night }
+                    prefs.edit().putString("theme", family.key).putString("theme_mode", if (palette.light) "DAY" else "NIGHT")
+                        .putBoolean("reduce_transparency", false).commit()
                     theme.value = palette.id
                     player.value = false
                 }
@@ -131,6 +134,10 @@ class SkyWingVisualTest {
                 rule.onNodeWithContentDescription("Back to Settings").performClick()
                 rule.onNodeWithText("Look & layout").performClick()
                 capture("settings-appearance")
+                // The Theme page: the six day-and-night tiles, Day/Night, Glass effect and Clear/Tinted.
+                rule.onNodeWithText("Theme").performClick()
+                capture("settings-theme")
+                rule.onNodeWithContentDescription("Back to Settings").performClick()
                 rule.onNodeWithContentDescription("Back to Settings").performClick()
                 rule.runOnIdle { player.value = true }
                 capture("player-chrome-preview")
@@ -138,7 +145,7 @@ class SkyWingVisualTest {
         } finally {
             rule.runOnIdle { showing.value = false }
             rule.waitForIdle()
-            prefs.edit().putString("theme", prior).putBoolean("reduce_transparency", priorReduction).commit()
+            prefs.edit().putString("theme", prior).putString("theme_mode", priorMode).putBoolean("reduce_transparency", priorReduction).commit()
             owner.viewModelStore.clear()
             services.db.close()
         }

@@ -38,6 +38,8 @@ data class AdaptiveStyle(
     val fallbackAccent: Color = Color(0xFFFFD27A),
     /** How strongly the colours cover the phone wallpaper behind the app (1 = not see-through). */
     val opacity: Float = 0.7f,
+    /** Day looks (Pixallery's Gallery and Prism by day): pastel colours under a white veil, for dark text. */
+    val light: Boolean = false,
 )
 
 /**
@@ -229,8 +231,9 @@ internal fun DrawScope.drawAdaptiveWallpaper(colors: List<Color>, style: Adaptiv
             drawRect(Brush.radialGradient(listOf(colors[0].copy(alpha = style.glow * 0.7f), Color.Transparent), Offset(size.width * 0.35f, size.height * 0.95f), size.maxDimension * 0.5f))
         }
     }
-    // Darker towards the bottom, where lists and the navigation bar sit.
-    drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = style.scrim * 0.6f), Color.Black.copy(alpha = style.scrim))))
+    // Stronger towards the bottom, where lists and the navigation bar sit: dark for white text, white for dark text.
+    val veil = if (style.light) Color.White else Color.Black
+    drawRect(Brush.verticalGradient(listOf(veil.copy(alpha = style.scrim * 0.6f), veil.copy(alpha = style.scrim))))
 }
 
 /** The Transparent theme: the phone wallpaper with a soft dark veil, darker at the bottom, so white text reads easily. */

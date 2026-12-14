@@ -21,7 +21,8 @@ class SkyWingAppearanceTest {
     @Test fun allThemeChoicesPersistAndApplyWithoutRestart() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
-        val previous = prefs.getString("theme", DEFAULT_THEME)
+        val previous = prefs.getString("theme", DEFAULT_FAMILY)
+        val previousMode = prefs.getString("theme_mode", null)
         var observed = ""
         var generation by mutableIntStateOf(0)
         try {
@@ -34,17 +35,22 @@ class SkyWingAppearanceTest {
                     }
                 }
             }
-            libraryThemes.forEach { theme ->
-                rule.onNodeWithContentDescription(theme.label).performScrollTo().performClick()
-                rule.runOnIdle {
-                    assertEquals(theme.id, prefs.getString("theme", null))
-                    assertEquals(theme.id, observed)
-                    generation++ // Recreate the theme composition, forcing a fresh preference read.
+            // Every family, by day and by night (owner, 2026-12-15: Pixallery's themes, each with day and night).
+            listOf(ThemeMode.DAY to "Day", ThemeMode.NIGHT to "Night").forEach { (mode, label) ->
+                rule.onNodeWithText(label).performScrollTo().performClick()
+                themeFamilies.forEach { family ->
+                    val look = if (mode == ThemeMode.DAY) family.day else family.night
+                    rule.onNodeWithContentDescription(family.label).performScrollTo().performClick()
+                    rule.runOnIdle {
+                        assertEquals(family.key, prefs.getString("theme", null))
+                        assertEquals(look.id, observed)
+                        generation++ // Recreate the theme composition, forcing a fresh preference read.
+                    }
+                    rule.runOnIdle { assertEquals(look.id, observed) }
                 }
-                rule.runOnIdle { assertEquals(theme.id, observed) }
             }
         } finally {
-            prefs.edit().putString("theme", previous).commit()
+            prefs.edit().putString("theme", previous).putString("theme_mode", previousMode).commit()
         }
     }
 

@@ -32,10 +32,10 @@ for _ in range(5):
     else:break
 find('Virtual folders')
 click('Settings');click('Look & layout');click('Theme')
-# The theme chosen in check_library_ui (Daylight) is kept: its tile is the checked one.
+# The theme chosen in check_library_ui (Pearl) is kept: its tile is the checked one.
 end=time.monotonic()+20
-while not any(n.get('content-desc')=='Daylight' and 'true' in (n.get('checked'),n.get('selected')) for n in tree().iter('node')):
-    assert time.monotonic()<end,'Daylight theme not kept after the update'
+while not any(n.get('content-desc')=='Pearl' and 'true' in (n.get('checked'),n.get('selected')) for n in tree().iter('node')):
+    assert time.monotonic()<end,'Pearl theme not kept after the update'
     time.sleep(1)
 click('Files');click('Movies');find('Tom Cruise - Fixture.mp4')
 Path('preview/device-optimized.png').write_bytes(adb('exec-out','screencap','-p'))
