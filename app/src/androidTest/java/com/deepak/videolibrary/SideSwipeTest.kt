@@ -36,10 +36,10 @@ class SideSwipeTest {
             rule.waitForIdle()
             val before = chosenTabs() to vm.foldersTab
             // Right from the first Folders tab used to go to Phone; left, to the next Folders tab.
-            rule.onRoot().performTouchInput { swipeRight(startX = width * 0.15f, endX = width * 0.85f, durationMillis = 250) }
+            mainWindow().performTouchInput { swipeRight(startX = width * 0.15f, endX = width * 0.85f, durationMillis = 250) }
             rule.waitForIdle()
             assertEquals(before, chosenTabs() to vm.foldersTab)
-            rule.onRoot().performTouchInput { swipeLeft(startX = width * 0.85f, endX = width * 0.15f, durationMillis = 250) }
+            mainWindow().performTouchInput { swipeLeft(startX = width * 0.85f, endX = width * 0.15f, durationMillis = 250) }
             rule.waitForIdle()
             assertEquals(before, chosenTabs() to vm.foldersTab)
         } finally {
@@ -54,4 +54,7 @@ class SideSwipeTest {
     private fun chosenTabs(): List<String> = rule.onAllNodes(isSelected(), useUnmergedTree = false).fetchSemanticsNodes()
         .mapNotNull { node -> node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text } ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
         .sorted()
+
+    /** The app's own window: on a fresh install a first-start pop-up is a second window over it. */
+    private fun mainWindow() = rule.onAllNodes(isRoot()).onFirst()
 }

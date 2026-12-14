@@ -92,7 +92,7 @@ class BarShrinkScreenTest {
             rule.setContent { if (visible.value) MaterialTheme { AppRoot(vm) } }
             rule.onAllNodesWithText("Videos").onLast().performClick()
             rule.waitUntil(15000) { rule.onAllNodesWithText("Clip000", substring = true).fetchSemanticsNodes().isNotEmpty() }
-            rule.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }
+            mainWindow().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }
             rule.waitForIdle()
             rule.onAllNodesWithText("Phone").assertCountEquals(0)
             // Another page in the same section (Downloads here; a folder or a Folders tab alike): the whole bar is back.
@@ -106,4 +106,7 @@ class BarShrinkScreenTest {
             services.db.close()
         }
     }
+
+    /** The app's own window: on a fresh install a first-start pop-up is a second window over it. */
+    private fun mainWindow() = rule.onAllNodes(isRoot()).onFirst()
 }
