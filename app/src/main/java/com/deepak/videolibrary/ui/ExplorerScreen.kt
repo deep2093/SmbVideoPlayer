@@ -296,7 +296,6 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
                             directory = entry.isDirectory,
                             onSelect = if (entry.isDirectory) ({ vm.toggleSelected(fullPath, "explorer", directory = true) }) else null,
                             selectionScope = "explorer",
-                            onPlay = if (playable)({ open(hit) })else null,
                             details = "${entry.name}\n$fullPath\n${entry.size} bytes",
                         )
                     }
@@ -401,7 +400,6 @@ private fun ExplorerGridCard(
             directory = entry.isDirectory,
             onSelect = if (entry.isDirectory) ({ vm.toggleSelected(hit.path, "explorer", directory = true) }) else null,
             selectionScope = "explorer",
-            onPlay = if (playable) onOpen else null,
             details = "${entry.name}\n${hit.path}\n${entry.size} bytes",
             onChangeCover = if (indexed != null && indexed.id > 0 && artworkOn) ({ changeCover = true }) else null,
         )

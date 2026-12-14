@@ -418,7 +418,6 @@ internal fun VideoCard(
             { menuOpen = false },
             vm,
             video.relativePath,
-            onPlay = onClick,
             selectionScope = selectionScope,
             onPlayFromStart = { vm.playFromStart(video.relativePath, onClick) },
             onRemoveContinue = onRemoveFromContinue,
