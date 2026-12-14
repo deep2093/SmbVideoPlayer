@@ -38,9 +38,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
@@ -218,19 +215,10 @@ internal fun ParallelDownloadsSetting(vm: LibraryViewModel, modifier: Modifier =
             )
         }
         if (open) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
-                val options = (DownloadPrefs.MIN_PARALLEL..DownloadPrefs.MAX_PARALLEL).toList()
-                options.forEachIndexed { index, value ->
-                    SegmentedButton(
-                        selected = vm.downloadParallel == value,
-                        onClick = {
-                            vm.updateDownloadParallel(value)
-                            open = false
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                        icon = {},
-                    ) { Text(value.toString()) }
-                }
+            val options = (DownloadPrefs.MIN_PARALLEL..DownloadPrefs.MAX_PARALLEL).toList()
+            SkyChoice(options.map { it.toString() }, options.indexOf(vm.downloadParallel), Modifier.padding(top = 4.dp, bottom = 4.dp)) { index ->
+                vm.updateDownloadParallel(options[index])
+                open = false
             }
         }
     }

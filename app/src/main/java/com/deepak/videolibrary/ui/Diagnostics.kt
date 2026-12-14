@@ -165,7 +165,7 @@ fun DiagnosticsSettings() {
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(stringResource(R.string.ui_enable_diagnostics_bc3f246), modifier = Modifier.weight(1f))
-            Switch(checked = enabled, onCheckedChange = {
+            SkySwitch(checked = enabled, onCheckedChange = {
                 enabled = it
                 AppDiagnostics.setEnabled(context, it)
                 refresh++

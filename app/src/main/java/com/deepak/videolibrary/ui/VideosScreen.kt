@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -370,7 +369,7 @@ internal fun VideoCard(
     val caption: @Composable () -> Unit = {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             if (selectingHere) {
-                Checkbox(checked = video.relativePath in vm.selectedPaths, onCheckedChange = {
+                SkyCheckbox(checked = video.relativePath in vm.selectedPaths, onCheckedChange = {
                     vm.toggleSelected(video.relativePath, selectionScope)
                 })
             }

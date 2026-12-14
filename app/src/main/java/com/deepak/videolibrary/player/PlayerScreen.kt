@@ -1529,17 +1529,17 @@ fun PlayerScreen(
                 Text("Hold to speed up", color = Color.White, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(1.5f, 1.75f, 2f).forEach { speed ->
-                        FilterChip(selected = holdSpeed == speed, onClick = {
+                        SkyChip("$speed×", selected = holdSpeed == speed, onDark = true) {
                             holdSpeed = speed
                             prefs.edit().putFloat("hold_speed", speed).apply()
                             revealControls()
-                        }, label = { Text("$speed×") })
+                        }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.ui_picture_in_picture_7a61e37), color = Color.White, modifier = Modifier.weight(1f))
                     enterPip?.let { start -> TextButton(onClick = { showSettings = false; start() }) { Text("Start", color = Color.White) } }
-                    Switch(checked = pipEnabled, onCheckedChange = {
+                    SkySwitch(checked = pipEnabled, onDark = true, onCheckedChange = {
                         pipEnabled = it
                         prefs.edit().putBoolean("pip_enabled", it).apply()
                         revealControls()
@@ -1547,7 +1547,7 @@ fun PlayerScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Keep playing in calls", color = Color.White, modifier = Modifier.weight(1f))
-                    Switch(checked = playDuringCalls, onCheckedChange = {
+                    SkySwitch(checked = playDuringCalls, onDark = true, onCheckedChange = {
                         playDuringCalls = it
                         prefs.edit().putBoolean("play_during_calls", it).apply()
                         revealControls()
@@ -1555,7 +1555,7 @@ fun PlayerScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Smooth HDR (test)", color = Color.White, modifier = Modifier.weight(1f))
-                    Switch(checked = hdrSmoothPref, onCheckedChange = {
+                    SkySwitch(checked = hdrSmoothPref, onDark = true, onCheckedChange = {
                         hdrSmoothPref = it
                         prefs.edit().putBoolean("experimental_hdr_smoothing", it).apply()
                         // A video that failed in the other mode gets another go.
@@ -1565,7 +1565,7 @@ fun PlayerScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Show frame rate", color = Color.White, modifier = Modifier.weight(1f))
-                    Switch(checked = showFps, onCheckedChange = { value ->
+                    SkySwitch(checked = showFps, onDark = true, onCheckedChange = { value ->
                         showFps = value
                         prefs.edit().putBoolean("show_fps_indicator", value).apply()
                         revealControls()
@@ -1606,15 +1606,11 @@ fun PlayerScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
                             listOf("Battery", "Balanced", "Quality").forEachIndexed { index, label ->
-                                FilterChip(
-                                    selected = powerMode == index,
-                                    onClick = {
-                                        powerMode = index
-                                        prefs.edit().putInt("native_power_mode", index).apply()
-                                        revealControls()
-                                    },
-                                    label = { Text(label) },
-                                )
+                                SkyChip(label, selected = powerMode == index, onDark = true) {
+                                    powerMode = index
+                                    prefs.edit().putInt("native_power_mode", index).apply()
+                                    revealControls()
+                                }
                             }
                         }
                         val qualityNote = buildString {

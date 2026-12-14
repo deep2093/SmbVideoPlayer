@@ -47,8 +47,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,7 +54,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -341,7 +338,7 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Checkbox(checked = savePassword, onCheckedChange = { savePassword = it })
+                                SkyCheckbox(checked = savePassword, onCheckedChange = { savePassword = it })
                                 Text(
                                     stringResource(R.string.ui_save_password_encrypted_with_the_android_k_b38c859),
                                     style = MaterialTheme.typography.bodyMedium,
@@ -372,11 +369,11 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                                     )
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                         Text(stringResource(R.string.ui_require_smb_signing_5168a83), Modifier.weight(1f))
-                                        Switch(checked = requireSigning, onCheckedChange = { requireSigning = it })
+                                        SkySwitch(checked = requireSigning, onCheckedChange = { requireSigning = it })
                                     }
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                         Text(stringResource(R.string.ui_require_smb_encryption_02c67d4), Modifier.weight(1f))
-                                        Switch(checked = requireEncryption, onCheckedChange = { requireEncryption = it })
+                                        SkySwitch(checked = requireEncryption, onCheckedChange = { requireEncryption = it })
                                     }
                                     Text(
                                         stringResource(R.string.ui_required_security_must_be_supported_by_you_01f1aae),
@@ -510,16 +507,15 @@ internal fun SettingsDivider() {
 @Composable
 internal fun SwitchRow(title: String, note: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val haptics = rememberHaptics()
-    val change: (Boolean) -> Unit = { on -> haptics.toggle(on); onChange(on) }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Switch) { change(!checked) },
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Switch) { haptics.toggle(!checked); onChange(!checked) },
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
             if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = change, enabled = enabled)
+        SkySwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 
@@ -555,7 +551,7 @@ private fun GridSizeSetting(vm: LibraryViewModel, folders: Boolean) {
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Switch(checked = list, onCheckedChange = { if (folders) vm.chooseFolderListMode(it) else vm.chooseVideoListMode(it) })
+            SkySwitch(checked = list, onCheckedChange = { if (folders) vm.chooseFolderListMode(it) else vm.chooseVideoListMode(it) })
         }
         if (!list) {
             // Upright or sideways is how the device is held, not the shape of the cards (that's in each page's ⋮).
@@ -568,11 +564,7 @@ private fun GridSizeSetting(vm: LibraryViewModel, folders: Boolean) {
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LibraryLayout.presets.forEach { preset ->
-                        FilterChip(
-                            selected = vm.gridPreset(folders, landscape) == preset,
-                            onClick = { vm.updateGridPreset(folders, landscape, preset) },
-                            label = { Text(preset) },
-                        )
+                        SkyChip(preset, selected = vm.gridPreset(folders, landscape) == preset) { vm.updateGridPreset(folders, landscape, preset) }
                     }
                 }
             }

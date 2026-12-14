@@ -19,7 +19,7 @@ import com.deepak.videolibrary.ui.FloatingLibraryNavigation
 import com.deepak.videolibrary.ui.IconAction
 import com.deepak.videolibrary.ui.MenuAction
 import com.deepak.videolibrary.ui.SwitchRow
-import com.deepak.videolibrary.ui.TwoWayChoice
+import com.deepak.videolibrary.ui.SkyChoice
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -44,7 +44,7 @@ class HapticsTest {
                     Column {
                         IconAction(Icons.Outlined.Search, "Search", primary = true, onClick = {})
                         SwitchRow("Glass", null, on) { on = it }
-                        TwoWayChoice(listOf("Day", "Night"), 0) {}
+                        SkyChoice(listOf("Day", "Night"), 0) {}
                         FloatingLibraryNavigation(0, listOf("Phone", "Folders"), listOf(Icons.Outlined.PhoneAndroid, Icons.Outlined.Folder)) {}
                         CompactMenu(menu, onDismiss = { menu = false }, actions = listOf(MenuAction("Rename") {}))
                     }

@@ -1,6 +1,5 @@
 package com.deepak.videolibrary.ui
 
-import androidx.compose.material3.SegmentedButton
 import androidx.compose.ui.res.stringResource
 import com.deepak.videolibrary.R
 
@@ -570,64 +569,30 @@ internal fun ThemeSettings() {
             ThemeSwatchRow(themeFamilies, choice) { key -> haptics.tick(); prefs.edit().putString("theme", key).apply() }
             Spacer(Modifier.height(8.dp))
             // Day or night (Pixallery): as the phone, or always one.
-            TwoWayChoice(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(mode)) { i ->
+            SkyChoice(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(mode)) { i ->
                 prefs.edit().putString("theme_mode", ThemeMode.entries[i].name).apply()
             }
         }
         SettingsStaticCard("Glass") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("Glass effect", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Switch(checked = !reduceTransparency, onCheckedChange = { on ->
-                    haptics.toggle(on)
+                SkySwitch(checked = !reduceTransparency, onCheckedChange = { on ->
                     prefs.edit().putBoolean("reduce_transparency", !on).apply()
                 }, modifier = Modifier.semantics { contentDescription = "Glass effect" })
             }
             // Clear or Tinted (Pixallery's Clear Glass choice, in every theme): the theme's see-through glass, or a thick frost.
             if (!reduceTransparency) {
                 Spacer(Modifier.height(8.dp))
-                TwoWayChoice(listOf("Clear", "Tinted"), if (tinted) 1 else 0) { i -> prefs.edit().putBoolean("glass_tinted", i == 1).apply() }
+                SkyChoice(listOf("Clear", "Tinted"), if (tinted) 1 else 0) { i -> prefs.edit().putBoolean("glass_tinted", i == 1).apply() }
             }
         }
         val barShrinks by rememberBarShrinkSetting()
         SettingsStaticCard("Bottom bar") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("Shrink while scrolling", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Switch(checked = barShrinks, onCheckedChange = { on -> haptics.toggle(on); prefs.edit().putBoolean("bar_shrink", on).apply() },
+                SkySwitch(checked = barShrinks, onCheckedChange = { on -> prefs.edit().putBoolean("bar_shrink", on).apply() },
                     modifier = Modifier.semantics { contentDescription = "Shrink the bottom bar while scrolling" })
             }
-        }
-    }
-}
-
-/**
- * The colours of a choice row: the chosen part filled solid in the theme's button colour, so it is plain which one is
- * chosen (Pixallery, 21 Nov: "cannot see which option is selected" with a see-through marker).
- */
-@Composable
-internal fun choiceColors() = androidx.compose.material3.SegmentedButtonDefaults.colors(
-    activeContainerColor = MaterialTheme.colorScheme.primary,
-    activeContentColor = MaterialTheme.colorScheme.onPrimary,
-    activeBorderColor = MaterialTheme.colorScheme.primary,
-    inactiveContainerColor = Color.Transparent,
-    inactiveContentColor = MaterialTheme.colorScheme.onSurface,
-    inactiveBorderColor = MaterialTheme.colorScheme.outline,
-)
-
-/** A choice of a few options in one row, equal parts, the chosen one filled. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-internal fun TwoWayChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    val haptics = rememberHaptics()
-    androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, label ->
-            SegmentedButton(
-                selected = index == selected,
-                onClick = { if (index != selected) { haptics.tick(); onSelect(index) } },
-                shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(index, options.size),
-                colors = choiceColors(),
-                icon = {},
-                modifier = Modifier.weight(1f),
-            ) { Text(label, maxLines = 1) }
         }
     }
 }

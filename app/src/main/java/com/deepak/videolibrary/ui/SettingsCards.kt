@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -21,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -246,26 +243,3 @@ internal fun SettingsAccordion(
     }
 }
 
-/** Wrapping labels and 48dp targets keep segmented choices usable with large text. */
-@Composable
-internal fun SettingsChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(24.dp), color = colors.surfaceContainer, border = settingsCardBorder()) {
-        Row(Modifier.fillMaxWidth().selectableGroup().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            options.forEachIndexed { index, label ->
-                val active = selected == index
-                Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp),
-                    color = if (active) colors.tertiary else Color.Transparent,
-                    border = if (active) settingsCardBorder(true) else null) {
-                    Box(Modifier.selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(index) })
-                        .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (active) {
-                                if (colors.tertiary.luminance() > 0.179f) Color.Black else Color.White
-                            } else colors.onSurface,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    }
-                }
-            }
-        }
-    }
-}

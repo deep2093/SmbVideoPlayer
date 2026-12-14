@@ -106,7 +106,7 @@ internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: 
         }
         SettingsDivider()
         SettingsLabel("Try first for portraits")
-        SettingsChoice(listOf("ThePornDB", "StashDB"),
+        SkyChoice(listOf("ThePornDB", "StashDB"),
             if (options.primary == SceneMetadataSettings.TPDB) 0 else 1) { index ->
             prefs.update { it.copy(primary = if (index == 0) SceneMetadataSettings.TPDB else SceneMetadataSettings.STASHDB) }
         }

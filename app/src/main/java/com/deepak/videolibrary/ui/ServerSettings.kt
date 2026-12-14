@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.material3.SegmentedButton
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
@@ -593,25 +592,12 @@ private fun ArtworkAdminCard(
             Text("Older films' seek-bar stills", style = MaterialTheme.typography.bodyMedium)
             // One two-part switch: equal halves, the chosen one filled.
             val choices = com.deepak.videolibrary.server.STILLS_BACKFILL_CHOICES
-            androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                choices.forEachIndexed { index, choice ->
-                    SegmentedButton(
-                        selected = stills == choice,
-                        onClick = {
-                            if (stills != choice) run {
-                                val result = admin.setStillsBackfill(choice)
-                                if (result is ApiResult.Ok) stills = result.value.value
-                                report(result, "Saved.")
-                            }
-                        },
-                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(index, choices.size),
-                        colors = choiceColors(),
-                        enabled = !busy,
-                        icon = {},
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(com.deepak.videolibrary.server.stillsBackfillLabel(choice), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
-                    }
+            // No pill until the server has said which one is set.
+            SkyChoice(choices.map { com.deepak.videolibrary.server.stillsBackfillLabel(it) }, choices.indexOf(stills), enabled = !busy) { index ->
+                if (choices[index] != stills) run {
+                    val result = admin.setStillsBackfill(choices[index])
+                    if (result is ApiResult.Ok) stills = result.value.value
+                    report(result, "Saved.")
                 }
             }
             // The four maintenance runs, two to a row.

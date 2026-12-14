@@ -15,7 +15,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,18 +31,6 @@ import com.deepak.videolibrary.artwork.ArtworkScope
 import com.deepak.videolibrary.artwork.ArtworkSettings
 import com.deepak.videolibrary.artwork.ProviderIds
 import com.deepak.videolibrary.artwork.online.EndpointPolicy
-
-/** One row with a label, an optional explanation and a switch. */
-@Composable
-private fun ToggleRow(title: String, detail: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
-    }
-}
 
 /** Automatic / Manual / Custom for one kind of folder, with the meaning of the current choice underneath. */
 @Composable
@@ -101,7 +88,7 @@ internal fun ArtworkSettingsSection(vm: LibraryViewModel, part: String = "artwor
 
     ArtworkGroup(part == "artwork" && portraitsOn, "Portrait options") {
         SelectionPicker("Virtual folders", s.virtualFolderSelection, portraitsOn) { sel -> vm.updateArtwork { it.withSelection(ArtworkScope.VIRTUAL_FOLDER, sel) } }
-        ToggleRow("Wi-Fi only", null, s.wifiOnly, portraitsOn) { on -> vm.updateArtwork { it.copy(wifiOnly = on) } }
+        SwitchRow("Wi-Fi only", null, s.wifiOnly, portraitsOn) { on -> vm.updateArtwork { it.copy(wifiOnly = on) } }
         PortraitProviderAdvanced(vm, s, portraitsOn)
     }
 
@@ -149,7 +136,7 @@ private fun PortraitProviderAdvanced(vm: LibraryViewModel, s: ArtworkSettings, e
         Text(if (advanced) "Hide advanced portrait network options" else "Advanced portrait network options")
     }
     if (!advanced || !enabled) return
-    ToggleRow("Allow metered connections", "Off blocks portrait searches on metered networks.", s.allowMetered) { enabled ->
+    SwitchRow("Allow metered connections", "Off blocks portrait searches on metered networks.", s.allowMetered) { enabled ->
         vm.updateArtwork { old -> old.copy(allowMetered = enabled) }
     }
     val id = ProviderIds.STASH_DB

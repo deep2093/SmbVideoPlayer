@@ -28,9 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -349,7 +347,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                 } else {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         tabs.forEach { t ->
-                            FilterChip(selected = tab == t, onClick = { tab = t; error = null; collecting = false }, label = { Text(t.label) })
+                            SkyChip(t.label, selected = tab == t) { tab = t; error = null; collecting = false }
                         }
                     }
                     if (collecting && (tab == CoverTab.INTERNET || tab == CoverTab.TPDB || tab == CoverTab.GOOGLE)) {
@@ -425,7 +423,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                             if (!sceneAllowed) {
                                 Text("Searching sends only these words to StashDB and ThePornDB.", style = MaterialTheme.typography.bodyMedium)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = oneOff, onCheckedChange = { oneOff = it })
+                                    SkyCheckbox(checked = oneOff, onCheckedChange = { oneOff = it })
                                     Text("Allow this one search")
                                 }
                             } else {
@@ -477,7 +475,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                             if (!allowed) {
                                 Text("Searching sends only this name to ThePornDB.", style = MaterialTheme.typography.bodyMedium)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = oneOff, onCheckedChange = { oneOff = it })
+                                    SkyCheckbox(checked = oneOff, onCheckedChange = { oneOff = it })
                                     Text("Allow this one search")
                                 }
                             } else {
@@ -525,7 +523,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                             if (!allowed) {
                                 Text("Searching sends only this name to ${if (tab == CoverTab.TPDB) "ThePornDB" else "StashDB"}.", style = MaterialTheme.typography.bodyMedium)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = oneOff, onCheckedChange = { oneOff = it })
+                                    SkyCheckbox(checked = oneOff, onCheckedChange = { oneOff = it })
                                     Text("Allow this one search")
                                 }
                             } else {

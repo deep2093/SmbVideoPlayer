@@ -287,7 +287,7 @@ internal fun FolderTabsSetting(vm: LibraryViewModel) {
         val on = section in shown
         val at = shown.indexOf(section)
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.Checkbox(
+            SkyCheckbox(
                 checked = on,
                 enabled = !on || shown.size > 1,
                 onCheckedChange = { tick -> vm.updateFolderSections(if (tick) shown + section else shown - section) },

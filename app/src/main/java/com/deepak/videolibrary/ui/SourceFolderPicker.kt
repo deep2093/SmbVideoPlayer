@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -175,7 +174,7 @@ internal fun DrivePicker(
                                 .clickable(enabled = !busy) { if (entry.isDirectory) path = item else if (!inherited) toggleFile(item) },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Checkbox(
+                            SkyCheckbox(
                                 checked = checked,
                                 onCheckedChange = { if (entry.isDirectory) toggleFolder(item) else toggleFile(item) },
                                 enabled = !busy && !inherited,

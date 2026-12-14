@@ -638,7 +638,7 @@ internal fun VlcPlayerScreen(
                             runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
                         }) { Text("Start") }
                     }
-                    Switch(pip, {
+                    SkySwitch(pip, {
                         pip = it
                         prefs.edit().putBoolean("pip_enabled", it).apply()
                     })
