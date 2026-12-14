@@ -12,6 +12,16 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import java.io.File
 
+/**
+ * The seek bar's still source for one film (D-108): null when the server doesn't know the film. Whether the film has
+ * stills ([version]) is asked at each drag, so stills that reach the app while the video is open still show
+ * (owner, 2026-12-14: none showed on a new film).
+ */
+fun <T> stillsSource(itemId: String?, version: () -> Long?, stillAt: suspend (String, Long, Long) -> T?): (suspend (Long) -> T?)? {
+    itemId ?: return null
+    return { positionMs -> version()?.let { stillAt(itemId, it, positionMs) } }
+}
+
 /** The kit's stills calls (`ArtworkApi.stills`, `stillsSheetUrl` at the address in use), so a test can stand in. */
 interface StillsCalls {
     suspend fun index(itemId: String): ApiResult<SpriteIndex>
