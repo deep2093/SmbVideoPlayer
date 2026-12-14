@@ -460,7 +460,8 @@ private fun VirtualSetPage(vm: LibraryViewModel, set: VirtualSet, allSets: List<
                     )
                 }
                 CardShapeButton(vm, page)
-                VirtualMenu(vm, showSort = current == null) { }
+                // Inside a subfolder there is nothing to sort, so no menu (it opened empty before).
+                if (current == null) VirtualMenu(vm, showSort = true) { }
                 // On phones the download button is already on the app-name line above.
                 if (LocalHubBarSlot.current == null) LocalTopBarEnd.current()
                 }

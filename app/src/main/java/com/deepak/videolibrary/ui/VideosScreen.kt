@@ -136,14 +136,15 @@ fun VideosScreen(
             },
         ) {
             if (selectedGroup != null && matchFolder == null) {
-                IconAction(Icons.Filled.Add, "Add videos to this folder", primary = true, onClick = {
+                IconAction(Icons.Filled.Add, "Add videos to this folder", onClick = {
                     videoSearch = ""
                     vm.findVideosToAdd(selectedGroup, "")
                     addDialog = true
                 })
             }
             RefreshLibraryAction(vm)
-            IconAction(Icons.Filled.PlayArrow, stringResource(R.string.ui_play_all_ebb2ffd), enabled = count > 0, primary = true, onClick = { vm.playLibrary("videos", onPlay = onPlay) })
+            // One main action: Play all inside a folder; on the whole list it waits in ⋮.
+            IconAction(Icons.Filled.PlayArrow, stringResource(R.string.ui_play_all_ebb2ffd), enabled = count > 0, primary = selectedGroup != null, onClick = { vm.playLibrary("videos", onPlay = onPlay) })
             CardShapeButton(vm, page)
             LibraryDisplayMenu(vm)
         }

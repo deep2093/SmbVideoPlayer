@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 
 /*
  * Compact toolbars (14 Nov 2026). On a phone the page toolbars held six or seven icons and squeezed the title to
@@ -54,10 +53,6 @@ internal class ToolbarOverflow {
 /** Set while a compact toolbar is being drawn: buttons that are not main ones go into its menu. */
 internal val LocalToolbarOverflow = compositionLocalOf<ToolbarOverflow?> { null }
 
-/** Whether toolbars fold their extra buttons into a menu: phones, and narrow windows. */
-@Composable
-internal fun compactToolbar(): Boolean = LocalConfiguration.current.screenWidthDp < 600
-
 /** Adds a line to the ⋮ menu for as long as the calling button is on the page. */
 @Composable
 internal fun RegisterOverflowEntry(key: String, icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
@@ -68,15 +63,11 @@ internal fun RegisterOverflowEntry(key: String, icon: ImageVector, label: String
 }
 
 /**
- * Draws a toolbar's buttons: in full on wide screens; on phones the main buttons plus one ⋮ menu for the rest.
- * Use inside a toolbar Row, in place of calling the buttons directly.
+ * Draws a toolbar's buttons: the main ones as icons plus one ⋮ menu for the rest, on phones and tablets alike (design
+ * phase, owner 2026-12-14: too many buttons). Use inside a toolbar Row, in place of calling the buttons directly.
  */
 @Composable
 internal fun RowScope.AdaptiveToolbarActions(actions: @Composable RowScope.() -> Unit) {
-    if (!compactToolbar()) {
-        actions()
-        return
-    }
     val overflow = remember { ToolbarOverflow() }
     CompositionLocalProvider(LocalToolbarOverflow provides overflow) { actions() }
     if (overflow.entries.isNotEmpty()) {
