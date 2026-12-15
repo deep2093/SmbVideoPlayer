@@ -1438,7 +1438,8 @@ fun PlayerScreen(
                     .padding(top = 56.dp, end = 12.dp)
                     .widthIn(max = 320.dp)
                     .heightIn(max = 340.dp)
-                    .background(Color(0xF21A1A1E), RoundedCornerShape(16.dp))
+                    // Cinema Glass: a dark glass panel; every other theme keeps this solid colour.
+                    .playerGlassPanel(RoundedCornerShape(16.dp), solid = Color(0xF21A1A1E))
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -1516,7 +1517,8 @@ fun PlayerScreen(
                     .widthIn(max = 280.dp)
                     .fillMaxWidth(0.9f)
                     .heightIn(max = (maxHeight - 64.dp).coerceIn(160.dp, 380.dp))
-                    .background(Color(0xEE202020), RoundedCornerShape(12.dp))
+                    // Cinema Glass: a dark glass panel; every other theme keeps this solid colour.
+                    .playerGlassPanel(RoundedCornerShape(12.dp), solid = Color(0xEE202020))
                     .verticalScroll(panelScroll)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),

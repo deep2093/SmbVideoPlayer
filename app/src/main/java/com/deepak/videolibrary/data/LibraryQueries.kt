@@ -81,6 +81,24 @@ object LibraryQueries {
         }
         return text.toString() to args
     }
+    /**
+     * The Videos banner's pick from a scope: its newest [limit] videos, or with [shuffleSeed] a mix that stays the same
+     * for that seed (the banner gives one seed a day). The mix orders by the video's number times a multiplier made
+     * from the seed, wrapped round a prime: each multiplier puts the numbers in another order, small numbers too, so
+     * another day brings other videos without reading every row into memory.
+     */
+    fun featured(s: LibraryScope, shuffleSeed: Long?, limit: Int): SimpleSQLiteQuery {
+        val (w, args) = where(s)
+        val order = if (shuffleSeed == null) {
+            "v.addedAt DESC"
+        } else {
+            args.add(Math.floorMod(shuffleSeed * 7919L, 10006L) + 1L)
+            "(v.id * ?) % 10007"
+        }
+        args.add(limit)
+        return SimpleSQLiteQuery("SELECT v.* FROM videos v WHERE $w ORDER BY $order, v.relativePath LIMIT ?", args.toTypedArray())
+    }
+
     fun videos(s: LibraryScope): SimpleSQLiteQuery {
         val (w, args) = where(s)
         val order = when (s.sort) {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -53,7 +55,19 @@ internal fun BoxScope.PlayerLockOverlay(hint: Int, onTap: () -> Unit, onUnlock: 
         enter = androidx.compose.animation.fadeIn(),
         exit = androidx.compose.animation.fadeOut(),
     ) {
-        FilledTonalButton(onClick = onUnlock) {
+        // Cinema Glass: a glass pill, through the button's own colours and border: a thick veil (its word lies on the
+        // bare picture) and the rim. Every other theme keeps Material's button. No light under the finger here: the
+        // button's face is smaller than its touch area.
+        val glass = playerGlassOn()
+        FilledTonalButton(
+            onClick = onUnlock,
+            colors = if (glass) {
+                ButtonDefaults.filledTonalButtonColors(containerColor = PLAYER_PANEL_VEIL, contentColor = Color.White)
+            } else {
+                ButtonDefaults.filledTonalButtonColors()
+            },
+            border = if (glass) playerGlassStroke() else null,
+        ) {
             Icon(Icons.Filled.LockOpen, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Unlock")

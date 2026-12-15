@@ -447,6 +447,36 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
+    /**
+     * The Videos banner's videos (owner, 2026-12-15): from the ticked drive [folders], each with every folder beneath
+     * it ("it should able to work with all subfolders"), the newest first, or a mix that holds for the day.
+     */
+    internal suspend fun bannerVideos(folders: Set<String>, shuffle: Boolean, seed: Long): List<VideoEntity> = withContext(Dispatchers.IO) {
+        if (folders.isEmpty()) return@withContext emptyList()
+        val scope = com.deepak.videolibrary.data.LibraryScope(
+            namespace.value,
+            members = com.deepak.videolibrary.data.FolderMembers(folders.map { it.trim('/') }, emptyList()),
+        )
+        services.db.libraryState().videoList(com.deepak.videolibrary.data.LibraryQueries.featured(scope, seed.takeIf { shuffle }, BANNER_LIMIT))
+    }
+
+    /** What the banner says about [video]: its matched scene's title, year and studio, else its file name as a title. */
+    internal suspend fun bannerInfo(video: VideoEntity): BannerInfo = withContext(Dispatchers.IO) {
+        // A match that cannot be read (a damaged entry) is no match: the file's own name is the title then.
+        val scene = try {
+            services.sceneMetadataStore.get(video.relativePath)?.takeIf { it.status == "CONFIRMED" }?.result
+                ?.let { org.json.JSONObject(it).optJSONObject("scene") }
+        } catch (_: org.json.JSONException) {
+            null
+        }
+        fun known(text: String?) = text?.takeIf { it.isNotBlank() && it != "null" }
+        BannerInfo(
+            title = known(scene?.optString("title")) ?: bannerTitleOf(video.name),
+            year = known(scene?.optString("date"))?.takeIf { it.length >= 4 }?.take(4),
+            studio = known(scene?.optJSONObject("studio")?.optString("name")),
+        )
+    }
+
     /** A video from an Original folder (or below it), to play from the review list. */
     suspend fun firstVideoIn(path: String): VideoEntity? = withContext(Dispatchers.IO) {
         val state = services.db.libraryState()

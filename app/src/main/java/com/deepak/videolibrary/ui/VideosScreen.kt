@@ -99,6 +99,22 @@ fun VideosScreen(
     val continueWatching by vm.continuing.collectAsStateWithLifecycle()
     var addDialog by remember { mutableStateOf(false) }
     var videoSearch by remember { mutableStateOf("") }
+    // The Videos banner (Settings > Videos banner): only on Videos itself, never inside a folder or a search, and only
+    // once it is switched on and has folders ticked. Read again when the library changes (a scan found new videos).
+    val library by vm.namespace.collectAsStateWithLifecycle()
+    val banner by rememberBannerSettings(library)
+    val bannerShown = banner.on && group == null && matchFolder == null && query.isEmpty()
+    // What the loaded videos were asked for: another library or other settings must never show the last one's videos.
+    val bannerSource = library to banner
+    val bannerDay = bannerSeed(System.currentTimeMillis())
+    val bannerLoad by androidx.compose.runtime.produceState<Pair<Any?, List<VideoEntity>>>(null to emptyList(), bannerSource, bannerDay, bannerShown, total) {
+        if (!bannerShown) return@produceState
+        // The same banner asked again because a scan counted more videos in: wait until the count settles.
+        if (value.first == bannerSource) kotlinx.coroutines.delay(600)
+        value = bannerSource to vm.bannerVideos(banner.folders, banner.order == BannerOrder.SHUFFLE, bannerDay)
+    }
+    // Kept while you are in a folder or a search, so coming back does not push the page down a moment later.
+    val bannerVideos = if (bannerShown && bannerLoad.first == bannerSource) bannerLoad.second else emptyList()
     // Scroll to top only when the filter changes while visible; returning from the player or
     // another tab keeps the previous position.
     ScrollToTopOnChange(Triple(query, group, matchFolder?.id), gridState)
@@ -150,7 +166,8 @@ fun VideosScreen(
         }
         val columns = libraryColumns(vm, folders = false)
         // Grid rows before the first video, so the fast scroller can map a position to a filename.
-        val headerRows = (if (group == null && matchFolder == null && query.isEmpty() && continueWatching.isNotEmpty()) 1 else 0) +
+        val headerRows = (if (bannerVideos.isNotEmpty()) 1 else 0) +
+            (if (group == null && matchFolder == null && query.isEmpty() && continueWatching.isNotEmpty()) 1 else 0) +
             (if (videos.loadState.refresh is androidx.paging.LoadState.Loading) 1 else 0) +
             (if (videos.loadState.refresh is androidx.paging.LoadState.Error) 1 else 0) +
             (if (count == 0 && videos.loadState.refresh is androidx.paging.LoadState.NotLoading) 1 else 0)
@@ -175,6 +192,11 @@ fun VideosScreen(
                 contentPadding = PaddingValues(bottom = if (floatingPadding(vm))112.dp else 24.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                if (bannerVideos.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "banner", contentType = "banner") {
+                        VideosBanner(vm, bannerVideos, showText = banner.text, modifier = Modifier.padding(top = 4.dp), onPlay = { video -> onPlay(video, listOf(video)) })
+                    }
+                }
                 if (group == null && matchFolder == null && query.isEmpty() && continueWatching.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "continue") {
                         Column {

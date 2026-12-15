@@ -56,7 +56,8 @@ import androidx.compose.ui.unit.dp
  * The rows Settings is made of (owner, 2026-12-15: "too manu buttons inside setting make it modern ... need a linear
  * design with ease of understanding"). A page is a few groups; a group is a list of rows with a hairline between them.
  * Each row does one thing: opens something (RowGo), turns something on or off (SwitchRow), picks one of a few
- * (RowPick), does something (RowDo), does something after asking (RowAsk), or shows a state (RowInfo, RowState).
+ * (RowPick), sets how much (RowSlide), does something (RowDo), does something after asking (RowAsk), or shows a state
+ * (RowInfo, RowState).
  * Longer jobs open in a sheet (SettingsSheet), so a page stays a plain list.
  */
 
@@ -185,6 +186,27 @@ internal fun RowPick(title: String, options: List<String>, selected: Int, note: 
             if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         SkyChoice(options, selected, enabled = enabled, onSelect = onSelect)
+    }
+}
+
+/** How much of something, along a scale: the name, then the slider under it across the row. */
+@Composable
+internal fun RowSlide(
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    note: String? = null,
+    enabled: Boolean = true,
+    onChangeFinished: (() -> Unit)? = null,
+    onChange: (Float) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp)) {
+        Column(Modifier.alpha(if (enabled) 1f else ROW_DISABLED_ALPHA), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // The slider is 48dp tall to take a touch, so it needs no gap above it or much under it.
+        SkySlider(value, onChange, label = title, valueRange = range, enabled = enabled, onValueChangeFinished = onChangeFinished)
     }
 }
 

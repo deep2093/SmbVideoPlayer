@@ -607,7 +607,8 @@ internal fun VlcPlayerScreen(
             onSelect = { save(); index = it; showQueue = false; controls = true; controlsInteraction++ })
     }
     if (tracks) {
-        AlertDialog(onDismissRequest = { tracks = false }, title = { Text(stringResource(R.string.ui_audio_and_subtitles_57d12f7)) }, text = {
+        // Cinema Glass: the same dark glass panel as the main player's menus; every other theme keeps Material's own.
+        AlertDialog(onDismissRequest = { tracks = false }, modifier = Modifier.playerDialogRim(), containerColor = playerDialogColor(), title = { Text(stringResource(R.string.ui_audio_and_subtitles_57d12f7)) }, text = {
             Column {
                 player.audioTracks?.forEach { track ->
                     TextButton(onClick = {
@@ -625,7 +626,8 @@ internal fun VlcPlayerScreen(
         }, confirmButton = { TextButton(onClick = { tracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) } })
     }
     if (options) {
-        AlertDialog(onDismissRequest = { options = false }, title = { Text(stringResource(R.string.ui_playback_options_75eab23)) }, text = {
+        // Cinema Glass: a dark glass panel here too (see the tracks dialog above).
+        AlertDialog(onDismissRequest = { options = false }, modifier = Modifier.playerDialogRim(), containerColor = playerDialogColor(), title = { Text(stringResource(R.string.ui_playback_options_75eab23)) }, text = {
             Column {
                 TextButton(onClick = { zoom = 1f }) { Text(stringResource(R.string.ui_reset_zoom_e573797)) }
                 Row { listOf(0.75f, 1f, 1.5f, 2f).forEach { speed -> TextButton(onClick = { player.rate = speed }) { Text("$speed×") } } }

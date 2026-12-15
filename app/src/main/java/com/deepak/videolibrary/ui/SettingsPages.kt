@@ -19,6 +19,7 @@ internal val SETTINGS_PAGES = listOf(
     SettingsPage("Artwork", "Artwork", "Library"),
     SettingsPage("Matching", "Online matching", "Library"),
     SettingsPage("Theme", "Theme", "Appearance"),
+    SettingsPage("Banner", "Videos banner", "Appearance"),
     SettingsPage("Layout", "Layout", "Appearance"),
     SettingsPage("Backup", "Backup", "Support"),
     SettingsPage("Diagnostics", "Diagnostics", "Support"),
@@ -54,7 +55,8 @@ internal val SETTINGS_SEARCH: List<SettingsSearchEntry> =
     rows("Artwork/Portraits", "Performer portraits on folders") +
     rows("Matching", "Match online", "Try first", "StashDB key", "ThePornDB key", "StashDB address", "Wi-Fi only", "Allow metered connections",
         "File name only", "Video fingerprint", "Recheck unmatched videos", "Clear scene matches", "Clear downloaded posters", "Clear portraits") +
-    rows("Theme", "Appearance", "Glass effect", "Glass style", "Shrink bar while scrolling") +
+    rows("Theme", "Appearance", "Glass effect", "Glass style", "Tint", "Blur", "Shrink bar while scrolling") +
+    rows("Banner", "Show banner", "Title and details", "Folders", "Order") +
     rows("Layout", "Folder tabs", "Show folders as a list", "Show videos as a list", "Columns when held upright", "Columns when turned sideways") +
     rows("Backup", "Export library", "Restore from a backup") +
     rows("Diagnostics", "Record diagnostics", "Export report", "Clear recorded data") +

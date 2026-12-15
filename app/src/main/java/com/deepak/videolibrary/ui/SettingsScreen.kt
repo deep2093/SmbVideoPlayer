@@ -290,6 +290,10 @@ private fun settingsValue(vm: LibraryViewModel, id: String): String? {
             if (options.enabled && options.allowedOnlineLookup) "On" else "Off"
         }
         "Theme" -> themeSummary()
+        "Banner" -> {
+            val library by vm.namespace.collectAsStateWithLifecycle()
+            if (rememberBannerSettings(library).value.on) "On" else "Off"
+        }
         "Layout" -> if (vm.videoListMode) "List" else "Grid"
         "Diagnostics" -> if (AppDiagnostics.enabled(context)) "On" else "Off"
         "WhatsNew" -> remember(context) { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() }
@@ -328,6 +332,7 @@ private fun SettingsPageContent(
         // One call for both halves, so the page has the section's prompts once.
         "Matching" -> SceneMetadataSettingsSection(vm, onPreviewVideo = onPreviewVideo, part = "matching")
         "Theme" -> ThemeSettings()
+        "Banner" -> BannerPage(vm)
         "Layout" -> LayoutPage(vm)
         "Backup" -> LibraryBackupActions(vm)
         "Diagnostics" -> DiagnosticsSettings()
@@ -434,6 +439,45 @@ private fun DrivePage(vm: LibraryViewModel, form: DriveForm) {
         shape = CircleShape,
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(48.dp),
     ) { Text(stringResource(R.string.ui_save_efc007a)) }
+}
+
+/**
+ * The Videos banner (owner, 2026-12-15): an experiment with its own switch. The folders are ticked in the drive
+ * browser the custom folders use, where a ticked folder stands for everything inside it.
+ */
+@Composable
+private fun BannerPage(vm: LibraryViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { BannerPrefs(context) }
+    val library by vm.namespace.collectAsStateWithLifecycle()
+    val banner by rememberBannerSettings(library)
+    var picking by remember { mutableStateOf(false) }
+    SettingsGroup(footer = "An experiment. Videos looks as it does today while this is off.") {
+        SwitchRow("Show banner", null, banner.on) { prefs.setOn(it) }
+        SwitchRow("Title and details", null, banner.text, enabled = banner.on) { prefs.setText(it) }
+        RowGo(
+            "Folders", value = bannerSummary(banner.folders),
+            note = "A ticked folder brings every video in it and in the folders beneath it", enabled = banner.on,
+        ) { picking = true }
+        RowPick("Order", BannerOrder.entries.map { it.label }, BannerOrder.entries.indexOf(banner.order), enabled = banner.on) { index ->
+            prefs.setOrder(BannerOrder.entries[index])
+        }
+    }
+    if (picking) {
+        DrivePicker(
+            vm,
+            title = "Banner folders",
+            explanation = "Tick the folders the banner shows videos from. A ticked folder includes everything inside it.",
+            confirmLabel = "Done",
+            withFiles = false,
+            initialFolders = banner.folders,
+            onDismiss = { picking = false },
+            onConfirm = { folders, _ ->
+                prefs.setFolders(library, folders)
+                picking = false
+            },
+        )
+    }
 }
 
 /** Which Folders tabs show, and list or columns for folders and for videos. */

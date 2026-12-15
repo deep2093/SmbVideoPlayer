@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import kotlin.math.roundToInt
 
 /** A soft radial light painted on a glass theme's wallpaper (positions and radius are fractions of the screen). */
 data class WallpaperGlow(val x: Float, val y: Float, val radius: Float, val color: Color)
@@ -407,10 +408,76 @@ private fun rememberThemeMode(): State<ThemeMode> =
  * A look with the glass effect off (solid bars and panels) or Tinted (Pixallery: a thick frost of the theme's own colour
  * under the bars' words, readable over any cover); Clear is the look itself, its see-through glass as designed.
  */
-internal fun glassLook(look: LibraryTheme, glassOn: Boolean, tinted: Boolean): LibraryTheme = when {
+internal fun glassLook(look: LibraryTheme, glassOn: Boolean, tinted: Boolean, liquidTint: Float = LIQUID_TINT_DEFAULT): LibraryTheme = when {
     !glassOn -> look.copy(card = look.menu, surface = look.menu, glassTint = look.menu, reduceTransparency = true, panelFill = null)
+    // Cinema Glass has a Tint slider where the others have Clear or Tinted, so their saved choice is not followed here.
+    look.liquid -> liquidLook(look, liquidTint)
     tinted -> look.copy(glassTint = look.glassFallback.copy(alpha = maxOf(0.9f, look.glassTint.alpha)), tinted = true)
     else -> look
+}
+
+// ---- Cinema Glass's Tint and Blur sliders (owner, 2026-12-15: "adjustable tint/blur/reduced transparency") ----
+
+/** Where the Tint slider starts: the approved mockup's tint. At this the look is exactly as it was designed. */
+internal const val LIQUID_TINT_DEFAULT = 0.30f
+
+/** Where the Blur slider starts (the theme's own blur) and where it ends (twice that). */
+internal const val LIQUID_BLUR_DEFAULT = 1f
+internal const val LIQUID_BLUR_MAX = 2f
+
+/** The sliders' names in the "appearance" preferences. Only Cinema Glass reads or writes them. */
+internal const val CINEMA_TINT_KEY = "cinema_tint"
+internal const val CINEMA_BLUR_KEY = "cinema_blur"
+
+/**
+ * How solid a film of glass is at the Tint slider's [tint] (0 to 1), given how solid it is at the slider's start
+ * ([base]). The slider moves how see-through the film is, as the mockup's veils do: about a third more see-through at
+ * 0 (the clearest that still keeps words readable), about a fifth as see-through at 1 (nearly solid). At the start the
+ * answer is [base] itself, to the last bit. A tint outside 0 to 1 counts as the nearest end.
+ */
+internal fun liquidTintAlpha(base: Float, tint: Float): Float {
+    val level = if (tint.isNaN()) LIQUID_TINT_DEFAULT else tint.coerceIn(0f, 1f)
+    return (base + (1f - base) * (level - LIQUID_TINT_DEFAULT) * (7f / 6f)).coerceIn(0f, 1f)
+}
+
+/** How many times the theme's own blur the Blur slider's [blur] gives: 0 (none) to [LIQUID_BLUR_MAX]. */
+internal fun liquidBlurScale(blur: Float): Float = if (blur.isNaN()) LIQUID_BLUR_DEFAULT else blur.coerceIn(0f, LIQUID_BLUR_MAX)
+
+/** A liquid look with its bars' film (blurred bars and lens bars alike) as thick as the Tint slider says. */
+private fun liquidLook(look: LibraryTheme, tint: Float): LibraryTheme =
+    if (tint == LIQUID_TINT_DEFAULT) look
+    else look.copy(
+        glassTint = look.glassTint.copy(alpha = liquidTintAlpha(look.glassTint.alpha, tint)),
+        lensTintAlpha = liquidTintAlpha(look.lensTintAlpha, tint),
+    )
+
+/** A slider's place in hundredths: tidy to save, and a drag then changes the look a step at a time, not every frame. */
+internal fun sliderHundredths(level: Float): Float = if (level.isNaN()) 0f else (level * 100f).roundToInt() / 100f
+
+/**
+ * While the Tint or Blur slider is held, its place: shown at once in a few coarse steps, and saved once when it is let
+ * go. Saving every step would write the file and re-theme the whole app a hundred times in one drag.
+ */
+private val heldLiquidTint = mutableStateOf<Float?>(null)
+private val heldLiquidBlur = mutableStateOf<Float?>(null)
+
+/** A held slider's place, rounded to the [step] the app is re-themed at while it moves. */
+internal fun sliderCoarse(level: Float, step: Float): Float = if (level.isNaN()) 0f else (level / step).roundToInt() * step
+
+/** A saved appearance number (a slider's place), kept current while it changes. */
+@Composable
+private fun rememberAppearanceFloat(key: String, default: Float): State<Float> {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
+    val value = remember(prefs, key) { mutableFloatStateOf(prefs.getFloat(key, default)) }
+    DisposableEffect(prefs, key) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (changed == key) value.floatValue = prefs.getFloat(key, default)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return value
 }
 
 @Composable
@@ -435,14 +502,19 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
     // "Glass effect" off (stored under its old name, Reduce transparency): solid bars and panels, no blur.
     val reduceTransparency by rememberAppearanceFlag("reduce_transparency")
     val tinted by rememberAppearanceFlag("glass_tinted")
+    // Cinema Glass's own Tint and Blur sliders. No other theme uses them.
+    val savedTint by rememberAppearanceFloat(CINEMA_TINT_KEY, LIQUID_TINT_DEFAULT)
+    val savedBlur by rememberAppearanceFloat(CINEMA_BLUR_KEY, LIQUID_BLUR_DEFAULT)
+    val liquidTint = heldLiquidTint.value ?: savedTint
+    val liquidBlur = heldLiquidBlur.value ?: savedBlur
     val selected = lookFor(choice, mode, androidx.compose.foundation.isSystemInDarkTheme())
     val glassSettings = GlassSettings(
         glassOn = !reduceTransparency,
-        blurScale = 1f,
+        blurScale = if (selected.liquid) liquidBlurScale(liquidBlur) else 1f,
         // Liquid Glass and Clear Glass: bars bend what's behind them at their edges (Android 13+), and blur it too.
         lensOn = !reduceTransparency && selected.lens && android.os.Build.VERSION.SDK_INT >= 33,
     )
-    val chosen = glassLook(selected, glassOn = !reduceTransparency, tinted = tinted)
+    val chosen = glassLook(selected, glassOn = !reduceTransparency, tinted = tinted, liquidTint = liquidTint)
     // Adaptive themes: colours follow the covers on screen, and so does the accent.
     val adaptiveStyle = chosen.adaptive
     val adaptiveColors = if (adaptiveStyle != null) rememberAdaptiveColors(adaptiveStyle) else null
@@ -598,6 +670,18 @@ internal fun ThemeSettings() {
     val mode by rememberThemeMode()
     val reduceTransparency by rememberAppearanceFlag("reduce_transparency")
     val tinted by rememberAppearanceFlag("glass_tinted")
+    val liquidTint by rememberAppearanceFloat(CINEMA_TINT_KEY, LIQUID_TINT_DEFAULT)
+    val liquidBlur by rememberAppearanceFloat(CINEMA_BLUR_KEY, LIQUID_BLUR_DEFAULT)
+    val liquid = LocalLibraryTheme.current.liquid
+    // Where each slider's thumb is while it is held (null when it is not).
+    var tintAt by remember { mutableStateOf<Float?>(null) }
+    var blurAt by remember { mutableStateOf<Float?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            heldLiquidTint.value = null
+            heldLiquidBlur.value = null
+        }
+    }
     val current = themeFamilies.first { it.key == choice }
     val haptics = rememberHaptics()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -613,8 +697,35 @@ internal fun ThemeSettings() {
         }
         SettingsGroup("Glass") {
             SwitchRow("Glass effect", null, !reduceTransparency) { on -> prefs.edit().putBoolean("reduce_transparency", !on).apply() }
+            if (!reduceTransparency && liquid) {
+                // Cinema Glass: how thick the bars' film is and how much it blurs, in place of Clear or Tinted. Saved
+                // under their own names, so the other themes' Clear or Tinted stays as it was left.
+                // The thumb follows the finger; the glass follows in twenty steps; the file is written once, on letting go.
+                RowSlide(
+                    "Tint", tintAt ?: liquidTint.coerceIn(0f, 1f), 0f..1f,
+                    onChangeFinished = {
+                        tintAt?.let { prefs.edit().putFloat(CINEMA_TINT_KEY, sliderHundredths(it)).apply() }
+                        tintAt = null
+                        heldLiquidTint.value = null
+                    },
+                ) { level ->
+                    tintAt = level
+                    heldLiquidTint.value = sliderCoarse(level, 0.05f)
+                }
+                RowSlide(
+                    "Blur", blurAt ?: liquidBlurScale(liquidBlur), 0f..LIQUID_BLUR_MAX,
+                    onChangeFinished = {
+                        blurAt?.let { prefs.edit().putFloat(CINEMA_BLUR_KEY, sliderHundredths(it)).apply() }
+                        blurAt = null
+                        heldLiquidBlur.value = null
+                    },
+                ) { level ->
+                    blurAt = level
+                    heldLiquidBlur.value = sliderCoarse(level, 0.1f)
+                }
+            }
             // Clear or Tinted (Pixallery's Clear Glass choice, in every theme): the theme's see-through glass, or a thick frost.
-            if (!reduceTransparency) {
+            if (!reduceTransparency && !liquid) {
                 RowPick("Glass style", listOf("Clear", "Tinted"), if (tinted) 1 else 0) { i -> prefs.edit().putBoolean("glass_tinted", i == 1).apply() }
             }
         }

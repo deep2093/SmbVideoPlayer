@@ -10,6 +10,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +32,8 @@ internal fun <T> menuLines(actions: List<T>): Pair<List<T>, List<T>> =
 
 /**
  * Every long-press menu: at most five lines; "More…" swaps the menu to the rest, with "Back" at the top. Choosing a
- * line closes the menu, then runs it.
+ * line closes the menu, then runs it. In Cinema Glass the menu grows out of its button ([LiquidMenuPanel]); the other
+ * themes keep Material's menu.
  */
 @Composable
 internal fun CompactMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>) {
@@ -39,15 +41,22 @@ internal fun CompactMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List
     LaunchedEffect(expanded) { if (!expanded) more = false }
     val (first, rest) = menuLines(actions)
     val haptics = rememberHaptics()
-    DropdownMenu(expanded = expanded, onDismissRequest = { more = false; onDismiss() }, shape = RoundedCornerShape(16.dp)) {
-        if (more) {
+    val liquid = LocalLibraryTheme.current.liquid
+    // Cinema Glass folds the menu away after it closes. Meanwhile it keeps the lines it had: going back to the first
+    // lines would change its size under the fold.
+    var lastMore by remember { mutableStateOf(false) }
+    SideEffect { if (liquid && expanded) lastMore = more }
+    val showMore = if (liquid && !expanded) lastMore else more
+    val dismiss = { more = false; onDismiss() }
+    val lines: @Composable () -> Unit = {
+        if (showMore) {
             DropdownMenuItem(
                 text = { Text("Back") },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) },
                 onClick = { haptics.tap(); more = false },
             )
         }
-        (if (more) rest else first).forEach { action ->
+        (if (showMore) rest else first).forEach { action ->
             DropdownMenuItem(text = { Text(action.label) }, onClick = {
                 haptics.tap()
                 more = false
@@ -55,7 +64,7 @@ internal fun CompactMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List
                 action.onClick()
             })
         }
-        if (!more && rest.isNotEmpty()) {
+        if (!showMore && rest.isNotEmpty()) {
             DropdownMenuItem(
                 text = { Text("More…") },
                 trailingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
@@ -63,4 +72,6 @@ internal fun CompactMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List
             )
         }
     }
+    if (liquid) LiquidMenuPanel(expanded, dismiss, lines)
+    else DropdownMenu(expanded = expanded, onDismissRequest = dismiss, shape = RoundedCornerShape(16.dp)) { lines() }
 }

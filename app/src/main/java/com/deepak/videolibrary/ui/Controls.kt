@@ -1,32 +1,51 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,19 +55,35 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /*
- * The app's choices, chips, switches and tick boxes, in one place (owner, 2026-12-15: "both looks same when one of them
- * selected ... do to all the toggles and options for all themes"). Their colours do not come from a theme's accent, so
- * what is chosen shows the same way in every look: a choice's chosen part is a solid pill in the opposite shade of the
- * page, and a switch is green when on and grey when off. ControlPaletteTest checks every look; OneSharedControlTest
- * keeps other files from drawing Material's own.
+ * The app's choices, chips, switches, sliders and tick boxes, in one place (owner, 2026-12-15: "both looks same when one
+ * of them selected ... do to all the toggles and options for all themes"). Their colours do not come from a theme's
+ * accent, so what is chosen shows the same way in every look: a choice's chosen part is a solid pill in the opposite
+ * shade of the page, and a switch is green when on and grey when off. ControlPaletteTest checks every look;
+ * OneSharedControlTest keeps other files from drawing Material's own.
+ *
+ * Cinema Glass alone (a liquid theme) draws its own switch and slider: the thumb grows and turns to clear glass while a
+ * finger holds it, then becomes solid again. The other themes keep Material's.
  */
 
 /** The colours of a choice: the bar the parts sit in, the chosen part's pill and its words, and the other parts' words. */
@@ -169,7 +204,13 @@ internal fun SkySwitch(
     enabled: Boolean = true,
     onDark: Boolean = false,
 ) {
-    val palette = switchPalette(LocalLibraryTheme.current, onDark)
+    val theme = LocalLibraryTheme.current
+    val palette = switchPalette(theme, onDark)
+    if (theme.liquid) {
+        // Cinema Glass: the same colours, drawn here so the thumb can grow and turn to glass while it is held.
+        LiquidSwitch(checked, onCheckedChange, modifier, enabled, palette)
+        return
+    }
     val haptics = rememberHaptics()
     Switch(
         checked = checked,
@@ -207,5 +248,281 @@ internal fun SkyCheckbox(
             checkedColor = palette.pill, checkmarkColor = palette.onPill, uncheckedColor = palette.label.copy(alpha = 0.7f),
             disabledCheckedColor = palette.pill, disabledUncheckedColor = palette.label.copy(alpha = 0.7f),
         ),
+    )
+}
+
+/** The notch a slider's [value] is on: one for each step where it has [steps], else one for each tenth of the way. */
+internal fun sliderNotch(value: Float, range: ClosedFloatingPointRange<Float>, steps: Int): Int {
+    val span = range.endInclusive - range.start
+    if (!(span > 0f) || value.isNaN()) return 0
+    val parts = if (steps > 0) steps + 1 else 10
+    return (((value - range.start) / span).coerceIn(0f, 1f) * parts).roundToInt()
+}
+
+/**
+ * The app's slider. [label] says what it sets, for a screen reader. A light tick is felt at each step, or at each
+ * tenth of the way where it has no steps. Cinema Glass draws its own, with the glass knob; the other themes show
+ * Material's as it is.
+ */
+@Composable
+internal fun SkySlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    val haptics = rememberHaptics()
+    // The notch the finger was last on. Not read while composing, so a tick composes nothing again.
+    val notch = remember { mutableIntStateOf(sliderNotch(value, valueRange, steps)) }
+    val change: (Float) -> Unit = { next ->
+        val now = sliderNotch(next, valueRange, steps)
+        if (now != notch.intValue) {
+            notch.intValue = now
+            haptics.tick()
+        }
+        onValueChange(next)
+    }
+    val named = modifier.semantics { contentDescription = label }
+    if (LocalLibraryTheme.current.liquid) {
+        LiquidSlider(value, change, named, valueRange, steps, enabled, onValueChangeFinished)
+    } else {
+        Slider(
+            value = value, onValueChange = change, modifier = named, enabled = enabled,
+            valueRange = valueRange, steps = steps, onValueChangeFinished = onValueChangeFinished,
+        )
+    }
+}
+
+// ---- Cinema Glass's switch and slider (owner, 2026-12-15: "Switches and sliders with a glass thumb") ----
+
+/** The switch: a little wider than Material's, for a thumb that is wider than it is tall. */
+private val LIQUID_SWITCH_WIDTH = 58.dp
+private val LIQUID_SWITCH_HEIGHT = 32.dp
+private val LIQUID_THUMB_WIDTH = 28.dp
+private val LIQUID_THUMB_HEIGHT = 24.dp
+private val LIQUID_THUMB_INSET = 4.dp
+
+/** The slider: its knob, and the rail the knob runs along. */
+private val LIQUID_KNOB_WIDTH = 32.dp
+private val LIQUID_KNOB_HEIGHT = 22.dp
+private val LIQUID_RAIL_HEIGHT = 6.dp
+
+/** How a thumb grows, shrinks and slides: quick, with a little overshoot. */
+private val LIQUID_SPRING = spring<Float>(dampingRatio = 0.6f, stiffness = 420f)
+
+/**
+ * Raises [held] to 1 on a spring while a finger is on the control and lets it fall to 0 when the finger lifts. Seen
+ * before the control itself sees the touch and never taken from it. Nothing is composed again: [held] is read while
+ * drawing.
+ */
+@Composable
+private fun Modifier.liquidHold(enabled: Boolean, held: Animatable<Float, AnimationVector1D>): Modifier {
+    val scope = rememberCoroutineScope()
+    if (!enabled) return this
+    return pointerInput(held) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            scope.launch { held.animateTo(1f, LIQUID_SPRING) }
+            try {
+                var sideways = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    val moved = change.position - down.position
+                    if (abs(moved.x) > viewConfiguration.touchSlop) sideways = true
+                    // A finger that goes up or down first is scrolling the page, not holding the thumb.
+                    if (!sideways && abs(moved.y) > viewConfiguration.touchSlop) break
+                }
+            } finally {
+                scope.launch { held.animateTo(0f, LIQUID_SPRING) }
+            }
+        }
+    }
+}
+
+/**
+ * A liquid thumb centred on [centre]: [rest] in size and [solid] when left alone; while [held] (0 to 1) it grows by
+ * [growX] and [growY] and, where the glass effect is on ([glass]), turns to clear glass with a fine bright rim.
+ */
+private fun DrawScope.drawLiquidThumb(centre: Offset, rest: Size, held: Float, growX: Float, growY: Float, solid: Color, glass: Boolean) {
+    // The spring carries it a little past full size; it is never clearer than clear.
+    val swell = held.coerceIn(0f, 1.2f)
+    val clear = if (glass) swell.coerceAtMost(1f) else 0f
+    val width = rest.width * (1f + (growX - 1f) * swell)
+    val height = rest.height * (1f + (growY - 1f) * swell)
+    val topLeft = Offset(centre.x - width / 2f, centre.y - height / 2f)
+    val box = Size(width, height)
+    val corner = CornerRadius(height / 2f)
+    // A soft shadow, drawn as rings around the thumb and not under it, so nothing dark shows through the glass.
+    val line = 1.dp.toPx()
+    for (ring in 1..3) {
+        val out = line * (ring - 0.5f)
+        drawRoundRect(
+            Color.Black.copy(alpha = 0.14f / ring),
+            Offset(topLeft.x - out, topLeft.y - out + line),
+            Size(width + 2f * out, height + 2f * out),
+            CornerRadius(height / 2f + out),
+            style = Stroke(line),
+        )
+    }
+    drawRoundRect(solid.copy(alpha = solid.alpha * (1f - 0.79f * clear)), topLeft, box, corner)
+    if (clear > 0.01f) {
+        // Glass: light caught along the top, and a bright rim just inside the edge.
+        drawRoundRect(
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.44f * clear), Color.White.copy(alpha = 0f)),
+                startY = topLeft.y, endY = topLeft.y + height * 0.6f,
+            ),
+            topLeft, box, corner,
+        )
+        val rim = 1.2.dp.toPx()
+        drawRoundRect(
+            Color.White.copy(alpha = 0.82f * clear),
+            Offset(topLeft.x + rim / 2f, topLeft.y + rim / 2f),
+            Size(width - rim, height - rim),
+            CornerRadius((height - rim) / 2f),
+            style = Stroke(rim),
+        )
+    }
+}
+
+/**
+ * Cinema Glass's switch, in [palette]'s colours: green when on, grey when off, a white thumb. A tap turns it over; the
+ * thumb can also be dragged across and is left on the side it was nearest. While a finger holds it the thumb grows and
+ * turns to clear glass. Where the thumb is, how far it has grown and the track's colour are all read while drawing.
+ */
+@Composable
+private fun LiquidSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier,
+    enabled: Boolean,
+    palette: SwitchPalette,
+) {
+    val haptics = rememberHaptics()
+    val theme = LocalLibraryTheme.current
+    val glass = LocalGlassSettings.current.glassOn && !theme.reduceTransparency
+    val change by rememberUpdatedState(onCheckedChange)
+    val isOn by rememberUpdatedState(checked)
+    val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val travel = with(LocalDensity.current) { (LIQUID_SWITCH_WIDTH - LIQUID_THUMB_WIDTH - LIQUID_THUMB_INSET * 2).toPx() }
+    // Where the thumb is: 0 off, 1 on. A drag carries it in between (dragAt), read straight from the finger.
+    val position = remember { Animatable(if (checked) 1f else 0f) }
+    val held = remember { Animatable(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragAt by remember { mutableFloatStateOf(0f) }
+    // Counts drags let go, so the thumb springs to its side even when the drag did not change the switch.
+    var settled by remember { mutableIntStateOf(0) }
+    LaunchedEffect(checked, settled) { position.animateTo(if (checked) 1f else 0f, LIQUID_SPRING) }
+    val drag = rememberDraggableState { delta -> dragAt = (dragAt + delta / travel).coerceIn(0f, 1f) }
+    val interaction = remember { MutableInteractionSource() }
+    // Shown only, as Material's is, where nothing is to be done on a change.
+    val touch = if (onCheckedChange == null) Modifier else Modifier
+        .liquidHold(enabled, held)
+        .toggleable(value = checked, interactionSource = interaction, indication = null, enabled = enabled, role = Role.Switch) { on ->
+            haptics.toggle(on)
+            change?.invoke(on)
+        }
+        .draggable(
+            state = drag,
+            orientation = Orientation.Horizontal,
+            enabled = enabled,
+            // On is on the left in right-to-left languages.
+            reverseDirection = rightToLeft,
+            onDragStarted = {
+                dragAt = position.value.coerceIn(0f, 1f)
+                dragging = true
+            },
+            onDragStopped = {
+                val on = dragAt > 0.5f
+                position.snapTo(dragAt)
+                dragging = false
+                if (on != isOn) {
+                    haptics.toggle(on)
+                    change?.invoke(on)
+                }
+                settled++
+            },
+        )
+    Spacer(
+        modifier.alpha(if (enabled) 1f else DISABLED_ALPHA).then(touch)
+            // 48dp tall to take a touch, as Material's is; the track is drawn in the middle of it.
+            .size(LIQUID_SWITCH_WIDTH, if (onCheckedChange != null) 48.dp else LIQUID_SWITCH_HEIGHT)
+            .drawBehind {
+                val trackWidth = LIQUID_SWITCH_WIDTH.toPx()
+                val trackHeight = LIQUID_SWITCH_HEIGHT.toPx()
+                val left = (size.width - trackWidth) / 2f
+                val at = if (dragging) dragAt else position.value
+                val track = when {
+                    at <= 0f -> palette.offTrack
+                    at >= 1f -> palette.onTrack
+                    else -> lerp(palette.offTrack, palette.onTrack, at)
+                }
+                drawRoundRect(track, Offset(left, (size.height - trackHeight) / 2f), Size(trackWidth, trackHeight), CornerRadius(trackHeight / 2f))
+                val thumb = Size(LIQUID_THUMB_WIDTH.toPx(), LIQUID_THUMB_HEIGHT.toPx())
+                val inset = LIQUID_THUMB_INSET.toPx()
+                val along = inset + thumb.width / 2f + (trackWidth - 2f * inset - thumb.width) * at
+                val x = if (layoutDirection == LayoutDirection.Rtl) left + trackWidth - along else left + along
+                drawLiquidThumb(Offset(x, size.height / 2f), thumb, held.value, growX = 1.25f, growY = 1.25f, solid = palette.thumb, glass = glass)
+            },
+    )
+}
+
+/**
+ * Cinema Glass's slider: Material's own for touch, steps and screen readers, with the rail and the knob drawn here.
+ * The knob grows and turns to clear glass while a finger is on the slider.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LiquidSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    enabled: Boolean,
+    onValueChangeFinished: (() -> Unit)?,
+) {
+    val theme = LocalLibraryTheme.current
+    val glass = LocalGlassSettings.current.glassOn && !theme.reduceTransparency
+    val held = remember { Animatable(0f) }
+    // Up to the knob in the theme's blue; the rest a faint shade of the page's words.
+    val filled = theme.accent
+    val rail = theme.ink.copy(alpha = 0.24f)
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.alpha(if (enabled) 1f else DISABLED_ALPHA).liquidHold(enabled, held),
+        enabled = enabled,
+        onValueChangeFinished = onValueChangeFinished,
+        steps = steps,
+        thumb = {
+            Spacer(
+                Modifier.size(LIQUID_KNOB_WIDTH, LIQUID_KNOB_HEIGHT).drawBehind {
+                    drawLiquidThumb(center, size, held.value, growX = 1.35f, growY = 1.4f, solid = Color.White, glass = glass)
+                },
+            )
+        },
+        track = { state ->
+            Spacer(
+                Modifier.fillMaxWidth().height(LIQUID_RAIL_HEIGHT).drawBehind {
+                    val span = state.valueRange.endInclusive - state.valueRange.start
+                    val fraction = if (span > 0f) ((state.value - state.valueRange.start) / span).coerceIn(0f, 1f) else 0f
+                    // Material lays the track out between the knob's two end places; the rail runs on under the knob.
+                    val over = LIQUID_KNOB_WIDTH.toPx() / 2f
+                    val corner = CornerRadius(size.height / 2f)
+                    drawRoundRect(rail, Offset(-over, 0f), Size(size.width + 2f * over, size.height), corner)
+                    val reach = over + size.width * fraction
+                    val start = if (layoutDirection == LayoutDirection.Rtl) size.width + over - reach else -over
+                    drawRoundRect(filled, Offset(start, 0f), Size(reach, size.height), corner)
+                },
+            )
+        },
+        valueRange = valueRange,
     )
 }

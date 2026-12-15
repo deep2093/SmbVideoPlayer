@@ -58,7 +58,7 @@ import dev.chrisbanes.haze.hazeEffect
 data class GlassSettings(
     /** False with "Glass effect" off: solid panels and bars, no blur. */
     val glassOn: Boolean = true,
-    /** Blur strength: 1 = the theme's own, 0 = none. The Blur slider (0 to 4) sets it. */
+    /** Blur strength: 1 = the theme's own, 0 = none. Cinema Glass's Blur slider (0 to 2) sets it; the other themes keep 1. */
     val blurScale: Float = 1f,
     /** Lens glass on floating bars: Android 13+, while the Blur slider is at 0. */
     val lensOn: Boolean = false,
@@ -262,8 +262,10 @@ private class AndroidLensGlass(private val sourceLayer: GraphicsLayer) : SkyWing
         // Cinema Glass: colours look richer through the glass, as through a real lens (1 = as they are).
         val saturation = LocalLibraryTheme.current.lensSaturation
         // The bar blurs what's behind it as much as the other themes' bars do (owner, 2026-12-15: "make blur toolbar
-        // when glass effects on"); the lens still bends it at the edges.
-        val blurPx = with(androidx.compose.ui.platform.LocalDensity.current) { LocalLibraryTheme.current.blurRadius.toPx() }.coerceAtLeast(1f)
+        // when glass effects on"); the lens still bends it at the edges. Cinema Glass's Blur slider scales it (1 in
+        // the other themes), and as the scale is part of blurPx, a move of the slider rebuilds the effect below.
+        val blurScale = LocalGlassSettings.current.blurScale
+        val blurPx = (with(androidx.compose.ui.platform.LocalDensity.current) { LocalLibraryTheme.current.blurRadius.toPx() } * blurScale).coerceAtLeast(1f)
         return Modifier
             .onGloballyPositioned {
                 val o = it.positionInRoot()

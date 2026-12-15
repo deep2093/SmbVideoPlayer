@@ -134,16 +134,20 @@ internal fun LibraryPlayerControls(
             horizontalArrangement = Arrangement.spacedBy(if (wide) 26.dp else 10.dp),
         ) {
             val queued = canPrevious || canNext
-            if (queued) IconButton(enabled = canPrevious, onClick = { onPrevious(); onInteraction() }, modifier = Modifier.size(48.dp)) {
+            // Cinema Glass: each of these is a round glass button (nothing is added in the other themes). The glass has
+            // the button's own size and round clip, and a button that is switched off does not light up under the finger.
+            if (queued) IconButton(enabled = canPrevious, onClick = { onPrevious(); onInteraction() }, modifier = Modifier.size(48.dp).playerGlass(CircleShape, lit = canPrevious)) {
                 Icon(Icons.Filled.SkipPrevious, "Previous video", tint = if (canPrevious) ink else disabled, modifier = Modifier.size(30.dp))
             }
-            IconButton(enabled = duration > 0, onClick = { jump(-10_000L); onInteraction() }, modifier = Modifier.size(56.dp)) {
+            IconButton(enabled = duration > 0, onClick = { jump(-10_000L); onInteraction() }, modifier = Modifier.size(56.dp).playerGlass(CircleShape, lit = duration > 0)) {
                 Icon(Icons.Filled.Replay10, "Rewind 10 seconds", tint = if (duration > 0) ink else disabled, modifier = Modifier.size(36.dp))
             }
             IconButton(
                 enabled = canPlay,
                 onClick = { onTogglePlayback(); onInteraction() },
-                modifier = Modifier.size(76.dp).background(Color(0x73000000), CircleShape),
+                // Cinema Glass: a glass disc in place of the flat dark one.
+                modifier = Modifier.size(76.dp)
+                    .then(if (playerGlassOn()) Modifier.playerGlass(CircleShape, lit = canPlay) else Modifier.background(Color(0x73000000), CircleShape)),
             ) {
                 Icon(
                     if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -152,10 +156,10 @@ internal fun LibraryPlayerControls(
                     modifier = Modifier.size(46.dp),
                 )
             }
-            IconButton(enabled = duration > 0, onClick = { jump(10_000L); onInteraction() }, modifier = Modifier.size(56.dp)) {
+            IconButton(enabled = duration > 0, onClick = { jump(10_000L); onInteraction() }, modifier = Modifier.size(56.dp).playerGlass(CircleShape, lit = duration > 0)) {
                 Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = if (duration > 0) ink else disabled, modifier = Modifier.size(36.dp))
             }
-            if (queued) IconButton(enabled = canNext, onClick = { onNext(); onInteraction() }, modifier = Modifier.size(48.dp)) {
+            if (queued) IconButton(enabled = canNext, onClick = { onNext(); onInteraction() }, modifier = Modifier.size(48.dp).playerGlass(CircleShape, lit = canNext)) {
                 Icon(Icons.Filled.SkipNext, "Next video", tint = if (canNext) ink else disabled, modifier = Modifier.size(30.dp))
             }
         }
@@ -166,7 +170,9 @@ internal fun LibraryPlayerControls(
         ) {
             // Top: back, title, then audio/subtitles and options.
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back to library", tint = ink) }
+                // Cinema Glass: round glass on each button's 40dp face (4dp inside its 48dp touch area), where the
+                // button's own clip and ripple are, so taps land as before.
+                IconButton(onClick = onBack, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.ArrowBack, "Back to library", tint = ink) }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     Text(
                         title,
@@ -177,8 +183,8 @@ internal fun LibraryPlayerControls(
                     )
                     queueLabel?.let { Text(it, color = muted, style = MaterialTheme.typography.labelSmall) }
                 }
-                IconButton(onClick = { onTracks(); onInteraction() }) { Icon(Icons.Filled.Subtitles, "Audio and subtitles", tint = ink) }
-                IconButton(onClick = { onOptions(); onInteraction() }) { Icon(Icons.Filled.MoreVert, "Playback options", tint = ink) }
+                IconButton(onClick = { onTracks(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.Subtitles, "Audio and subtitles", tint = ink) }
+                IconButton(onClick = { onOptions(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.MoreVert, "Playback options", tint = ink) }
             }
 
             // Bottom: time, slim seek bar, time; then the small buttons.
@@ -267,7 +273,8 @@ private fun ControlButton(description: String, icon: ImageVector? = null, text: 
     val tint = if (active) Color.Black else Color.White
     Box(
         Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(50))
-            .then(if (active) Modifier.background(Color.White) else Modifier)
+            // Cinema Glass: a glass pill unless it is the white "on" disc (nothing is added in the other themes).
+            .then(if (active) Modifier.background(Color.White) else Modifier.playerGlass(RoundedCornerShape(50)))
             .clickable(role = Role.Button, onClick = hapticClick(onClick))
             .semantics { contentDescription = description }
             .padding(horizontal = 10.dp),

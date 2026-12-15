@@ -104,6 +104,37 @@ class SettingsScreenTest {
         rule.runOnIdle { assertEquals("Server", vm.ui.settingsSection) }
     }
 
+    /** The Videos banner page (owner, 2026-12-15): off until switched on, and its other rows wait for the switch. */
+    @Test fun theVideosBannerIsOffUntilYouSwitchItOn() {
+        val prefs = InstrumentationRegistry.getInstrumentation().targetContext
+            .getSharedPreferences("videos_banner", android.content.Context.MODE_PRIVATE)
+        val before = prefs.all["on"]
+        prefs.edit().remove("on").commit()
+        try {
+            withSettings { vm ->
+                // The Settings list says Off.
+                rule.onNodeWithText("Videos banner").performScrollTo().performClick()
+                rule.waitForIdle()
+                rule.runOnIdle { assertEquals("Banner", vm.ui.settingsSection) }
+                rule.onNodeWithText("Show banner").assertIsDisplayed()
+                rule.onNodeWithText("Folders").assertIsDisplayed()
+                rule.onNodeWithText("None").assertIsDisplayed()
+                rule.onNodeWithText("Newest").assertIsDisplayed()
+                rule.onNodeWithText("Shuffle").assertIsDisplayed()
+                rule.runOnIdle { assertEquals(false, prefs.getBoolean("on", false)) }
+
+                rule.onNodeWithText("Show banner").performClick()
+                rule.waitForIdle()
+                rule.runOnIdle { assertEquals(true, prefs.getBoolean("on", false)) }
+                rule.onNodeWithText("Shuffle").performClick()
+                rule.waitForIdle()
+                rule.runOnIdle { assertEquals("SHUFFLE", prefs.getString("order", null)) }
+            }
+        } finally {
+            prefs.edit().apply { remove("order"); if (before is Boolean) putBoolean("on", before) else remove("on") }.commit()
+        }
+    }
+
     @Test fun searchSaysSoWhenNothingMatches() = withSettings {
         rule.onNode(hasSetTextAction()).performTextInput("zzzz")
         rule.waitForIdle()

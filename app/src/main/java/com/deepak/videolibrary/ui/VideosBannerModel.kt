@@ -1,0 +1,117 @@
+package com.deepak.videolibrary.ui
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import kotlin.math.floor
+import kotlin.math.roundToLong
+
+/*
+ * The Videos banner (owner, 2026-12-15): a few videos shown large at the top of Videos, from the folders you tick. An
+ * experiment with its own switch: while it is off, Videos looks as it always has.
+ */
+
+/** Which videos of the ticked folders the banner shows. */
+enum class BannerOrder(val label: String) { NEWEST("Newest"), SHUFFLE("Shuffle") }
+
+/**
+ * Settings > Videos banner. [folders] are drive folders of this library; a ticked folder stands for every video in it
+ * and in all the folders beneath it ("" is the whole drive).
+ */
+data class BannerSettings(
+    val on: Boolean = false,
+    val text: Boolean = true,
+    val order: BannerOrder = BannerOrder.NEWEST,
+    val folders: Set<String> = emptySet(),
+)
+
+/** How many videos the banner turns through. */
+internal const val BANNER_LIMIT = 5
+
+/** The Folders row: what is ticked, in a few words. */
+internal fun bannerSummary(folders: Set<String>): String = when {
+    folders.isEmpty() -> "None"
+    folders.size > 2 -> "${folders.size} folders"
+    else -> folders.map { if (it.isEmpty()) "Whole drive" else it.substringAfterLast('/') }.sorted().joinToString(", ")
+}
+
+/** A file's name as a title, for a video with no matched title: no ending, dots and underscores as spaces. */
+internal fun bannerTitleOf(fileName: String): String {
+    val dot = fileName.lastIndexOf('.')
+    if (dot == 0) return fileName
+    val stem = if (dot > 0) fileName.substring(0, dot) else fileName
+    return stem.replace('.', ' ').replace('_', ' ').replace(Regex("\\s+"), " ").trim().ifEmpty { fileName }
+}
+
+/** Shuffle's seed: the same all day, another one tomorrow, so the banner is fresh each day and steady within it. */
+internal fun bannerSeed(nowMillis: Long): Long = nowMillis / (24L * 60 * 60 * 1000) + 1
+
+/** The line under the title: year, studio and length, each only when known. */
+internal fun bannerDetails(year: String?, studio: String?, durationMs: Long): List<String> = listOfNotNull(
+    year?.trim()?.takeIf { it.isNotEmpty() },
+    studio?.trim()?.takeIf { it.isNotEmpty() },
+    durationMs.takeIf { it > 0 }?.let { ms ->
+        val minutes = (ms / 60_000.0).roundToLong().coerceAtLeast(1)
+        when {
+            minutes < 60 -> "${minutes}m"
+            minutes % 60 == 0L -> "${minutes / 60}h"
+            else -> "${minutes / 60}h ${minutes % 60}m"
+        }
+    },
+)
+
+/**
+ * "Banner dots that stretch": where the marker's back and front are for a [page] part-way between two dots. Its front
+ * reaches the next dot over the first half of the way, and only then does its back let go of the last one.
+ */
+internal fun dotPillSpan(page: Float): Pair<Float, Float> {
+    val from = floor(page)
+    val way = page - from
+    return (from + (way * 2f - 1f).coerceIn(0f, 1f)) to (from + (way * 2f).coerceIn(0f, 1f))
+}
+
+/** A video's title and details as the banner words them. */
+internal data class BannerInfo(val title: String, val year: String? = null, val studio: String? = null)
+
+/** The banner's settings, kept in their own small file. The ticked folders are kept per library ([library]). */
+internal class BannerPrefs(context: Context) {
+    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences("videos_banner", Context.MODE_PRIVATE)
+
+    fun load(library: String) = BannerSettings(
+        on = prefs.getBoolean("on", false),
+        text = prefs.getBoolean("text", true),
+        order = if (prefs.getString("order", null) == BannerOrder.SHUFFLE.name) BannerOrder.SHUFFLE else BannerOrder.NEWEST,
+        folders = prefs.getStringSet("folders:$library", null).orEmpty().toSet(),
+    )
+
+    fun setOn(on: Boolean) = prefs.edit().putBoolean("on", on).apply()
+
+    fun setText(text: Boolean) = prefs.edit().putBoolean("text", text).apply()
+
+    fun setOrder(order: BannerOrder) = prefs.edit().putString("order", order.name).apply()
+
+    fun setFolders(library: String, folders: Set<String>) = prefs.edit().putStringSet("folders:$library", folders.map { it.trim('/') }.toSet()).apply()
+
+    fun listen(listener: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.registerOnSharedPreferenceChangeListener(listener)
+
+    fun forget(listener: SharedPreferences.OnSharedPreferenceChangeListener) = prefs.unregisterOnSharedPreferenceChangeListener(listener)
+}
+
+/** The banner's settings for [library], kept up to date as they change in Settings. */
+@Composable
+internal fun rememberBannerSettings(library: String): State<BannerSettings> {
+    val context = LocalContext.current
+    val prefs = remember(context) { BannerPrefs(context) }
+    val value = remember(prefs, library) { mutableStateOf(prefs.load(library)) }
+    DisposableEffect(prefs, library) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> value.value = prefs.load(library) }
+        prefs.listen(listener)
+        onDispose { prefs.forget(listener) }
+    }
+    return value
+}

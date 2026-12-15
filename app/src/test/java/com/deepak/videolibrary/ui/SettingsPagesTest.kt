@@ -15,7 +15,7 @@ class SettingsPagesTest {
         val byGroup = SETTINGS_GROUPS.associateWith { group -> SETTINGS_PAGES.filter { it.group == group }.map { it.title } }
         assertEquals(listOf("Network drive", "SkyWing Server", "Remote access"), byGroup["Connection"])
         assertEquals(listOf("Scan", "Hidden items", "Artwork", "Online matching"), byGroup["Library"])
-        assertEquals(listOf("Theme", "Layout"), byGroup["Appearance"])
+        assertEquals(listOf("Theme", "Videos banner", "Layout"), byGroup["Appearance"])
         assertEquals(listOf("Backup", "Diagnostics", "What's new"), byGroup["Support"])
     }
 
