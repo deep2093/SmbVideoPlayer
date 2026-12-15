@@ -120,8 +120,8 @@ class CinemaTabletDockTest {
         rule.runOnIdle { shrunk = true }
         rule.waitForIdle()
         labels.forEach { assertEquals(it, 1, rule.onAllNodesWithText(it).fetchSemanticsNodes().size) }
-        // The name is under the symbol: the tab is taller than it would be with the name beside it.
-        assertTrue(boundsOf("Videos").top - whole.top > 30f * dp)
+        // The name is under the symbol: the tab is as tall as at the bottom, not the 44dp it is with the name beside it.
+        assertTrue("tab ${boundsOf("Videos").height / dp}dp", boundsOf("Videos").height / dp >= 55f)
     }
 
     @Test fun atTheTopTheBarIsLowerWithNamesBesideSymbolsAndNeverShrinks() {
@@ -132,6 +132,7 @@ class CinemaTabletDockTest {
         assertTrue("at the top", whole.top - page.top < page.height * 0.1f)
         labels.forEach { rule.onNodeWithText(it).assertIsDisplayed() }
         assertEquals(page.center.x, boundsOf("Videos").center.x, 3f)
+        assertTrue("tab ${boundsOf("Videos").height / dp}dp", boundsOf("Videos").height / dp in 43f..50f)
         // Told to shrink, it stays whole: every tab is still there, once.
         rule.runOnIdle { shrunk = true }
         rule.waitForIdle()
