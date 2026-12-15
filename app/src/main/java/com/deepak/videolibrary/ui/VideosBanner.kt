@@ -230,8 +230,9 @@ internal fun VideosBanner(
                     Modifier.fillMaxSize().background(
                         if (onLight) Brush.verticalGradient(
                             // Light at the head for the dark words of the bars, and lighter and lighter down to the foot.
-                            0f to base.copy(alpha = 0.82f), 0.24f to base.copy(alpha = 0f), 0.42f to base.copy(alpha = 0f),
-                            0.62f to base.copy(alpha = 0.5f), 0.8f to base.copy(alpha = 0.86f), 1f to base,
+                            // Thin (owner, 2026-12-16: "white feather all over banner"): the picture keeps its own colours.
+                            0f to base.copy(alpha = 0.5f), 0.11f to base.copy(alpha = 0f), 0.66f to base.copy(alpha = 0f),
+                            0.82f to base.copy(alpha = 0.4f), 0.94f to base.copy(alpha = 0.9f), 1f to base,
                         ) else Brush.verticalGradient(
                             // Deeper at the top when the top bar's white words lie on it.
                             0f to Color(if (bleed) 0xA609060F else 0x5509060F), 0.25f to Color.Transparent, 0.45f to Color.Transparent,
@@ -312,7 +313,7 @@ internal const val BANNER_PICTURE_TAG = "videos banner picture"
 private const val BANNER_ASIDE = 0.8f
 
 /** In a light look: the same, begun a little higher, so the foot is all page where the buttons and dots are. */
-private val BannerFootOnLight = Brush.verticalGradient(0f to Color.Black, 0.7f to Color.Black, 0.86f to Color.Black.copy(alpha = 0.4f), 1f to Color.Transparent)
+private val BannerFootOnLight = Brush.verticalGradient(0f to Color.Black, 0.8f to Color.Black, 0.92f to Color.Black.copy(alpha = 0.45f), 1f to Color.Transparent)
 
 /** The banner's foot on the page: whole down to four fifths, then fading away to nothing at its lower edge. */
 private val BannerFoot = Brush.verticalGradient(0f to Color.Black, 0.78f to Color.Black, 0.9f to Color.Black.copy(alpha = 0.46f), 1f to Color.Transparent)

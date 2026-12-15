@@ -489,7 +489,13 @@ internal fun CollapsingHeader(
                 // Read while laying out, so the room is there in the very frame the header appears.
                 val room = if (top != null && top.leads(me)) top.inset.coerceAtLeast(0) else 0
                 val height = placeable.height + room
+                val was = state.height
                 state.height = height.toFloat()
+                // Taller or shorter while it is wholly away (a notice came or went above a list in mid-scroll): still wholly away.
+                if (top != null && was > 0f && was != state.height && state.push <= -was) {
+                    state.push = -state.height
+                    if (state.offset <= -was) state.offset = -state.height
+                }
                 if (top == null) {
                     val shown = (height + state.offset).toInt().coerceIn(0, height)
                     layout(placeable.width, shown) { placeable.place(0, room + state.offset.toInt()) }

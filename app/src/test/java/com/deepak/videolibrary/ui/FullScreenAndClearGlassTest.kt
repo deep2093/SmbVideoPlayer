@@ -87,16 +87,20 @@ class FullScreenAndClearGlassTest {
         assertEquals(198f..228f, headerFloat(0f, -30f, 228f, 172f))
     }
 
-    @Test fun `pages put their bars on the tabs' line only with the tabs at the top and room at both ends`() {
-        // The owner's tablet, lying down and held upright.
-        assertTrue(topLineOn(tabsAtTop = true, fullTop = true, width = 1691.dp))
-        assertTrue(topLineOn(tabsAtTop = true, fullTop = true, width = 1056.dp))
+    @Test fun `the page's title and buttons float beside the tabs, under them, or on a line of their own`() {
+        // The owner's tablet, lying down and held upright, with the tabs at the top.
+        assertEquals(TopLinePlace.BESIDE_TABS, topLinePlace(tabsAtTop = true, fullTop = true, width = 1691.dp))
+        assertEquals(TopLinePlace.BESIDE_TABS, topLinePlace(tabsAtTop = true, fullTop = true, width = 1056.dp))
         assertTrue(topLineSide(1691.dp, dockWidth(namesBeside = true)) > 500.dp)
-        // Too narrow for a title and buttons beside the tabs; the tabs at the bottom; the other themes.
-        assertFalse(topLineOn(tabsAtTop = true, fullTop = true, width = 900.dp))
-        assertFalse(topLineOn(tabsAtTop = true, fullTop = true, width = 411.dp))
-        assertFalse(topLineOn(tabsAtTop = false, fullTop = true, width = 1691.dp))
-        assertFalse(topLineOn(tabsAtTop = true, fullTop = false, width = 1691.dp))
+        // Too narrow for a title and buttons beside the tabs: under them.
+        assertEquals(TopLinePlace.UNDER_TABS, topLinePlace(tabsAtTop = true, fullTop = true, width = 900.dp))
+        assertEquals(TopLinePlace.UNDER_TABS, topLinePlace(tabsAtTop = true, fullTop = true, width = 411.dp))
+        // The tabs at the bottom, on a tablet or a phone: a line of its own at the top.
+        assertEquals(TopLinePlace.ALONE, topLinePlace(tabsAtTop = false, fullTop = true, width = 1691.dp))
+        assertEquals(TopLinePlace.ALONE, topLinePlace(tabsAtTop = false, fullTop = true, width = 411.dp))
+        // The other themes keep the bar in the page.
+        assertEquals(TopLinePlace.NONE, topLinePlace(tabsAtTop = true, fullTop = false, width = 1691.dp))
+        assertEquals(TopLinePlace.NONE, topLinePlace(tabsAtTop = false, fullTop = false, width = 411.dp))
         // The two ends and the tabs between them are the whole line.
         val side = topLineSide(1691.dp, 560.dp)
         assertEquals(1691f, (side * 2 + 560.dp + TOP_LINE_GAP * 2 + PAGE_MARGIN * 2).value, 0.01f)

@@ -83,6 +83,32 @@ internal fun topLineSide(width: Dp, tabs: Dp): Dp = (width - PAGE_MARGIN * 2 - t
 internal val TOP_LINE_GAP = 12.dp
 internal val TOP_LINE_LEAST = 200.dp
 
-/** Whether pages put their top bars on the tab line: the tabs are at the top, names beside symbols, with room at both ends. */
-internal fun topLineOn(tabsAtTop: Boolean, fullTop: Boolean, width: Dp): Boolean =
-    tabsAtTop && fullTop && tabNamesBeside(width - 32.dp) && topLineSide(width, dockWidth(namesBeside = true)) >= TOP_LINE_LEAST
+/** Where the line with a page's title and buttons is. */
+internal enum class TopLinePlace {
+    /** There is none: the page draws its own bar (the six other themes). */
+    NONE,
+
+    /** On the tabs' own line, the title before them and the buttons after them. */
+    BESIDE_TABS,
+
+    /** The tabs are at the top with no room beside them: a line of its own under them. */
+    UNDER_TABS,
+
+    /** The tabs are at the bottom, or at the side: a line of its own at the top. */
+    ALONE,
+}
+
+/** The room a line of its own takes at the top of a page: the line and a little air. */
+internal val TOP_LINE_ROOM = 64.dp
+
+/**
+ * Where the line is, in Cinema Glass and Cinema Droplet ([fullTop]) on a screen [width] wide. Wherever the tabs are,
+ * the title and the buttons float at the top and stay there, so nothing has to slide back in over a list (owner,
+ * 2026-12-16: "when bottom toolbar selected scrolling up have same bug like top header comes out").
+ */
+internal fun topLinePlace(tabsAtTop: Boolean, fullTop: Boolean, width: Dp): TopLinePlace = when {
+    !fullTop -> TopLinePlace.NONE
+    !tabsAtTop -> TopLinePlace.ALONE
+    tabNamesBeside(width - 32.dp) && topLineSide(width, dockWidth(namesBeside = true)) >= TOP_LINE_LEAST -> TopLinePlace.BESIDE_TABS
+    else -> TopLinePlace.UNDER_TABS
+}

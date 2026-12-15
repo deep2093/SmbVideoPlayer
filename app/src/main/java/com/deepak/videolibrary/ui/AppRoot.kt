@@ -267,9 +267,10 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
         // need in their own sliding header (see PageTop.kt). The other themes start their pages below the bars.
         val fullTop = liquidLook
         var noticesHeight by remember { mutableIntStateOf(0) }
-        // The pages' own top bars on the tabs' line, where there is room at both ends of it (see TopLine.kt).
+        // The pages' own top bars float on a line at the top of the window (see TopLine.kt): beside the tabs where
+        // there is room at both ends of them, under them where there is not, by itself where the tabs are at the bottom.
         val topLine = remember { TopLine() }
-        val lineOn = topLineOn(topTabs, fullTop, maxWidth) && noticesHeight == 0
+        val linePlace = topLinePlace(topTabs, fullTop, maxWidth)
         // The other themes: the tabs' strip, for the Videos banner, which there runs up above its page behind the bars.
         val topStripPx = if (topTabs && !fullTop) with(androidx.compose.ui.platform.LocalDensity.current) { topStrip.roundToPx() } else 0
         // Pages may draw above their own top (that banner), never sideways.
@@ -302,31 +303,25 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
             Box(Modifier.fillMaxSize()) {
                 // Glass themes: the content is the source the floating bar blurs.
                 val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
-                val barsTop = padding.calculateTopPadding() + (if (topTabs) topStrip else 0.dp)
-                // What lies over the top of the window, for the page to keep room for; none while a notice is above the page.
-                val pageTopPx = if (fullTop && noticesHeight == 0) with(androidx.compose.ui.platform.LocalDensity.current) { barsTop.roundToPx() } else 0
-                // What scrolls under the status bar's clock and symbols is shaded a little, over the bar and a bit more.
-                // With the pages' titles and buttons on the tabs' line, the shade reaches down behind that line too.
-                val topShadePx = with(androidx.compose.ui.platform.LocalDensity.current) { ((if (lineOn) barsTop else padding.calculateTopPadding()) + 12.dp).roundToPx() }
-                Row(
-                    (if (fullTop) Modifier.padding(
-                        start = padding.calculateStartPadding(layoutDirection), end = padding.calculateEndPadding(layoutDirection),
-                        bottom = padding.calculateBottomPadding(),
-                    ) else Modifier.padding(padding)).fillMaxSize()
-                        .then(if (glassTheme && useDock) Modifier.hazeSource(hazeState) else Modifier)
-                        .then(if (glassTheme && useDock && lensGlass != null) lensGlass.source(lensOn) else Modifier),
-                ) {
-                    if (tabletLayout && !useDock) {
-                        LibrarySidebar(selected = tab, labels = TAB_LABELS, icons = TAB_ICONS, modifier = Modifier.width(SIDEBAR_WIDTH).fillMaxHeight(), onSelect = onTabTapped)
-                    }
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        // The bars at the top float over this room (they are drawn last, further down). Where pages
-                        // reach the top of the window it is only needed while a notice shows above the page.
-                        when {
-                            !fullTop -> if (topTabs) androidx.compose.foundation.layout.Spacer(Modifier.height(topStrip))
-                            noticesHeight > 0 -> androidx.compose.foundation.layout.Spacer(Modifier.height(barsTop))
-                        }
-                        Column(Modifier.onSizeChanged { noticesHeight = it.height }.animateContentSize(tween(260, easing = FastOutSlowInEasing))) {
+                val statusTop = padding.calculateTopPadding()
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                // What floats over the top of a section's page, for the page to keep room for (PageTop.kt): the
+                // status bar, the tabs if they are there, the line with the page's title and buttons where it is
+                // not beside the tabs, and any notice showing under them. Settings and Downloads have no such line.
+                val barsRoom: (Int?) -> androidx.compose.ui.unit.Dp = { section ->
+                    statusTop + (if (topTabs) topStrip else 0.dp) +
+                        (if (section != null && section != SETTINGS_TAB && (linePlace == TopLinePlace.ALONE || linePlace == TopLinePlace.UNDER_TABS)) TOP_LINE_ROOM else 0.dp)
+                }
+                val pageTopPx: (Int?) -> Int = { section -> if (fullTop) with(density) { barsRoom(section).roundToPx() } + noticesHeight else 0 }
+                // What scrolls under the status bar's clock and symbols is shaded a little, over the bar and a bit
+                // more; and behind the tabs' line and the page's own line too, where words lie on them.
+                val topShadePx: (Int) -> Int = { section ->
+                    with(density) { ((if (linePlace == TopLinePlace.NONE) statusTop else barsRoom(section)) + 12.dp).roundToPx() }
+                }
+                // What the app has to say above a page: a strip in the page's column in the other themes, floating
+                // under the bars where pages reach the top of the window (nothing moves when one comes or goes).
+                val notices: @Composable (Modifier) -> Unit = { place ->
+                    Column(place.onSizeChanged { noticesHeight = it.height }.animateContentSize(tween(260, easing = FastOutSlowInEasing))) {
                         if (tab == FILES_TAB && returnToThumbnails) {
                             TextButton(onClick = {
                                 tab = SETTINGS_TAB
@@ -343,11 +338,29 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                                 TextButton(onClick = vm::dismissNotice) { Text(stringResource(R.string.ui_dismiss_70afe9e)) }
                             }
                         }
+                    }
+                }
+                Row(
+                    (if (fullTop) Modifier.padding(
+                        start = padding.calculateStartPadding(layoutDirection), end = padding.calculateEndPadding(layoutDirection),
+                        bottom = padding.calculateBottomPadding(),
+                    ) else Modifier.padding(padding)).fillMaxSize()
+                        .then(if (glassTheme && useDock) Modifier.hazeSource(hazeState) else Modifier)
+                        .then(if (glassTheme && useDock && lensGlass != null) lensGlass.source(lensOn) else Modifier),
+                ) {
+                    if (tabletLayout && !useDock) {
+                        LibrarySidebar(selected = tab, labels = TAB_LABELS, icons = TAB_ICONS, modifier = Modifier.width(SIDEBAR_WIDTH).fillMaxHeight(), onSelect = onTabTapped)
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        // The other themes: the tabs at the top float over this room, and a notice has a strip of its own.
+                        if (!fullTop) {
+                            if (topTabs) androidx.compose.foundation.layout.Spacer(Modifier.height(topStrip))
+                            notices(Modifier)
                         }
                         val downloadsButton: @Composable () -> Unit = { DownloadsButton(vm) }
                         androidx.compose.runtime.CompositionLocalProvider(LocalTopBarEnd provides downloadsButton, LocalTopTabsStrip provides topStripPx, LocalLibraryInView provides (playing == null)) {
                         if (vm.downloadsOpen) {
-                            PageTopSlot(pageTopPx, Modifier.weight(1f)) {
+                            PageTopSlot(pageTopPx(null), Modifier.weight(1f)) {
                                 // No sliding bar of its own: it starts below the bars.
                                 Box(Modifier.fillMaxSize().belowPageTop()) { DownloadsPage(vm, onClose = { vm.downloadsOpen = false }) }
                             }
@@ -371,9 +384,9 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                             label = "section_transition",
                         ) { currentTab ->
                             // Each section has the top of the window to itself, also while one slides over another.
-                            val seat = remember(currentTab, lineOn) { if (lineOn) TopLineSeat(topLine, currentTab) else null }
+                            val seat = remember(currentTab, linePlace) { if (linePlace != TopLinePlace.NONE) TopLineSeat(topLine, currentTab) else null }
                             androidx.compose.runtime.CompositionLocalProvider(LocalTopLine provides seat) {
-                            PageTopSlot(pageTopPx, Modifier.fillMaxSize(), shade = topShadePx) { when (currentTab) {
+                            PageTopSlot(pageTopPx(currentTab), Modifier.fillMaxSize(), shade = topShadePx(currentTab)) { when (currentTab) {
                                 PHONE_TAB -> PhoneVideosScreen(vm, foldersState = phoneFoldersScrollState, videosState = phoneVideosScrollState, onPlay = { video, queue ->
                                     vm.resetPlaybackQueue()
                                     playing = video
@@ -456,27 +469,54 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                     closing = false
                     playing = video
                 })
-                // The page's title before the tabs and its buttons after them, on the tabs' own line. Under the tabs,
-                // which are drawn next, and not while Downloads has the page.
-                val lineBar = if (lineOn && !vm.downloadsOpen) topLine.bar(tab) else null
+                // Where pages reach the top of the window a notice floats under the bars, on glass of its own.
+                if (fullTop) {
+                    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+                    androidx.compose.runtime.CompositionLocalProvider(LocalLensGlass provides (if (glassTheme) lensGlass else null)) {
+                        notices(
+                            Modifier.align(androidx.compose.ui.Alignment.TopStart)
+                                .padding(
+                                    start = padding.calculateStartPadding(layoutDirection) + (if (tabletLayout && !useDock) SIDEBAR_WIDTH else 0.dp),
+                                    end = padding.calculateEndPadding(layoutDirection),
+                                    top = barsRoom(if (vm.downloadsOpen) null else tab),
+                                )
+                                .padding(horizontal = PAGE_MARGIN).fillMaxWidth()
+                                .then(
+                                    if (noticesHeight > 0) Modifier.glassChrome(androidx.compose.foundation.shape.RoundedCornerShape(18.dp), if (glassTheme) hazeState else null, elevation = 0.dp)
+                                    else Modifier,
+                                ),
+                        )
+                    }
+                }
+                // The page's title and its buttons, floating at the top of the window in capsules of the bar's own
+                // glass, so they read over whatever scrolls under them (the list has the whole screen): at the two
+                // ends of the tabs' line, or on a line of their own. Not while Downloads has the page.
+                val lineBar = if (linePlace != TopLinePlace.NONE && !vm.downloadsOpen) topLine.bar(tab) else null
                 if (lineBar != null) {
+                    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
                     androidx.compose.foundation.layout.Row(
                         Modifier.align(androidx.compose.ui.Alignment.TopCenter).fillMaxWidth()
-                            .padding(top = padding.calculateTopPadding() + TOP_TABS_GAP).height(56.dp).padding(horizontal = PAGE_MARGIN)
+                            .padding(
+                                start = padding.calculateStartPadding(layoutDirection) + (if (tabletLayout && !useDock) SIDEBAR_WIDTH else 0.dp),
+                                end = padding.calculateEndPadding(layoutDirection),
+                                top = statusTop + (if (linePlace == TopLinePlace.UNDER_TABS) topStrip else TOP_TABS_GAP),
+                            )
+                            .height(56.dp).padding(horizontal = PAGE_MARGIN)
                             // Read out, and reached by keys, before the page they belong to.
                             .semantics { isTraversalGroup = true; traversalIndex = -1f },
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                     ) {
-                        // Each end in a capsule of the bar's own glass, so a title or a button reads over whatever
-                        // scrolls under it (the list has the whole screen).
                         androidx.compose.runtime.CompositionLocalProvider(LocalLensGlass provides (if (glassTheme) lensGlass else null)) {
                             val capsule = androidx.compose.foundation.shape.CircleShape
-                            Box(Modifier.weight(1f)) {
-                                Box(Modifier.glassChrome(capsule, if (glassTheme) hazeState else null, elevation = 0.dp).padding(horizontal = 12.dp)) { lineBar.start() }
-                            }
-                            androidx.compose.foundation.layout.Spacer(Modifier.width(dockWidth(namesBeside = true) + TOP_LINE_GAP * 2))
-                            Box(Modifier.weight(1f), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) {
-                                Box(Modifier.glassChrome(capsule, if (glassTheme) hazeState else null, elevation = 0.dp).padding(horizontal = 4.dp)) { lineBar.end() }
+                            val glass = Modifier.glassChrome(capsule, if (glassTheme) hazeState else null, elevation = 0.dp)
+                            Box(Modifier.weight(1f)) { Box(glass.padding(horizontal = 12.dp)) { lineBar.start() } }
+                            if (linePlace == TopLinePlace.BESIDE_TABS) {
+                                // The tabs lie between the two ends.
+                                androidx.compose.foundation.layout.Spacer(Modifier.width(dockWidth(namesBeside = true) + TOP_LINE_GAP * 2))
+                                Box(Modifier.weight(1f), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) { Box(glass.padding(horizontal = 4.dp)) { lineBar.end() } }
+                            } else {
+                                androidx.compose.foundation.layout.Spacer(Modifier.width(TOP_LINE_GAP))
+                                Box(glass.padding(horizontal = 4.dp)) { lineBar.end() }
                             }
                         }
                     }
