@@ -190,10 +190,10 @@ private fun SettingsPane(
     modifier: Modifier = Modifier.fillMaxSize(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    OnScrollTopRequest(vm) { scroll.animateScrollTo(0) }
     val header = rememberCollapsingHeader()
     // Each pane has the top of the window to itself: two stand side by side on a tablet, and one slides over another.
     PageTopSlot(LocalPageTop.current?.inset ?: 0, modifier) {
+    OnScrollTopRequest(vm) { scroll.animateScrollTo(0) }
     Box(Modifier.fillMaxSize().nestedScroll(header.connection), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
             CollapsingHeader(header, resetKey = title) {

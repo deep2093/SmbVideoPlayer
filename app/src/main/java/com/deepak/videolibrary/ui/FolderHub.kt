@@ -1,5 +1,9 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.zIndex
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -74,7 +78,11 @@ internal fun HubTopBar(content: @Composable () -> Unit) {
 @Composable
 internal fun HubBarLine(bars: Map<Int, @Composable () -> Unit>, page: Int, title: String, modifier: Modifier = Modifier) {
     // A fixed height, so switching tabs never moves the tabs or the page up or down.
-    Box(modifier.fillMaxWidth().height(HUB_LINE_HEIGHT), contentAlignment = Alignment.CenterStart) {
+    // On the tab line (TopLine.kt) the bar is not here, and a bar that stays here (a selection's) has its own height.
+    Box(
+        if (LocalTopLine.current != null) Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp) else modifier.fillMaxWidth().height(HUB_LINE_HEIGHT),
+        contentAlignment = Alignment.CenterStart,
+    ) {
         val bar = bars[page]
         CompositionLocalProvider(LocalHubTitle provides title) {
             if (bar != null) {
@@ -168,6 +176,7 @@ internal fun FolderSelectionBar(
     onRemove: (() -> Unit)?,
     removeLabel: String = "Remove",
 ) {
+    PinHeader()
     var confirmRemove by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Stop selecting") }
@@ -204,13 +213,17 @@ private fun RowScope.SelectionActions(onDownload: () -> Unit, onHide: (() -> Uni
 @Composable
 internal fun OnScrollTopRequest(vm: LibraryViewModel, active: Boolean = true, action: suspend () -> Unit) {
     val request = vm.ui.scrollTopRequest
+    val top = LocalPageTop.current
     val seen = remember { intArrayOf(request) }
     val latest = androidx.compose.runtime.rememberUpdatedState(action)
     val isActive = androidx.compose.runtime.rememberUpdatedState(active)
     androidx.compose.runtime.LaunchedEffect(request) {
         if (request == seen[0]) return@LaunchedEffect
         seen[0] = request
-        if (isActive.value) latest.value()
+        if (isActive.value) {
+            top?.let { it.opens++ }
+            latest.value()
+        }
     }
 }
 
@@ -299,20 +312,118 @@ internal fun FolderTabsSetting(vm: LibraryViewModel) {
 
 /* ---------- A header that slides away while scrolling down ---------- */
 
-/** State of a [CollapsingHeader]: how far it is pushed up, and the scroll hook that moves it. */
+/**
+ * State of a [CollapsingHeader]: how far it is pushed up, and the scroll hook that moves it.
+ *
+ * As it always was ([floats] false): scrolling down pushes the header away and the list rises into its space; any
+ * scroll up brings it back and pushes the list down again.
+ *
+ * Where pages reach the top of the window ([floats], Cinema Glass and Cinema Droplet; owner, 2026-12-16: "when
+ * scrolling up its still creating border where top bar is"): the list is let up into the header's space on the way
+ * down as before, and a scroll up does not push it back down: the list keeps the whole screen, and the space comes
+ * back when the list is at its top again. Where the page's bar is in the header ([returns]: a phone, with no room for
+ * it on the tabs' line) a scroll up slides it back in over the list, so search and the menu are always a flick away;
+ * where it is on the tabs' line nothing comes back before the top. A selection's bar is always kept on show ([pins]).
+ */
 internal class CollapsingHeaderState {
     var height by androidx.compose.runtime.mutableFloatStateOf(0f)
+
+    /** How far what is in the header is slid up out of sight (0 to minus [height]). */
     var offset by androidx.compose.runtime.mutableFloatStateOf(0f)
 
-    /** Scrolling down first pushes the header away; scrolling up (anywhere in the list) brings it back. */
+    /** How far the list has been let up into the header's space (0 to minus [height]). The same as [offset] unless it [floats]. */
+    var push by androidx.compose.runtime.mutableFloatStateOf(0f)
+
+    var floats = false
+
+    /** A scroll up slides what is in the header back in over the list. */
+    var returns = true
+
+    /** How many things in the header must stay on show (see [PinHeader]). */
+    var pins by androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** The header lies over its list and takes no room from it (Videos with its banner): scrolling is never used up on it. */
+    var overlaid = false
+
+    /** Whole again, as at the top of a list. */
+    fun open() {
+        offset = 0f
+        push = 0f
+    }
+
     val connection = object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
         override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-            val target = (offset + available.y).coerceIn(-height, 0f)
-            val used = target - offset
-            offset = target
-            return androidx.compose.ui.geometry.Offset(0f, used)
+            if (!floats) {
+                val target = (offset + available.y).coerceIn(-height, 0f)
+                val used = target - offset
+                offset = target
+                push = target
+                return androidx.compose.ui.geometry.Offset(0f, used)
+            }
+            val moved = headerScroll(offset, push, height, available.y, returns)
+            offset = moved.offset
+            push = moved.push
+            return androidx.compose.ui.geometry.Offset(0f, if (overlaid) 0f else moved.used)
+        }
+
+        override fun onPostScroll(
+            consumed: androidx.compose.ui.geometry.Offset,
+            available: androidx.compose.ui.geometry.Offset,
+            source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+        ): androidx.compose.ui.geometry.Offset {
+            if (!floats || available.y <= 0f) return androidx.compose.ui.geometry.Offset.Zero
+            val moved = headerSettle(offset, push, available.y)
+            offset = moved.offset
+            push = moved.push
+            return androidx.compose.ui.geometry.Offset(0f, if (overlaid) 0f else moved.used)
+        }
+
+        /** A fling that reached the top of the list with speed to spare: the header gets its space back, quickly. */
+        override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+            if (floats && available.y > 0f && push < 0f) {
+                androidx.compose.animation.core.animate(push, 0f, animationSpec = androidx.compose.animation.core.tween(180)) { value, _ ->
+                    push = value
+                    offset = maxOf(offset, value)
+                }
+            }
+            return androidx.compose.ui.unit.Velocity.Zero
         }
     }
+}
+
+/** The header the caller is in; null outside one. */
+internal val LocalHeader = androidx.compose.runtime.compositionLocalOf<CollapsingHeaderState?> { null }
+
+/** Keeps the header it is in on show for as long as the caller is on the page: a selection's bar must never be out of sight. */
+@Composable
+internal fun PinHeader() {
+    val header = LocalHeader.current ?: return
+    androidx.compose.runtime.DisposableEffect(header) {
+        header.pins++
+        onDispose { header.pins-- }
+    }
+}
+
+/** Where a floating header is after a scroll: [offset] and [push] as in [CollapsingHeaderState], and how much of the scroll it [used]. */
+internal data class HeaderMove(val offset: Float, val push: Float, val used: Float)
+
+/**
+ * A floating header before the list has had [scroll] (up is positive). Down: the list is let up into the header's
+ * space, which uses the scroll up, and what is in the header slides away with it. Up: the scroll is left to the
+ * list, and what is in the header slides back in over it if it [returns].
+ */
+internal fun headerScroll(offset: Float, push: Float, height: Float, scroll: Float, returns: Boolean = true): HeaderMove =
+    if (scroll < 0f) {
+        val pushed = (push + scroll).coerceAtLeast(-height)
+        HeaderMove((offset + scroll).coerceAtLeast(-height), pushed, pushed - push)
+    } else {
+        HeaderMove(if (returns) (offset + scroll).coerceAtMost(0f) else offset, push, 0f)
+    }
+
+/** A floating header after the list could not use [left] of a scroll up: it is at its top, and gets its space back. */
+internal fun headerSettle(offset: Float, push: Float, left: Float): HeaderMove {
+    val pushed = (push + left).coerceAtMost(0f)
+    return HeaderMove(maxOf(offset, pushed), pushed, pushed - push)
 }
 
 @Composable
@@ -321,7 +432,7 @@ internal fun rememberCollapsingHeader(): CollapsingHeaderState = remember { Coll
 /**
  * Lays out [content] with the part pushed away cut off, so the list below rises into the space. Where pages reach the
  * top of the window ([LocalPageTop]), the page's header also keeps the room the bars there need, above its content,
- * and that room slides away and comes back with it.
+ * and floats back over the list on a scroll up (see [CollapsingHeaderState]).
  */
 @Composable
 internal fun CollapsingHeader(
@@ -331,25 +442,76 @@ internal fun CollapsingHeader(
     inside: Boolean = false,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    androidx.compose.runtime.LaunchedEffect(resetKey) { state.offset = 0f }
     val top = LocalPageTop.current
+    state.floats = top != null
+    // With the page's bar on the tabs' line there is nothing in the header that has to be within reach mid-list.
+    state.returns = LocalTopLine.current == null
+    // A new page, or the section's button tapped again: whole again.
+    androidx.compose.runtime.LaunchedEffect(resetKey, top?.opens) { state.open() }
     val me = remember { Any() }
     if (top != null) androidx.compose.runtime.DisposableEffect(top) {
         top.join(me, inside)
         onDispose { top.leave(me) }
     }
+    val veil = LocalLibraryTheme.current.background
     androidx.compose.foundation.layout.Column(
-        Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
-            val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
-            // Read while laying out, so the room is there in the very frame the header appears.
-            val room = if (top != null && top.leads(me)) top.inset.coerceAtLeast(0) else 0
-            val height = placeable.height + room
-            state.height = height.toFloat()
-            val shown = (height + state.offset).toInt().coerceIn(0, height)
-            layout(placeable.width, shown) { placeable.place(0, room + state.offset.toInt()) }
-        },
-        content = content,
+        Modifier.fillMaxWidth()
+            // Floating, it is drawn over the list below it and reaches out of its own (shrunk) box; else it is cut to it.
+            .then(if (top != null) Modifier.zIndex(1f) else Modifier.clipToBounds())
+            .then(
+                if (top == null) Modifier else Modifier.drawWithContent {
+                    val whole = state.height
+                    val room = if (top.leads(me)) top.inset.coerceAtLeast(0).toFloat() else 0f
+                    // What has slid back in lies over the list, below the space the list has not been let into.
+                    val span = headerFloat(if (state.pins > 0) 0f else state.offset, state.push, whole, room)
+                    // (Videos says how much of its banner is under the bars: on the banner they need nothing behind them.)
+                    val strength = top.shade().coerceIn(0f, 1f)
+                    if (span != null && strength > 0f) {
+                        // Behind it the page's own colour, so its words never lie on the list's: from the top of the
+                        // page, thinning out below it, and as wide as the page whatever margins the header stands in.
+                        val foot = span.endInclusive
+                        val tail = 28.dp.toPx()
+                        val wide = 64.dp.toPx()
+                        drawRect(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                0f to veil.copy(alpha = 0.9f), foot / (foot + tail) to veil.copy(alpha = 0.8f), 1f to veil.copy(alpha = 0f),
+                                startY = 0f, endY = foot + tail,
+                            ),
+                            androidx.compose.ui.geometry.Offset(-wide, 0f), androidx.compose.ui.geometry.Size(size.width + wide * 2, foot + tail), alpha = strength,
+                        )
+                    }
+                    // It slides out from under the bars' room, and is cut off there.
+                    clipRect(left = 0f, top = room, right = size.width, bottom = Float.MAX_VALUE / 4) { this@drawWithContent.drawContent() }
+                },
+            )
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
+                // Read while laying out, so the room is there in the very frame the header appears.
+                val room = if (top != null && top.leads(me)) top.inset.coerceAtLeast(0) else 0
+                val height = placeable.height + room
+                state.height = height.toFloat()
+                if (top == null) {
+                    val shown = (height + state.offset).toInt().coerceIn(0, height)
+                    layout(placeable.width, shown) { placeable.place(0, room + state.offset.toInt()) }
+                } else {
+                    // Its box is the space the list has not been let into; what is in it slides by itself, fading as it goes.
+                    val kept = (height + state.push).toInt().coerceIn(0, height)
+                    val slid = if (state.pins > 0) 0 else state.offset.toInt()
+                    layout(placeable.width, kept) { placeable.place(0, room + slid) }
+                }
+            },
+        content = { androidx.compose.runtime.CompositionLocalProvider(LocalHeader provides state) { content() } },
     )
+}
+
+/**
+ * Where a floating header's content lies over the list, top to bottom in the header's own measure: from the foot of
+ * the space the list has not been let into (never above the bars' [room]) to the content's foot. Null when none of it does.
+ */
+internal fun headerFloat(offset: Float, push: Float, height: Float, room: Float): ClosedFloatingPointRange<Float>? {
+    val from = maxOf(room, height + push)
+    val to = height + offset
+    return if (to > from + 0.5f) from..to else null
 }
 
 

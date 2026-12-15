@@ -104,8 +104,15 @@ fun FastScrollBox(
     }
 
     // Drive the list from the drag position; the latest target wins.
+    val pageTop = LocalPageTop.current
     LaunchedEffect(state) {
-        snapshotFlow { target }.collectLatest { index -> if (index >= 0) state.scrollToItem(index) }
+        snapshotFlow { target }.collectLatest { index ->
+            if (index >= 0) {
+                state.scrollToItem(index)
+                // Dragged to the very top: the page's header opens with it (a jump tells the header nothing by itself).
+                if (index == 0) pageTop?.let { it.opens++ }
+            }
+        }
     }
 
     // The thumb shows while the list moves or is being dragged, then fades away.

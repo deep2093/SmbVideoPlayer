@@ -37,12 +37,6 @@ class VideosBannerModelTest {
         assertEquals(".hidden", bannerTitleOf(".hidden"))
     }
 
-    @Test fun shuffleKeepsOneOrderForADayThenChanges() {
-        val morning = 1_800_000_000_000L
-        assertEquals(bannerSeed(morning), bannerSeed(morning + 60 * 60 * 1000L))
-        assertNotEquals(bannerSeed(morning), bannerSeed(morning + 26 * 60 * 60 * 1000L))
-        assertTrue(bannerSeed(morning) > 0)
-    }
 
     @Test fun theDetailsLineLeavesOutWhatIsNotKnown() {
         assertEquals(listOf("2021", "Sample Studio", "1h 52m"), bannerDetails("2021", "Sample Studio", 6_720_000L))

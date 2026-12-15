@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.ui
 
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.res.stringResource
 import com.deepak.videolibrary.R
 
@@ -114,13 +115,45 @@ fun VideosScreen(
     val bannerShown = banner.on && group == null && matchFolder == null && query.isEmpty() && !searchExpanded
     // What the loaded videos were asked for: another library or other settings must never show the last one's videos.
     val bannerSource = library to banner
-    val bannerDay = bannerSeed(System.currentTimeMillis())
-    val bannerLoad by androidx.compose.runtime.produceState<Pair<Any?, List<VideoEntity>>>(null to emptyList(), bannerSource, bannerDay, bannerShown, total) {
-        if (!bannerShown) return@produceState
+    val shuffled = banner.order == BannerOrder.SHUFFLE
+    // Shuffle: a new order each time Videos opens (and for other folders or another library), gone through a
+    // handful at a time. [0] is the order's seed, [1] the handful it has come to.
+    val shuffle = remember(bannerSource) { longArrayOf(newBannerShuffle(), 0L) }
+    // One load at a time: a scan's reload and the banner's next handful must not cross.
+    val bannerGate = remember { kotlinx.coroutines.sync.Mutex() }
+    var bannerLoad by remember { mutableStateOf<Pair<Any?, List<VideoEntity>>>(null to emptyList()) }
+    val bannerSourceNow by androidx.compose.runtime.rememberUpdatedState(bannerSource)
+    androidx.compose.runtime.LaunchedEffect(bannerSource, bannerShown, total) {
+        if (!bannerShown) return@LaunchedEffect
         // The same banner asked again because a scan counted more videos in: wait until the count settles.
-        if (value.first == bannerSource) kotlinx.coroutines.delay(600)
-        value = bannerSource to vm.bannerVideos(banner.folders, banner.order == BannerOrder.SHUFFLE, bannerDay)
+        if (bannerLoad.first == bannerSource) kotlinx.coroutines.delay(600)
+        bannerGate.withLock {
+            var found = vm.bannerVideos(banner.folders, shuffled, shuffle[0], skip = shuffle[1].toInt() * BANNER_LIMIT)
+            if (found.isEmpty() && shuffle[1] > 0L) {
+                // Fewer videos than there were (a scan, a folder taken away): from the start of the order.
+                shuffle[1] = 0L
+                found = vm.bannerVideos(banner.folders, shuffled, shuffle[0])
+            }
+            bannerLoad = bannerSource to found
+        }
     }
+    val nextHandful: (suspend () -> Unit)? = if (!shuffled) null else ({
+        val source = bannerSource
+        bannerGate.withLock {
+            if (source != bannerSourceNow) return@withLock
+            var next = vm.bannerVideos(banner.folders, true, shuffle[0], skip = (shuffle[1].toInt() + 1) * BANNER_LIMIT)
+            if (source != bannerSourceNow) return@withLock
+            if (next.isEmpty()) {
+                // Every video has had its turn: a new order, from its start.
+                shuffle[0] = newBannerShuffle()
+                shuffle[1] = 0L
+                next = vm.bannerVideos(banner.folders, true, shuffle[0])
+            } else {
+                shuffle[1]++
+            }
+            if (next.isNotEmpty() && source == bannerSourceNow) bannerLoad = source to next
+        }
+    })
     // Kept while you are in a folder or a search, so coming back does not push the page down a moment later.
     val bannerVideos = if (bannerShown && bannerLoad.first == bannerSource) bannerLoad.second else emptyList()
     // Scroll to top only when the filter changes while visible; returning from the player or
@@ -159,10 +192,16 @@ fun VideosScreen(
     // Over the picture the top bar's words and buttons are white, in every theme; off it they are the page's own.
     val overBanner by remember { androidx.compose.runtime.derivedStateOf { bannerPresence() > 0.5f } }
     val pageInk = androidx.compose.material3.LocalContentColor.current
-    val headerInk by androidx.compose.animation.animateColorAsState(if (overBanner) androidx.compose.ui.graphics.Color.White else pageInk, label = "top bar ink")
+    // (A light look's banner is light at its top, and keeps the page's dark ink.)
+    val lightBanner = LocalLibraryTheme.current.light
+    val headerInk by androidx.compose.animation.animateColorAsState(if (overBanner && !lightBanner) androidx.compose.ui.graphics.Color.White else pageInk, label = "top bar ink")
     // The banner's picture is its own shade under the status bar.
     // Asked through the newest of it: the same page shows another list when a folder is opened or left.
     val presenceNow by androidx.compose.runtime.rememberUpdatedState(bannerPresence)
+    // With the banner the bar lies over the list and takes no room from it, so no scrolling is used up on it.
+    header.overlaid = bleed
+    // The section's button tapped again: the list goes to its top (AppRoot), and the header opens with it.
+    OnScrollTopRequest(vm) {}
     if (top != null) androidx.compose.runtime.DisposableEffect(top) {
         top.shade = { 1f - presenceNow() }
         onDispose { top.shade = { 1f } }
@@ -230,7 +269,8 @@ fun VideosScreen(
             state = gridState,
             // Once the banner has gone up past the top bar, the list is cut off under the bar, as it is without a banner.
             modifier = Modifier.fillMaxSize().then(
-                if (bleed) {
+                // (Where pages reach the top of the window the list keeps the whole screen: nothing is cut off.)
+                if (bleed && top == null) {
                     Modifier.drawWithContent {
                         val top = pageClipTop(bannerPresence(), header.height + header.offset + riseNow)
                         if (top <= 0f) drawContent() else clipRect(top = top) { this@drawWithContent.drawContent() }
@@ -265,7 +305,7 @@ fun VideosScreen(
                 if (bannerVideos.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = BANNER_KEY, contentType = "banner") {
                         VideosBanner(
-                            vm, bannerVideos, showText = banner.text, bleed = true, large = banner.large,
+                            vm, bannerVideos, showText = banner.text, bleed = true, large = banner.large, onRound = nextHandful,
                             rise = with(androidx.compose.ui.platform.LocalDensity.current) { under.toDp() },
                             // Out to the screen's edges, and fading as its last stretch goes under the top bar.
                             modifier = Modifier.bleedOut(PAGE_MARGIN).graphicsLayer { alpha = bannerPresence() },
@@ -631,6 +671,7 @@ internal fun LibraryDisplayMenu(vm: LibraryViewModel) {
  */
 @Composable
 private fun VideoSelectionHeader(vm: LibraryViewModel, modifier: Modifier = Modifier) {
+    PinHeader()
     var confirmDelete by remember { mutableStateOf(false) }
     var bulk by remember { mutableStateOf<String?>(null) }
     val artworkOn = rememberArtworkEnabled(vm)
@@ -749,6 +790,7 @@ internal const val CONTINUE_SCOPE = "continue"
 /** While Continue watching items are selected: Select all (that row only) and Remove from Continue watching. */
 @Composable
 private fun ContinueSelectionHeader(vm: LibraryViewModel, total: Int, modifier: Modifier = Modifier) {
+    PinHeader()
     val count = vm.selectedPaths.size
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         IconButton(onClick = vm::clearSelection) { Icon(Icons.Filled.Close, contentDescription = "Done") }

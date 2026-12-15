@@ -69,8 +69,13 @@ internal fun bannerTitleOf(fileName: String): String {
     return stem.replace('.', ' ').replace('_', ' ').replace(Regex("\\s+"), " ").trim().ifEmpty { fileName }
 }
 
-/** Shuffle's seed: the same all day, another one tomorrow, so the banner is fresh each day and steady within it. */
-internal fun bannerSeed(nowMillis: Long): Long = nowMillis / (24L * 60 * 60 * 1000) + 1
+/**
+ * Shuffle (owner, 2026-12-16: "it should shuffle between whole selected folders not just few videos"; it used to be
+ * the same five all day). Each time Videos opens the ticked folders' videos are put in a new order, and the banner
+ * goes through that order a handful at a time: the next handful each time it has shown the last of one. At the end
+ * of the order it makes a new one.
+ */
+internal fun newBannerShuffle(): Long = kotlin.random.Random.nextLong(1, 1_000_000)
 
 /** The line under the title: year, studio and length, each only when known. */
 internal fun bannerDetails(year: String?, studio: String?, durationMs: Long): List<String> = listOfNotNull(

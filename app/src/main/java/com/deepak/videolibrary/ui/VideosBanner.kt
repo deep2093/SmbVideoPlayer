@@ -130,9 +130,18 @@ internal fun VideosBanner(
     large: Boolean = false,
     /** Whether it turns to the next video by itself; null: as this phone is set (see [bannerTurnsByItself]). */
     turns: Boolean? = null,
+    /** Shuffle: asked for the next handful of videos when the banner has shown the last of these. */
+    onRound: (suspend () -> Unit)? = null,
     onPlay: (VideoEntity) -> Unit,
 ) {
     if (videos.isEmpty()) return
+    val roundNow by androidx.compose.runtime.rememberUpdatedState(onRound)
+    // On the page in a light look the banner is light, as the mockup's Liquid Day has it (owner, 2026-12-16: "on white
+    // themes at the bottom of banner there is white fade which doesnt blending"): the picture melts into the light
+    // page at its head and foot, and the words are the page's dark ink. Elsewhere it is the dark it always was.
+    val theme = LocalLibraryTheme.current
+    val onLight = bleed && theme.light
+    val base = if (onLight) theme.background else BannerBase
     val pager = rememberPagerState { videos.size }
     val scope = rememberCoroutineScope()
     // The video whose round button has split into its actions (Cinema Glass), if any. Turning the banner, the back
@@ -169,8 +178,16 @@ internal fun VideosBanner(
                     if (next < videos.size) {
                         pager.animateScrollToPage(next, animationSpec = tween(BANNER_SLIDE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                     } else {
-                        // Back to the first through a short fade, not a run back across every picture.
+                        // Back to the first through a short fade, not a run back across every picture. With
+                        // Shuffle the first is then the first of the next handful.
                         wrapFade.animateTo(0f, tween(220))
+                        try {
+                            roundNow?.invoke()
+                        } catch (stopped: kotlinx.coroutines.CancellationException) {
+                            throw stopped
+                        } catch (failed: Exception) {
+                            // The next handful could not be read: these videos go round again.
+                        }
                         pager.scrollToPage(0)
                         wrapFade.animateTo(1f, tween(320))
                     }
@@ -202,16 +219,20 @@ internal fun VideosBanner(
         val aside = wide && bleed
         Box(
             Modifier.fillMaxWidth().height(height)
-                .then(if (bleed) Modifier else Modifier.clip(MaterialTheme.shapes.large).background(BannerBase))
+                .then(if (bleed) Modifier else Modifier.clip(MaterialTheme.shapes.large).background(base))
                 .testTag(BANNER_TAG),
         ) {
             // The picture and its shades. On the page they fade out together at the foot, into whatever the page is.
-            Box(Modifier.fillMaxSize().then(if (bleed) Modifier.fadeOut(BannerFoot, BANNER_PICTURE_TAG).background(BannerBase) else Modifier)) {
+            Box(Modifier.fillMaxSize().then(if (bleed) Modifier.fadeOut(if (onLight) BannerFootOnLight else BannerFoot, BANNER_PICTURE_TAG).background(base) else Modifier)) {
                 HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { alpha = wrapFade.value }, key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page], aside) }
                 // No glass on the picture itself: only a shade at the top and a deeper one under the words.
                 Box(
                     Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
+                        if (onLight) Brush.verticalGradient(
+                            // Light at the head for the dark words of the bars, and lighter and lighter down to the foot.
+                            0f to base.copy(alpha = 0.82f), 0.24f to base.copy(alpha = 0f), 0.42f to base.copy(alpha = 0f),
+                            0.62f to base.copy(alpha = 0.5f), 0.8f to base.copy(alpha = 0.86f), 1f to base,
+                        ) else Brush.verticalGradient(
                             // Deeper at the top when the top bar's white words lie on it.
                             0f to Color(if (bleed) 0xA609060F else 0x5509060F), 0.25f to Color.Transparent, 0.45f to Color.Transparent,
                             0.62f to BannerBase.copy(alpha = 0.22f), 0.80f to BannerBase.copy(alpha = 0.62f), 1f to BannerBase.copy(alpha = 0.94f),
@@ -235,7 +256,7 @@ internal fun VideosBanner(
                     label = "banner words",
                 ) { video ->
                     BannerCopy(
-                        vm, video, showText, wide,
+                        vm, video, showText, wide, onLight,
                         dropsOpen = dropsOpenFor == video.relativePath,
                         onDropsOpen = { open -> dropsOpenFor = if (open) video.relativePath else null },
                         onPlay = onPlay,
@@ -290,6 +311,9 @@ internal const val BANNER_PICTURE_TAG = "videos banner picture"
 /** How much of a tablet banner's width its picture takes. */
 private const val BANNER_ASIDE = 0.8f
 
+/** In a light look: the same, begun a little higher, so the foot is all page where the buttons and dots are. */
+private val BannerFootOnLight = Brush.verticalGradient(0f to Color.Black, 0.7f to Color.Black, 0.86f to Color.Black.copy(alpha = 0.4f), 1f to Color.Transparent)
+
 /** The banner's foot on the page: whole down to four fifths, then fading away to nothing at its lower edge. */
 private val BannerFoot = Brush.verticalGradient(0f to Color.Black, 0.78f to Color.Black, 0.9f to Color.Black.copy(alpha = 0.46f), 1f to Color.Transparent)
 
@@ -327,6 +351,8 @@ private fun BannerCopy(
     video: VideoEntity,
     showText: Boolean,
     wide: Boolean,
+    /** On a light banner: dark words, a dark Play button. */
+    onLight: Boolean,
     dropsOpen: Boolean,
     onDropsOpen: (Boolean) -> Unit,
     onPlay: (VideoEntity) -> Unit,
@@ -359,24 +385,26 @@ private fun BannerCopy(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (showText) {
-            BannerTitle(info.title.uppercase(), wide, Modifier.fillMaxWidth(if (wide) 0.6f else 1f))
+            BannerTitle(info.title.uppercase(), wide, Modifier.fillMaxWidth(if (wide) 0.6f else 1f), onLight)
             val details = bannerDetails(info.year, info.studio, length)
             if (details.isNotEmpty()) {
-                Text(details.joinToString("  ·  "), color = Color.White.copy(alpha = 0.86f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Text(details.joinToString("  ·  "), color = (if (onLight) PlayInk else Color.White).copy(alpha = 0.86f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            // The one filled button: white with dark words on any picture, in every theme.
+            // The one filled button: white with dark words on a picture; on a light banner the other way round.
+            val playFill = if (onLight) PlayInk else Color.White
+            val playWords = if (onLight) Color.White else PlayInk
             Row(
-                Modifier.height(52.dp).graphicsLayer { alpha = playShown }.liquidPress(liquid).clip(CircleShape).background(Color.White)
+                Modifier.height(52.dp).graphicsLayer { alpha = playShown }.liquidPress(liquid).clip(CircleShape).background(playFill)
                     .clickable(enabled = !playHidden, role = Role.Button) { haptics.tap(); onPlay(video) }
                     .semantics { contentDescription = "$verb ${info.title}" }
                     .padding(start = 22.dp, end = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = PlayInk, modifier = Modifier.size(24.dp))
-                Text(verb, color = PlayInk, style = MaterialTheme.typography.titleMedium)
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = playWords, modifier = Modifier.size(24.dp))
+                Text(verb, color = playWords, style = MaterialTheme.typography.titleMedium)
             }
             // Everything else you can do with the video, in its usual menu.
             Box {
@@ -393,10 +421,11 @@ private fun BannerCopy(
                         ),
                         label = "More options for ${info.title}",
                         towardEnd = wide,
+                        onLight = onLight,
                     )
                 } else {
                     Box(
-                        Modifier.size(52.dp).clip(CircleShape).background(Color(0x5966646F))
+                        Modifier.size(52.dp).clip(CircleShape).background(if (onLight) DropBodyOnLight else Color(0x5966646F))
                             .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                             .clickable(role = Role.Button) { haptics.tap(); menuOpen = true }
                             .semantics { contentDescription = "More options for ${info.title}" },
@@ -422,12 +451,13 @@ private fun BannerCopy(
  * lines. Sized by measuring, once for a title and a width, so a long file name gets smaller letters and not a cut end.
  */
 @Composable
-private fun BannerTitle(title: String, wide: Boolean, modifier: Modifier = Modifier) {
+private fun BannerTitle(title: String, wide: Boolean, modifier: Modifier = Modifier, onLight: Boolean = false) {
     val measurer = rememberTextMeasurer()
     val style = TextStyle(
-        color = Color.White, fontFamily = BannerLettering, fontWeight = FontWeight.Bold, letterSpacing = 0.15.em,
+        color = if (onLight) PlayInk else Color.White, fontFamily = BannerLettering, fontWeight = FontWeight.Bold, letterSpacing = 0.15.em,
         lineHeight = 1.12.em, textAlign = if (wide) TextAlign.Start else TextAlign.Center,
-        shadow = Shadow(Color(0x73000000), Offset(0f, 2f), blurRadius = 16f),
+        // A soft dark under white letters, a soft light under dark ones: either way they stand off the picture.
+        shadow = Shadow(if (onLight) Color(0xB3FFFFFF) else Color(0x73000000), Offset(0f, 2f), blurRadius = 16f),
     )
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth

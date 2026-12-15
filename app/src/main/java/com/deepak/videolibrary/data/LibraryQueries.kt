@@ -87,7 +87,7 @@ object LibraryQueries {
      * from the seed, wrapped round a prime: each multiplier puts the numbers in another order, small numbers too, so
      * another day brings other videos without reading every row into memory.
      */
-    fun featured(s: LibraryScope, shuffleSeed: Long?, limit: Int): SimpleSQLiteQuery {
+    fun featured(s: LibraryScope, shuffleSeed: Long?, limit: Int, skip: Int = 0): SimpleSQLiteQuery {
         val (w, args) = where(s)
         val order = if (shuffleSeed == null) {
             "v.addedAt DESC"
@@ -96,7 +96,9 @@ object LibraryQueries {
             "(v.id * ?) % 10007"
         }
         args.add(limit)
-        return SimpleSQLiteQuery("SELECT v.* FROM videos v WHERE $w ORDER BY $order, v.relativePath LIMIT ?", args.toTypedArray())
+        // [skip]: the handfuls after the first of one seed's order, so a banner can go through every video in turn.
+        args.add(skip)
+        return SimpleSQLiteQuery("SELECT v.* FROM videos v WHERE $w ORDER BY $order, v.relativePath LIMIT ? OFFSET ?", args.toTypedArray())
     }
 
     fun videos(s: LibraryScope): SimpleSQLiteQuery {

@@ -95,6 +95,24 @@ class VideosBannerTest {
         assertTrue("shuffle shows different videos on different days", days.toSet().size > 1)
     }
 
+    /** Owner, 2026-12-16: "it should shuffle between whole selected folders not just few videos". */
+    @Test fun shuffleGoesThroughEveryVideoOfTheTickedFoldersAHandfulAtATime() = runBlocking {
+        for (n in 1..12) add("Films/Set$n/Film$n.mp4", n.toLong())
+        add("Other/Not.mp4", 99)
+        val first = vm.bannerVideos(setOf("Films"), shuffle = true, seed = 4711)
+        val second = vm.bannerVideos(setOf("Films"), shuffle = true, seed = 4711, skip = 5)
+        val third = vm.bannerVideos(setOf("Films"), shuffle = true, seed = 4711, skip = 10)
+        assertEquals(listOf(5, 5, 2), listOf(first.size, second.size, third.size))
+        val all = (first + second + third).map { it.relativePath }
+        assertEquals("every video once before any comes again", 12, all.toSet().size)
+        assertTrue(all.all { it.startsWith("Films/") })
+        // Past the end there is nothing: the banner then starts a new order.
+        assertTrue(vm.bannerVideos(setOf("Films"), shuffle = true, seed = 4711, skip = 15).isEmpty())
+        // Another opening, another order.
+        val orders = (1L..8L).map { seed -> vm.bannerVideos(setOf("Films"), shuffle = true, seed = seed).map { it.relativePath } }
+        assertTrue(orders.toSet().size > 1)
+    }
+
     @Test fun theBannerNamesTheVideoAndPlaysIt() {
         val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3), add("Films/A/Another One.mp4", 2)) }
         var played: VideoEntity? = null

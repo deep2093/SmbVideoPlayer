@@ -57,6 +57,7 @@ internal class DropAction(val icon: ImageVector, val label: String, val onClick:
 /** The glass the drops are made of: the banner's own round-button grey, and its fine light rim. */
 private val DropBody = Color(0x5966646F)
 private val DropRim = Color.White.copy(alpha = 0.28f)
+internal val DropBodyOnLight = Color(0xB32C2C34)
 
 /** How far from the main button's middle drop [index] (0 is the nearest) has got: each a [step] further when open. */
 internal fun dropDistance(index: Int, step: Float, progress: Float): Float = (index + 1) * step * progress
@@ -94,6 +95,8 @@ internal fun LiquidDrops(
     modifier: Modifier = Modifier,
     size: Dp = 52.dp,
     gap: Dp = 12.dp,
+    /** On a light banner: a darker glass, so the white symbols read on it. */
+    onLight: Boolean = false,
 ) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(open) {
@@ -114,7 +117,11 @@ internal fun LiquidDrops(
     val marginPx = (blurPx * 2.5f).roundToInt()
     val reachPx = (actions.size * stepPx * 1.12f).roundToInt()
     // "Clear glass": the drops are their rims, with a trace of a body.
-    val body = if (LocalLibraryTheme.current.clear) DropBody.copy(alpha = 0.14f) else DropBody
+    val body = when {
+        onLight -> DropBodyOnLight
+        LocalLibraryTheme.current.clear -> DropBody.copy(alpha = 0.14f)
+        else -> DropBody
+    }
     // Made once: the same join serves every frame of the movement.
     val join = remember(blurPx, body) { if (Build.VERSION.SDK_INT >= 31) dropJoin(blurPx, body) else null }
 

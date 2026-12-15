@@ -31,6 +31,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
@@ -88,10 +91,106 @@ class FullScreenScrollTest {
         rule.onNodeWithTag("list").performTouchInput { swipeUp(startY = bottom * 0.8f, endY = top) }
         rule.waitForIdle()
         assertEquals(page.top, bounds("list").top, 1f)
-        // Any scroll back up brings both back.
-        rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = centerY, endY = bottom) }
+        // A scroll back up brings the bar back in over the list, which keeps the whole screen (owner: "when scrolling
+        // up its still creating border where top bar is").
+        rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = centerY, endY = centerY + 220f) }
         rule.waitForIdle()
         assertEquals(page.top + 90f, bounds("bar").top, 1f)
+        assertEquals(page.top, bounds("list").top, 1f)
+        // Back at the top of the list the bar has its own place again, and the list starts under it.
+        repeat(4) { rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = top + 10f, endY = bottom) } }
+        rule.waitForIdle()
+        assertEquals(page.top + 90f, bounds("bar").top, 1f)
+        assertEquals(bounds("bar").bottom, bounds("list").top, 1f)
+    }
+
+    /** With the page's bar on the tabs' line, what is left in a header stays away until the top; a selection's bar does not. */
+    @Test fun withATabLineNothingComesBackOverTheListBeforeItsTopButASelectionsBarStaysOnShow() {
+        var selecting by mutableStateOf(false)
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.deepak.videolibrary.ui.LocalTopLine provides androidx.compose.runtime.remember { com.deepak.videolibrary.ui.TopLineSeat(com.deepak.videolibrary.ui.TopLine(), 2) },
+            ) {
+                PageTopSlot(90, Modifier.fillMaxSize().testTag("page")) {
+                    val header = rememberCollapsingHeader()
+                    Column(Modifier.fillMaxSize().nestedScroll(header.connection)) {
+                        CollapsingHeader(header, resetKey = Unit) {
+                            if (selecting) com.deepak.videolibrary.ui.PinHeader()
+                            Box(Modifier.fillMaxWidth().height(56.dp).testTag("bar"))
+                        }
+                        LazyColumn(Modifier.fillMaxSize().testTag("list")) {
+                            items(60) { Box(Modifier.fillMaxWidth().height(80.dp)) { Text("row $it") } }
+                        }
+                    }
+                }
+            }
+        }
+        val page = bounds("page")
+        rule.onNodeWithTag("list").performTouchInput { swipeUp(startY = bottom * 0.8f, endY = top) }
+        rule.waitForIdle()
+        assertEquals(page.top, bounds("list").top, 1f)
+        // A scroll up in the middle of the list: the list keeps the whole screen and nothing lies over it.
+        rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = centerY, endY = centerY + 220f) }
+        rule.waitForIdle()
+        assertEquals(page.top, bounds("list").top, 1f)
+        assertTrue("what is in the header is still out of sight", bounds("bar").bottom <= page.top + 1f)
+        // A selection begun there has its bar on show at once, below the bars' room.
+        selecting = true
+        rule.waitForIdle()
+        assertEquals(page.top + 90f, bounds("bar").top, 1f)
+        assertEquals(page.top, bounds("list").top, 1f)
+        selecting = false
+        rule.waitForIdle()
+        // At the top of the list the header has its place again.
+        repeat(4) { rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = top + 10f, endY = bottom) } }
+        rule.waitForIdle()
+        assertEquals(page.top + 90f, bounds("bar").top, 1f)
+        assertEquals(bounds("bar").bottom, bounds("list").top, 1f)
+    }
+
+    /** Owner, 2026-12-16: "search bar and three dot menu should be at top right corner". */
+    @Test fun whereThereIsATabLineThePagesBarGoesOnItTitleAtTheStartAndButtonsAtTheEnd() {
+        val line = com.deepak.videolibrary.ui.TopLine()
+        var searching by mutableStateOf(false)
+        var query by mutableStateOf("")
+        rule.setContent {
+            Column(Modifier.fillMaxSize()) {
+                androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().height(56.dp)) {
+                    Box(Modifier.weight(1f).testTag("start")) { line.bar(2)?.start?.invoke() }
+                    Box(Modifier.size(120.dp, 56.dp))
+                    Box(Modifier.weight(1f).testTag("end"), contentAlignment = Alignment.CenterEnd) { line.bar(2)?.end?.invoke() }
+                }
+                androidx.compose.runtime.CompositionLocalProvider(com.deepak.videolibrary.ui.LocalTopLine provides androidx.compose.runtime.remember { com.deepak.videolibrary.ui.TopLineSeat(line, 2) }) {
+                    Box(Modifier.testTag("place")) {
+                        com.deepak.videolibrary.ui.SearchableTopBar("Videos", searching, { searching = it }, query, { query = it }, "Search videos")
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        fun within(outer: Rect, inner: Rect) = inner.left >= outer.left - 1f && inner.right <= outer.right + 1f
+        // Nothing of it is left where the page has it.
+        assertEquals(0f, bounds("place").height, 0.5f)
+        val title = rule.onNodeWithText("Videos").fetchSemanticsNode().boundsInRoot
+        val search = rule.onNodeWithContentDescription("Search").fetchSemanticsNode().boundsInRoot
+        assertTrue("the title before the tabs", within(bounds("start"), title))
+        assertTrue("the buttons after them", within(bounds("end"), search))
+        assertTrue("at the far end", bounds("end").right - search.right < 48f)
+        // Searching: the field takes the title's end of the line.
+        rule.onNodeWithContentDescription("Search").performClick()
+        rule.waitForIdle()
+        val close = rule.onNodeWithContentDescription("Close search").fetchSemanticsNode().boundsInRoot
+        assertTrue(within(bounds("start"), close))
+        assertEquals(0f, bounds("place").height, 0.5f)
+    }
+
+    @Test fun whereThereIsNoTabLineThePagesBarStaysInItsPlace() {
+        rule.setContent {
+            Box(Modifier.testTag("place")) { com.deepak.videolibrary.ui.SearchableTopBar("Videos", false, {}, "", {}, "Search videos") }
+        }
+        assertTrue(bounds("place").height > 100f)
+        rule.onNodeWithText("Videos").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Search").assertIsDisplayed()
     }
 
     @Test fun aPageWithNoBarOfItsOwnStartsBelowTheBars() {

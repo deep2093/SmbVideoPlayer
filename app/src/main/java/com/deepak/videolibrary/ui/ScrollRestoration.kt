@@ -17,10 +17,13 @@ import androidx.compose.runtime.setValue
 @Composable
 internal fun ScrollToTopOnChange(key: Any?, state: LazyGridState) {
     var seen by remember { mutableStateOf(key) }
+    val pageTop = LocalPageTop.current
     LaunchedEffect(key) {
         if (seen != key) {
             seen = key
             state.scrollToItem(0)
+            // The page's header opens with it: a jump tells the header nothing by itself.
+            pageTop?.let { it.opens++ }
         }
     }
 }

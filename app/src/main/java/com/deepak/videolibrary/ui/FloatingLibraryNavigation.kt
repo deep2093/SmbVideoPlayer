@@ -171,6 +171,8 @@ private fun NavTab(
         label = "nav_lens",
     )
     val ink = when {
+        // Cinema Glass and Cinema Droplet: the chosen tab in the theme's blue, as on an iPhone (owner, 2026-12-16).
+        theme.liquid && isSelected -> theme.accent
         glass && isSelected -> theme.ink
         isSelected -> theme.accent
         glass -> theme.ink.copy(alpha = 0.82f)

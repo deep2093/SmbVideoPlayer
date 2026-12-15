@@ -703,6 +703,7 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
             val window = (view.context as? android.app.Activity)?.window
             if (window != null) {
                 androidx.core.view.WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = theme.light
+                darkStatusBarIcons = theme.light
                 // See-through themes show the phone wallpaper behind the app; the others keep a solid window. The
                 // window must also switch to a translucent surface: an opaque one with a clear background is never
                 // wiped between frames, which left trails of earlier screens and hid the wallpaper.
@@ -925,3 +926,11 @@ private fun ThemeSwatchRow(families: List<ThemeFamily>, selected: String, onSele
         }
     }
 }
+
+/**
+ * Whether the look showing wants dark status-bar icons (a light look); null before the first look is drawn. The
+ * activity sets it again when the opening screen goes: that screen puts back the bars it found when it leaves, which
+ * left white icons on a light page after every fresh start.
+ */
+@Volatile
+internal var darkStatusBarIcons: Boolean? = null

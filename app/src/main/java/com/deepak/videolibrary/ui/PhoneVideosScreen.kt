@@ -338,6 +338,7 @@ internal fun PhoneVideosScreen(
     Column(Modifier.fillMaxSize().padding(horizontal = PAGE_MARGIN).then(if (slides) Modifier.nestedScroll(header.connection) else Modifier)) {
         val topBar: @Composable () -> Unit = { HubTopBar {
             if (open != null && PhoneUi.selected.isNotEmpty()) {
+                PinHeader()
                 val picked = shownVideos.filter { it.uri in PhoneUi.selected }
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { PhoneUi.selected.clear() }) { Icon(Icons.Filled.Close, "Done") }

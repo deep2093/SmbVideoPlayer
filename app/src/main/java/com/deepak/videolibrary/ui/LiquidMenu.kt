@@ -237,7 +237,9 @@ internal fun LiquidMenuPanel(expanded: Boolean, onDismiss: () -> Unit, content: 
                         shape = shapeNow(size)
                         clip = true
                         alpha = liquidMenuAlpha(grow.value)
-                        shadowElevation = 8.dp.toPx()
+                        // A shadow lies under its panel too, and shows through one that is half see-through as a dark
+                        // smudge (owner, 2026-12-16: "weird shadow behind it"): "Clear glass" has its rim and no shadow.
+                        shadowElevation = if (clear) 0f else 8.dp.toPx()
                         ambientShadowColor = shadow
                         spotShadowColor = shadow
                     }

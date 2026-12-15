@@ -40,6 +40,9 @@ internal class PageTop(inset: Int) {
     /** How much of the top of the window the bars over it take, in pixels. */
     var inset by mutableIntStateOf(inset)
 
+    /** Counts each time the section's button is tapped again: the page scrolls to its top, and its header opens with it. */
+    var opens by mutableIntStateOf(0)
+
     /** How strong the shade under the status bar is, 0 to 1, read while drawing. The Videos banner takes it away. */
     var shade: () -> Float by mutableStateOf({ 1f })
 

@@ -1,5 +1,7 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -180,60 +182,85 @@ fun SearchableTopBar(
     navigation: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
+    val hubTitle = LocalHubTitle.current
+    val topBarEnd = LocalTopBarEnd.current
+    // The field in place of the title, with a back arrow that closes it.
+    val searchRow: @Composable () -> Unit = {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = {
+                onQueryChange("")
+                onSearchingChange(false)
+            }) { Icon(Icons.Filled.ArrowBack, contentDescription = "Close search") }
+            PillTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                label = placeholder,
+                modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                focusRequester = focus,
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+    }
+    // [wide]: the title takes all the room there is, pushing the buttons to the far end; else only what it needs.
+    val titlePart: @Composable RowScope.(Boolean) -> Unit = { wide ->
+        navigation?.invoke()
+        if (hubTitle != null) AppIconMark(modifier = Modifier.padding(end = 10.dp))
+        Text(
+            hubTitle ?: title,
+            style = if (hubTitle != null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = wide),
+        )
+    }
+    val buttonsPart: @Composable RowScope.() -> Unit = {
+        IconButton(onClick = { onSearchingChange(true) }) { Icon(Icons.Filled.Search, contentDescription = "Search") }
+        AdaptiveToolbarActions {
+            actions()
+            topBarEnd()
+        }
+    }
+    val turn: AnimatedContentTransitionScope<Boolean>.() -> ContentTransform = {
+        val direction = if (targetState) 1 else -1
+        (fadeIn(tween(200)) + slideInHorizontally(tween(240)) { direction * it / 8 }) togetherWith
+            (fadeOut(tween(120)) + slideOutHorizontally(tween(240)) { -direction * it / 8 })
+    }
+    // On the tab line (see TopLine.kt): the title before the tabs, the buttons after them; the search field takes
+    // the title's end. Nothing is drawn here then.
+    if (onTopLine(
+            start = {
+                AnimatedContent(targetState = searching, transitionSpec = turn, label = "search_top_line") { open ->
+                    if (open) searchRow()
+                    else Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { titlePart(false) }
+                }
+            },
+            end = { if (!searching) Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { buttonsPart() } },
+        )
+    ) return
     AnimatedContent(
         targetState = searching,
         modifier = modifier.fillMaxWidth(),
-        transitionSpec = {
-            val direction = if (targetState) 1 else -1
-            (fadeIn(tween(200)) + slideInHorizontally(tween(240)) { direction * it / 8 }) togetherWith
-                (fadeOut(tween(120)) + slideOutHorizontally(tween(240)) { -direction * it / 8 })
-        },
+        transitionSpec = turn,
         label = "search_top_bar",
     ) { open ->
         if (open) {
-            val focus = remember { FocusRequester() }
-            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = {
-                    onQueryChange("")
-                    onSearchingChange(false)
-                }) { Icon(Icons.Filled.ArrowBack, contentDescription = "Close search") }
-                PillTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    label = placeholder,
-                    modifier = Modifier.weight(1f),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    focusRequester = focus,
-                    trailingIcon = if (query.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                )
-                Spacer(Modifier.width(8.dp))
-            }
+            searchRow()
         } else {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                navigation?.invoke()
-                val hubTitle = LocalHubTitle.current
-                if (hubTitle != null) AppIconMark(modifier = Modifier.padding(end = 10.dp))
-                Text(
-                    hubTitle ?: title,
-                    style = if (hubTitle != null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = { onSearchingChange(true) }) { Icon(Icons.Filled.Search, contentDescription = "Search") }
-                AdaptiveToolbarActions {
-                    actions()
-                    LocalTopBarEnd.current()
-                }
+                titlePart(true)
+                buttonsPart()
             }
         }
     }

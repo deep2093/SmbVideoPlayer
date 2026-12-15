@@ -45,6 +45,76 @@ class FullScreenAndClearGlassTest {
         assertTrue(top.leads(second))
     }
 
+    @Test fun `scrolling down lets the list up into the header's space and scrolling up only floats the header back in`() {
+        // At the top of a list, a header 200 tall (bars' room and its own bar).
+        var at = headerScroll(offset = 0f, push = 0f, height = 200f, scroll = -60f)
+        assertEquals(HeaderMove(offset = -60f, push = -60f, used = -60f), at)
+        // More than is left: all of it away, and only what was left of it used.
+        at = headerScroll(at.offset, at.push, 200f, -500f)
+        assertEquals(HeaderMove(-200f, -200f, -140f), at)
+        // Up, in the middle of the list: the header floats back in, the list keeps the scroll and the whole screen.
+        at = headerScroll(at.offset, at.push, 200f, 80f)
+        assertEquals(HeaderMove(-120f, -200f, 0f), at)
+        at = headerScroll(at.offset, at.push, 200f, 500f)
+        assertEquals(HeaderMove(0f, -200f, 0f), at)
+        // Down again: it slides away again and nothing is used, the space is already the list's.
+        at = headerScroll(at.offset, at.push, 200f, -50f)
+        assertEquals(HeaderMove(-50f, -200f, 0f), at)
+        // The list reaches its top with scroll to spare: the space comes back, and the header with it.
+        at = headerSettle(at.offset, at.push, left = 30f)
+        assertEquals(HeaderMove(-50f, -170f, 30f), at)
+        at = headerSettle(at.offset, at.push, left = 400f)
+        assertEquals(HeaderMove(0f, 0f, 170f), at)
+        // With the page's bar on the tabs' line nothing slides back in before the top of the list.
+        assertEquals(HeaderMove(-200f, -200f, 0f), headerScroll(-200f, -200f, 200f, 80f, returns = false))
+        assertEquals(HeaderMove(-120f, -120f, 80f), headerSettle(-200f, -200f, left = 80f))
+        // What is in it never hides further than the space that has been given up.
+        val hidden = headerSettle(offset = -200f, push = -200f, left = 120f)
+        assertEquals(HeaderMove(-80f, -80f, 120f), hidden)
+    }
+
+    @Test fun `only what has floated back in over the list has the page's colour behind it`() {
+        // A header 228 tall: 172 of room for the bars and a bar of 56.
+        assertEquals(null, headerFloat(offset = 0f, push = 0f, height = 228f, room = 172f))
+        assertEquals("slid away with its space", null, headerFloat(-228f, -228f, 228f, 172f))
+        // The list has the whole screen and the bar is back: all of the bar, below the bars' room.
+        assertEquals(172f..228f, headerFloat(0f, -228f, 228f, 172f))
+        // Half way in: its lower half shows, from under the room.
+        assertEquals(172f..200f, headerFloat(-28f, -228f, 228f, 172f))
+        // Still wholly behind the bars' room: nothing to see yet.
+        assertEquals(null, headerFloat(-60f, -228f, 228f, 172f))
+        // The list has given back 30 of the space: that much of the bar is in its own place again.
+        assertEquals(198f..228f, headerFloat(0f, -30f, 228f, 172f))
+    }
+
+    @Test fun `pages put their bars on the tabs' line only with the tabs at the top and room at both ends`() {
+        // The owner's tablet, lying down and held upright.
+        assertTrue(topLineOn(tabsAtTop = true, fullTop = true, width = 1691.dp))
+        assertTrue(topLineOn(tabsAtTop = true, fullTop = true, width = 1056.dp))
+        assertTrue(topLineSide(1691.dp, dockWidth(namesBeside = true)) > 500.dp)
+        // Too narrow for a title and buttons beside the tabs; the tabs at the bottom; the other themes.
+        assertFalse(topLineOn(tabsAtTop = true, fullTop = true, width = 900.dp))
+        assertFalse(topLineOn(tabsAtTop = true, fullTop = true, width = 411.dp))
+        assertFalse(topLineOn(tabsAtTop = false, fullTop = true, width = 1691.dp))
+        assertFalse(topLineOn(tabsAtTop = true, fullTop = false, width = 1691.dp))
+        // The two ends and the tabs between them are the whole line.
+        val side = topLineSide(1691.dp, 560.dp)
+        assertEquals(1691f, (side * 2 + 560.dp + TOP_LINE_GAP * 2 + PAGE_MARGIN * 2).value, 0.01f)
+    }
+
+    @Test fun `a bar on the line is taken away only by the part of the page that put it there`() {
+        val line = TopLine()
+        val first = Any()
+        val second = Any()
+        line.put(2, TopLineBar(first, {}, {}))
+        line.put(2, TopLineBar(second, {}, {}))
+        line.drop(2, first)
+        assertSame("the newer bar stays", second, line.bar(2)?.owner)
+        line.drop(2, second)
+        assertEquals(null, line.bar(2))
+        assertEquals(null, line.bar(3))
+    }
+
     @Test fun `the bigger banner is about a fifth taller except on a screen too low for it`() {
         // The owner's tablet on its side, then a phone.
         assertEquals(1056 * 0.64f * BANNER_LARGE, bannerHeight(1691.dp, 1056.dp, bleed = true, rise = 90.dp, large = true).value, 0.5f)

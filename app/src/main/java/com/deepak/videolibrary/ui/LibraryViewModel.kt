@@ -451,13 +451,13 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
      * The Videos banner's videos (owner, 2026-12-15): from the ticked drive [folders], each with every folder beneath
      * it ("it should able to work with all subfolders"), the newest first, or a mix that holds for the day.
      */
-    internal suspend fun bannerVideos(folders: Set<String>, shuffle: Boolean, seed: Long): List<VideoEntity> = withContext(Dispatchers.IO) {
+    internal suspend fun bannerVideos(folders: Set<String>, shuffle: Boolean, seed: Long, skip: Int = 0): List<VideoEntity> = withContext(Dispatchers.IO) {
         if (folders.isEmpty()) return@withContext emptyList()
         val scope = com.deepak.videolibrary.data.LibraryScope(
             namespace.value,
             members = com.deepak.videolibrary.data.FolderMembers(folders.map { it.trim('/') }, emptyList()),
         )
-        services.db.libraryState().videoList(com.deepak.videolibrary.data.LibraryQueries.featured(scope, seed.takeIf { shuffle }, BANNER_LIMIT))
+        services.db.libraryState().videoList(com.deepak.videolibrary.data.LibraryQueries.featured(scope, seed.takeIf { shuffle }, BANNER_LIMIT, skip))
     }
 
     /** What the banner says about [video]: its matched scene's title, year and studio, else its file name as a title. */

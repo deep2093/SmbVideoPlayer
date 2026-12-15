@@ -122,7 +122,9 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
     }
     // The top bar, path line and count slide away while scrolling down and come back on any scroll up.
     val header = rememberCollapsingHeader()
-    Column(Modifier.fillMaxSize().padding(16.dp).nestedScroll(header.connection), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Where pages reach the top of the window the list runs right up to it; the header keeps the room there.
+    val topGap = if (LocalPageTop.current != null) 0.dp else 16.dp
+    Column(Modifier.fillMaxSize().padding(start = 16.dp, top = topGap, end = 16.dp, bottom = 16.dp).nestedScroll(header.connection), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         CollapsingHeader(header, resetKey = vm.explorerPath) {
         SearchableTopBar(
             title = stringResource(R.string.ui_file_explorer_700869d),
