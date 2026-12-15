@@ -212,7 +212,8 @@ class FullScreenScrollTest {
         rule.setContent {
             PageTopSlot(90, Modifier.fillMaxSize().testTag("page")) {
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                    androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
+                    // The panes take the room the page measured, as Settings' two panes do.
+                    androidx.compose.foundation.layout.Row(Modifier.size(maxWidth, maxHeight)) {
                         for (pane in listOf("left", "right")) {
                             PageTopSlot(com.deepak.videolibrary.ui.LocalPageTop.current?.inset ?: 0, Modifier.weight(1f).fillMaxSize()) {
                                 Column {
