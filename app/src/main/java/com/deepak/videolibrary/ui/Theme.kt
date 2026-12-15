@@ -482,14 +482,85 @@ internal fun glassLook(
     liquidTint: Float = LIQUID_TINT_DEFAULT,
     /** Cinema Glass's experiment "Clear glass". No other theme follows it. */
     clear: Boolean = false,
+    /** The other themes' Tint slider, for their Tinted style. Cinema Glass and Cinema Droplet have [liquidTint]. */
+    otherTint: Float = GLASS_LEVEL_DEFAULT,
+    /** The Clear slider, for the Clear style of whichever theme it is. */
+    clearLevel: Float = GLASS_LEVEL_DEFAULT,
 ): LibraryTheme = when {
     !glassOn -> look.copy(card = look.menu, surface = look.menu, glassTint = look.menu, reduceTransparency = true, panelFill = null)
-    look.liquid && clear -> clearGlass(look)
-    // Cinema Glass has a Tint slider where the others have Clear or Tinted, so their saved choice is not followed here.
+    look.liquid && clear -> clearGlass(look, clearLevel)
+    // Cinema Glass's Tinted style is its own film, as thick as its own Tint slider says.
     look.liquid -> liquidLook(look, liquidTint)
-    tinted -> look.copy(glassTint = look.glassFallback.copy(alpha = maxOf(0.9f, look.glassTint.alpha)), tinted = true)
-    else -> look
+    tinted -> tintedGlass(look, otherTint)
+    else -> clearerGlass(look, clearLevel)
 }
+
+/*
+ * Glass style and its two sliders, in every theme (owner, 2026-12-16: "Add this glass styles for both cinemas themes
+ * ... dont change there default look. Also add 2 new slider for all the themes one for tint and one for clear ...
+ * Tint slider only show when tint is slected and clear glass slider when clear glass selected").
+ *   Clear: the theme's see-through glass, with a Clear slider. At its middle the glass is as the theme was made;
+ *     further on it is clearer and blurs less, further back it blurs more.
+ *   Tinted: a film of the theme's own colour, with a Tint slider for how thick it is.
+ * Cinema Glass and Cinema Droplet as they were made are a tinted film, so with nothing chosen their style is Tinted
+ * and they look as they always did; their Clear is the clear glass that used to be the "Clear glass" switch.
+ */
+
+/** Where the Clear slider starts, and the other themes' Tint slider: the middle, with room both ways. */
+internal const val GLASS_LEVEL_DEFAULT = 0.5f
+
+/** The sliders' names in the "appearance" preferences: the other themes' Tint, and each kind's Clear. */
+internal const val GLASS_TINT_KEY = "glass_tint"
+internal const val GLASS_CLEAR_KEY = "glass_clear_level"
+internal const val CINEMA_CLEAR_LEVEL_KEY = "cinema_clear_level"
+
+/** How far a slider at [level] is from its middle towards its far end (0 at the middle or before it, 1 at the end). */
+private fun pastMiddle(level: Float): Float = ((level.coerceIn(0f, 1f) - GLASS_LEVEL_DEFAULT) / (1f - GLASS_LEVEL_DEFAULT)).coerceIn(0f, 1f)
+
+/** How far a slider at [level] has come from its near end towards its middle (0 at the end, 1 at the middle or past it). */
+private fun towardsMiddle(level: Float): Float = (level.coerceIn(0f, 1f) / GLASS_LEVEL_DEFAULT).coerceIn(0f, 1f)
+
+private fun between(from: Float, to: Float, part: Float): Float = from + (to - from) * part
+
+/**
+ * One of the other themes in its Tinted style: a thick frost of the theme's own colour at the Tint slider's middle (as
+ * Tinted always was), thinning to the theme's own clear glass at its start and solid at its end. A look with no glass
+ * has no film to thin or thicken, and keeps the frost it always had.
+ */
+private fun tintedGlass(look: LibraryTheme, tint: Float): LibraryTheme {
+    val frost = maxOf(0.9f, look.glassTint.alpha)
+    val level = if (tint.isNaN()) GLASS_LEVEL_DEFAULT else tint
+    val alpha = when {
+        !look.glass || level == GLASS_LEVEL_DEFAULT -> frost
+        level < GLASS_LEVEL_DEFAULT -> between(look.glassTint.alpha, frost, towardsMiddle(level))
+        else -> between(frost, 1f, pastMiddle(level))
+    }
+    return look.copy(glassTint = look.glassFallback.copy(alpha = alpha), tinted = true)
+}
+
+/**
+ * One of the other themes in its Clear style: itself at the Clear slider's middle; past it the films thin out, to a
+ * quarter of what they were at its end. (How much the glass blurs follows the same slider: see [clearBlurScale].)
+ */
+private fun clearerGlass(look: LibraryTheme, clearLevel: Float): LibraryTheme {
+    val thin = if (clearLevel.isNaN()) 0f else pastMiddle(clearLevel)
+    if (!look.glass || thin <= 0f) return look
+    val keep = between(1f, 0.25f, thin)
+    return look.copy(glassTint = look.glassTint.copy(alpha = look.glassTint.alpha * keep), lensTintAlpha = look.lensTintAlpha * keep)
+}
+
+/**
+ * How many times its own blur one of the other themes' glass has in its Clear style: twice at the Clear slider's
+ * start, its own at the middle, a trace at the end. (A trace, not none: with no blur at all a bar swaps its glass for
+ * a thicker film so words stay readable, and the clearest end would then look less clear than the step before it.)
+ */
+internal fun clearBlurScale(clearLevel: Float): Float {
+    val level = if (clearLevel.isNaN()) GLASS_LEVEL_DEFAULT else clearLevel.coerceIn(0f, 1f)
+    return if (level <= GLASS_LEVEL_DEFAULT) between(LIQUID_BLUR_MAX, 1f, towardsMiddle(level)) else between(1f, CLEAREST_BLUR, pastMiddle(level))
+}
+
+/** The share of a theme's blur left at the Clear slider's far end. */
+internal const val CLEAREST_BLUR = 0.05f
 
 // ---- Cinema Glass's Tint and Blur sliders (owner, 2026-12-15: "adjustable tint/blur/reduced transparency") ----
 
@@ -508,20 +579,50 @@ internal const val CLEAR_FILM = 0.06f
 internal val CLEAR_BLUR = 1.5.dp
 
 /**
- * A liquid look with "Clear glass" on: the bars' film a trace and their blur all but gone, cards and panels two
- * fifths as solid, and a brighter rim. The Tint and Blur sliders do not apply to it. What glass looks like then is its
- * rim and gloss, and what shows through it.
+ * A liquid look in its Clear style (once the "Clear glass" switch). At the Clear slider's middle: the bars' film a
+ * trace and their blur all but gone, cards and panels two fifths as solid, and a brighter rim; what glass looks like
+ * then is its rim and gloss, and what shows through it. Past the middle it is clearer still; back from it the film
+ * and the blur come back, to the theme as it was made at the slider's start. The Tint and Blur sliders are for the
+ * Tinted style and do not reach it.
  */
-internal fun clearGlass(look: LibraryTheme): LibraryTheme = look.copy(
-    clear = true,
-    glassTint = look.glassTint.copy(alpha = CLEAR_FILM),
-    lensTintAlpha = CLEAR_FILM / 2f,
-    lensBlur = 0.dp,
-    blurRadius = CLEAR_BLUR,
-    card = look.card.copy(alpha = look.card.alpha * 0.4f),
-    panelFill = look.panelFill?.let { it.copy(alpha = it.alpha * 0.4f) },
-    rimStrength = look.rimStrength * 1.5f,
-)
+internal fun clearGlass(look: LibraryTheme, level: Float = GLASS_LEVEL_DEFAULT): LibraryTheme {
+    val at = if (level.isNaN()) GLASS_LEVEL_DEFAULT else level.coerceIn(0f, 1f)
+    // At the middle, exactly what "Clear glass" always was.
+    val middle = look.copy(
+        clear = true,
+        glassTint = look.glassTint.copy(alpha = CLEAR_FILM),
+        lensTintAlpha = CLEAR_FILM / 2f,
+        lensBlur = 0.dp,
+        blurRadius = CLEAR_BLUR,
+        card = look.card.copy(alpha = look.card.alpha * 0.4f),
+        panelFill = look.panelFill?.let { it.copy(alpha = it.alpha * 0.4f) },
+        rimStrength = look.rimStrength * 1.5f,
+    )
+    if (at == GLASS_LEVEL_DEFAULT) return middle
+    if (at > GLASS_LEVEL_DEFAULT) {
+        val more = pastMiddle(at)
+        val solid = between(0.4f, 0.22f, more)
+        return middle.copy(
+            glassTint = look.glassTint.copy(alpha = between(CLEAR_FILM, 0.015f, more)),
+            lensTintAlpha = between(CLEAR_FILM / 2f, 0f, more),
+            blurRadius = CLEAR_BLUR * between(1f, 0.2f, more),
+            card = look.card.copy(alpha = look.card.alpha * solid),
+            panelFill = look.panelFill?.let { it.copy(alpha = it.alpha * solid) },
+            rimStrength = look.rimStrength * between(1.5f, 1.8f, more),
+        )
+    }
+    val part = towardsMiddle(at)
+    val solid = between(1f, 0.4f, part)
+    return middle.copy(
+        glassTint = look.glassTint.copy(alpha = between(look.glassTint.alpha, CLEAR_FILM, part)),
+        lensTintAlpha = between(look.lensTintAlpha, CLEAR_FILM / 2f, part),
+        lensBlur = look.lensBlur * (1f - part),
+        blurRadius = look.blurRadius + (CLEAR_BLUR - look.blurRadius) * part,
+        card = look.card.copy(alpha = look.card.alpha * solid),
+        panelFill = look.panelFill?.let { it.copy(alpha = it.alpha * solid) },
+        rimStrength = look.rimStrength * between(1f, 1.5f, part),
+    )
+}
 
 /** The sliders' names in the "appearance" preferences. Only Cinema Glass reads or writes them. */
 internal const val CINEMA_TINT_KEY = "cinema_tint"
@@ -558,6 +659,14 @@ internal fun sliderHundredths(level: Float): Float = if (level.isNaN()) 0f else 
  */
 private val heldLiquidTint = mutableStateOf<Float?>(null)
 private val heldLiquidBlur = mutableStateOf<Float?>(null)
+private val heldClear = mutableStateOf<Float?>(null)
+
+/**
+ * A slider's place with a catch at its middle: within [within] of [at] it is [at] itself, so the theme as it was made
+ * can always be found again by hand.
+ */
+internal fun sliderCatch(level: Float, at: Float = GLASS_LEVEL_DEFAULT, within: Float = 0.03f): Float =
+    if (!level.isNaN() && kotlin.math.abs(level - at) <= within) at else level
 
 /** A held slider's place, rounded to the [step] the app is re-themed at while it moves. */
 internal fun sliderCoarse(level: Float, step: Float): Float = if (level.isNaN()) 0f else (level / step).roundToInt() * step
@@ -603,18 +712,31 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
     // Cinema Glass's own Tint and Blur sliders. No other theme uses them.
     val savedTint by rememberAppearanceFloat(CINEMA_TINT_KEY, LIQUID_TINT_DEFAULT)
     val savedBlur by rememberAppearanceFloat(CINEMA_BLUR_KEY, LIQUID_BLUR_DEFAULT)
-    val liquidTint = heldLiquidTint.value ?: savedTint
-    val liquidBlur = heldLiquidBlur.value ?: savedBlur
+    // The other themes' Tint slider and each kind's Clear slider, kept apart from Cinema Glass's own Tint and Blur.
+    val savedOtherTint by rememberAppearanceFloat(GLASS_TINT_KEY, GLASS_LEVEL_DEFAULT)
+    val savedOtherClear by rememberAppearanceFloat(GLASS_CLEAR_KEY, GLASS_LEVEL_DEFAULT)
+    val savedCinemaClear by rememberAppearanceFloat(CINEMA_CLEAR_LEVEL_KEY, GLASS_LEVEL_DEFAULT)
     val clearGlass by rememberAppearanceFlag(CINEMA_CLEAR_KEY)
     val selected = lookFor(choice, mode, androidx.compose.foundation.isSystemInDarkTheme())
+    // A slider being held moves the look that is showing, and only that one.
+    val liquidTint = if (selected.liquid) heldLiquidTint.value ?: savedTint else savedTint
+    val liquidBlur = heldLiquidBlur.value ?: savedBlur
+    val otherTint = if (selected.liquid) savedOtherTint else heldLiquidTint.value ?: savedOtherTint
+    val clearLevel = heldClear.value ?: if (selected.liquid) savedCinemaClear else savedOtherClear
     val glassSettings = GlassSettings(
         glassOn = !reduceTransparency,
         // "Clear glass" has its own trace of blur; the Blur slider is for the usual look.
-        blurScale = if (selected.liquid && !clearGlass) liquidBlurScale(liquidBlur) else 1f,
+        blurScale = when {
+            // Cinema Glass: its Clear style has its blur in the look itself; its Blur slider is for the Tinted style.
+            selected.liquid -> if (clearGlass) 1f else liquidBlurScale(liquidBlur)
+            // The other themes' Clear style: more or less blur, by the Clear slider.
+            selected.glass && !tinted -> clearBlurScale(clearLevel)
+            else -> 1f
+        },
         // Liquid Glass and Clear Glass: bars bend what's behind them at their edges (Android 13+), and blur it too.
         lensOn = !reduceTransparency && selected.lens && android.os.Build.VERSION.SDK_INT >= 33,
     )
-    val chosen = glassLook(selected, glassOn = !reduceTransparency, tinted = tinted, liquidTint = liquidTint, clear = clearGlass)
+    val chosen = glassLook(selected, glassOn = !reduceTransparency, tinted = tinted, liquidTint = liquidTint, clear = clearGlass, otherTint = otherTint, clearLevel = clearLevel)
     // Adaptive themes: colours follow the covers on screen, and so does the accent.
     val adaptiveStyle = chosen.adaptive
     val adaptiveColors = if (adaptiveStyle != null) rememberAdaptiveColors(adaptiveStyle) else null
@@ -771,10 +893,18 @@ internal fun ThemeSettings() {
     val mode by rememberThemeMode()
     val reduceTransparency by rememberAppearanceFlag("reduce_transparency")
     val tinted by rememberAppearanceFlag("glass_tinted")
-    val liquidTint by rememberAppearanceFloat(CINEMA_TINT_KEY, LIQUID_TINT_DEFAULT)
-    val liquidBlur by rememberAppearanceFloat(CINEMA_BLUR_KEY, LIQUID_BLUR_DEFAULT)
     val clearGlass by rememberAppearanceFlag(CINEMA_CLEAR_KEY)
     val liquid = LocalLibraryTheme.current.liquid
+    // Glass style and its sliders. Cinema Glass keeps its own Tint and Blur; the other themes' Tint and both kinds'
+    // Clear are saved under names of their own, so no theme changes another's look.
+    val styleTinted = if (liquid) !clearGlass else tinted
+    val tintKey = if (liquid) CINEMA_TINT_KEY else GLASS_TINT_KEY
+    val clearKey = if (liquid) CINEMA_CLEAR_LEVEL_KEY else GLASS_CLEAR_KEY
+    val liquidTint by rememberAppearanceFloat(tintKey, if (liquid) LIQUID_TINT_DEFAULT else GLASS_LEVEL_DEFAULT)
+    val liquidBlur by rememberAppearanceFloat(CINEMA_BLUR_KEY, LIQUID_BLUR_DEFAULT)
+    val clearLevel by rememberAppearanceFloat(clearKey, GLASS_LEVEL_DEFAULT)
+    val slidersShown = !reduceTransparency && LocalLibraryTheme.current.glass
+    var clearAt by remember { mutableStateOf<Float?>(null) }
     // Where each slider's thumb is while it is held (null when it is not).
     var tintAt by remember { mutableStateOf<Float?>(null) }
     var blurAt by remember { mutableStateOf<Float?>(null) }
@@ -782,6 +912,7 @@ internal fun ThemeSettings() {
         onDispose {
             heldLiquidTint.value = null
             heldLiquidBlur.value = null
+            heldClear.value = null
         }
     }
     val current = themeFamilies.first { it.key == choice }
@@ -799,27 +930,32 @@ internal fun ThemeSettings() {
         }
         SettingsGroup("Glass") {
             SwitchRow("Glass effect", null, !reduceTransparency) { on -> prefs.edit().putBoolean("reduce_transparency", !on).apply() }
-            if (!reduceTransparency && liquid) {
-                SwitchRow("Clear glass", "An experiment: glass everywhere as clear as a drop of water, with light on its rim in place of a film", clearGlass) { on ->
-                    prefs.edit().putBoolean(CINEMA_CLEAR_KEY, on).apply()
+            // Clear or Tinted, in every theme: the theme's see-through glass, or a film of its own colour. (In Cinema
+            // Glass's two, Clear is what the "Clear glass" switch was, and Tinted is the film they were made with.)
+            if (!reduceTransparency) {
+                RowPick("Glass style", listOf("Clear", "Tinted"), if (styleTinted) 1 else 0) { i ->
+                    if (liquid) prefs.edit().putBoolean(CINEMA_CLEAR_KEY, i == 0).apply()
+                    else prefs.edit().putBoolean("glass_tinted", i == 1).apply()
                 }
             }
-            if (!reduceTransparency && liquid && !clearGlass) {
-                // Cinema Glass: how thick the bars' film is and how much it blurs, in place of Clear or Tinted. Saved
-                // under their own names, so the other themes' Clear or Tinted stays as it was left.
-                // The thumb follows the finger; the glass follows in twenty steps; the file is written once, on letting go.
+            // One slider for the style chosen. The thumb follows the finger; the glass follows in twenty steps; the
+            // file is written once, on letting go.
+            if (slidersShown && styleTinted) {
                 RowSlide(
                     "Tint", tintAt ?: liquidTint.coerceIn(0f, 1f), 0f..1f,
                     onChangeFinished = {
-                        tintAt?.let { prefs.edit().putFloat(CINEMA_TINT_KEY, sliderHundredths(it)).apply() }
+                        tintAt?.let { prefs.edit().putFloat(tintKey, sliderHundredths(it)).apply() }
                         tintAt = null
                         heldLiquidTint.value = null
                     },
-                ) { level ->
+                ) { moved ->
+                    // The other themes' Tint catches at its middle; Cinema Glass's own is left as it was.
+                    val level = if (liquid) moved else sliderCatch(moved)
                     tintAt = level
                     heldLiquidTint.value = sliderCoarse(level, 0.05f)
                 }
-                RowSlide(
+                // Cinema Glass's own Blur, as it always had beside its Tint.
+                if (liquid) RowSlide(
                     "Blur", blurAt ?: liquidBlurScale(liquidBlur), 0f..LIQUID_BLUR_MAX,
                     onChangeFinished = {
                         blurAt?.let { prefs.edit().putFloat(CINEMA_BLUR_KEY, sliderHundredths(it)).apply() }
@@ -831,9 +967,20 @@ internal fun ThemeSettings() {
                     heldLiquidBlur.value = sliderCoarse(level, 0.1f)
                 }
             }
-            // Clear or Tinted (Pixallery's Clear Glass choice, in every theme): the theme's see-through glass, or a thick frost.
-            if (!reduceTransparency && !liquid) {
-                RowPick("Glass style", listOf("Clear", "Tinted"), if (tinted) 1 else 0) { i -> prefs.edit().putBoolean("glass_tinted", i == 1).apply() }
+            if (slidersShown && !styleTinted) {
+                // How clear the glass is: further on it is clearer and blurs less, further back it blurs more.
+                RowSlide(
+                    "Clear", clearAt ?: clearLevel.coerceIn(0f, 1f), 0f..1f,
+                    onChangeFinished = {
+                        clearAt?.let { prefs.edit().putFloat(clearKey, sliderHundredths(it)).apply() }
+                        clearAt = null
+                        heldClear.value = null
+                    },
+                ) { moved ->
+                    val level = sliderCatch(moved)
+                    clearAt = level
+                    heldClear.value = sliderCoarse(level, 0.05f)
+                }
             }
         }
         val barShrinks by rememberBarShrinkSetting()

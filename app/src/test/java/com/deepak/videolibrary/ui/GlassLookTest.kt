@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -158,5 +159,87 @@ class GlassLookTest {
         assertEquals(1.3f, sliderCoarse(1.26f, 0.1f), 0.0001f)
         assertEquals(0f, sliderCoarse(Float.NaN, 0.05f), 0.0001f)
         assertEquals(21, (0..100).map { sliderCoarse(it / 100f, 0.05f) }.map { Math.round(it * 100) }.toSet().size)
+    }
+
+    /** Owner, 2026-12-16: "add 2 new slider for all the themes one for tint and one for clear". */
+    @Test fun `at the sliders' middles every theme is as it was, in both glass styles`() {
+        for (look in libraryThemes) {
+            assertEquals(look.id, glassLook(look, glassOn = true, tinted = false), glassLook(look, glassOn = true, tinted = false, otherTint = GLASS_LEVEL_DEFAULT, clearLevel = GLASS_LEVEL_DEFAULT))
+            assertEquals(look.id, glassLook(look, glassOn = true, tinted = true), glassLook(look, glassOn = true, tinted = true, otherTint = GLASS_LEVEL_DEFAULT, clearLevel = GLASS_LEVEL_DEFAULT))
+        }
+        // The other themes' Clear at its middle is the theme itself, and Tinted the frost it always was.
+        for (look in libraryThemes.filterNot { it.liquid }) {
+            assertSame(look.id, look, glassLook(look, glassOn = true, tinted = false))
+            assertEquals(look.id, maxOf(0.9f, look.glassTint.alpha), glassLook(look, glassOn = true, tinted = true).glassTint.alpha, 0.005f)
+        }
+        assertEquals(1f, clearBlurScale(GLASS_LEVEL_DEFAULT), 0.005f)
+    }
+
+    @Test fun `the tint slider thins and thickens the other themes' tinted glass and nothing else`() {
+        for (look in libraryThemes.filter { !it.liquid && it.glass }) {
+            val thin = glassLook(look, glassOn = true, tinted = true, otherTint = 0f)
+            val middle = glassLook(look, glassOn = true, tinted = true)
+            val thick = glassLook(look, glassOn = true, tinted = true, otherTint = 1f)
+            assertEquals(look.id + ": at its start, the theme's own clear film", look.glassTint.alpha, thin.glassTint.alpha, 0.005f)
+            assertEquals(look.id + ": at its end, solid", 1f, thick.glassTint.alpha, 0.005f)
+            assertTrue(look.id, thin.glassTint.alpha <= middle.glassTint.alpha && middle.glassTint.alpha <= thick.glassTint.alpha)
+            assertTrue(thin.tinted && thick.tinted)
+            assertEquals(look.ink, thick.ink)
+            assertEquals(look.background, thick.background)
+            // It is for Tinted only: Clear does not follow it.
+            assertSame(look, glassLook(look, glassOn = true, tinted = false, otherTint = 1f))
+        }
+        // A look with no glass, and the two Cinema themes (which have a Tint of their own), are not moved by it.
+        for (look in libraryThemes.filter { !it.glass || it.liquid }) {
+            assertEquals(look.id, glassLook(look, glassOn = true, tinted = true), glassLook(look, glassOn = true, tinted = true, otherTint = 1f))
+            assertEquals(look.id, glassLook(look, glassOn = true, tinted = false), glassLook(look, glassOn = true, tinted = false, otherTint = 0f))
+        }
+    }
+
+    @Test fun `the clear slider makes clear glass clearer one way and more blurred the other`() {
+        // The other themes: thinner films past the middle, the theme itself before it; the blur follows.
+        for (look in libraryThemes.filter { !it.liquid && it.glass }) {
+            val clearest = glassLook(look, glassOn = true, tinted = false, clearLevel = 1f)
+            assertTrue(look.id, clearest.glassTint.alpha <= look.glassTint.alpha)
+            if (look.glassTint.alpha > 0f) assertTrue(look.id, clearest.glassTint.alpha < look.glassTint.alpha)
+            assertSame(look.id, look, glassLook(look, glassOn = true, tinted = false, clearLevel = 0f))
+            assertEquals(look.ink, clearest.ink)
+            // Tinted does not follow it.
+            assertEquals(glassLook(look, glassOn = true, tinted = true), glassLook(look, glassOn = true, tinted = true, clearLevel = 1f))
+        }
+        assertEquals(LIQUID_BLUR_MAX, clearBlurScale(0f), 0.005f)
+        assertEquals(CLEAREST_BLUR, clearBlurScale(1f), 0.005f)
+        assertTrue("never no blur at all: a bar would swap its glass for a thicker film", clearBlurScale(1f) > 0f)
+        assertTrue(clearBlurScale(0.25f) > 1f && clearBlurScale(0.75f) < 1f)
+        // Cinema Glass and Cinema Droplet: the middle is the clear glass they had; back to the theme as made at the
+        // start; clearer still at the end.
+        for (look in libraryThemes.filter { it.liquid }) {
+            val middle = glassLook(look, glassOn = true, tinted = false, clear = true)
+            assertEquals(look.id, CLEAR_FILM, middle.glassTint.alpha, 0.005f)
+            val start = glassLook(look, glassOn = true, tinted = false, clear = true, clearLevel = 0f)
+            assertEquals(look.id, look.glassTint.alpha, start.glassTint.alpha, 0.005f)
+            assertEquals(look.id, look.blurRadius, start.blurRadius)
+            assertEquals(look.id, look.card.alpha, start.card.alpha, 0.005f)
+            val end = glassLook(look, glassOn = true, tinted = false, clear = true, clearLevel = 1f)
+            assertTrue(look.id, end.glassTint.alpha < middle.glassTint.alpha && end.card.alpha < middle.card.alpha)
+            assertTrue(look.id, end.blurRadius > 0.dp && end.blurRadius < middle.blurRadius)
+            assertTrue(start.clear && middle.clear && end.clear)
+            // With nothing chosen they are the film they were made with, whatever the Clear slider says.
+            assertEquals(look.id, glassLook(look, glassOn = true, tinted = false), glassLook(look, glassOn = true, tinted = false, clearLevel = 1f))
+        }
+    }
+
+    @Test fun `the new sliders catch at their middle so the theme as made can be found again`() {
+        assertEquals(GLASS_LEVEL_DEFAULT, sliderCatch(0.48f), 0f)
+        assertEquals(GLASS_LEVEL_DEFAULT, sliderCatch(0.53f), 0f)
+        assertEquals(GLASS_LEVEL_DEFAULT, sliderCatch(GLASS_LEVEL_DEFAULT), 0f)
+        assertEquals(0.45f, sliderCatch(0.45f), 0f)
+        assertEquals(0.56f, sliderCatch(0.56f), 0f)
+        assertEquals(0f, sliderCatch(0f), 0f)
+        assertEquals(1f, sliderCatch(1f), 0f)
+        assertTrue(sliderCatch(Float.NaN).isNaN())
+        // What is saved and shown at the catch is the middle to the last bit.
+        assertEquals(GLASS_LEVEL_DEFAULT, sliderHundredths(sliderCatch(0.512f)), 0f)
+        assertEquals(GLASS_LEVEL_DEFAULT, sliderCoarse(sliderCatch(0.512f), 0.05f), 0f)
     }
 }

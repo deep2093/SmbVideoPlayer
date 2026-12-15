@@ -1,5 +1,7 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -218,7 +220,7 @@ internal fun VideosBanner(
     }
     // Swiping on past the last video goes round to the first as well. Without it a banner that does not turn by
     // itself (the switch in Settings, animations off) never got past Shuffle's first handful. (A screen reader
-    // turns it by its own scroll action, which does not come this way: there it still stops at the last.)
+    // turns it by its own scroll action, which does not come this way: it has an action of its own, below.)
     val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
     val pullOnPx = with(LocalDensity.current) { BANNER_PULL_ON.toPx() }
     val pastLast = remember(pager, rightToLeft, pullOnPx) {
@@ -280,7 +282,21 @@ internal fun VideosBanner(
         ) {
             // The picture and its shades. On the page they fade out together at the foot, into whatever the page is.
             Box(Modifier.fillMaxSize().then(if (bleed) Modifier.fadeOut(if (onLight) BannerFootOnLight else BannerFoot, BANNER_PICTURE_TAG).background(base) else Modifier)) {
-                HorizontalPager(pager, Modifier.fillMaxSize().nestedScroll(pastLast).graphicsLayer { alpha = wrapFade.value }, key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page]) }
+                HorizontalPager(
+                    pager,
+                    Modifier.fillMaxSize().nestedScroll(pastLast).graphicsLayer { alpha = wrapFade.value }
+                        // For a screen reader, which cannot pull on past the last video: the same way round, by name.
+                        .then(
+                            if (videos.size > 1 || onRound != null) Modifier.semantics {
+                                customActions = listOf(
+                                    CustomAccessibilityAction(if (onRound != null) "Show other videos" else "Back to the first video") {
+                                        scope.launch { wrapToFirst() }
+                                        true
+                                    },
+                                )
+                            } else Modifier,
+                        ),
+                    key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page]) }
                 // No glass on the picture itself: only a shade at the top and a deeper one under the words.
                 Box(
                     Modifier.fillMaxSize().background(
