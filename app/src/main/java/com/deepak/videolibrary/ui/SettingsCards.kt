@@ -7,6 +7,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.VpnLock
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -167,8 +183,63 @@ internal fun settingsIconTint(title: String): Color {
     }
 }
 
+/** A setting's symbol and colour on the vivid tiles of Cinema Glass and Cinema Droplet. */
+internal class SettingsGlyph(val icon: ImageVector, val color: Color)
+
+/**
+ * Cinema Glass and Cinema Droplet (owner, 2026-12-16: "more colorfull modern looking icons"): each page has a rounded
+ * symbol and a strong colour of its own, no two alike within a group. A title not listed here keeps the symbol and the
+ * colour the other themes give it.
+ */
+internal fun settingsGlyph(title: String): SettingsGlyph = when (title) {
+    "Network drive" -> SettingsGlyph(Icons.Rounded.Storage, Color(0xFF0A84FF))
+    "SkyWing Server" -> SettingsGlyph(Icons.Rounded.Dns, Color(0xFF5E5CE6))
+    "Remote access" -> SettingsGlyph(Icons.Rounded.VpnLock, Color(0xFF14B8A6))
+    "Scan" -> SettingsGlyph(Icons.Rounded.Radar, Color(0xFF2FB24C))
+    "Hidden items" -> SettingsGlyph(Icons.Rounded.VisibilityOff, Color(0xFF6E6E73))
+    "Artwork" -> SettingsGlyph(Icons.Rounded.Image, Color(0xFFFF9500))
+    "Online matching" -> SettingsGlyph(Icons.Rounded.TravelExplore, Color(0xFF32ADE6))
+    "Theme" -> SettingsGlyph(Icons.Rounded.Palette, Color(0xFFFF2D55))
+    "Videos banner" -> SettingsGlyph(Icons.Rounded.ViewCarousel, Color(0xFFBF5AF2))
+    "Layout" -> SettingsGlyph(Icons.Rounded.GridView, Color(0xFFFF6B4A))
+    "Backup" -> SettingsGlyph(Icons.Rounded.SettingsBackupRestore, Color(0xFF5856D6))
+    "Diagnostics" -> SettingsGlyph(Icons.Rounded.MonitorHeart, Color(0xFFFF453A))
+    "What's new" -> SettingsGlyph(Icons.Rounded.AutoAwesome, Color(0xFFFFB000))
+    "Review matches" -> SettingsGlyph(Icons.Rounded.FactCheck, Color(0xFFFF9500))
+    "Movie posters" -> SettingsGlyph(Icons.Rounded.Movie, Color(0xFFFF375F))
+    "Performer portraits" -> SettingsGlyph(Icons.Rounded.Face, Color(0xFFBF5AF2))
+    else -> SettingsGlyph(settingsIcon(title), settingsIconColor(title))
+}
+
+/**
+ * The vivid tile: a rounded square filled with the setting's colour, lighter at its head than at its foot, a soft
+ * gloss over its upper half and a bright rim along its top like the glass around it, and the symbol in white.
+ */
 @Composable
-internal fun SettingsIconTile(title: String) {
+private fun VividIconTile(glyph: SettingsGlyph, size: androidx.compose.ui.unit.Dp) {
+    val shape = RoundedCornerShape(size * 0.3f)
+    Box(
+        Modifier.size(size).clip(shape)
+            .background(Brush.verticalGradient(listOf(lerp(glyph.color, Color.White, 0.26f), glyph.color, lerp(glyph.color, Color.Black, 0.16f))))
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.Transparent), endY = this.size.height * 0.55f),
+                    size = androidx.compose.ui.geometry.Size(this.size.width, this.size.height * 0.55f),
+                )
+            }
+            .border(BorderStroke(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), Color.White.copy(alpha = 0.06f)))), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(glyph.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.6f))
+    }
+}
+
+@Composable
+internal fun SettingsIconTile(title: String, size: androidx.compose.ui.unit.Dp = 32.dp) {
+    if (LocalLibraryTheme.current.liquid) {
+        VividIconTile(settingsGlyph(title), size)
+        return
+    }
     if (LocalLibraryTheme.current.grouped) {
         // One UI style: a colourful circle with a white symbol, a colour per kind of setting.
         Box(Modifier.size(36.dp).clip(CircleShape).background(settingsIconColor(title)), contentAlignment = Alignment.Center) {

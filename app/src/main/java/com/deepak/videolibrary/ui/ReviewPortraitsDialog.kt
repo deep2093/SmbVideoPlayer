@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -82,42 +83,28 @@ internal fun ReviewPortraitsDialog(vm: LibraryViewModel, onPreviewVideo: (VideoE
     val sources by produceState(emptyMap<String, LibraryViewModel.PortraitSource>(), queue) { value = vm.portraitSources(queue.map { it.key }) }
     var custom by remember { mutableStateOf<CoverTarget?>(null) }
 
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.padding(16.dp).widthIn(max = 720.dp).fillMaxWidth()
-                .heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.9f).dp),
-        ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Review suggestions", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Tap the right picture to use it. Reject all keeps the automatic thumbnail and stops suggesting this one.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (queue.isEmpty()) {
-                    Text("Nothing is waiting.", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    BoxWithConstraints(Modifier.weight(1f, fill = false)) {
-                        // A wide window (a tablet) puts the folder's video beside the suggestions; a phone above them.
-                        val wide = maxWidth >= 560.dp
-                        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(queue, key = { it.key }) { entry ->
-                                val source = sources[entry.key]
-                                val label = source?.title?.takeIf { it.isNotBlank() } ?: labels[entry.key] ?: entry.key.substringAfterLast(':')
-                                ReviewEntry(
-                                    vm, entry, label, source, wide, onPreviewVideo,
-                                    onCustom = { custom = CoverTarget(entry.key, label, label.substringAfterLast('/'), null) },
-                                )
-                                HorizontalDivider()
-                            }
+    ReviewWindow(
+        "Review suggestions",
+        "Tap the right picture to use it. Reject all keeps the automatic thumbnail and stops suggesting this one.",
+        close,
+    ) {
+        if (queue.isEmpty()) {
+            Text("Nothing is waiting.", style = MaterialTheme.typography.bodyMedium)
+        } else {
+            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                // A wide window (a tablet) puts the folder's video beside the suggestions; a phone above them.
+                val wide = maxWidth >= 560.dp
+                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(queue, key = { it.key }) { entry ->
+                        val source = sources[entry.key]
+                        val label = source?.title?.takeIf { it.isNotBlank() } ?: labels[entry.key] ?: entry.key.substringAfterLast(':')
+                        ReviewCard {
+                            ReviewEntry(
+                                vm, entry, label, source, wide, onPreviewVideo,
+                                onCustom = { custom = CoverTarget(entry.key, label, label.substringAfterLast('/'), null) },
+                            )
                         }
                     }
-                }
-                Row(Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = close) { Text("Close") }
                 }
             }
         }
@@ -144,8 +131,8 @@ private fun ReviewEntry(
     var error by remember(entry.key) { mutableStateOf<String?>(null) }
     LaunchedEffect(entry.key, entry.updatedAt) { suggestions = vm.portraitSuggestions(entry.key) }
 
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ReviewCardHeader(label, null, enabled = !busy) { vm.skipPortrait(entry.key) }
         // The files this suggestion is for: the full file name and its path on the drive.
         source?.files?.forEach { video ->
             Column {
@@ -197,28 +184,25 @@ private fun ReviewEntry(
         when {
             video != null && wide -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.width(240.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("A video from this folder", style = MaterialTheme.typography.labelLarge)
+                    ReviewLabel("A video from this folder")
                     LocalSceneThumbnail(vm.serviceLocator, vm, video.relativePath, onPreviewVideo)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Suggestions", style = MaterialTheme.typography.labelLarge)
+                    ReviewLabel("Suggestions")
                     suggested()
                 }
             }
             video != null -> {
-                Text("A video from this folder", style = MaterialTheme.typography.labelLarge)
+                ReviewLabel("A video from this folder")
                 // Smaller on a phone, so the suggestions stay in view.
                 Column(Modifier.widthIn(max = 220.dp)) { LocalSceneThumbnail(vm.serviceLocator, vm, video.relativePath, onPreviewVideo) }
-                Text("Suggestions", style = MaterialTheme.typography.labelLarge)
+                ReviewLabel("Suggestions")
                 suggested()
             }
             else -> suggested()
         }
-        if (busy) Text("Saving…", style = MaterialTheme.typography.bodySmall)
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { vm.skipPortrait(entry.key) }, enabled = !busy) { Text("Reject all") }
-            TextButton(onClick = onCustom, enabled = !busy) { Text("Search…") }
-        }
+        // Something else to try, at the foot of the card: look the person up yourself.
+        ReviewButton("Search…", onCustom, icon = androidx.compose.material.icons.Icons.Rounded.Search, enabled = !busy)
+        ReviewStatus(busy, error)
     }
 }

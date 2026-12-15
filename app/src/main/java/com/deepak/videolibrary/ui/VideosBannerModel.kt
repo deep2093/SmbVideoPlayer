@@ -30,6 +30,8 @@ data class BannerSettings(
     val folders: Set<String> = emptySet(),
     /** A test (owner, 2026-12-16: "make banner bit bigger ... with toggle"): about a fifth taller. */
     val large: Boolean = false,
+    /** Off: it moves on only when you swipe it (it still stays put with animations off or a screen reader on). */
+    val turns: Boolean = true,
 )
 
 /** How many videos the banner turns through. */
@@ -50,6 +52,16 @@ internal fun bannerTurnsByItself(context: Context): Boolean = bannerTurns(
     android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f),
     (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled == true,
 )
+
+/**
+ * Swiping on past the last video: how far the finger has pulled on there, after one more move of it. [pulled] is the
+ * sum so far, [draggedX] the whole move and [leftoverX] the part of it the banner could not turn with. On is to the
+ * left, and to the right in right-to-left languages. A move back the other way starts the sum again.
+ */
+internal fun bannerPullOn(pulled: Float, draggedX: Float, leftoverX: Float, rightToLeft: Boolean): Float {
+    val on = if (rightToLeft) 1f else -1f
+    return if (draggedX * on < 0f) 0f else pulled + (leftoverX * on).coerceAtLeast(0f)
+}
 
 /** How much taller the banner is with "Bigger banner" on. */
 internal const val BANNER_LARGE = 1.18f
@@ -114,6 +126,7 @@ internal class BannerPrefs(context: Context) {
         order = if (prefs.getString("order", null) == BannerOrder.SHUFFLE.name) BannerOrder.SHUFFLE else BannerOrder.NEWEST,
         folders = prefs.getStringSet("folders:$library", null).orEmpty().toSet(),
         large = prefs.getBoolean("large", false),
+        turns = prefs.getBoolean("turns", true),
     )
 
     fun setOn(on: Boolean) = prefs.edit().putBoolean("on", on).apply()
@@ -121,6 +134,8 @@ internal class BannerPrefs(context: Context) {
     fun setText(text: Boolean) = prefs.edit().putBoolean("text", text).apply()
 
     fun setLarge(large: Boolean) = prefs.edit().putBoolean("large", large).apply()
+
+    fun setTurns(turns: Boolean) = prefs.edit().putBoolean("turns", turns).apply()
 
     fun setOrder(order: BannerOrder) = prefs.edit().putString("order", order.name).apply()
 

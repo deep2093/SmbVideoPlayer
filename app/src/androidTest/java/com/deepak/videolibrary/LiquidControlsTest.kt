@@ -251,8 +251,9 @@ class LiquidControlsTest {
     }
 
     /**
-     * The knob is 22dp tall and so is the slider, so the ring lies outside the slider's own picture: it is looked for
-     * in the page's. The ring's line is 13dp to 15dp above the knob's middle.
+     * The knob is 22dp tall, in the middle of a slider tall enough to take a touch. The ring is looked for in the
+     * page's picture, as it was when the slider was no taller than its knob and the ring lay outside the slider's own.
+     * The ring's line is 13dp to 15dp above the knob's middle.
      */
     @Test fun aLiquidSliderReachedWithAKeyboardHasARingRoundItsKnob() {
         keyboard = true

@@ -204,6 +204,11 @@ private fun SettingsPane(
                     if (onBack != null) {
                         IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back to Settings") }
                     }
+                    // Cinema Glass and Cinema Droplet: the page's own tile beside its name, as on the list.
+                    if (LocalLibraryTheme.current.liquid && SETTINGS_PAGES.any { it.title == title }) {
+                        SettingsIconTile(title, 30.dp)
+                        androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
+                    }
                     Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
                 }
             }
@@ -245,7 +250,10 @@ private fun SettingsList(vm: LibraryViewModel, selected: String?, open: (String)
             SettingsGroup {
                 hits.forEach { hit ->
                     val page = settingsTitle(hit.page)
-                    RowGo(hit.label, value = page.takeIf { it != hit.label }) { open(hit.page) }
+                    RowGo(
+                        hit.label, value = page.takeIf { it != hit.label },
+                        leading = if (LocalLibraryTheme.current.liquid) ({ SettingsIconTile(page) }) else null,
+                    ) { open(hit.page) }
                 }
             }
         }
@@ -460,6 +468,7 @@ private fun BannerPage(vm: LibraryViewModel) {
         SwitchRow("Show banner", null, banner.on) { prefs.setOn(it) }
         SwitchRow("Title and details", null, banner.text, enabled = banner.on) { prefs.setText(it) }
         SwitchRow("Bigger banner", "A test: about a fifth taller", banner.large, enabled = banner.on) { prefs.setLarge(it) }
+        SwitchRow("Turn by itself", "Moves on to the next video every few seconds", banner.turns, enabled = banner.on) { prefs.setTurns(it) }
         RowGo(
             "Folders", value = bannerSummary(banner.folders),
             note = "A ticked folder brings every video in it and in the folders beneath it", enabled = banner.on,

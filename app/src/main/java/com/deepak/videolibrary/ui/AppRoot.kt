@@ -358,7 +358,10 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                             notices(Modifier)
                         }
                         val downloadsButton: @Composable () -> Unit = { DownloadsButton(vm) }
-                        androidx.compose.runtime.CompositionLocalProvider(LocalTopBarEnd provides downloadsButton, LocalTopTabsStrip provides topStripPx, LocalLibraryInView provides (playing == null)) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalTopBarEnd provides downloadsButton, LocalTopTabsStrip provides topStripPx, LocalLibraryInView provides (playing == null),
+                            LocalBarBelow provides !topTabs,
+                        ) {
                         if (vm.downloadsOpen) {
                             PageTopSlot(pageTopPx(null), Modifier.weight(1f)) {
                                 // No sliding bar of its own: it starts below the bars.
@@ -567,6 +570,13 @@ private fun ServerOfflineNote(modifier: Modifier = Modifier) {
     }
 }
 
+/** Whether the tab bar floats over the foot of the page. Not with the tabs at the top of the window. */
+internal val LocalBarBelow = androidx.compose.runtime.compositionLocalOf { true }
+
+/**
+ * Whether a list keeps room at its end for the bar floating over it. With the tabs at the top that room was empty
+ * space under every list; the page itself already ends above the system's navigation bar.
+ */
 @androidx.compose.runtime.Composable
 @Suppress("UNUSED_PARAMETER")
-internal fun floatingPadding(vm: LibraryViewModel): Boolean = true // The floating toolbar is always shown.
+internal fun floatingPadding(vm: LibraryViewModel): Boolean = LocalBarBelow.current

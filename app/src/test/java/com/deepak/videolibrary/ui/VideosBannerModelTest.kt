@@ -14,6 +14,8 @@ class VideosBannerModelTest {
         val fresh = BannerSettings()
         assertEquals(false, fresh.on)
         assertEquals(true, fresh.text)
+        // It turns by itself until "Turn by itself" is switched off.
+        assertEquals(true, fresh.turns)
         assertEquals(BannerOrder.NEWEST, fresh.order)
         assertTrue(fresh.folders.isEmpty())
         assertEquals(listOf("Newest", "Shuffle"), BannerOrder.entries.map { it.label })
@@ -64,6 +66,29 @@ class VideosBannerModelTest {
             lastStart = s
             lastEnd = e
         }
+    }
+
+    /** Swiping on past the last video goes round to the first: only a pull onwards counts, and turning back starts again. */
+    @Test fun aPullOnPastTheLastVideoAddsUpUntilItTurnsBack() {
+        val farEnough = 56f
+        // Left to right: on is to the left. Three moves the banner could not turn with add up past the mark.
+        var pulled = bannerPullOn(0f, draggedX = -20f, leftoverX = -20f, rightToLeft = false)
+        assertEquals(20f, pulled, 0.001f)
+        pulled = bannerPullOn(pulled, draggedX = -20f, leftoverX = -20f, rightToLeft = false)
+        assertTrue(pulled < farEnough)
+        pulled = bannerPullOn(pulled, draggedX = -20f, leftoverX = -20f, rightToLeft = false)
+        assertTrue(pulled >= farEnough)
+        // What the banner turned with does not count, and a move that goes nowhere changes nothing.
+        assertEquals(20f, bannerPullOn(20f, draggedX = -30f, leftoverX = 0f, rightToLeft = false), 0.001f)
+        assertEquals(20f, bannerPullOn(20f, draggedX = 0f, leftoverX = 0f, rightToLeft = false), 0.001f)
+        // Turning back starts the sum again, whether or not the banner turned with it.
+        assertEquals(0f, bannerPullOn(40f, draggedX = 5f, leftoverX = 0f, rightToLeft = false), 0.001f)
+        assertEquals(0f, bannerPullOn(40f, draggedX = 5f, leftoverX = 5f, rightToLeft = false), 0.001f)
+        // Right to left: on is to the right, and a move to the left is the one that turns back.
+        assertEquals(30f, bannerPullOn(10f, draggedX = 20f, leftoverX = 20f, rightToLeft = true), 0.001f)
+        assertEquals(0f, bannerPullOn(40f, draggedX = -5f, leftoverX = -5f, rightToLeft = true), 0.001f)
+        // At the first video a pull back leaves the same kind of leftover: it never counts as a pull on.
+        assertEquals(0f, bannerPullOn(0f, draggedX = 25f, leftoverX = 25f, rightToLeft = false), 0.001f)
     }
 
     /** On Videos the banner lies behind the top bar and fades as its last stretch goes up under it. */

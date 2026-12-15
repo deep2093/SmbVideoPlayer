@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -512,9 +513,10 @@ private fun SceneMatchCandidate(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // The same two answers, in the same words, as every other review window; side by side under a wide suggestion.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onConfirm, modifier = Modifier.weight(1f)) { Text("Confirm") }
-            OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("Reject match") }
+            ReviewButton("Use this", onConfirm, Modifier.weight(1f), ReviewKind.PRIMARY)
+            ReviewButton("Not this one", onReject, Modifier.weight(1f))
         }
     }
 }
@@ -680,14 +682,16 @@ internal fun SceneMetadataReviewDialog(
         saveReviewPosition()
         onPreviewVideo(video)
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Review scene matches") },
-        text = {
+    ReviewWindow(
+        "Review scene matches",
+        "Choose the right scene for each file, or reject the suggestions.",
+        onDismiss,
+        actions = { ReviewIconButton(androidx.compose.material.icons.Icons.Rounded.Refresh, "Refresh", { refresh++ }) },
+    ) {
             androidx.compose.foundation.lazy.LazyColumn(
                 state = reviewListState,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             ) {
                 if (message != null) item { Text(message!!, color = MaterialTheme.colorScheme.primary) }
                 if (records.isEmpty()) item { Text("No uncertain matches are waiting.") }
@@ -696,18 +700,11 @@ internal fun SceneMetadataReviewDialog(
                     val record = records[i]
                     var searchText by remember(record.path) { mutableStateOf(record.path.substringAfterLast('/').substringBeforeLast('.')) }
                     var searchNote by remember(record.path) { mutableStateOf<String?>(null) }
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // The file's name with "Reject all" beside it, as in the server's review window (design phase).
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(record.path.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                            OutlinedButton(
-                                onClick = {
-                                    service.sceneMetadataStore.dismiss(record.path)
-                                    refresh++
-                                },
-                                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                            ) { Text("Reject all") }
+                    ReviewCard {
+                        // The file's name with "Reject all" at the end of its line, as in the server's review window.
+                        ReviewCardHeader(record.path.substringAfterLast('/'), null, enabled = true) {
+                            service.sceneMetadataStore.dismiss(record.path)
+                            refresh++
                         }
                         val suggestions = remember(record.suggestions) {
                             runCatching { JSONArray(record.suggestions ?: "[]") }.getOrDefault(JSONArray())
@@ -734,12 +731,7 @@ internal fun SceneMetadataReviewDialog(
                                     refresh++
                                 },
                             )
-                            HorizontalDivider()
                         }
-                        OutlinedButton(onClick = {
-                            manualPath = record.path
-                            chooser.launch("image/*")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Photo from phone") }
                         val runSearch: () -> Unit = {
                             focus.clearFocus()
                             keyboard?.hide()
@@ -773,21 +765,17 @@ internal fun SceneMetadataReviewDialog(
                                 }
                             }
                         }
-                        OutlinedTextField(
-                            value = searchText, onValueChange = { searchText = it },
-                            label = { Text("Search another title") },
-                            singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { runSearch() }),
+                        // Something else to try, side by side at the foot of the card: another title, or a picture of your own.
+                        ReviewSearch(
+                            text = searchText, onText = { searchText = it }, wide = false, enabled = true, onSearch = runSearch,
+                            onPhoto = {
+                                manualPath = record.path
+                                chooser.launch("image/*")
+                            },
                         )
-                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = searchText.isNotBlank(), onClick = runSearch) { Text("Search") }
-                        searchNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                        ReviewStatus(busy = false, error = null, note = searchNote)
                     }
-                    HorizontalDivider()
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { refresh++ }) { Text("Refresh") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+    }
 }

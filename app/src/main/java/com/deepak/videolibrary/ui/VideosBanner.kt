@@ -14,6 +14,9 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -80,6 +83,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalConfiguration
@@ -94,6 +98,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deepak.videolibrary.data.VideoEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -159,6 +164,30 @@ internal fun VideosBanner(
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     // The picture's fade through the turn from the last video back to the first.
     val wrapFade = remember { androidx.compose.animation.core.Animatable(1f) }
+    // One such turn at a time: the banner's own and a swipe on past the last video never run together.
+    val wrapping = remember { Mutex() }
+    // Back to the first through a short fade, not a run back across every picture. With Shuffle the first is then
+    // the first of the next handful. [ready] is waited for first, and says whether to go on. Does nothing while
+    // another such turn is running.
+    suspend fun wrapToFirst(ready: suspend () -> Boolean = { true }) {
+        if (!wrapping.tryLock()) return
+        try {
+            if (!ready()) return
+            wrapFade.animateTo(0f, tween(220))
+            try {
+                roundNow?.invoke()
+            } catch (stopped: kotlinx.coroutines.CancellationException) {
+                throw stopped
+            } catch (failed: Exception) {
+                // The next handful could not be read: these videos go round again.
+            }
+            pager.scrollToPage(0)
+            wrapFade.animateTo(1f, tween(320))
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { wrapFade.snapTo(1f) }
+            wrapping.unlock()
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(turnsNow, videos.size) {
         if (!turnsNow) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
@@ -178,25 +207,51 @@ internal fun VideosBanner(
                     if (next < videos.size) {
                         pager.animateScrollToPage(next, animationSpec = tween(BANNER_SLIDE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                     } else {
-                        // Back to the first through a short fade, not a run back across every picture. With
-                        // Shuffle the first is then the first of the next handful.
-                        wrapFade.animateTo(0f, tween(220))
-                        try {
-                            roundNow?.invoke()
-                        } catch (stopped: kotlinx.coroutines.CancellationException) {
-                            throw stopped
-                        } catch (failed: Exception) {
-                            // The next handful could not be read: these videos go round again.
-                        }
-                        pager.scrollToPage(0)
-                        wrapFade.animateTo(1f, tween(320))
+                        wrapToFirst()
                     }
                 } catch (interrupted: kotlinx.coroutines.CancellationException) {
                     // A finger took the banner mid-turn: that ends the turn, not the turning.
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                } finally {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { wrapFade.snapTo(1f) }
                 }
+            }
+        }
+    }
+    // Swiping on past the last video goes round to the first as well. Without it a banner that does not turn by
+    // itself (the switch in Settings, animations off) never got past Shuffle's first handful. (A screen reader
+    // turns it by its own scroll action, which does not come this way: there it still stops at the last.)
+    val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val pullOnPx = with(LocalDensity.current) { BANNER_PULL_ON.toPx() }
+    val pastLast = remember(pager, rightToLeft, pullOnPx) {
+        object : NestedScrollConnection {
+            // How far the finger has pulled on at the last video, in pixels.
+            var pulled = 0f
+
+            // Only watching: what the banner could not turn with is left for whoever is next, as before.
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val atLast = pager.currentPage == pager.pageCount - 1 && !pager.canScrollForward
+                pulled = if (atLast) bannerPullOn(pulled, consumed.x + available.x, available.x, rightToLeft) else 0f
+                if (pulled >= pullOnPx && (pager.pageCount > 1 || roundNow != null)) {
+                    pulled = 0f
+                    // One turn round is enough: a finger still pulling starts no second one behind it.
+                    if (!wrapping.isLocked) scope.launch {
+                        try {
+                            wrapToFirst {
+                                // When the finger has let go, and only if it left the banner on its last video.
+                                androidx.compose.runtime.snapshotFlow { held || pager.isScrollInProgress }.first { !it }
+                                pager.currentPage == pager.pageCount - 1
+                            }
+                        } finally {
+                            pulled = 0f
+                        }
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                pulled = 0f
+                return Velocity.Zero
             }
         }
     }
@@ -214,9 +269,10 @@ internal fun VideosBanner(
         // A tall card on a phone, where the picture is the page; a wide one on a tablet, so the rows below stay in view.
         val wide = maxWidth >= 600.dp
         val height = bannerHeight(maxWidth, LocalConfiguration.current.screenHeightDp.dp, bleed, rise, large)
-        // On a tablet's page the picture keeps to the far four fifths and fades out towards the words, as the mockup
-        // has it, so less of a 16:9 frame is cut away.
-        val aside = wide && bleed
+        // The picture runs from edge to edge on a tablet too (owner, 2026-12-16: "black border on left hand side
+        // covering most of the banner"; it used to keep to the far four fifths and fade out towards the words).
+        // Only where the title and details are shown does a soft shade lie under them, at their side.
+        val wordsShade = wide && bleed && showText
         Box(
             Modifier.fillMaxWidth().height(height)
                 .then(if (bleed) Modifier else Modifier.clip(MaterialTheme.shapes.large).background(base))
@@ -224,7 +280,7 @@ internal fun VideosBanner(
         ) {
             // The picture and its shades. On the page they fade out together at the foot, into whatever the page is.
             Box(Modifier.fillMaxSize().then(if (bleed) Modifier.fadeOut(if (onLight) BannerFootOnLight else BannerFoot, BANNER_PICTURE_TAG).background(base) else Modifier)) {
-                HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { alpha = wrapFade.value }, key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page], aside) }
+                HorizontalPager(pager, Modifier.fillMaxSize().nestedScroll(pastLast).graphicsLayer { alpha = wrapFade.value }, key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page]) }
                 // No glass on the picture itself: only a shade at the top and a deeper one under the words.
                 Box(
                     Modifier.fillMaxSize().background(
@@ -240,6 +296,16 @@ internal fun VideosBanner(
                         ),
                     ),
                 )
+                // Under the title and details on a tablet, at their side: soft, and gone by two fifths of the way across.
+                if (wordsShade) {
+                    val under = base.copy(alpha = 0.55f)
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            if (rightToLeft) Brush.horizontalGradient(0.6f to Color.Transparent, 1f to under)
+                            else Brush.horizontalGradient(0f to under, 0.4f to Color.Transparent),
+                        ),
+                    )
+                }
             }
             val current = videos[pager.currentPage.coerceIn(videos.indices)]
             if (dropsOpenFor != null) {
@@ -283,7 +349,7 @@ internal fun VideosBanner(
 
 /** The video's picture, as its card shows it: a cover you chose, its scene poster, else its own frame. */
 @Composable
-private fun BannerPicture(vm: LibraryViewModel, video: VideoEntity, aside: Boolean = false) {
+private fun BannerPicture(vm: LibraryViewModel, video: VideoEntity) {
     val customRevision by com.deepak.videolibrary.thumbs.CustomThumbs.revision.collectAsStateWithLifecycle()
     val artRevision by vm.artworkRevision.collectAsStateWithLifecycle()
     val posterRevision by vm.metadataPosterRevision.collectAsStateWithLifecycle()
@@ -291,26 +357,14 @@ private fun BannerPicture(vm: LibraryViewModel, video: VideoEntity, aside: Boole
         com.deepak.videolibrary.artwork.ArtworkRepository.forShape(vm.videoArtwork(video), false)
     }
     if (picture == null) return
-    if (!aside) {
-        FileImage(picture, Modifier.fillMaxSize())
-    } else {
-        // Towards the words the picture fades out; they are at the right in right-to-left languages, and so is its fade.
-        val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
-        val fade = remember(rightToLeft) {
-            if (rightToLeft) Brush.horizontalGradient(0.68f to Color.Black, 1f to Color.Transparent)
-            else Brush.horizontalGradient(0f to Color.Transparent, 0.32f to Color.Black)
-        }
-        Box(Modifier.fillMaxSize()) {
-            FileImage(picture, Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(BANNER_ASIDE).fadeOut(fade))
-        }
-    }
+    FileImage(picture, Modifier.fillMaxSize())
 }
+
+/** How far a finger pulls on at the last video before the banner goes round to the first. */
+private val BANNER_PULL_ON = 56.dp
 
 /** Names the banner's picture (with its shades) for tests. */
 internal const val BANNER_PICTURE_TAG = "videos banner picture"
-
-/** How much of a tablet banner's width its picture takes. */
-private const val BANNER_ASIDE = 0.8f
 
 /** In a light look: the same, begun a little higher, so the foot is all page where the buttons and dots are. */
 private val BannerFootOnLight = Brush.verticalGradient(0f to Color.Black, 0.8f to Color.Black, 0.92f to Color.Black.copy(alpha = 0.45f), 1f to Color.Transparent)

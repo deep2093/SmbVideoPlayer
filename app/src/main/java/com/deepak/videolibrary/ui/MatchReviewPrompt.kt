@@ -1,6 +1,11 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,39 +113,33 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
     if (canShow && !vm.ui.metadataReviewOpen && !vm.ui.portraitReviewOpen && !movieReviewOpen &&
         reviewPromptDue(forced, settled, waiting, askedAt, System.currentTimeMillis(), quietUntil)
     ) {
-        AlertDialog(
-            onDismissRequest = ::closeOrLater,
-            title = { Text("Matches need your review") },
-            text = {
-                Text(
-                    if (waiting == 0) "Nothing is waiting. Matches that are clear are applied automatically."
-                    else listOfNotNull(
-                        scenesWaiting.takeIf { it > 0 }?.let { if (it == 1) "1 scene match" else "$it scene matches" },
-                        portraitsWaiting.takeIf { it > 0 }?.let { if (it == 1) "1 performer portrait" else "$it performer portraits" },
-                        moviesWaiting.takeIf { it > 0 }?.let { if (it == 1) "1 movie poster" else "$it movie posters" },
-                    ).joinToString(", ") + " were not clear enough to apply automatically. Everything else was applied already.",
-                )
-            },
-            confirmButton = {
-                Column(horizontalAlignment = Alignment.End) {
-                    if (scenesWaiting > 0) TextButton(onClick = {
-                        askedAt = waiting; forced = false
-                        vm.ui.metadataReviewOpen = true
-                    }) { Text("Review scenes") }
-                    if (portraitsWaiting > 0) TextButton(onClick = {
-                        askedAt = waiting; forced = false
-                        vm.ui.portraitReviewOpen = true
-                    }) { Text("Review portraits") }
-                    if (moviesWaiting > 0) TextButton(onClick = {
-                        askedAt = waiting; forced = false
-                        movieReviewOpen = true
-                    }) { Text("Review movie posters") }
+        ReviewWindow(
+            "Matches need your review",
+            if (waiting == 0) "Nothing is waiting. Matches that are clear are applied automatically."
+            else "These were not clear enough to apply automatically. Everything else was applied already.",
+            ::closeOrLater,
+            maxWidth = 480.dp,
+        ) {
+            // One line for each kind that is waiting, with how many, as a list in Settings has them.
+            if (waiting > 0) SettingsRows {
+                if (scenesWaiting > 0) RowGo("Review scenes", value = scenesWaiting.toString()) {
+                    askedAt = waiting; forced = false
+                    vm.ui.metadataReviewOpen = true
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = ::closeOrLater) { Text(if (waiting == 0) "Close" else "Later") }
-            },
-        )
+                if (portraitsWaiting > 0) RowGo("Review portraits", value = portraitsWaiting.toString()) {
+                    askedAt = waiting; forced = false
+                    vm.ui.portraitReviewOpen = true
+                }
+                if (moviesWaiting > 0) RowGo("Review movie posters", value = moviesWaiting.toString()) {
+                    askedAt = waiting; forced = false
+                    movieReviewOpen = true
+                }
+            }
+            // (With nothing waiting, Close at the top of the window is the one way out.)
+            if (waiting > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                ReviewButton("Later", ::closeOrLater)
+            }
+        }
     }
     // Shown here for Settings too: the player takes Settings off the screen, and this window must come back after.
     if (canShow && vm.ui.portraitReviewOpen) {

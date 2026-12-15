@@ -306,6 +306,8 @@ fun VideosScreen(
                     item(span = { GridItemSpan(maxLineSpan) }, key = BANNER_KEY, contentType = "banner") {
                         VideosBanner(
                             vm, bannerVideos, showText = banner.text, bleed = true, large = banner.large, onRound = nextHandful,
+                            // "Turn by itself" off in Settings: never; on: as the phone's own settings allow.
+                            turns = if (banner.turns) null else false,
                             rise = with(androidx.compose.ui.platform.LocalDensity.current) { under.toDp() },
                             // Out to the screen's edges, and fading as its last stretch goes under the top bar.
                             modifier = Modifier.bleedOut(PAGE_MARGIN).graphicsLayer { alpha = bannerPresence() },
