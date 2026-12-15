@@ -22,12 +22,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.test.platform.app.InstrumentationRegistry
+import com.deepak.videolibrary.data.ScanSessionEntity
+import com.deepak.videolibrary.scan.ScanStatus
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.ui.LibraryViewModel
 import com.deepak.videolibrary.ui.SETTINGS_GROUPS
 import com.deepak.videolibrary.ui.SETTINGS_PAGES
 import com.deepak.videolibrary.ui.SettingsScreen
 import com.deepak.videolibrary.ui.VideoLibraryTheme
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -43,7 +46,7 @@ class SettingsScreenTest {
     @get:Rule val rule = createComposeRule()
 
     /** Runs [body] with Settings on screen over an empty library of its own. [wide] forces a tablet-sized screen. */
-    private fun withSettings(wide: Boolean = false, body: (LibraryViewModel) -> Unit) {
+    private fun withSettings(wide: Boolean = false, prepare: (ServiceLocator) -> Unit = {}, body: (LibraryViewModel) -> Unit) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val services = ServiceLocator(app, "settings-test-${UUID.randomUUID()}", SettingsStore(app))
         val owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
@@ -53,6 +56,7 @@ class SettingsScreenTest {
         })[LibraryViewModel::class.java]
         val visible = mutableStateOf(true)
         try {
+            prepare(services)
             rule.setContent {
                 if (visible.value) {
                     VideoLibraryTheme {
@@ -133,6 +137,23 @@ class SettingsScreenTest {
         } finally {
             prefs.edit().apply { remove("order"); if (before is Boolean) putBoolean("on", before) else remove("on") }.commit()
         }
+    }
+
+    /**
+     * Owner's report, 2026-12-15: after a scan the Scan page offers "Scan details", and "when hit on that tab its
+     * crashed the app". The sheet opens and shows the scan's numbers.
+     */
+    @Test fun scanDetailsOpensAndShowsTheScansNumbers() = withSettings(
+        prepare = { services ->
+            runBlocking { services.db.dao().insertSession(ScanSessionEntity(mode = "REFRESH", status = ScanStatus.COMPLETED, startedAt = 1)) }
+        },
+    ) {
+        rule.onNodeWithText("Scan").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Scan details").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Scan details").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Folders read").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Folders read").assertIsDisplayed()
+        rule.onNodeWithText("Videos found").assertIsDisplayed()
     }
 
     @Test fun searchSaysSoWhenNothingMatches() = withSettings {

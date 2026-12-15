@@ -111,7 +111,7 @@ internal fun HubTab(
             .padding(vertical = 14.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { menuItems { menu = false } }
+        SkyDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { menuItems { menu = false } }
         Text(
             title,
             maxLines = 1,

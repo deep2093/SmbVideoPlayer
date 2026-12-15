@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -60,9 +62,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -83,7 +87,8 @@ import kotlin.math.roundToInt
  * OneSharedControlTest keeps other files from drawing Material's own.
  *
  * Cinema Glass alone (a liquid theme) draws its own switch and slider: the thumb grows and turns to clear glass while a
- * finger holds it, then becomes solid again. The other themes keep Material's.
+ * finger holds it, then becomes solid again. A ring shows round the one a keyboard or a D-pad has reached. The other
+ * themes keep Material's.
  */
 
 /** The colours of a choice: the bar the parts sit in, the chosen part's pill and its words, and the other parts' words. */
@@ -208,7 +213,7 @@ internal fun SkySwitch(
     val palette = switchPalette(theme, onDark)
     if (theme.liquid) {
         // Cinema Glass: the same colours, drawn here so the thumb can grow and turn to glass while it is held.
-        LiquidSwitch(checked, onCheckedChange, modifier, enabled, palette)
+        LiquidSwitch(checked, onCheckedChange, modifier, enabled, palette, ring = if (onDark) Color.White else theme.ink)
         return
     }
     val haptics = rememberHaptics()
@@ -258,6 +263,13 @@ internal fun sliderNotch(value: Float, range: ClosedFloatingPointRange<Float>, s
     val parts = if (steps > 0) steps + 1 else 10
     return (((value - range.start) / span).coerceIn(0f, 1f) * parts).roundToInt()
 }
+
+/**
+ * Where the stops of a slider with [steps] are along a rail [width] long, measured from the end it starts at: both
+ * ends and each step between, as Material marks them. None where it has no steps.
+ */
+internal fun sliderTicks(width: Float, steps: Int): FloatArray =
+    if (steps <= 0) FloatArray(0) else FloatArray(steps + 2) { width * it / (steps + 1) }
 
 /**
  * The app's slider. [label] says what it sets, for a screen reader. A light tick is felt at each step, or at each
@@ -310,6 +322,12 @@ private val LIQUID_THUMB_INSET = 4.dp
 private val LIQUID_KNOB_WIDTH = 32.dp
 private val LIQUID_KNOB_HEIGHT = 22.dp
 private val LIQUID_RAIL_HEIGHT = 6.dp
+
+/** The dot on the rail at each stop of a slider with steps. */
+private val LIQUID_TICK = 3.dp
+
+/** The ring round a control a keyboard or a D-pad has reached: this thick, and this far from the control. */
+private val LIQUID_FOCUS_RING = 2.dp
 
 /** How a thumb grows, shrinks and slides: quick, with a little overshoot. */
 private val LIQUID_SPRING = spring<Float>(dampingRatio = 0.6f, stiffness = 420f)
@@ -392,9 +410,27 @@ private fun DrawScope.drawLiquidThumb(centre: Offset, rest: Size, held: Float, g
 }
 
 /**
+ * The ring that shows where a keyboard or a D-pad is: round a pill [box] in size centred on [centre], a little way out
+ * from it. A touch shows none.
+ */
+private fun DrawScope.drawFocusRing(centre: Offset, box: Size, color: Color) {
+    val line = LIQUID_FOCUS_RING.toPx()
+    // To the middle of the line: the gap, then half the line.
+    val out = line * 1.5f
+    drawRoundRect(
+        color,
+        Offset(centre.x - box.width / 2f - out, centre.y - box.height / 2f - out),
+        Size(box.width + 2f * out, box.height + 2f * out),
+        CornerRadius(box.height / 2f + out),
+        style = Stroke(line),
+    )
+}
+
+/**
  * Cinema Glass's switch, in [palette]'s colours: green when on, grey when off, a white thumb. A tap turns it over; the
  * thumb can also be dragged across and is left on the side it was nearest. While a finger holds it the thumb grows and
  * turns to clear glass. Where the thumb is, how far it has grown and the track's colour are all read while drawing.
+ * Reached with a keyboard or a D-pad, it has a ring round it in [ring], a colour that shows on the panel it sits on.
  */
 @Composable
 private fun LiquidSwitch(
@@ -403,6 +439,7 @@ private fun LiquidSwitch(
     modifier: Modifier,
     enabled: Boolean,
     palette: SwitchPalette,
+    ring: Color,
 ) {
     val haptics = rememberHaptics()
     val theme = LocalLibraryTheme.current
@@ -421,6 +458,9 @@ private fun LiquidSwitch(
     LaunchedEffect(checked, settled) { position.animateTo(if (checked) 1f else 0f, LIQUID_SPRING) }
     val drag = rememberDraggableState { delta -> dragAt = (dragAt + delta / travel).coerceIn(0f, 1f) }
     val interaction = remember { MutableInteractionSource() }
+    // The ring is for a keyboard or a D-pad: the focus can be left here after a finger is used again. Read while drawing.
+    val focused by interaction.collectIsFocusedAsState()
+    val inputs = LocalInputModeManager.current
     // Shown only, as Material's is, where nothing is to be done on a change.
     val touch = if (onCheckedChange == null) Modifier else Modifier
         .liquidHold(enabled, held)
@@ -469,13 +509,18 @@ private fun LiquidSwitch(
                 val along = inset + thumb.width / 2f + (trackWidth - 2f * inset - thumb.width) * at
                 val x = if (layoutDirection == LayoutDirection.Rtl) left + trackWidth - along else left + along
                 drawLiquidThumb(Offset(x, size.height / 2f), thumb, held.value, growX = 1.25f, growY = 1.25f, solid = palette.thumb, glass = glass)
+                // Round the whole switch, where it lies on the panel: round the thumb alone it would lie on the track.
+                if (enabled && focused && inputs.inputMode != InputMode.Touch) {
+                    drawFocusRing(Offset(left + trackWidth / 2f, size.height / 2f), Size(trackWidth, trackHeight), ring)
+                }
             },
     )
 }
 
 /**
  * Cinema Glass's slider: Material's own for touch, steps and screen readers, with the rail and the knob drawn here.
- * The knob grows and turns to clear glass while a finger is on the slider.
+ * The knob grows and turns to clear glass while a finger is on the slider. One with steps has a dot on the rail at
+ * each stop. Reached with a keyboard or a D-pad, the knob has a ring round it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -494,32 +539,56 @@ private fun LiquidSlider(
     // Up to the knob in the theme's blue; the rest a faint shade of the page's words.
     val filled = theme.accent
     val rail = theme.ink.copy(alpha = 0.24f)
+    // A stop's dot: the page's own shade on the blue, the words' shade on the rest. Each shows by day and by night.
+    val tickOnFilled = theme.background
+    val tickOnRail = theme.ink.copy(alpha = 0.7f)
+    // Given to Material's slider, so it tells of the focus here. The ring is for a keyboard or a D-pad: a slider can
+    // hold the focus while a finger is in use too. Read while drawing.
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val inputs = LocalInputModeManager.current
     Slider(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier.alpha(if (enabled) 1f else DISABLED_ALPHA).liquidHold(enabled, held),
         enabled = enabled,
         onValueChangeFinished = onValueChangeFinished,
+        interactionSource = interaction,
         steps = steps,
         thumb = {
             Spacer(
                 Modifier.size(LIQUID_KNOB_WIDTH, LIQUID_KNOB_HEIGHT).drawBehind {
                     drawLiquidThumb(center, size, held.value, growX = 1.35f, growY = 1.4f, solid = Color.White, glass = glass)
+                    if (enabled && focused && inputs.inputMode != InputMode.Touch) drawFocusRing(center, size, theme.ink)
                 },
             )
         },
         track = { state ->
             Spacer(
-                Modifier.fillMaxWidth().height(LIQUID_RAIL_HEIGHT).drawBehind {
-                    val span = state.valueRange.endInclusive - state.valueRange.start
-                    val fraction = if (span > 0f) ((state.value - state.valueRange.start) / span).coerceIn(0f, 1f) else 0f
-                    // Material lays the track out between the knob's two end places; the rail runs on under the knob.
-                    val over = LIQUID_KNOB_WIDTH.toPx() / 2f
-                    val corner = CornerRadius(size.height / 2f)
-                    drawRoundRect(rail, Offset(-over, 0f), Size(size.width + 2f * over, size.height), corner)
-                    val reach = over + size.width * fraction
-                    val start = if (layoutDirection == LayoutDirection.Rtl) size.width + over - reach else -over
-                    drawRoundRect(filled, Offset(start, 0f), Size(reach, size.height), corner)
+                Modifier.fillMaxWidth().height(LIQUID_RAIL_HEIGHT).drawWithCache {
+                    // Worked out again only when the rail's length or the steps change.
+                    val ticks = sliderTicks(size.width, steps)
+                    onDrawBehind {
+                        val span = state.valueRange.endInclusive - state.valueRange.start
+                        val fraction = if (span > 0f) ((state.value - state.valueRange.start) / span).coerceIn(0f, 1f) else 0f
+                        // Material lays the track out between the knob's two end places; the rail runs on under the knob.
+                        val over = LIQUID_KNOB_WIDTH.toPx() / 2f
+                        val corner = CornerRadius(size.height / 2f)
+                        val rightToLeft = layoutDirection == LayoutDirection.Rtl
+                        drawRoundRect(rail, Offset(-over, 0f), Size(size.width + 2f * over, size.height), corner)
+                        val reach = over + size.width * fraction
+                        val start = if (rightToLeft) size.width + over - reach else -over
+                        drawRoundRect(filled, Offset(start, 0f), Size(reach, size.height), corner)
+                        // The stops, counted from the end the slider starts at: the right in right-to-left languages.
+                        // Half a pixel's leave, so the stop the knob is on counts as filled.
+                        for (tick in ticks) {
+                            drawCircle(
+                                if (tick <= size.width * fraction + 0.5f) tickOnFilled else tickOnRail,
+                                LIQUID_TICK.toPx() / 2f,
+                                Offset(if (rightToLeft) size.width - tick else tick, size.height / 2f),
+                            )
+                        }
+                    }
                 },
             )
         },

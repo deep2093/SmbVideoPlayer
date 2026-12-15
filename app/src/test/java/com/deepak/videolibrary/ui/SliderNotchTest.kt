@@ -1,12 +1,13 @@
 package com.deepak.videolibrary.ui
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
  * The app's slider gives a light tick as the finger passes a notch (owner, 2026-12-15: touch feedback on every shared
  * control): each step where the slider has steps, else each tenth of the way, so a smooth slider does not buzz all
- * the way along.
+ * the way along. Cinema Glass's slider also shows a dot at each stop of a slider with steps.
  */
 class SliderNotchTest {
     @Test fun aSliderWithStepsHasANotchAtEachStep() {
@@ -30,5 +31,16 @@ class SliderNotchTest {
         assertEquals(0, sliderNotch(Float.NaN, 0f..1f, steps = 0))
         // A slider with nowhere to go has one notch.
         assertEquals(0, sliderNotch(1f, 1f..1f, steps = 0))
+    }
+
+    @Test fun aSmoothSliderHasNoStopsToMark() {
+        assertEquals(0, sliderTicks(300f, steps = 0).size)
+    }
+
+    @Test fun aSliderWithStepsIsMarkedAtBothEndsAndAtEachStepBetween() {
+        // One step: the two ends and the middle.
+        assertArrayEquals(floatArrayOf(0f, 150f, 300f), sliderTicks(300f, steps = 1), 0.001f)
+        // Four steps: five equal parts.
+        assertArrayEquals(floatArrayOf(0f, 60f, 120f, 180f, 240f, 300f), sliderTicks(300f, steps = 4), 0.001f)
     }
 }

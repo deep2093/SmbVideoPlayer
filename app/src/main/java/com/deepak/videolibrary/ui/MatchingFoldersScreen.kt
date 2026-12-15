@@ -110,7 +110,7 @@ internal fun MatchingFoldersScreen(
             CardShapeButton(vm, Pages.CUSTOM)
             Box {
                 IconAction(Icons.Default.Add, "Add custom folder", primary = true, onClick = { addMenu = true })
-                DropdownMenu(addMenu, { addMenu = false }) {
+                SkyDropdownMenu(addMenu, { addMenu = false }) {
                     DropdownMenuItem(
                         text = { Text("New folder") },
                         leadingIcon = { Icon(Icons.Default.CreateNewFolder, null) },

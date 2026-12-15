@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ForcedSize
@@ -95,9 +98,7 @@ class VideosBannerTest {
     @Test fun theBannerNamesTheVideoAndPlaysIt() {
         val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3), add("Films/A/Another One.mp4", 2)) }
         var played: VideoEntity? = null
-        rule.setContent {
-            VideoLibraryTheme { VideosBanner(vm, videos, showText = true, onPlay = { played = it }) }
-        }
+        rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = true, onPlay = { played = it }) } }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("SOME GREAT FILM", ignoreCase = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Play").assertIsDisplayed()
         // One dot for each video, named for screen readers.
@@ -170,12 +171,170 @@ class VideosBannerTest {
 
     @Test fun withTitleAndDetailsOffThePictureStandsAlone() {
         val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3)) }
-        rule.setContent {
-            VideoLibraryTheme { VideosBanner(vm, videos, showText = false, onPlay = {}) }
-        }
+        rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = false, onPlay = {}) } }
         rule.waitForIdle()
         assertEquals(0, rule.onAllNodesWithText("SOME GREAT FILM", ignoreCase = true).fetchSemanticsNodes().size)
         // Still named for screen readers, and still playable.
         rule.onNodeWithContentDescription("Play Some Great Film").assertIsDisplayed()
+    }
+
+    /** One named look, whatever theme this device's app is set to: [key]'s night look, or its day look. */
+    @androidx.compose.runtime.Composable
+    private fun InLook(key: String, day: Boolean = false, content: @androidx.compose.runtime.Composable () -> Unit) {
+        val family = com.deepak.videolibrary.ui.themeFamilies.first { it.key == key }
+        VideoLibraryTheme {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.deepak.videolibrary.ui.LocalLibraryTheme provides (if (day) family.day else family.night),
+                com.deepak.videolibrary.ui.LocalGlassSettings provides com.deepak.videolibrary.ui.GlassSettings(),
+                content = content,
+            )
+        }
+    }
+
+    /**
+     * "Buttons that split and merge like liquid" (Cinema Glass): the round button splits into Play from start,
+     * Details and All options, and takes them back. In the other themes it opens the menu, as before.
+     */
+    @Test fun inCinemaGlassTheRoundButtonSplitsIntoItsActions() {
+        val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3)) }
+        var played: VideoEntity? = null
+        rule.setContent { InLook("CINEMA_GLASS") { VideosBanner(vm, videos, showText = true, onPlay = { played = it }) } }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Play").fetchSemanticsNodes().isNotEmpty() }
+        // Closed: its actions are not there to be tapped or read out.
+        assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Play from start")).fetchSemanticsNodes().size)
+        rule.onNodeWithContentDescription("More options for Some Great Film").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Play from start").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Details").assertIsDisplayed()
+        rule.onNodeWithContentDescription("All options").assertIsDisplayed()
+
+        // Details shows the file, and the drops have gone back in.
+        rule.onNodeWithContentDescription("Details").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Some.Great_Film.mp4", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Close").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Details")).fetchSemanticsNodes().isEmpty() }
+
+        // Out again, and Play from start plays this video.
+        rule.onNodeWithContentDescription("More options for Some Great Film").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Play from start").performClick()
+        rule.waitUntil(10_000) { played != null }
+        assertEquals(videos[0], played)
+    }
+
+    @Test fun inTheOtherThemesTheRoundButtonOpensTheMenu() {
+        val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3)) }
+        rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = true, onPlay = {}) } }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Play").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("More options for Some Great Film").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Play from start").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("All options")).fetchSemanticsNodes().size)
+    }
+
+    /** A video matched while the banner is showing gets its matched title without leaving the page. */
+    @Test fun aMatchSavedWhileTheBannerShowsChangesItsTitle() {
+        val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3)) }
+        rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = true, onPlay = {}) } }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("SOME GREAT FILM").fetchSemanticsNodes().isNotEmpty() }
+        services.sceneMetadataStore.save(
+            videos[0], "CONFIRMED",
+            """{"provider":"TPDB","method":"name","scene":{"id":"1","title":"The Real Title","date":"2021-05-04","studio":{"name":"Sample Studio"}}}""",
+        )
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("THE REAL TITLE").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("2021", substring = true).assertIsDisplayed()
+    }
+
+    /** The page's two layouts: the list under the top bar inside the margins, or (banner) the whole page with the bar over it. */
+    @Test fun withTheBannerTheListTakesTheWholePageAndTheBarLiesOverIt() {
+        val bleed = androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent {
+            com.deepak.videolibrary.ui.VideosPage(bleed.value, androidx.compose.ui.Modifier.fillMaxSize()) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.height(56.dp).testTag("bar"))
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().testTag("list"))
+            }
+        }
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val margin = with(rule.density) { com.deepak.videolibrary.ui.PAGE_MARGIN.toPx() }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        // Without: the list starts where the bar ends, and both keep the side margins.
+        assertEquals(bounds("bar").bottom, bounds("list").top, 1f)
+        assertEquals(margin, bounds("list").left, 1f)
+        assertEquals(root.width - 2 * margin, bounds("list").width, 1f)
+        assertEquals(margin, bounds("bar").left, 1f)
+        // With: the list is the whole page; the bar keeps its place and its margins.
+        rule.runOnIdle { bleed.value = true }
+        rule.waitForIdle()
+        assertEquals(0f, bounds("list").top, 0.5f)
+        assertEquals(0f, bounds("list").left, 0.5f)
+        assertEquals(root.width, bounds("list").width, 1f)
+        assertEquals(root.height, bounds("list").height, 1f)
+        assertEquals(margin, bounds("bar").left, 1f)
+        assertEquals(0f, bounds("bar").top, 0.5f)
+    }
+
+    /**
+     * The Videos page itself with the banner switched on: the banner runs from edge to edge and from the very top,
+     * behind the top bar. With `-e bannerShot true` it also saves pictures by night and by day.
+     */
+    @Test fun onVideosTheBannerRunsEdgeToEdgeBehindTheTopBar() {
+        val prefs = app.getSharedPreferences("videos_banner", android.content.Context.MODE_PRIVATE)
+        val before = prefs.all.toMap()
+        val library = vm.namespace.value
+        runBlocking {
+            add("Films/A Quiet Morning Before the Long Drive North.mp4", 3).also { paint(it, 0xFF1B2B4D.toInt(), 0xFF7A3B2E.toInt(), 0xCCFFC58A.toInt()) }
+            add("Films/Deep/Night Harbour.mp4", 2).also { paint(it, 0xFF06202B.toInt(), 0xFF0F5E63.toInt(), 0xAA7FE3D8.toInt()) }
+            for (n in 1..8) add("Other/Clip $n.mp4", 10L + n).also { paint(it, 0xFF2A2A33.toInt(), 0xFF56566A.toInt(), 0x66FFFFFF) }
+        }
+        prefs.edit().clear().putBoolean("on", true).putBoolean("text", true).putStringSet("folders:$library", setOf("Films")).commit()
+        val day = androidx.compose.runtime.mutableStateOf(false)
+        try {
+            rule.setContent {
+                InLook("CINEMA_GLASS", day = day.value) {
+                    val look = com.deepak.videolibrary.ui.LocalLibraryTheme.current
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(look.background)) {
+                        com.deepak.videolibrary.ui.VideosScreen(vm, androidx.compose.foundation.lazy.grid.rememberLazyGridState(), onPlay = { _, _ -> })
+                    }
+                }
+            }
+            rule.waitUntil(15_000) { rule.onAllNodes(androidx.compose.ui.test.hasTestTag(com.deepak.videolibrary.ui.BANNER_TAG)).fetchSemanticsNodes().isNotEmpty() }
+            rule.waitForIdle()
+            val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+            val banner = rule.onNodeWithTag(com.deepak.videolibrary.ui.BANNER_TAG).fetchSemanticsNode().boundsInRoot
+            assertEquals("from the very top", 0f, banner.top, 0.5f)
+            assertEquals("from the left edge", 0f, banner.left, 0.5f)
+            assertEquals("to the right edge", root.width, banner.width, 1f)
+            // The page's title lies on the picture, and the first video is still below the banner.
+            val title = rule.onNodeWithText("Videos").fetchSemanticsNode().boundsInRoot
+            assertTrue("the top bar is over the banner", title.bottom < banner.bottom && title.top >= banner.top)
+            rule.onNodeWithText("Play").assertIsDisplayed()
+            if (InstrumentationRegistry.getArguments().getString("bannerShot") == "true") {
+                fun shot(name: String) {
+                    rule.mainClock.advanceTimeBy(600)
+                    rule.waitForIdle()
+                    val image = rule.onRoot().captureToImage().asAndroidBitmap()
+                    File(app.getExternalFilesDir(null), name).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+                shot("videos-night.png")
+                rule.onNodeWithContentDescription("More options for A Quiet Morning Before the Long Drive North").performClick()
+                rule.waitForIdle()
+                shot("videos-night-drops.png")
+                rule.onNodeWithContentDescription("More options for A Quiet Morning Before the Long Drive North").performClick()
+                rule.runOnIdle { day.value = true }
+                rule.waitForIdle()
+                shot("videos-day.png")
+            }
+        } finally {
+            prefs.edit().clear().commit()
+            prefs.edit().apply {
+                before.forEach { (key, value) ->
+                    @Suppress("UNCHECKED_CAST")
+                    when (value) {
+                        is Boolean -> putBoolean(key, value)
+                        is String -> putString(key, value)
+                        is Set<*> -> putStringSet(key, value as Set<String>)
+                    }
+                }
+            }.commit()
+        }
     }
 }

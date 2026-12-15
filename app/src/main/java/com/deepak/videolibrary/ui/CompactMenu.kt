@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -15,6 +16,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Measured
+import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.unit.dp
 
 /** One line of a long-press menu: its words and what it does. */
@@ -74,4 +79,25 @@ internal fun CompactMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List
     }
     if (liquid) LiquidMenuPanel(expanded, dismiss, lines)
     else DropdownMenu(expanded = expanded, onDismissRequest = dismiss, shape = RoundedCornerShape(16.dp)) { lines() }
+}
+
+/**
+ * Every other menu (a toolbar's, an Add button's, a tab's): use it in place of Material's DropdownMenu. In Cinema
+ * Glass the menu grows out of its button ([LiquidMenuPanel]); the other themes keep Material's menu, untouched.
+ */
+@Composable
+internal fun SkyDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalLibraryTheme.current.liquid) LiquidMenuPanel(expanded, onDismissRequest) { LiquidMenuLines.content() }
+    else DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, content = content)
+}
+
+/**
+ * Cinema Glass: what a menu's lines get in place of a Column's scope. The panel lays its lines out itself, one below
+ * the other from the start edge, each fading in on its own, so a weight or an alignment on a line does nothing there.
+ */
+private object LiquidMenuLines : ColumnScope {
+    override fun Modifier.weight(weight: Float, fill: Boolean): Modifier = this
+    override fun Modifier.align(alignment: Alignment.Horizontal): Modifier = this
+    override fun Modifier.alignBy(alignmentLine: VerticalAlignmentLine): Modifier = this
+    override fun Modifier.alignBy(alignmentLineBlock: (Measured) -> Int): Modifier = this
 }

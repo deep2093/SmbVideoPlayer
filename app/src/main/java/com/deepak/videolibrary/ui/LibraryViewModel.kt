@@ -1607,6 +1607,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     val metadataPosterRevision: StateFlow<Int> get() = services.scenePosters.revision
 
+    /** Goes up each time a video's online match is saved or changed (the Videos banner reads its titles again). */
+    val metadataRevision: StateFlow<Int> get() = services.sceneMetadataStore.revision
+
     fun videoArtwork(video: VideoEntity, insideVirtualGeneratedFolder: Boolean = false): File? {
         val existing = services.artwork.videoFile(video)
         val options = services.sceneMetadataPreferences.settings.value

@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -316,7 +315,7 @@ fun FoldersScreen(
                         if (editFolders) {
                             Box {
                                 TextButton(onClick = { menuExpanded = true }) { Text(stringResource(R.string.ui_options_87ab915)) }
-                                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                SkyDropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                                     DropdownMenuItem(text = { Text(stringResource(R.string.ui_rename_folder_ebe08b9)) }, onClick = {
                                         menuExpanded = false
                                         sourceFolder = row.groupKey

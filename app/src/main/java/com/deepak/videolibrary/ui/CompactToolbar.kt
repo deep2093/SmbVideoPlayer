@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,7 +74,7 @@ internal fun RowScope.AdaptiveToolbarActions(actions: @Composable RowScope.() ->
             var open by remember { mutableStateOf(false) }
             val haptics = rememberHaptics()
             IconButton(onClick = { haptics.tap(); open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More options") }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            SkyDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 overflow.entries.forEach { entry ->
                     DropdownMenuItem(
                         text = { Text(entry.label) },
@@ -112,7 +111,7 @@ internal fun ToolbarMenuButton(
         } else {
             IconButton(onClick = { open = true }) { Icon(icon, contentDescription = label) }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        SkyDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             // Buttons inside the menu draw normally, not into the toolbar's ⋮ menu.
             CompositionLocalProvider(LocalToolbarOverflow provides null) { content { open = false } }
         }

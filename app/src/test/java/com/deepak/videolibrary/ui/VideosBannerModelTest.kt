@@ -71,4 +71,40 @@ class VideosBannerModelTest {
             lastEnd = e
         }
     }
+
+    /** On Videos the banner lies behind the top bar and fades as its last stretch goes up under it. */
+    @Test fun theBannerFadesAsItGoesUnderTheTopBar() {
+        assertEquals(1f, bannerPresenceAt(bannerBottom = 900, barBottom = 160f, fade = 200f), 0.0001f)
+        assertEquals(0.5f, bannerPresenceAt(bannerBottom = 260, barBottom = 160f, fade = 200f), 0.0001f)
+        assertEquals(0f, bannerPresenceAt(bannerBottom = 160, barBottom = 160f, fade = 200f), 0.0001f)
+        assertEquals(0f, bannerPresenceAt(bannerBottom = -40, barBottom = 160f, fade = 200f), 0.0001f)
+        // With the bar slid away there is nothing to go under: the banner shows to its last line.
+        assertEquals(1f, bannerPresenceAt(bannerBottom = 300, barBottom = 0f, fade = 200f), 0.0001f)
+    }
+
+    /** The list is cut off under the top bar only once the banner has gone: cards never show through the bar. */
+    @Test fun theListIsCutUnderTheBarOnceTheBannerHasGone() {
+        assertEquals(0f, pageClipTop(bannerPresence = 1f, barBottom = 160f), 0.0001f)
+        assertEquals(0f, pageClipTop(bannerPresence = 0.01f, barBottom = 160f), 0.0001f)
+        assertEquals(160f, pageClipTop(bannerPresence = 0f, barBottom = 160f), 0.0001f)
+        assertEquals(0f, pageClipTop(bannerPresence = 0f, barBottom = -4f), 0.0001f)
+    }
+
+    /** "Buttons that split and merge like liquid": where the drops are, how big, and when their rims show. */
+    @Test fun theDropsLeaveTogetherAndSpreadOut() {
+        // Closed: all inside the main button, small. Open: one step apart each, full size.
+        (0..2).forEach { assertEquals(0f, dropDistance(it, step = 64f, progress = 0f), 0.0001f) }
+        assertEquals(listOf(64f, 128f, 192f), (0..2).map { dropDistance(it, step = 64f, progress = 1f) })
+        assertTrue(dropRadius(26f, 0f) < 26f * 0.6f)
+        assertEquals(26f, dropRadius(26f, 1f), 0.0001f)
+        // A spring that overshoots carries the drops a little past their place, but never makes them bigger.
+        assertTrue(dropDistance(2, 64f, 1.05f) > 192f)
+        assertEquals(26f, dropRadius(26f, 1.05f), 0.0001f)
+        // Half way the nearest drop still overlaps the main button: that is when they are joined.
+        assertTrue(dropDistance(0, 64f, 0.5f) < 26f + dropRadius(26f, 0.5f))
+        assertEquals(1f, dropRimAlpha(0f), 0.0001f)
+        assertEquals(0f, dropRimAlpha(0.5f), 0.0001f)
+        assertEquals(1f, dropRimAlpha(1f), 0.0001f)
+        assertEquals(1f, dropRimAlpha(1.05f), 0.0001f)
+    }
 }

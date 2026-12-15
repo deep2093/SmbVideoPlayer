@@ -2,6 +2,21 @@ package com.deepak.videolibrary.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontVariation
+import com.deepak.videolibrary.R
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -78,6 +93,9 @@ import java.io.File
  * as cinema lettering from the matched title, or from the file's name when there is no match.
  */
 
+/** Names the banner for tests and for the page it lies on. */
+internal const val BANNER_TAG = "videos banner"
+
 /** The page behind the picture's lower edge, the same near-black in every theme so white lettering always reads. */
 private val BannerBase = Color(0xFF0A0A0E)
 
@@ -91,27 +109,41 @@ internal fun VideosBanner(
     videos: List<VideoEntity>,
     showText: Boolean,
     modifier: Modifier = Modifier,
+    /** On the Videos page: from edge to edge and up behind the top bar, square at the top. Else a rounded card. */
+    bleed: Boolean = false,
     onPlay: (VideoEntity) -> Unit,
 ) {
     if (videos.isEmpty()) return
     val pager = rememberPagerState { videos.size }
     val scope = rememberCoroutineScope()
+    // The video whose round button has split into its actions (Cinema Glass), if any. Turning the banner, the back
+    // key, or a tap anywhere else on the banner puts them back.
+    var dropsOpenFor by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(pager.currentPage) { dropsOpenFor = null }
+    androidx.activity.compose.BackHandler(enabled = dropsOpenFor != null) { dropsOpenFor = null }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // A tall card on a phone, where the picture is the page; a wide one on a tablet, so the rows below stay in view.
         val wide = maxWidth >= 600.dp
-        val height = if (wide) (maxWidth * 0.42f).coerceIn(280.dp, 440.dp) else (maxWidth * 1.08f).coerceIn(300.dp, 470.dp)
-        Box(Modifier.fillMaxWidth().height(height).clip(MaterialTheme.shapes.large).background(BannerBase)) {
+        // Behind the top bar it is that much taller, so the bar lies on the picture and not on the words.
+        val room = if (bleed) 44.dp else 0.dp
+        val height = if (wide) (maxWidth * 0.42f + room).coerceIn(280.dp, 480.dp) else (maxWidth * 1.08f + room).coerceIn(300.dp, 520.dp)
+        val shape = if (bleed) RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp) else MaterialTheme.shapes.large
+        Box(Modifier.fillMaxWidth().height(height).clip(shape).background(BannerBase).testTag(BANNER_TAG)) {
             HorizontalPager(pager, Modifier.fillMaxSize(), key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page]) }
             // No glass on the picture itself: only a shade at the top and a deeper one under the words.
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
-                        0f to Color(0x5509060F), 0.25f to Color.Transparent, 0.45f to Color.Transparent,
+                        // Deeper at the top when the top bar's white words lie on it.
+                        0f to Color(if (bleed) 0xA609060F else 0x5509060F), 0.25f to Color.Transparent, 0.45f to Color.Transparent,
                         0.62f to BannerBase.copy(alpha = 0.22f), 0.80f to BannerBase.copy(alpha = 0.62f), 1f to BannerBase.copy(alpha = 0.94f),
                     ),
                 ),
             )
             val current = videos[pager.currentPage.coerceIn(videos.indices)]
+            if (dropsOpenFor != null) {
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { dropsOpenFor = null } })
+            }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp).padding(top = 16.dp),
                 horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
@@ -122,7 +154,14 @@ internal fun VideosBanner(
                     transitionSpec = { (fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 12 }) togetherWith fadeOut(tween(180)) },
                     contentKey = { it.relativePath },
                     label = "banner words",
-                ) { video -> BannerCopy(vm, video, showText, wide, onPlay) }
+                ) { video ->
+                    BannerCopy(
+                        vm, video, showText, wide,
+                        dropsOpen = dropsOpenFor == video.relativePath,
+                        onDropsOpen = { open -> dropsOpenFor = if (open) video.relativePath else null },
+                        onPlay = onPlay,
+                    )
+                }
                 if (videos.size > 1) {
                     BannerDots(
                         count = videos.size,
@@ -153,12 +192,22 @@ private fun BannerPicture(vm: LibraryViewModel, video: VideoEntity) {
 
 /** Title, details and the buttons for the video that is showing. */
 @Composable
-private fun BannerCopy(vm: LibraryViewModel, video: VideoEntity, showText: Boolean, wide: Boolean, onPlay: (VideoEntity) -> Unit) {
+private fun BannerCopy(
+    vm: LibraryViewModel,
+    video: VideoEntity,
+    showText: Boolean,
+    wide: Boolean,
+    dropsOpen: Boolean,
+    onDropsOpen: (Boolean) -> Unit,
+    onPlay: (VideoEntity) -> Unit,
+) {
     val context = LocalContext.current
     val liquid = LocalLibraryTheme.current.liquid && LocalGlassSettings.current.glassOn
     val haptics = rememberHaptics()
-    // The file's name at once; the matched title as soon as it is read.
-    val info by produceState(BannerInfo(bannerTitleOf(video.name)), video.relativePath) { value = vm.bannerInfo(video) }
+    // The file's name at once; the matched title as soon as it is read, and again whenever a match is saved, so a
+    // video matched while the banner is showing gets its title without leaving the page.
+    val matches by vm.metadataRevision.collectAsStateWithLifecycle()
+    val info by produceState(BannerInfo(bannerTitleOf(video.name)), video.relativePath, matches) { value = vm.bannerInfo(video) }
     val progress by remember(video.relativePath) { vm.progressFlow(video.relativePath) }.collectAsStateWithLifecycle(initialValue = null)
     // The length from watch history, else from what thumbnail making saved: the drive is never opened for it.
     val length by produceState(0L, video.relativePath, progress?.durationMs) {
@@ -168,6 +217,12 @@ private fun BannerCopy(vm: LibraryViewModel, video: VideoEntity, showText: Boole
     val resume = (progress?.positionMs ?: 0L) > 15_000L
     val verb = if (resume) "Resume" else "Play"
     var menuOpen by remember(video.relativePath) { mutableStateOf(false) }
+    var detailsOpen by remember(video.relativePath) { mutableStateOf(false) }
+    val details = "${video.name}\n${android.text.format.Formatter.formatFileSize(context, video.size)}\n${vm.originalVideoLocation(video.relativePath)}"
+    val playFromStart = { vm.playFromStart(video.relativePath) { onPlay(video) } }
+    // On a phone the actions come out over where Play is, so Play steps aside while they are out.
+    val playHidden = dropsOpen && !wide
+    val playShown by animateFloatAsState(if (playHidden) 0f else 1f, tween(180), label = "banner play")
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
@@ -183,8 +238,8 @@ private fun BannerCopy(vm: LibraryViewModel, video: VideoEntity, showText: Boole
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             // The one filled button: white with dark words on any picture, in every theme.
             Row(
-                Modifier.height(52.dp).liquidPress(liquid).clip(CircleShape).background(Color.White)
-                    .clickable(role = Role.Button) { haptics.tap(); onPlay(video) }
+                Modifier.height(52.dp).graphicsLayer { alpha = playShown }.liquidPress(liquid).clip(CircleShape).background(Color.White)
+                    .clickable(enabled = !playHidden, role = Role.Button) { haptics.tap(); onPlay(video) }
                     .semantics { contentDescription = "$verb ${info.title}" }
                     .padding(start = 22.dp, end = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -195,24 +250,40 @@ private fun BannerCopy(vm: LibraryViewModel, video: VideoEntity, showText: Boole
             }
             // Everything else you can do with the video, in its usual menu.
             Box {
-                Box(
-                    Modifier.size(52.dp).liquidPress(liquid).clip(CircleShape).background(Color(0x5966646F))
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                        .then(if (liquid) Modifier.touchLight() else Modifier)
-                        .clickable(role = Role.Button) { haptics.tap(); menuOpen = true }
-                        .semantics { contentDescription = "More options for ${info.title}" },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = Color.White) }
-                FileActionsMenu(
-                    menuOpen,
-                    { menuOpen = false },
-                    vm,
-                    video.relativePath,
-                    onPlayFromStart = { vm.playFromStart(video.relativePath) { onPlay(video) } },
-                    details = "${video.name}\n${android.text.format.Formatter.formatFileSize(context, video.size)}\n${vm.originalVideoLocation(video.relativePath)}",
-                )
+                if (liquid) {
+                    // Cinema Glass: the round button splits into its three most used actions, like drops of one
+                    // liquid, and takes them back. The last of them opens the full menu.
+                    LiquidDrops(
+                        open = dropsOpen,
+                        onOpenChange = onDropsOpen,
+                        actions = listOf(
+                            DropAction(Icons.Filled.Replay, stringResource(R.string.ui_play_from_start_c052f7a)) { playFromStart() },
+                            DropAction(Icons.Outlined.Info, stringResource(R.string.ui_details_dc3decb)) { detailsOpen = true },
+                            DropAction(Icons.Filled.MoreHoriz, "All options") { menuOpen = true },
+                        ),
+                        label = "More options for ${info.title}",
+                        towardEnd = wide,
+                    )
+                } else {
+                    Box(
+                        Modifier.size(52.dp).clip(CircleShape).background(Color(0x5966646F))
+                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                            .clickable(role = Role.Button) { haptics.tap(); menuOpen = true }
+                            .semantics { contentDescription = "More options for ${info.title}" },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = Color.White) }
+                }
+                FileActionsMenu(menuOpen, { menuOpen = false }, vm, video.relativePath, onPlayFromStart = playFromStart, details = details)
             }
         }
+    }
+    if (detailsOpen) {
+        AlertDialog(
+            onDismissRequest = { detailsOpen = false },
+            title = { Text(stringResource(R.string.ui_details_dc3decb)) },
+            text = { Text(details) },
+            confirmButton = { TextButton(onClick = { detailsOpen = false }) { Text(stringResource(R.string.ui_close_bbfa773)) } },
+        )
     }
 }
 
@@ -224,7 +295,7 @@ private fun BannerCopy(vm: LibraryViewModel, video: VideoEntity, showText: Boole
 private fun BannerTitle(title: String, wide: Boolean, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
     val style = TextStyle(
-        color = Color.White, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, letterSpacing = 0.14.em,
+        color = Color.White, fontFamily = BannerLettering, fontWeight = FontWeight.Bold, letterSpacing = 0.15.em,
         lineHeight = 1.12.em, textAlign = if (wide) TextAlign.Start else TextAlign.Center,
         shadow = Shadow(Color(0x73000000), Offset(0f, 2f), blurRadius = 16f),
     )
@@ -243,6 +314,18 @@ private fun BannerTitle(title: String, wide: Boolean, modifier: Modifier = Modif
         )
     }
 }
+
+/**
+ * The title's lettering: Bodoni Moda, the approved mockup's cinema serif (SIL Open Font License, bundled with its
+ * licence text in assets/licenses), set bold and cut for display sizes.
+ */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+internal val BannerLettering = FontFamily(
+    Font(
+        R.font.bodoni_moda, weight = FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700), FontVariation.Setting("opsz", 28f)),
+    ),
+)
 
 /** The smallest the banner's title is set; a title too long even for this ends in an ellipsis. */
 private const val BANNER_TITLE_SMALLEST = 17

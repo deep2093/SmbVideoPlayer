@@ -25,6 +25,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,7 +48,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -103,7 +106,7 @@ fun VideosScreen(
     // once it is switched on and has folders ticked. Read again when the library changes (a scan found new videos).
     val library by vm.namespace.collectAsStateWithLifecycle()
     val banner by rememberBannerSettings(library)
-    val bannerShown = banner.on && group == null && matchFolder == null && query.isEmpty()
+    val bannerShown = banner.on && group == null && matchFolder == null && query.isEmpty() && !searchExpanded
     // What the loaded videos were asked for: another library or other settings must never show the last one's videos.
     val bannerSource = library to banner
     val bannerDay = bannerSeed(System.currentTimeMillis())
@@ -120,8 +123,24 @@ fun VideosScreen(
     ScrollToTopOnChange(Triple(query, group, matchFolder?.id), gridState)
     // The whole top area slides away while scrolling down and comes back on any scroll up.
     val header = rememberCollapsingHeader()
-    Column(Modifier.fillMaxSize().padding(horizontal = PAGE_MARGIN).nestedScroll(header.connection)) {
+    // With the banner the page is laid out differently: the list starts at the very top and runs from edge to edge,
+    // and the top bar lies over the banner's picture. Without it nothing here changes anything.
+    val bleed = bannerVideos.isNotEmpty()
+    val bleedNow by androidx.compose.runtime.rememberUpdatedState(bleed)
+    val bannerFadePx = with(androidx.compose.ui.platform.LocalDensity.current) { BANNER_FADE.toPx() }
+    // How much of the banner is still below the top bar, 1 to 0 over its last stretch. Read while drawing.
+    val bannerPresence: () -> Float = {
+        val first = gridState.layoutInfo.visibleItemsInfo.firstOrNull()
+        if (!bleedNow || first == null || first.key != BANNER_KEY) 0f
+        else bannerPresenceAt(first.offset.y + first.size.height, header.height + header.offset, bannerFadePx)
+    }
+    // Over the picture the top bar's words and buttons are white, in every theme; off it they are the page's own.
+    val overBanner by remember { androidx.compose.runtime.derivedStateOf { bannerPresence() > 0.5f } }
+    val pageInk = androidx.compose.material3.LocalContentColor.current
+    val headerInk by androidx.compose.animation.animateColorAsState(if (overBanner) androidx.compose.ui.graphics.Color.White else pageInk, label = "top bar ink")
+    VideosPage(bleed, Modifier.fillMaxSize().nestedScroll(header.connection)) {
         CollapsingHeader(header, resetKey = page) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides headerInk) {
         if (vm.selectedPaths.isNotEmpty() && vm.selectionScope == "videos") {
             VideoSelectionHeader(vm, Modifier.padding(top = 8.dp))
         } else if (vm.selectedPaths.isNotEmpty() && vm.selectionScope == CONTINUE_SCOPE) {
@@ -164,6 +183,7 @@ fun VideosScreen(
             LibraryDisplayMenu(vm)
         }
         }
+        }
         val columns = libraryColumns(vm, folders = false)
         // Grid rows before the first video, so the fast scroller can map a position to a filename.
         val headerRows = (if (bannerVideos.isNotEmpty()) 1 else 0) +
@@ -173,7 +193,17 @@ fun VideosScreen(
             (if (count == 0 && videos.loadState.refresh is androidx.paging.LoadState.NotLoading) 1 else 0)
         FastScrollBox(
             state = gridState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            // Once the banner has gone up past the top bar, the list is cut off under the bar, as it is without a banner.
+            modifier = Modifier.fillMaxSize().then(
+                if (bleed) {
+                    Modifier.drawWithContent {
+                        val top = pageClipTop(bannerPresence(), header.height + header.offset)
+                        if (top <= 0f) drawContent() else clipRect(top = top) { this@drawWithContent.drawContent() }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
             labelFor = if (vm.videoSort == VideoSort.NAME) {
                 { index ->
                     val at = index - headerRows
@@ -189,12 +219,20 @@ fun VideosScreen(
                 columns = GridCells.Fixed(if (vm.videoListMode) 1 else columns),
                 horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
                 verticalArrangement = Arrangement.spacedBy(GRID_ROW_GAP),
-                contentPadding = PaddingValues(bottom = if (floatingPadding(vm))112.dp else 24.dp),
+                contentPadding = PaddingValues(
+                    start = if (bleed) PAGE_MARGIN else 0.dp, end = if (bleed) PAGE_MARGIN else 0.dp,
+                    bottom = if (floatingPadding(vm))112.dp else 24.dp,
+                ),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 if (bannerVideos.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "banner", contentType = "banner") {
-                        VideosBanner(vm, bannerVideos, showText = banner.text, modifier = Modifier.padding(top = 4.dp), onPlay = { video -> onPlay(video, listOf(video)) })
+                    item(span = { GridItemSpan(maxLineSpan) }, key = BANNER_KEY, contentType = "banner") {
+                        VideosBanner(
+                            vm, bannerVideos, showText = banner.text, bleed = true,
+                            // Out to the screen's edges, and fading as its last stretch goes under the top bar.
+                            modifier = Modifier.bleedOut(PAGE_MARGIN).graphicsLayer { alpha = bannerPresence() },
+                            onPlay = { video -> onPlay(video, listOf(video)) },
+                        )
                     }
                 }
                 if (group == null && matchFolder == null && query.isEmpty() && continueWatching.isNotEmpty()) {
@@ -300,6 +338,50 @@ fun VideosScreen(
             },
             confirmButton = { TextButton(onClick = { addDialog = false }) { Text(stringResource(R.string.ui_done_e9b450d)) } },
         )
+    }
+}
+
+/** The banner's place in the Videos list. */
+private const val BANNER_KEY = "banner"
+
+/** The banner's last stretch above the top bar's lower edge, over which it fades out. */
+private val BANNER_FADE = 96.dp
+
+/**
+ * How much of the banner is still showing below the top bar: 1 while its lower edge ([bannerBottom]) is well below
+ * the bar's ([barBottom]), 0 once it has reached it, and in between over the last [fade].
+ */
+internal fun bannerPresenceAt(bannerBottom: Int, barBottom: Float, fade: Float): Float =
+    if (fade <= 0f) (if (bannerBottom > barBottom) 1f else 0f) else ((bannerBottom - barBottom) / fade).coerceIn(0f, 1f)
+
+/** Where the list is cut off at the top: nowhere while the banner lies under the top bar, else at the bar's lower edge. */
+internal fun pageClipTop(bannerPresence: Float, barBottom: Float): Float = if (bannerPresence > 0f) 0f else barBottom.coerceAtLeast(0f)
+
+/** Lets a full-width row of a list run out over the list's side margins ([margin] each side) to the screen's edges. */
+internal fun Modifier.bleedOut(margin: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
+    val px = margin.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minWidth = constraints.minWidth + 2 * px, maxWidth = constraints.maxWidth + 2 * px))
+    layout((placeable.width - 2 * px).coerceAtLeast(0), placeable.height) { placeable.place(-px, 0) }
+}
+
+/**
+ * The Videos page: its top bar, then its list (exactly these two, in this order). Usually the list starts under the
+ * bar and both keep the page's side margins. With the banner ([bleed]) the list takes the whole page from the very
+ * top and from edge to edge, and the bar lies over it.
+ */
+@Composable
+internal fun VideosPage(bleed: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
+        val margin = PAGE_MARGIN.roundToPx()
+        val inner = (constraints.maxWidth - 2 * margin).coerceAtLeast(0)
+        val bar = measurables[0].measure(androidx.compose.ui.unit.Constraints(minWidth = inner, maxWidth = inner, maxHeight = constraints.maxHeight))
+        val listWidth = if (bleed) constraints.maxWidth else inner
+        val listHeight = if (bleed) constraints.maxHeight else (constraints.maxHeight - bar.height).coerceAtLeast(0)
+        val list = measurables[1].measure(androidx.compose.ui.unit.Constraints.fixed(listWidth, listHeight))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            list.place(if (bleed) 0 else margin, if (bleed) 0 else bar.height)
+            bar.place(margin, 0, zIndex = 1f)
+        }
     }
 }
 
@@ -512,7 +594,7 @@ private fun VideoSelectionHeader(vm: LibraryViewModel, modifier: Modifier = Modi
         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, contentDescription = "Delete selected") }
         Box {
             IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More selection actions") }
-            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+            SkyDropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.ui_cut_38d13bd)) }, onClick = {
                     more = false
                     vm.stageSelected(true)

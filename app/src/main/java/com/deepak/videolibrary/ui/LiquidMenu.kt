@@ -37,6 +37,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -227,6 +229,8 @@ internal fun LiquidMenuPanel(expanded: Boolean, onDismiss: () -> Unit, content: 
             Box(
                 Modifier
                     .offset { spot.shift }
+                    // A screen reader says "Menu" when it opens. Material's menu has no name of its own to borrow.
+                    .semantics { paneTitle = "Menu" }
                     .graphicsLayer {
                         shape = shapeNow(size)
                         clip = true

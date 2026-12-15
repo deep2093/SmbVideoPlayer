@@ -13,8 +13,12 @@ import androidx.compose.ui.unit.dp
 /** The bounded batch already loaded by the engine. Queue boundary loading remains engine-owned. */
 @Composable
 internal fun SkyWingQueueDialog(names: List<String>, current: Int, hasMore: Boolean, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
+    // Cinema Glass: the same dark glass panel as the player's menus; every other theme keeps Material's own. It is only
+    // opened from the two players, so its words already have the player's light colours (PlayerDarkColors in AppRoot).
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.playerDialogRim(),
+        containerColor = playerDialogColor(),
         title = { Text("Playback queue") },
         text = {
             Column {
