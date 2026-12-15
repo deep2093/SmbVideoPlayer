@@ -115,6 +115,32 @@ class VideosBannerTest {
         assertEquals(videos[1], played)
     }
 
+    /** Owner, 2026-12-16: "banners doesnt move automatically". Every few seconds the next video, then round to the first. */
+    @Test fun theBannerTurnsToTheNextVideoByItselfAndStartsAgainAfterTheLast() {
+        val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3), add("Films/A/Another One.mp4", 2)) }
+        rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = true, turns = true, onPlay = {}) } }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("SOME GREAT FILM", ignoreCase = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.mainClock.autoAdvance = false
+        // Not before its time.
+        rule.mainClock.advanceTimeBy(com.deepak.videolibrary.ui.BANNER_TURN_MS - 1_000)
+        rule.onNodeWithText("SOME GREAT FILM", ignoreCase = true).assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(1_000 + com.deepak.videolibrary.ui.BANNER_SLIDE_MS + 1_500L)
+        rule.onNodeWithText("ANOTHER ONE", ignoreCase = true).assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("SOME GREAT FILM", ignoreCase = true).fetchSemanticsNodes().size)
+        // After the last one, the first again.
+        rule.mainClock.advanceTimeBy(com.deepak.videolibrary.ui.BANNER_TURN_MS + 2_500)
+        rule.onNodeWithText("SOME GREAT FILM", ignoreCase = true).assertIsDisplayed()
+    }
+
+    @Test fun whereItMayNotTurnByItselfTheBannerStaysOnItsVideo() {
+        val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3), add("Films/A/Another One.mp4", 2)) }
+        rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = true, turns = false, onPlay = {}) } }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("SOME GREAT FILM", ignoreCase = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.mainClock.autoAdvance = false
+        rule.mainClock.advanceTimeBy(com.deepak.videolibrary.ui.BANNER_TURN_MS * 3)
+        rule.onNodeWithText("SOME GREAT FILM", ignoreCase = true).assertIsDisplayed()
+    }
+
     /** A painted picture as a video's thumbnail, so a banner in a test looks like one with real covers. */
     private fun paint(video: VideoEntity, top: Int, bottom: Int, glow: Int) {
         val picture = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)

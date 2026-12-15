@@ -318,16 +318,35 @@ internal class CollapsingHeaderState {
 @Composable
 internal fun rememberCollapsingHeader(): CollapsingHeaderState = remember { CollapsingHeaderState() }
 
-/** Lays out [content] with the part pushed away cut off, so the list below rises into the space. */
+/**
+ * Lays out [content] with the part pushed away cut off, so the list below rises into the space. Where pages reach the
+ * top of the window ([LocalPageTop]), the page's header also keeps the room the bars there need, above its content,
+ * and that room slides away and comes back with it.
+ */
 @Composable
-internal fun CollapsingHeader(state: CollapsingHeaderState, resetKey: Any?, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+internal fun CollapsingHeader(
+    state: CollapsingHeaderState,
+    resetKey: Any?,
+    /** The header of a page shown inside another page that has a header of its own (a folder opened in the Folders hub). */
+    inside: Boolean = false,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
     androidx.compose.runtime.LaunchedEffect(resetKey) { state.offset = 0f }
+    val top = LocalPageTop.current
+    val me = remember { Any() }
+    if (top != null) androidx.compose.runtime.DisposableEffect(top) {
+        top.join(me, inside)
+        onDispose { top.leave(me) }
+    }
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
             val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
-            state.height = placeable.height.toFloat()
-            val shown = (placeable.height + state.offset).toInt().coerceIn(0, placeable.height)
-            layout(placeable.width, shown) { placeable.place(0, state.offset.toInt()) }
+            // Read while laying out, so the room is there in the very frame the header appears.
+            val room = if (top != null && top.leads(me)) top.inset.coerceAtLeast(0) else 0
+            val height = placeable.height + room
+            state.height = height.toFloat()
+            val shown = (height + state.offset).toInt().coerceIn(0, height)
+            layout(placeable.width, shown) { placeable.place(0, room + state.offset.toInt()) }
         },
         content = content,
     )

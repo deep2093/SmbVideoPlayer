@@ -110,6 +110,12 @@ data class LibraryTheme(
      * one drop of water by a shader (Android 13+; see CinemaDroplet.kt). Only ever with [liquid].
      */
     val droplet: Boolean = false,
+    /**
+     * The experiment "Clear glass" (owner, 2026-12-16: "full trasnparent glass like water drop gloss not matt
+     * everywherre"): every film of glass thinned to a trace and its blur all but gone, with the light a drop of water
+     * carries on its rim in place of them (see [clearGlass] and glassGloss). Only ever with [liquid].
+     */
+    val clear: Boolean = false,
 )
 
 /** What a selected pill, button or tick is filled with: the frosted film where the theme has one, else the accent. */
@@ -469,8 +475,16 @@ private fun rememberThemeMode(): State<ThemeMode> =
  * A look with the glass effect off (solid bars and panels) or Tinted (Pixallery: a thick frost of the theme's own colour
  * under the bars' words, readable over any cover); Clear is the look itself, its see-through glass as designed.
  */
-internal fun glassLook(look: LibraryTheme, glassOn: Boolean, tinted: Boolean, liquidTint: Float = LIQUID_TINT_DEFAULT): LibraryTheme = when {
+internal fun glassLook(
+    look: LibraryTheme,
+    glassOn: Boolean,
+    tinted: Boolean,
+    liquidTint: Float = LIQUID_TINT_DEFAULT,
+    /** Cinema Glass's experiment "Clear glass". No other theme follows it. */
+    clear: Boolean = false,
+): LibraryTheme = when {
     !glassOn -> look.copy(card = look.menu, surface = look.menu, glassTint = look.menu, reduceTransparency = true, panelFill = null)
+    look.liquid && clear -> clearGlass(look)
     // Cinema Glass has a Tint slider where the others have Clear or Tinted, so their saved choice is not followed here.
     look.liquid -> liquidLook(look, liquidTint)
     tinted -> look.copy(glassTint = look.glassFallback.copy(alpha = maxOf(0.9f, look.glassTint.alpha)), tinted = true)
@@ -485,6 +499,29 @@ internal const val LIQUID_TINT_DEFAULT = 0.30f
 /** Where the Blur slider starts (the theme's own blur) and where it ends (twice that). */
 internal const val LIQUID_BLUR_DEFAULT = 1f
 internal const val LIQUID_BLUR_MAX = 2f
+
+/** The experiment's name in the "appearance" preferences. Only Cinema Glass reads or writes it. */
+internal const val CINEMA_CLEAR_KEY = "cinema_clear"
+
+/** How solid the films on bars are with "Clear glass" on (a trace, so the glass still has a body), and how much it blurs. */
+internal const val CLEAR_FILM = 0.06f
+internal val CLEAR_BLUR = 1.5.dp
+
+/**
+ * A liquid look with "Clear glass" on: the bars' film a trace and their blur all but gone, cards and panels two
+ * fifths as solid, and a brighter rim. The Tint and Blur sliders do not apply to it. What glass looks like then is its
+ * rim and gloss, and what shows through it.
+ */
+internal fun clearGlass(look: LibraryTheme): LibraryTheme = look.copy(
+    clear = true,
+    glassTint = look.glassTint.copy(alpha = CLEAR_FILM),
+    lensTintAlpha = CLEAR_FILM / 2f,
+    lensBlur = 0.dp,
+    blurRadius = CLEAR_BLUR,
+    card = look.card.copy(alpha = look.card.alpha * 0.4f),
+    panelFill = look.panelFill?.let { it.copy(alpha = it.alpha * 0.4f) },
+    rimStrength = look.rimStrength * 1.5f,
+)
 
 /** The sliders' names in the "appearance" preferences. Only Cinema Glass reads or writes them. */
 internal const val CINEMA_TINT_KEY = "cinema_tint"
@@ -568,14 +605,16 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
     val savedBlur by rememberAppearanceFloat(CINEMA_BLUR_KEY, LIQUID_BLUR_DEFAULT)
     val liquidTint = heldLiquidTint.value ?: savedTint
     val liquidBlur = heldLiquidBlur.value ?: savedBlur
+    val clearGlass by rememberAppearanceFlag(CINEMA_CLEAR_KEY)
     val selected = lookFor(choice, mode, androidx.compose.foundation.isSystemInDarkTheme())
     val glassSettings = GlassSettings(
         glassOn = !reduceTransparency,
-        blurScale = if (selected.liquid) liquidBlurScale(liquidBlur) else 1f,
+        // "Clear glass" has its own trace of blur; the Blur slider is for the usual look.
+        blurScale = if (selected.liquid && !clearGlass) liquidBlurScale(liquidBlur) else 1f,
         // Liquid Glass and Clear Glass: bars bend what's behind them at their edges (Android 13+), and blur it too.
         lensOn = !reduceTransparency && selected.lens && android.os.Build.VERSION.SDK_INT >= 33,
     )
-    val chosen = glassLook(selected, glassOn = !reduceTransparency, tinted = tinted, liquidTint = liquidTint)
+    val chosen = glassLook(selected, glassOn = !reduceTransparency, tinted = tinted, liquidTint = liquidTint, clear = clearGlass)
     // Adaptive themes: colours follow the covers on screen, and so does the accent.
     val adaptiveStyle = chosen.adaptive
     val adaptiveColors = if (adaptiveStyle != null) rememberAdaptiveColors(adaptiveStyle) else null
@@ -733,6 +772,7 @@ internal fun ThemeSettings() {
     val tinted by rememberAppearanceFlag("glass_tinted")
     val liquidTint by rememberAppearanceFloat(CINEMA_TINT_KEY, LIQUID_TINT_DEFAULT)
     val liquidBlur by rememberAppearanceFloat(CINEMA_BLUR_KEY, LIQUID_BLUR_DEFAULT)
+    val clearGlass by rememberAppearanceFlag(CINEMA_CLEAR_KEY)
     val liquid = LocalLibraryTheme.current.liquid
     // Where each slider's thumb is while it is held (null when it is not).
     var tintAt by remember { mutableStateOf<Float?>(null) }
@@ -759,6 +799,11 @@ internal fun ThemeSettings() {
         SettingsGroup("Glass") {
             SwitchRow("Glass effect", null, !reduceTransparency) { on -> prefs.edit().putBoolean("reduce_transparency", !on).apply() }
             if (!reduceTransparency && liquid) {
+                SwitchRow("Clear glass", "An experiment: glass everywhere as clear as a drop of water, with light on its rim in place of a film", clearGlass) { on ->
+                    prefs.edit().putBoolean(CINEMA_CLEAR_KEY, on).apply()
+                }
+            }
+            if (!reduceTransparency && liquid && !clearGlass) {
                 // Cinema Glass: how thick the bars' film is and how much it blurs, in place of Clear or Tinted. Saved
                 // under their own names, so the other themes' Clear or Tinted stays as it was left.
                 // The thumb follows the finger; the glass follows in twenty steps; the file is written once, on letting go.

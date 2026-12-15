@@ -1,5 +1,8 @@
 package com.deepak.videolibrary.ui
 
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -123,6 +126,10 @@ internal fun VideosBanner(
     bleed: Boolean = false,
     /** With [bleed]: how far the banner runs up above the page's top, behind the status bar. */
     rise: Dp = 0.dp,
+    /** Settings > Videos banner > Bigger banner. */
+    large: Boolean = false,
+    /** Whether it turns to the next video by itself; null: as this phone is set (see [bannerTurnsByItself]). */
+    turns: Boolean? = null,
     onPlay: (VideoEntity) -> Unit,
 ) {
     if (videos.isEmpty()) return
@@ -133,10 +140,63 @@ internal fun VideosBanner(
     var dropsOpenFor by remember { mutableStateOf<String?>(null) }
     androidx.compose.runtime.LaunchedEffect(pager.currentPage) { dropsOpenFor = null }
     androidx.activity.compose.BackHandler(enabled = dropsOpenFor != null) { dropsOpenFor = null }
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    // It turns to the next video by itself every few seconds, and after the last one starts again at the first. It
+    // waits while a finger is on it, while a video's actions are out, while the player covers it and while the app
+    // is in the background; turning it by hand starts the wait again.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val turnsNow = videos.size > 1 && dropsOpenFor == null && LocalLibraryInView.current
+    // A finger resting on the banner, not only one that drags it.
+    var held by remember { mutableStateOf(false) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    // The picture's fade through the turn from the last video back to the first.
+    val wrapFade = remember { androidx.compose.animation.core.Animatable(1f) }
+    androidx.compose.runtime.LaunchedEffect(turnsNow, videos.size) {
+        if (!turnsNow) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            // Asked each time the app comes to the front: animations may have been switched off, or a screen reader on.
+            if (!(turns ?: bannerTurnsByItself(context))) return@repeatOnLifecycle
+            while (true) {
+                val from = pager.settledPage
+                val disturbed = kotlinx.coroutines.withTimeoutOrNull(BANNER_TURN_MS) {
+                    androidx.compose.runtime.snapshotFlow { held || pager.isScrollInProgress || pager.settledPage != from }.first { it }
+                } != null
+                if (disturbed) {
+                    androidx.compose.runtime.snapshotFlow { held || pager.isScrollInProgress }.first { !it }
+                    continue
+                }
+                try {
+                    val next = pager.settledPage + 1
+                    if (next < videos.size) {
+                        pager.animateScrollToPage(next, animationSpec = tween(BANNER_SLIDE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                    } else {
+                        // Back to the first through a short fade, not a run back across every picture.
+                        wrapFade.animateTo(0f, tween(220))
+                        pager.scrollToPage(0)
+                        wrapFade.animateTo(1f, tween(320))
+                    }
+                } catch (interrupted: kotlinx.coroutines.CancellationException) {
+                    // A finger took the banner mid-turn: that ends the turn, not the turning.
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                } finally {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { wrapFade.snapTo(1f) }
+                }
+            }
+        }
+    }
+    BoxWithConstraints(
+        modifier.fillMaxWidth().pointerInput(Unit) {
+            // Only watching, before anything else sees the touch and without taking it.
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    held = event.changes.any { it.pressed }
+                }
+            }
+        },
+    ) {
         // A tall card on a phone, where the picture is the page; a wide one on a tablet, so the rows below stay in view.
         val wide = maxWidth >= 600.dp
-        val height = bannerHeight(maxWidth, LocalConfiguration.current.screenHeightDp.dp, bleed, rise)
+        val height = bannerHeight(maxWidth, LocalConfiguration.current.screenHeightDp.dp, bleed, rise, large)
         // On a tablet's page the picture keeps to the far four fifths and fades out towards the words, as the mockup
         // has it, so less of a 16:9 frame is cut away.
         val aside = wide && bleed
@@ -147,7 +207,7 @@ internal fun VideosBanner(
         ) {
             // The picture and its shades. On the page they fade out together at the foot, into whatever the page is.
             Box(Modifier.fillMaxSize().then(if (bleed) Modifier.fadeOut(BannerFoot, BANNER_PICTURE_TAG).background(BannerBase) else Modifier)) {
-                HorizontalPager(pager, Modifier.fillMaxSize(), key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page], aside) }
+                HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { alpha = wrapFade.value }, key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page], aside) }
                 // No glass on the picture itself: only a shade at the top and a deeper one under the words.
                 Box(
                     Modifier.fillMaxSize().background(
@@ -246,15 +306,17 @@ private fun Modifier.fadeOut(mask: Brush, tag: String? = null): Modifier =
  * How tall the banner is, [width] wide. As a card: tall on a phone, wide on a tablet. On the Videos page ([bleed]) it
  * also takes in the top bar and the [rise] behind the status bar, and on a tablet it follows the mockup: the smaller
  * of 42.5% of the width and 64% of the screen's height (owner, 2026-12-16: "make it bigger on tab its cutting"),
- * or most of a screen too low for that (a phone on its side).
+ * or most of a screen too low for that (a phone on its side). [large] ("Bigger banner", a test) makes it about a fifth
+ * taller, except on that low screen, where it already has most of the height.
  */
-internal fun bannerHeight(width: Dp, screenHeight: Dp, bleed: Boolean, rise: Dp): Dp {
+internal fun bannerHeight(width: Dp, screenHeight: Dp, bleed: Boolean, rise: Dp, large: Boolean = false): Dp {
     val wide = width >= 600.dp
+    val by = if (large) BANNER_LARGE else 1f
     return when {
-        !bleed -> if (wide) (width * 0.42f).coerceIn(280.dp, 480.dp) else (width * 1.08f).coerceIn(300.dp, 520.dp)
-        !wide -> (width * 1.08f + 44.dp).coerceIn(300.dp, 520.dp) + rise
+        !bleed -> (if (wide) (width * 0.42f).coerceIn(280.dp, 480.dp) else (width * 1.08f).coerceIn(300.dp, 520.dp)) * by
+        !wide -> (width * 1.08f + 44.dp).coerceIn(300.dp, 520.dp) * by + rise
         screenHeight < 540.dp -> maxOf(280.dp, screenHeight * 0.86f)
-        else -> minOf(width * 0.425f, screenHeight * 0.64f).coerceIn(440.dp, 820.dp)
+        else -> minOf(width * 0.425f, screenHeight * 0.64f).coerceIn(440.dp, 820.dp) * by
     }
 }
 

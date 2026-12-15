@@ -39,6 +39,18 @@ internal val PLAYER_GLASS_VEIL = Color(0x80080A0E)
 /** Menus and panels with words on them: thicker, so the words read over a bright, busy picture with no blur behind them. */
 internal val PLAYER_PANEL_VEIL = Color(0xCC121318)
 
+/** With the experiment "Clear glass": the veils thinned, so a button is its rim and its light. Panels keep enough for their words. */
+internal val PLAYER_CLEAR_VEIL = Color(0x1F080A0E)
+internal val PLAYER_CLEAR_PANEL_VEIL = Color(0x80121318)
+
+/** The veil on round buttons and pills right now. */
+@Composable
+internal fun playerVeil(): Color = if (LocalLibraryTheme.current.clear) PLAYER_CLEAR_VEIL else PLAYER_GLASS_VEIL
+
+/** The veil on menus and panels right now. */
+@Composable
+internal fun playerPanelVeil(): Color = if (LocalLibraryTheme.current.clear) PLAYER_CLEAR_PANEL_VEIL else PLAYER_PANEL_VEIL
+
 /** The soft light across the glass, top to bottom (the mockup's 168 degree gradient). */
 private val PLAYER_GLASS_LIGHT = Brush.verticalGradient(
     0f to Color(0x21FFFFFF), 0.5f to Color(0x08FFFFFF), 1f to Color(0x15FFFFFF),
@@ -103,7 +115,7 @@ fun Modifier.playerGlass(shape: Shape, inset: Dp = 0.dp, lit: Boolean = true): M
         // a drawn one on purpose: the light then watches touches only on the button's face, so a touch beside the face
         // goes where it goes without the glass (PlayerGlassTest.glassDoesNotChangeWhoGetsATap).
         .clip(if (inset > 0.dp) InsetShape(shape, inset) else shape)
-        .background(PLAYER_GLASS_VEIL)
+        .background(playerVeil())
         .background(PLAYER_GLASS_LIGHT)
         .then(if (lit) Modifier.touchLight() else Modifier)
         .playerGlassRim(shape, inset)
@@ -118,12 +130,12 @@ fun Modifier.playerGlassPanel(shape: Shape, solid: Color): Modifier =
     if (!playerGlassOn()) {
         background(solid, shape)
     } else {
-        background(PLAYER_PANEL_VEIL, shape).background(PLAYER_GLASS_LIGHT, shape).border(1.dp, PLAYER_GLASS_RIM, shape)
+        background(playerPanelVeil(), shape).background(PLAYER_GLASS_LIGHT, shape).border(1.dp, PLAYER_GLASS_RIM, shape)
     }
 
 /** The panel colour of a Material dialog opened from the player: its own, or the glass veil in Cinema Glass. */
 @Composable
-fun playerDialogColor(): Color = if (playerGlassOn()) PLAYER_PANEL_VEIL else AlertDialogDefaults.containerColor
+fun playerDialogColor(): Color = if (playerGlassOn()) playerPanelVeil() else AlertDialogDefaults.containerColor
 
 /** The rim as a Material button's own border (the locked screen's Unlock button). */
 internal fun playerGlassStroke(): BorderStroke = BorderStroke(1.dp, PLAYER_GLASS_RIM)

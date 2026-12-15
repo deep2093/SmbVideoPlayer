@@ -1,0 +1,258 @@
+package com.deepak.videolibrary
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import com.deepak.videolibrary.ui.CollapsingHeader
+import com.deepak.videolibrary.ui.DropAction
+import com.deepak.videolibrary.ui.GlassSettings
+import com.deepak.videolibrary.ui.LiquidDrops
+import com.deepak.videolibrary.ui.LocalGlassSettings
+import com.deepak.videolibrary.ui.LocalLibraryTheme
+import com.deepak.videolibrary.ui.PageTopSlot
+import com.deepak.videolibrary.ui.StayAtTopWhenARowArrives
+import com.deepak.videolibrary.ui.VideoLibraryTheme
+import com.deepak.videolibrary.ui.belowPageTop
+import com.deepak.videolibrary.ui.rememberCollapsingHeader
+import com.deepak.videolibrary.ui.themeFamilies
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import kotlin.math.abs
+
+/**
+ * Owner, 2026-12-16, on the tablet: "when i scroll any section ... it should take full screen to scroll currently
+ * there is a border at the top", "when i open video section its doesnt open from top where banner starts", and
+ * "when click on 3 dot menu on banner its flash for half seconds".
+ */
+class FullScreenScrollTest {
+    @get:Rule val rule = createComposeRule()
+
+    private fun bounds(tag: String): Rect = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+    /** A page as the sections build theirs: a top bar that slides away, over a list. [inset] is what the bars above take. */
+    @Composable
+    private fun Page(inset: Int, bar: Boolean = true) {
+        PageTopSlot(inset, Modifier.fillMaxSize().testTag("page")) {
+            val header = rememberCollapsingHeader()
+            Column(Modifier.fillMaxSize().nestedScroll(header.connection)) {
+                if (bar) CollapsingHeader(header, resetKey = Unit) { Box(Modifier.fillMaxWidth().height(56.dp).testTag("bar")) }
+                // A page with no bar of its own asks to start below the bars.
+                LazyColumn(Modifier.fillMaxSize().then(if (bar) Modifier else Modifier.belowPageTop()).testTag("list")) {
+                    items(60) { Box(Modifier.fillMaxWidth().height(80.dp)) { Text("row $it") } }
+                }
+            }
+        }
+    }
+
+    @Test fun thePagesBarKeepsTheRoomUnderTheBarsAndScrollingGivesTheListTheWholeScreen() {
+        rule.setContent { Page(inset = 90) }
+        val page = bounds("page")
+        // At rest the bar's own content starts below what lies over the top of the window, and the list under it.
+        assertEquals(page.top + 90f, bounds("bar").top, 1f)
+        assertEquals(bounds("bar").bottom, bounds("list").top, 1f)
+        // Scrolling down slides the bar and that room away together: the list reaches the very top.
+        rule.onNodeWithTag("list").performTouchInput { swipeUp(startY = bottom * 0.8f, endY = top) }
+        rule.waitForIdle()
+        assertEquals(page.top, bounds("list").top, 1f)
+        // Any scroll back up brings both back.
+        rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = centerY, endY = bottom) }
+        rule.waitForIdle()
+        assertEquals(page.top + 90f, bounds("bar").top, 1f)
+    }
+
+    @Test fun aPageWithNoBarOfItsOwnStartsBelowTheBars() {
+        rule.setContent { Page(inset = 90, bar = false) }
+        assertEquals(bounds("page").top + 90f, bounds("list").top, 1f)
+    }
+
+    @Test fun whereThereIsNoRoomToKeepNothingChanges() {
+        rule.setContent { Page(inset = 0) }
+        assertEquals(bounds("page").top, bounds("bar").top, 1f)
+        assertEquals(bounds("bar").bottom, bounds("list").top, 1f)
+    }
+
+    /**
+     * Settings on a tablet: two panes side by side, each composed while the page is laid out (as a pane that first
+     * measures its room is). Each keeps the room for itself, once: on the tablet the first build kept it twice.
+     */
+    @Test fun panesSideBySideEachKeepTheRoomOnce() {
+        rule.setContent {
+            PageTopSlot(90, Modifier.fillMaxSize().testTag("page")) {
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                    androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
+                        for (pane in listOf("left", "right")) {
+                            PageTopSlot(com.deepak.videolibrary.ui.LocalPageTop.current?.inset ?: 0, Modifier.weight(1f).fillMaxSize()) {
+                                Column {
+                                    CollapsingHeader(rememberCollapsingHeader(), resetKey = Unit) { Box(Modifier.fillMaxWidth().height(40.dp).testTag(pane)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val page = bounds("page")
+        assertEquals(page.top + 90f, bounds("left").top, 1f)
+        assertEquals(page.top + 90f, bounds("right").top, 1f)
+    }
+
+    @Test fun aHeaderInsideThePageKeepsTheRoomOnlyWhileThePagesOwnIsAway() {
+        var own by mutableStateOf(true)
+        rule.setContent {
+            PageTopSlot(90, Modifier.fillMaxSize().testTag("page")) {
+                Column(Modifier.fillMaxSize()) {
+                    if (own) CollapsingHeader(rememberCollapsingHeader(), resetKey = Unit) { Box(Modifier.fillMaxWidth().height(40.dp).testTag("own")) }
+                    CollapsingHeader(rememberCollapsingHeader(), resetKey = Unit, inside = true) { Box(Modifier.fillMaxWidth().height(40.dp).testTag("inside")) }
+                }
+            }
+        }
+        val page = bounds("page")
+        fun both() {
+            assertEquals(page.top + 90f, bounds("own").top, 1f)
+            assertEquals(bounds("own").bottom, bounds("inside").top, 1f)
+        }
+        both()
+        rule.runOnIdle { own = false }
+        rule.waitForIdle()
+        assertEquals(page.top + 90f, bounds("inside").top, 1f)
+        // And back: the page's own leads again, though it came second this time.
+        rule.runOnIdle { own = true }
+        rule.waitForIdle()
+        both()
+    }
+
+    /** Videos as it loads: Continue watching and the videos first, the banner a moment later, above them. */
+    @Composable
+    private fun Videos(state: LazyGridState, banner: Boolean, stay: Boolean) {
+        if (stay) StayAtTopWhenARowArrives(state, banner)
+        LazyVerticalGrid(GridCells.Fixed(2), state = state, modifier = Modifier.fillMaxSize()) {
+            if (banner) item(span = { GridItemSpan(maxLineSpan) }, key = "banner") { Box(Modifier.fillMaxWidth().height(300.dp).testTag("banner")) }
+            item(span = { GridItemSpan(maxLineSpan) }, key = "continue") { Box(Modifier.fillMaxWidth().height(200.dp).testTag("continue")) }
+            items(80, key = { "video $it" }) { Box(Modifier.fillMaxWidth().height(120.dp)) }
+        }
+    }
+
+    @Test fun leftAloneAListOpensAtContinueWatchingWithTheBannerOutOfSight() {
+        // Why Videos did not open at its banner: a list keeps showing the row it was showing.
+        val state = LazyGridState()
+        var banner by mutableStateOf(false)
+        rule.setContent { Videos(state, banner, stay = false) }
+        rule.runOnIdle { banner = true }
+        rule.waitForIdle()
+        rule.runOnIdle { assertEquals(1, state.firstVisibleItemIndex) }
+    }
+
+    @Test fun videosOpensAtItsBannerThoughTheBannerArrivesAfterTheList() {
+        val state = LazyGridState()
+        var banner by mutableStateOf(false)
+        rule.setContent { Videos(state, banner, stay = true) }
+        rule.runOnIdle { banner = true }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(0, state.firstVisibleItemIndex)
+            assertEquals(0, state.firstVisibleItemScrollOffset)
+        }
+        rule.onNodeWithTag("banner").assertIsDisplayed()
+        assertEquals(bounds("banner").bottom, bounds("continue").top, 1f)
+    }
+
+    @Test fun aListThatWasScrolledIsLeftWhereItIsWhenTheBannerArrives() {
+        val state = LazyGridState(firstVisibleItemIndex = 9)
+        var banner by mutableStateOf(false)
+        rule.setContent { Videos(state, banner, stay = true) }
+        val before = rule.runOnIdle { state.layoutInfo.visibleItemsInfo.first().key }
+        rule.runOnIdle { banner = true }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(before, state.layoutInfo.visibleItemsInfo.first().key)
+            assertEquals(10, state.firstVisibleItemIndex)
+        }
+    }
+
+    /**
+     * The light of the rims in a strip across the top of the drops, above their symbols: what is brighter there than
+     * the glass's own grey (about 36 of 255 on the black stage; nothing else is in the strip). The floor is kept just
+     * above that grey, so a faint rim counts for nearly as much as it shows.
+     */
+    private fun rimLight(): Float {
+        val image = rule.onNodeWithTag("stage").captureToImage().asAndroidBitmap()
+        val density = image.width / 360f
+        var light = 0f
+        for (y in (33 * density).toInt() until (46 * density).toInt()) for (x in 0 until image.width) {
+            val pixel = image.getPixel(x, y)
+            val luminance = 0.2126f * android.graphics.Color.red(pixel) + 0.7152f * android.graphics.Color.green(pixel) + 0.0722f * android.graphics.Color.blue(pixel)
+            if (luminance > 39f) light += luminance - 39f
+        }
+        return light
+    }
+
+    @Test fun theSplittingButtonsRimsFadeWithTheMovementAndNeverComeOrGoInOneFrame() {
+        var open by mutableStateOf(false)
+        val actions = List(3) { DropAction(Icons.Filled.Info, "Action $it") {} }
+        rule.setContent {
+            VideoLibraryTheme {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalLibraryTheme provides themeFamilies.first { it.key == "CINEMA_GLASS" }.night,
+                    LocalGlassSettings provides GlassSettings(),
+                ) {
+                    Box(Modifier.size(360.dp, 120.dp).background(Color.Black).testTag("stage"), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.padding(start = 30.dp)) { LiquidDrops(open, { open = it }, actions, label = "More", towardEnd = true) }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val closed = rimLight()
+        assertTrue("the closed button has its rim", closed > 0f)
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread { open = true }
+        // Out, the bounce, and to rest: every frame of it.
+        val frames = List(110) {
+            rule.mainClock.advanceTimeByFrame()
+            rimLight()
+        }
+        val settled = frames.last()
+        assertTrue("open, every drop has its rim: $closed then $settled", settled > closed * 2.5f)
+        val steps = (listOf(closed) + frames).zipWithNext { before, after -> abs(after - before) }
+        val worst = steps.max()
+        val shown = (listOf(closed) + frames).take(40).joinToString(" ") { (it / settled * 100).toInt().toString() }
+        assertTrue("the rims came or went in one frame (${steps.indexOf(worst)}): $worst of $settled; frame by frame, % of settled: $shown", worst < settled * 0.6f)
+        // Once the drops have arrived nothing flickers while the bounce dies away.
+        val tail = frames.takeLast(40)
+        assertTrue("flicker at rest: ${tail.min()} to ${tail.max()} of $settled", tail.max() - tail.min() < settled * 0.25f)
+    }
+}

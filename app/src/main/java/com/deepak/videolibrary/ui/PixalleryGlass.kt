@@ -1,5 +1,9 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.draw.drawWithCache
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -102,6 +106,38 @@ fun Modifier.glassDepth(): Modifier {
 }
 
 /**
+ * The experiment "Clear glass": the light a drop of water carries, in place of a film or a wash. A bright line just
+ * inside the top edge and a fainter one inside the bottom, with a soft glow under each that dies away inward; nothing
+ * over the middle, which stays clear. Drawn over the content, inside [shape].
+ */
+@Composable
+fun Modifier.glassGloss(shape: Shape): Modifier {
+    val light = LocalLibraryTheme.current.light
+    return drawWithCache {
+        val edge = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+        // Bright where the light comes from (above), clear across the middle, a glint again at the foot.
+        val line = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (light) 0.95f else 0.66f), 0.42f to Color.Transparent,
+            0.6f to Color.Transparent, 1f to Color.White.copy(alpha = if (light) 0.6f else 0.3f),
+        )
+        val glow = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (light) 0.2f else 0.085f), 0.4f to Color.Transparent,
+            0.72f to Color.Transparent, 1f to Color.Black.copy(alpha = if (light) 0.03f else 0.09f),
+        )
+        val lineWidth = 1.25.dp.toPx() * 2f
+        // Three bands, each narrower: together a glow that fades inward. Only their inner half is inside the shape.
+        val glowWidths = floatArrayOf(18.dp.toPx(), 11.dp.toPx(), 5.dp.toPx())
+        onDrawWithContent {
+            drawContent()
+            clipPath(edge) {
+                glowWidths.forEach { drawPath(edge, glow, style = androidx.compose.ui.graphics.drawscope.Stroke(it)) }
+                drawPath(edge, line, style = androidx.compose.ui.graphics.drawscope.Stroke(lineWidth))
+            }
+        }
+    }
+}
+
+/**
  * Glass for floating chrome (navigation dock, top bars) over scrolling covers. Blurs what passes underneath through
  * [hazeState] when glass is on; Blur at 0 gives lens glass (Android 13+) or a clear film; otherwise the solid fallback.
  * Android 10 and 11 cannot blur: the blur library falls back to the same tint by itself.
@@ -127,7 +163,7 @@ fun Modifier.glassChrome(shape: Shape, hazeState: HazeState?, elevation: Dp = 16
                 !glassOn -> Modifier.background(theme.menu.copy(alpha = 1f))
                 blur && settings.blurScale <= 0f ->
                     // No blur: a clear film only, a little stronger so text still reads over sharp covers.
-                    Modifier.background(theme.glassTint.copy(alpha = maxOf(theme.glassTint.alpha, 0.30f)))
+                    Modifier.background(theme.glassTint.copy(alpha = if (theme.clear) theme.glassTint.alpha else maxOf(theme.glassTint.alpha, 0.30f)))
                 blur && hazeState != null -> Modifier.hazeEffect(
                     state = hazeState,
                     style = HazeStyle(
@@ -145,7 +181,14 @@ fun Modifier.glassChrome(shape: Shape, hazeState: HazeState?, elevation: Dp = 16
         // Cinema Glass: the glass lights up under the finger (over its tint, under its words).
         .then(if (theme.liquid && glassOn) Modifier.touchLight() else Modifier)
         // Cinema Glass's lens bar has no wash of white over it: it is clear, with only its bright rim.
-        .then(if (glassOn && !(theme.liquid && lensActive)) Modifier.glassDepth() else Modifier)
+        .then(
+            when {
+                // "Clear glass": a drop's gloss in place of the wash.
+                glassOn && theme.clear -> Modifier.glassGloss(shape)
+                glassOn && !(theme.liquid && lensActive) -> Modifier.glassDepth()
+                else -> Modifier
+            },
+        )
         .glassRim(shape)
 }
 
@@ -155,7 +198,7 @@ fun Modifier.glassPanel(shape: Shape): Modifier {
     val theme = LocalLibraryTheme.current
     val film = theme.panelFill
     return if (film != null && LocalGlassSettings.current.glassOn && !theme.reduceTransparency) {
-        this.clip(shape).background(film).glassDepth().glassRim(shape)
+        this.clip(shape).background(film).then(if (theme.clear) Modifier.glassGloss(shape) else Modifier.glassDepth()).glassRim(shape)
     } else {
         val solid = if (theme.glassFallback == Color.Unspecified) theme.card else theme.menu
         this.clip(shape).background(solid).glassRim(shape)

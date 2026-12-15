@@ -59,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -330,8 +331,12 @@ internal fun PhoneVideosScreen(
         onPlay(queue.first(), queue)
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = PAGE_MARGIN)) {
-        HubTopBar {
+    // Where pages reach the top of the window (Cinema Glass, Cinema Droplet) the top bar slides away while scrolling
+    // down, as on the other sections, and the list has the whole screen. Elsewhere it stays put, as it always did.
+    val header = rememberCollapsingHeader()
+    val slides = LocalPageTop.current != null
+    Column(Modifier.fillMaxSize().padding(horizontal = PAGE_MARGIN).then(if (slides) Modifier.nestedScroll(header.connection) else Modifier)) {
+        val topBar: @Composable () -> Unit = { HubTopBar {
             if (open != null && PhoneUi.selected.isNotEmpty()) {
                 val picked = shownVideos.filter { it.uri in PhoneUi.selected }
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -413,7 +418,8 @@ internal fun PhoneVideosScreen(
                     }
                 }
             }
-        }
+        } }
+        if (slides) CollapsingHeader(header, resetKey = open) { topBar() } else topBar()
         Spacer(Modifier.height(12.dp))
         val bottomPadding = if (floatingPadding(vm)) 112.dp else 24.dp
         when {

@@ -28,10 +28,31 @@ data class BannerSettings(
     val text: Boolean = true,
     val order: BannerOrder = BannerOrder.NEWEST,
     val folders: Set<String> = emptySet(),
+    /** A test (owner, 2026-12-16: "make banner bit bigger ... with toggle"): about a fifth taller. */
+    val large: Boolean = false,
 )
 
 /** How many videos the banner turns through. */
 internal const val BANNER_LIMIT = 5
+
+/** How long each video stays before the banner turns to the next by itself, and how long the turn takes. */
+internal const val BANNER_TURN_MS = 6_000L
+internal const val BANNER_SLIDE_MS = 650
+
+/**
+ * Whether the banner turns by itself (owner, 2026-12-16: "banners doesnt move automatically"): not with the phone's
+ * animations switched off ([animatorScale] 0), and not while a screen reader is exploring the screen by touch.
+ */
+internal fun bannerTurns(animatorScale: Float, screenReader: Boolean): Boolean = animatorScale > 0f && !screenReader
+
+/** [bannerTurns] as this phone is set now. */
+internal fun bannerTurnsByItself(context: Context): Boolean = bannerTurns(
+    android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f),
+    (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled == true,
+)
+
+/** How much taller the banner is with "Bigger banner" on. */
+internal const val BANNER_LARGE = 1.18f
 
 /** The Folders row: what is ticked, in a few words. */
 internal fun bannerSummary(folders: Set<String>): String = when {
@@ -87,11 +108,14 @@ internal class BannerPrefs(context: Context) {
         text = prefs.getBoolean("text", true),
         order = if (prefs.getString("order", null) == BannerOrder.SHUFFLE.name) BannerOrder.SHUFFLE else BannerOrder.NEWEST,
         folders = prefs.getStringSet("folders:$library", null).orEmpty().toSet(),
+        large = prefs.getBoolean("large", false),
     )
 
     fun setOn(on: Boolean) = prefs.edit().putBoolean("on", on).apply()
 
     fun setText(text: Boolean) = prefs.edit().putBoolean("text", text).apply()
+
+    fun setLarge(large: Boolean) = prefs.edit().putBoolean("large", large).apply()
 
     fun setOrder(order: BannerOrder) = prefs.edit().putString("order", order.name).apply()
 

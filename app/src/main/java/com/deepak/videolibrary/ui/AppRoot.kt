@@ -14,6 +14,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.Box
@@ -74,8 +77,11 @@ private val SIDEBAR_WIDTH = 204.dp
 private val TAB_LABELS = listOf("Phone", "Folders", "Videos", "Files", "Settings")
 private val TAB_ICONS = listOf(Icons.Filled.PhoneAndroid, Icons.Filled.Folder, Icons.Filled.PlayArrow, Icons.Filled.Storage, Icons.Filled.Settings)
 private const val PHONE_TAB = 0
-private const val FOLDERS_TAB = 1 // The home section: the app opens here and Back returns here.
+private const val FOLDERS_TAB = 1
 private const val VIDEOS_TAB = 2
+
+/** The home section: the app opens here and Back returns here (owner, 2026-12-16: "make video section default page"). */
+private const val HOME_TAB = VIDEOS_TAB
 private const val FILES_TAB = 3
 private const val SETTINGS_TAB = 4
 private const val NOTICE_MS = 8_000L
@@ -84,7 +90,7 @@ private const val SECTION_SLIDE_MS = 360L
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AppRoot(vm: LibraryViewModel = viewModel()) {
-    var tab by rememberSaveable { mutableIntStateOf(FOLDERS_TAB) }
+    var tab by rememberSaveable { mutableIntStateOf(HOME_TAB) }
     var folderDetails by rememberSaveable { mutableStateOf(false) }
     var playing by remember { mutableStateOf<VideoEntity?>(null) }
     var playQueue by remember { mutableStateOf<List<VideoEntity>>(emptyList()) }
@@ -135,7 +141,7 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
     var closing by remember { mutableStateOf(false) }
     // Closing fades the player out first; the real teardown happens when that animation ends.
     val closePlayer: () -> Unit = { if (!closing) closing = true }
-    BackHandler(enabled = playing != null || folderDetails || tab != FOLDERS_TAB) {
+    BackHandler(enabled = playing != null || folderDetails || tab != HOME_TAB) {
         when {
             playing != null -> closePlayer()
             tab == FILES_TAB && returnToThumbnails -> {
@@ -144,7 +150,7 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
             }
             folderDetails -> leaveFolderTo(FOLDERS_TAB)
             else -> {
-                tab = FOLDERS_TAB
+                tab = HOME_TAB
                 vm.groupFilter.value = null
                 vm.matchFolderFilter.value = null
             }
@@ -254,8 +260,13 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
         val topTabs = useDock && tabsAtTop(barPosition, liquidLook, maxWidth, maxHeight)
         // The strip the bar floats in: lower where the tabs' names fit beside their symbols (the bar's place has 16dp each side).
         val topStrip = topTabsStrip(tabNamesBeside(maxWidth - 32.dp))
-        val topStripPx = if (topTabs) with(androidx.compose.ui.platform.LocalDensity.current) { topStrip.roundToPx() } else 0
-        // Pages may draw above their own top (the Videos banner, up behind the tabs and the status bar), never sideways.
+        // Cinema Glass and Cinema Droplet: pages reach the very top of the window, and keep the room the bars there
+        // need in their own sliding header (see PageTop.kt). The other themes start their pages below the bars.
+        val fullTop = liquidLook
+        var noticesHeight by remember { mutableIntStateOf(0) }
+        // The other themes: the tabs' strip, for the Videos banner, which there runs up above its page behind the bars.
+        val topStripPx = if (topTabs && !fullTop) with(androidx.compose.ui.platform.LocalDensity.current) { topStrip.roundToPx() } else 0
+        // Pages may draw above their own top (that banner), never sideways.
         val overTopPx = with(androidx.compose.ui.platform.LocalDensity.current) { 400.dp.toPx() }
         Scaffold(
             // The player hides the system bars; using their size even while hidden keeps the library from
@@ -284,8 +295,17 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
         ) { padding ->
             Box(Modifier.fillMaxSize()) {
                 // Glass themes: the content is the source the floating bar blurs.
+                val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+                val barsTop = padding.calculateTopPadding() + (if (topTabs) topStrip else 0.dp)
+                // What lies over the top of the window, for the page to keep room for; none while a notice is above the page.
+                val pageTopPx = if (fullTop && noticesHeight == 0) with(androidx.compose.ui.platform.LocalDensity.current) { barsTop.roundToPx() } else 0
+                // What scrolls under the status bar's clock and symbols is shaded a little, over the bar and a bit more.
+                val topShadePx = with(androidx.compose.ui.platform.LocalDensity.current) { (padding.calculateTopPadding() + 12.dp).roundToPx() }
                 Row(
-                    Modifier.padding(padding).fillMaxSize()
+                    (if (fullTop) Modifier.padding(
+                        start = padding.calculateStartPadding(layoutDirection), end = padding.calculateEndPadding(layoutDirection),
+                        bottom = padding.calculateBottomPadding(),
+                    ) else Modifier.padding(padding)).fillMaxSize()
                         .then(if (glassTheme && useDock) Modifier.hazeSource(hazeState) else Modifier)
                         .then(if (glassTheme && useDock && lensGlass != null) lensGlass.source(lensOn) else Modifier),
                 ) {
@@ -293,9 +313,13 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         LibrarySidebar(selected = tab, labels = TAB_LABELS, icons = TAB_ICONS, modifier = Modifier.width(SIDEBAR_WIDTH).fillMaxHeight(), onSelect = onTabTapped)
                     }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        // The tabs float over this strip (they are drawn last, further down), so pages start under them.
-                        if (topTabs) androidx.compose.foundation.layout.Spacer(Modifier.height(topStrip))
-                        Column(Modifier.animateContentSize(tween(260, easing = FastOutSlowInEasing))) {
+                        // The bars at the top float over this room (they are drawn last, further down). Where pages
+                        // reach the top of the window it is only needed while a notice shows above the page.
+                        when {
+                            !fullTop -> if (topTabs) androidx.compose.foundation.layout.Spacer(Modifier.height(topStrip))
+                            noticesHeight > 0 -> androidx.compose.foundation.layout.Spacer(Modifier.height(barsTop))
+                        }
+                        Column(Modifier.onSizeChanged { noticesHeight = it.height }.animateContentSize(tween(260, easing = FastOutSlowInEasing))) {
                         if (tab == FILES_TAB && returnToThumbnails) {
                             TextButton(onClick = {
                                 tab = SETTINGS_TAB
@@ -314,9 +338,12 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         }
                         }
                         val downloadsButton: @Composable () -> Unit = { DownloadsButton(vm) }
-                        androidx.compose.runtime.CompositionLocalProvider(LocalTopBarEnd provides downloadsButton, LocalTopTabsStrip provides topStripPx) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalTopBarEnd provides downloadsButton, LocalTopTabsStrip provides topStripPx, LocalLibraryInView provides (playing == null)) {
                         if (vm.downloadsOpen) {
-                            DownloadsPage(vm, onClose = { vm.downloadsOpen = false })
+                            PageTopSlot(pageTopPx, Modifier.weight(1f)) {
+                                // No sliding bar of its own: it starts below the bars.
+                                Box(Modifier.fillMaxSize().belowPageTop()) { DownloadsPage(vm, onClose = { vm.downloadsOpen = false }) }
+                            }
                         } else
                         // Sections and folder pages slide in the direction of travel and fade, like VLC.
                         AnimatedContent(
@@ -336,7 +363,8 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                             },
                             label = "section_transition",
                         ) { currentTab ->
-                            when (currentTab) {
+                            // Each section has the top of the window to itself, also while one slides over another.
+                            PageTopSlot(pageTopPx, Modifier.fillMaxSize(), shade = topShadePx) { when (currentTab) {
                                 PHONE_TAB -> PhoneVideosScreen(vm, foldersState = phoneFoldersScrollState, videosState = phoneVideosScrollState, onPlay = { video, queue ->
                                     vm.resetPlaybackQueue()
                                     playing = video
@@ -381,7 +409,7 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                                     closing = false
                                     playing = video
                                 })
-                            }
+                            } }
                         }
                         }
                     }

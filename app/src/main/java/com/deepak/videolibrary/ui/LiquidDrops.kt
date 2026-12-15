@@ -68,6 +68,16 @@ internal fun dropRadius(full: Float, progress: Float): Float = full * (0.55f + 0
  * The rims are drawn only where the drops stand still: full when closed or open, gone half way, when the drops are
  * one joined shape that a ring round each would cut through.
  */
+/**
+ * Whether the drops are still one shape being pulled apart (or pushed together), which is when their glass is joined.
+ * Near the end they stand clear of each other with nothing left to join, so the join stops a little before the end:
+ * the bounce past the end and back then never switches it on and off (owner, 2026-12-16: "its flash for half seconds").
+ */
+internal fun dropsJoined(progress: Float): Boolean = progress > 0.001f && progress < DROPS_APART
+
+/** How far out the drops are when they stand clear of each other. */
+internal const val DROPS_APART = 0.97f
+
 internal fun dropRimAlpha(progress: Float): Float = 1f - (4f * progress * (1f - progress)).coerceIn(0f, 1f)
 
 /**
@@ -103,8 +113,10 @@ internal fun LiquidDrops(
     // Room round the drops for the blur that joins them.
     val marginPx = (blurPx * 2.5f).roundToInt()
     val reachPx = (actions.size * stepPx * 1.12f).roundToInt()
+    // "Clear glass": the drops are their rims, with a trace of a body.
+    val body = if (LocalLibraryTheme.current.clear) DropBody.copy(alpha = 0.14f) else DropBody
     // Made once: the same join serves every frame of the movement.
-    val join = remember(blurPx) { if (Build.VERSION.SDK_INT >= 31) dropJoin(blurPx) else null }
+    val join = remember(blurPx, body) { if (Build.VERSION.SDK_INT >= 31) dropJoin(blurPx, body) else null }
 
     Box(modifier.size(size)) {
         // The glass of all the drops, drawn as one shape. While they move (Android 12 and later) it is blurred and
@@ -118,11 +130,11 @@ internal fun LiquidDrops(
                 }
                 .graphicsLayer {
                     val p = progress.value
-                    renderEffect = if (p > 0.001f && p < 0.999f) join else null
+                    renderEffect = if (dropsJoined(p)) join else null
                 }
                 .drawBehind {
                     val p = progress.value
-                    val moving = Build.VERSION.SDK_INT >= 31 && p > 0.001f && p < 0.999f
+                    val moving = Build.VERSION.SDK_INT >= 31 && dropsJoined(p)
                     val mainX = if (direction > 0f) marginPx + sizePx / 2f else this.size.width - marginPx - sizePx / 2f
                     val y = this.size.height / 2f
                     val full = sizePx / 2f
@@ -134,15 +146,31 @@ internal fun LiquidDrops(
                         }
                     }
                     // Solid while it is being joined (the join gives it the glass's colour); the glass itself at rest.
-                    drawPath(shape, if (moving) Color.White else DropBody)
+                    drawPath(shape, if (moving) Color.White else body)
+                },
+        )
+        // The rims, in a layer of their own above the glass: the join would blur them away, so they used to be drawn
+        // only at rest and came and went in one frame each time the bouncing drops crossed "arrived" (owner,
+        // 2026-12-16: "its flash for half seconds"). Here they fade with the movement (see dropRimAlpha).
+        Box(
+            Modifier
+                .layout { measurable, _ ->
+                    val placeable = measurable.measure(Constraints.fixed(sizePx.roundToInt() + reachPx + 2 * marginPx, sizePx.roundToInt() + 2 * marginPx))
+                    layout(0, 0) { placeable.place(if (direction > 0f) -marginPx else -(reachPx + marginPx), -marginPx) }
+                }
+                .drawBehind {
+                    val p = progress.value
                     val rim = dropRimAlpha(p)
-                    if (!moving && rim > 0f) {
-                        val line = 1.dp.toPx()
-                        drawCircle(DropRim, full - line / 2f, Offset(mainX, y), alpha = rim, style = Stroke(line))
-                        if (p > 0.5f) {
-                            actions.indices.forEach { index ->
-                                drawCircle(DropRim, full - line / 2f, Offset(mainX + direction * dropDistance(index, stepPx, p), y), alpha = rim, style = Stroke(line))
-                            }
+                    if (rim <= 0f) return@drawBehind
+                    val mainX = if (direction > 0f) marginPx + sizePx / 2f else this.size.width - marginPx - sizePx / 2f
+                    val y = this.size.height / 2f
+                    val full = sizePx / 2f
+                    val line = 1.dp.toPx()
+                    drawCircle(DropRim, full - line / 2f, Offset(mainX, y), alpha = rim, style = Stroke(line))
+                    // The drops get theirs once they are drops: past half way, at the size they have by then.
+                    if (p > 0.5f) {
+                        actions.indices.forEach { index ->
+                            drawCircle(DropRim, dropRadius(full, p) - line / 2f, Offset(mainX + direction * dropDistance(index, stepPx, p), y), alpha = rim, style = Stroke(line))
                         }
                     }
                 },
@@ -210,15 +238,17 @@ internal fun LiquidDrops(
  * made clear again. Two blurred drops overlap between them, so that part passes too, and they read as one shape.
  */
 @androidx.annotation.RequiresApi(31)
-private fun dropJoin(blurPx: Float): androidx.compose.ui.graphics.RenderEffect {
+private fun dropJoin(blurPx: Float, body: Color): androidx.compose.ui.graphics.RenderEffect {
     val blur = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.DECAL)
-    // Alpha above half goes to full and below to none (a steep line through one half); the colour is the glass's.
+    // Alpha above the line goes to full and below it to none (a steep line); the colour is the glass's. The line is a
+    // little under one half: a blurred round drop is half covered slightly inside its own edge, and cut at one half
+    // the glass stood back from its rim while it was joined, then stepped out to it when the join stopped.
     val edge = ColorMatrixColorFilter(
         floatArrayOf(
-            0f, 0f, 0f, 0f, DropBody.red * 255f,
-            0f, 0f, 0f, 0f, DropBody.green * 255f,
-            0f, 0f, 0f, 0f, DropBody.blue * 255f,
-            0f, 0f, 0f, 18f, -18f * 127.5f,
+            0f, 0f, 0f, 0f, body.red * 255f,
+            0f, 0f, 0f, 0f, body.green * 255f,
+            0f, 0f, 0f, 0f, body.blue * 255f,
+            0f, 0f, 0f, 18f, -18f * 114.75f,
         ),
     )
     // Then as see-through as the glass is.
@@ -227,7 +257,7 @@ private fun dropJoin(blurPx: Float): androidx.compose.ui.graphics.RenderEffect {
             1f, 0f, 0f, 0f, 0f,
             0f, 1f, 0f, 0f, 0f,
             0f, 0f, 1f, 0f, 0f,
-            0f, 0f, 0f, DropBody.alpha, 0f,
+            0f, 0f, 0f, body.alpha, 0f,
         ),
     )
     return RenderEffect.createColorFilterEffect(thin, RenderEffect.createColorFilterEffect(edge, blur)).asComposeRenderEffect()

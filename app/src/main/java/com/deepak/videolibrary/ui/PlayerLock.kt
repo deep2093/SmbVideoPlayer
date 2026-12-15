@@ -62,7 +62,7 @@ internal fun BoxScope.PlayerLockOverlay(hint: Int, onTap: () -> Unit, onUnlock: 
         FilledTonalButton(
             onClick = onUnlock,
             colors = if (glass) {
-                ButtonDefaults.filledTonalButtonColors(containerColor = PLAYER_PANEL_VEIL, contentColor = Color.White)
+                ButtonDefaults.filledTonalButtonColors(containerColor = playerPanelVeil(), contentColor = Color.White)
             } else {
                 ButtonDefaults.filledTonalButtonColors()
             },

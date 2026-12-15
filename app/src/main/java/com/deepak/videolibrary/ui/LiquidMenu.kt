@@ -190,8 +190,10 @@ internal fun LiquidMenuPanel(expanded: Boolean, onDismiss: () -> Unit, content: 
     // With "Glass effect" off the panel is solid: it keeps the motion and the fine edge only.
     val glassOn = LocalGlassSettings.current.glassOn && !theme.reduceTransparency
     val menu = if (theme.menu == Color.Unspecified) MaterialTheme.colorScheme.surfaceContainer else theme.menu
-    // Menus float above the content, so even as glass they stay nearly opaque for legibility.
-    val fill = menu.copy(alpha = if (glassOn) 0.92f else 1f)
+    // Menus float above the content, so even as glass they stay nearly opaque for legibility. "Clear glass" lets
+    // them go half see-through: nothing behind a menu is blurred, so clearer than that its words would not read.
+    val clear = glassOn && theme.clear
+    val fill = menu.copy(alpha = if (clear) 0.5f else if (glassOn) 0.92f else 1f)
     val shadow = Color.Black.copy(alpha = if (theme.light) 0.18f else 0.6f)
     // The same fine edge as glassRim, drawn here because it has to follow the growing panel.
     val rim = remember(theme.rim, theme.rimStrength) {
@@ -246,8 +248,9 @@ internal fun LiquidMenuPanel(expanded: Boolean, onDismiss: () -> Unit, content: 
                         if (glassOn) {
                             drawRect(
                                 Brush.verticalGradient(
-                                    0f to Color.White.copy(alpha = 0.16f),
-                                    0.4f to Color.Transparent,
+                                    // "Clear glass": a brighter light kept to the top edge, like the gloss on the bars.
+                                    0f to Color.White.copy(alpha = if (clear) 0.26f else 0.16f),
+                                    (if (clear) 0.16f else 0.4f) to Color.Transparent,
                                     1f to Color.Black.copy(alpha = 0.14f),
                                     startY = now.top, endY = now.bottom,
                                 ),

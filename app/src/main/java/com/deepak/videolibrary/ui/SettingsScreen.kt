@@ -117,7 +117,8 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
     // Before the hidden-items list can take the screen, so what is typed survives a look at it too.
     val drive = remember { DriveForm(vm.settings) }
     if (vm.ui.flag("settings.hidden")) {
-        HiddenItemsScreen(vm) { vm.ui.setFlag("settings.hidden", false) }
+        // No sliding bar of its own: it starts below the bars.
+        Box(Modifier.fillMaxSize().belowPageTop()) { HiddenItemsScreen(vm) { vm.ui.setFlag("settings.hidden", false) } }
         return
     }
     val open: (String) -> Unit = { id ->
@@ -191,7 +192,9 @@ private fun SettingsPane(
 ) {
     OnScrollTopRequest(vm) { scroll.animateScrollTo(0) }
     val header = rememberCollapsingHeader()
-    Box(modifier.nestedScroll(header.connection), contentAlignment = Alignment.TopCenter) {
+    // Each pane has the top of the window to itself: two stand side by side on a tablet, and one slides over another.
+    PageTopSlot(LocalPageTop.current?.inset ?: 0, modifier) {
+    Box(Modifier.fillMaxSize().nestedScroll(header.connection), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
             CollapsingHeader(header, resetKey = title) {
                 Row(
@@ -212,6 +215,7 @@ private fun SettingsPane(
                 content = content,
             )
         }
+    }
     }
 }
 
@@ -455,6 +459,7 @@ private fun BannerPage(vm: LibraryViewModel) {
     SettingsGroup(footer = "An experiment. Videos looks as it does today while this is off.") {
         SwitchRow("Show banner", null, banner.on) { prefs.setOn(it) }
         SwitchRow("Title and details", null, banner.text, enabled = banner.on) { prefs.setText(it) }
+        SwitchRow("Bigger banner", "A test: about a fifth taller", banner.large, enabled = banner.on) { prefs.setLarge(it) }
         RowGo(
             "Folders", value = bannerSummary(banner.folders),
             note = "A ticked folder brings every video in it and in the folders beneath it", enabled = banner.on,

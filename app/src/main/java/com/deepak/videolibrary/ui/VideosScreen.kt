@@ -137,12 +137,19 @@ fun VideosScreen(
     // as a notice lies between them). Zero otherwise, and always without the banner.
     val statusBar = androidx.compose.foundation.layout.WindowInsets.systemBarsIgnoringVisibility.getTop(androidx.compose.ui.platform.LocalDensity.current)
     val riseLimit by androidx.compose.runtime.rememberUpdatedState(statusBar + LocalTopTabsStrip.current)
+    // Cinema Glass and Cinema Droplet: the page itself reaches the top of the window (see PageTop.kt), so nothing is
+    // lifted; the room the bars need is part of the top bar here.
+    val top = LocalPageTop.current
+    val reachesTop by androidx.compose.runtime.rememberUpdatedState(top != null)
     // Taken to start right under them until it is placed, as it nearly always does: so the banner does not jump up a
     // moment after the page appears. Read only through `rise`, so a page moving (a notice sliding in) composes
     // nothing again unless the answer changes.
     val pageTop = remember { androidx.compose.runtime.mutableIntStateOf(riseLimit) }
-    val rise by remember { androidx.compose.runtime.derivedStateOf { bannerRise(bleedNow, pageTop.intValue, riseLimit) } }
+    val rise by remember { androidx.compose.runtime.derivedStateOf { if (reachesTop) 0 else bannerRise(bleedNow, pageTop.intValue, riseLimit) } }
     val riseNow by androidx.compose.runtime.rememberUpdatedState(rise)
+    // How much of the banner's top lies behind the bars: what the list was lifted by, or the room the page keeps.
+    val under = if (bleed && top != null) top.inset else rise
+    StayAtTopWhenARowArrives(gridState, bleed)
     // How much of the banner is still below the top bar, 1 to 0 over its last stretch. Read while drawing.
     val bannerPresence: () -> Float = {
         val first = gridState.layoutInfo.visibleItemsInfo.firstOrNull()
@@ -153,6 +160,13 @@ fun VideosScreen(
     val overBanner by remember { androidx.compose.runtime.derivedStateOf { bannerPresence() > 0.5f } }
     val pageInk = androidx.compose.material3.LocalContentColor.current
     val headerInk by androidx.compose.animation.animateColorAsState(if (overBanner) androidx.compose.ui.graphics.Color.White else pageInk, label = "top bar ink")
+    // The banner's picture is its own shade under the status bar.
+    // Asked through the newest of it: the same page shows another list when a folder is opened or left.
+    val presenceNow by androidx.compose.runtime.rememberUpdatedState(bannerPresence)
+    if (top != null) androidx.compose.runtime.DisposableEffect(top) {
+        top.shade = { 1f - presenceNow() }
+        onDispose { top.shade = { 1f } }
+    }
     VideosPage(
         bleed,
         Modifier.fillMaxSize()
@@ -235,7 +249,7 @@ fun VideosScreen(
             },
             bottomInset = if (floatingPadding(vm)) 100.dp else 16.dp,
             // With the banner the list starts above the page: the scroll thumb still starts at the page's top.
-            topInset = with(androidx.compose.ui.platform.LocalDensity.current) { rise.toDp() },
+            topInset = with(androidx.compose.ui.platform.LocalDensity.current) { under.toDp() },
         ) {
             Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
                 state = gridState,
@@ -251,8 +265,8 @@ fun VideosScreen(
                 if (bannerVideos.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = BANNER_KEY, contentType = "banner") {
                         VideosBanner(
-                            vm, bannerVideos, showText = banner.text, bleed = true,
-                            rise = with(androidx.compose.ui.platform.LocalDensity.current) { rise.toDp() },
+                            vm, bannerVideos, showText = banner.text, bleed = true, large = banner.large,
+                            rise = with(androidx.compose.ui.platform.LocalDensity.current) { under.toDp() },
                             // Out to the screen's edges, and fading as its last stretch goes under the top bar.
                             modifier = Modifier.bleedOut(PAGE_MARGIN).graphicsLayer { alpha = bannerPresence() },
                             onPlay = { video -> onPlay(video, listOf(video)) },
@@ -386,6 +400,22 @@ internal fun pageClipTop(bannerPresence: Float, barBottom: Float): Float = if (b
  * starts no lower than the status bar's foot ([pageTop], [statusBar], in pixels from the window's top), else not at all.
  */
 internal fun bannerRise(bleed: Boolean, pageTop: Int, statusBar: Int): Int = if (bleed && pageTop in 1..statusBar) pageTop else 0
+
+/**
+ * The banner arrives a moment after the list (its videos are looked up), and a list goes on showing the row it was
+ * showing: one standing at its top would be left at Continue watching, with the banner out of sight above it (owner,
+ * 2026-12-16: "its doesnt open from top where banner starts"). So a list at its very top stays at its top when a first
+ * row has [arrived]; one that was scrolled anywhere else is left where it is.
+ */
+@Composable
+internal fun StayAtTopWhenARowArrives(state: LazyGridState, arrived: Boolean) {
+    val was = remember { booleanArrayOf(false) }
+    // After composing and before the list is laid out with the new row, so it still says where it stood without it.
+    androidx.compose.runtime.SideEffect {
+        if (arrived && !was[0] && state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0) state.requestScrollToItem(0)
+        was[0] = arrived
+    }
+}
 
 /** Lets a full-width row of a list run out over the list's side margins ([margin] each side) to the screen's edges. */
 internal fun Modifier.bleedOut(margin: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->

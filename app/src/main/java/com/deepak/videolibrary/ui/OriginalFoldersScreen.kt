@@ -130,7 +130,7 @@ fun OriginalFoldersScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<Video
     }
     Column(Modifier.fillMaxSize().padding(horizontal = PAGE_MARGIN).then(if (inside) Modifier.nestedScroll(header.connection) else Modifier)) {
         if (inside) {
-            CollapsingHeader(header, resetKey = path) { bar() }
+            CollapsingHeader(header, resetKey = path, inside = true) { bar() }
         } else {
             HubTopBar(bar)
         }

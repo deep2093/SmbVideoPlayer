@@ -82,3 +82,6 @@ val LocalTopBarEnd = compositionLocalOf<@Composable () -> Unit> { {} }
  * it, and the Videos banner runs up behind it.
  */
 val LocalTopTabsStrip = compositionLocalOf { 0 }
+
+/** False while the player covers the library: what moves by itself there (the Videos banner) then waits. */
+val LocalLibraryInView = compositionLocalOf { true }

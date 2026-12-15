@@ -21,6 +21,34 @@ import java.util.UUID
 
 class FolderNavigationTest {
     @get:Rule val rule = createComposeRule()
+
+    /** The app opens on Videos (owner, 2026-12-16: "make video section default page"); Folders is one tap away. */
+    private fun openFolders() {
+        rule.waitUntil(15000) { rule.onAllNodesWithText("Folders").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("Folders").onFirst().performClick()
+    }
+
+    @Test fun theAppOpensOnVideosAndBackFromAnotherSectionReturnsThere() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val services = ServiceLocator(app,"home-test-${UUID.randomUUID()}",SettingsStore(app))
+        val owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
+        val vm = ViewModelProvider(owner, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = LibraryViewModel(app,services) as T
+        })[LibraryViewModel::class.java]
+        try {
+            rule.setContent { MaterialTheme { AppRoot(vm) } }
+            // On Videos its name is there twice: on its tab and as the page's title.
+            fun onVideos() = rule.onAllNodesWithText("Videos").fetchSemanticsNodes().size >= 2
+            rule.waitUntil(15000) { onVideos() }
+            openFolders()
+            rule.waitUntil(15000) { !onVideos() }
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            rule.waitUntil(15000) { onVideos() }
+        } finally {
+            owner.viewModelStore.clear()
+            services.db.close()
+        }
+    }
     @Test fun openingAndClosingGeneratedVirtualSubfolderRestoresVisibleCard() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val services = ServiceLocator(app,"navigation-test-${UUID.randomUUID()}",SettingsStore(app))
@@ -38,6 +66,7 @@ class FolderNavigationTest {
             vm.setVirtualSetMembers(id, listOf("Test"), emptyList())
             vm.openVirtualSetId = id
             rule.setContent { if(visible.value) MaterialTheme { AppRoot(vm) } }
+            openFolders()
             rule.waitUntil(15000) { rule.onAllNodesWithTag("virtual-subfolder-grid").fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText("Person000 Test").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag("virtual-subfolder-grid").performScrollToIndex(40)
             rule.waitForIdle()
@@ -79,6 +108,7 @@ class FolderNavigationTest {
             vm.setOriginalRoots(added)
             vm.foldersTab=2
             rule.setContent { if(visible.value) MaterialTheme { AppRoot(vm) } }
+            openFolders()
             rule.waitUntil(15000) { rule.onAllNodesWithTag("original-folder-grid").fetchSemanticsNodes().isNotEmpty() && vm.originalListing.value.rows.size==80 }
             rule.onNodeWithTag("original-folder-grid").performScrollToIndex(40)
             rule.waitForIdle()
