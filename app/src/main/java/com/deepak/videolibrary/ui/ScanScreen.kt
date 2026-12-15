@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
@@ -142,7 +140,7 @@ private fun LibraryScanGroups(vm: LibraryViewModel) {
 
     if (showDetails && s != null) {
         SettingsSheet("Scan details", onDismiss = { showDetails = false }) {
-            SettingsRows(Modifier.verticalScroll(rememberScrollState())) {
+            SettingsRows {
                 RowInfo("Status", prettyStatus(shownStatus ?: s.status))
                 RowInfo("Folders read", s.dirsScanned.toString())
                 RowInfo("Folders waiting", pending.toString())

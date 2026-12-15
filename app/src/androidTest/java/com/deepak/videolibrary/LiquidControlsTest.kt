@@ -85,7 +85,7 @@ class LiquidControlsTest {
                     LocalLayoutDirection provides if (rightToLeft) LayoutDirection.Rtl else LocalLayoutDirection.current,
                     LocalInputModeManager provides if (keyboard == null) LocalInputModeManager.current else inputs,
                 ) {
-                    Column(Modifier.fillMaxWidth().background(Color.Black).padding(16.dp)) {
+                    Column(Modifier.testTag("page").fillMaxWidth().background(Color.Black).padding(16.dp)) {
                         SkySwitch(on, { changes += it; on = it }, Modifier.testTag("switch"))
                         SkySlider(level, { level = it }, label = "Tint", modifier = Modifier.testTag("slider"), steps = steps)
                     }
@@ -181,14 +181,17 @@ class LiquidControlsTest {
     }
 
     /**
-     * How far across a picture of the slider the place [along] its rail is (0 its start, 1 its end). The rail runs
-     * between the knob's two end places, so half a 32dp knob in from each side; it starts at the right when the
-     * layout is right to left.
+     * How far across a picture of the slider the place [along] its rail is (0 its start, 1 its end). The rail is
+     * found in the picture, as the lit part of its middle row on the black page; the knob's two end places are half
+     * a 32dp knob in from the rail's ends. It starts at the right when the layout is right to left.
      */
     private fun PixelMap.across(along: Float): Int {
         val knob = with(rule.density) { 32.dp.toPx() }
-        val x = knob / 2f + (width - knob) * along
-        return (if (rightToLeft) width - x else x).toInt().coerceIn(0, width - 1)
+        val lit = (0 until width).filter { this[it, height / 2].luminance() > 0.02f }
+        val start = lit.first() + knob / 2f
+        val end = lit.last() - knob / 2f
+        val x = if (rightToLeft) end - (end - start) * along else start + (end - start) * along
+        return x.toInt().coerceIn(0, width - 1)
     }
 
     /** The darkest and the lightest the middle of the slider's rail is within a dp of the place [along] it. */
@@ -247,14 +250,23 @@ class LiquidControlsTest {
         assertADotShowsEitherSideOfTheKnob()
     }
 
-    /** The knob is at 0.3 of the way, 22dp tall; the ring's line is 13dp to 15dp above its middle. */
+    /**
+     * The knob is 22dp tall and so is the slider, so the ring lies outside the slider's own picture: it is looked for
+     * in the page's. The ring's line is 13dp to 15dp above the knob's middle.
+     */
     @Test fun aLiquidSliderReachedWithAKeyboardHasARingRoundItsKnob() {
         keyboard = true
         show("CINEMA_GLASS")
         val slider = rule.onNodeWithTag("slider")
         fun aboveKnob(): Float {
-            val picture = slider.captureToImage().toPixelMap()
-            return picture.lightestAbove(picture.across(0.3f), near = 12.5.dp, far = 15.5.dp)
+            val page = rule.onNodeWithTag("page")
+            val picture = page.captureToImage().toPixelMap()
+            val middle = (slider.fetchSemanticsNode().boundsInRoot.center.y - page.fetchSemanticsNode().boundsInRoot.top).toInt()
+            // The knob is the only white thing on the slider's middle row; a ring round it keeps the same middle.
+            val white = (0 until picture.width).filter { picture[it, middle].luminance() > 0.9f }
+            val x = (white.first() + white.last()) / 2
+            val rows = with(rule.density) { (middle - 15.5.dp.roundToPx())..(middle - 12.5.dp.roundToPx()) }
+            return rows.maxOf { picture[x, it.coerceIn(0, picture.height - 1)].luminance() }
         }
         // The keyboard is somewhere else first: on the switch.
         rule.onNodeWithTag("switch").performSemanticsAction(SemanticsActions.RequestFocus)
