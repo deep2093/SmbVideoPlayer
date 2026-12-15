@@ -28,6 +28,19 @@ class FolderNavigationTest {
         rule.onAllNodesWithText("Folders").onFirst().performClick()
     }
 
+    /** Every word and description on screen, window by window: for a failure's message. */
+    private fun screenWords(): String =
+        rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().joinToString(" || ") { root ->
+            val words = mutableListOf<String>()
+            fun walk(node: androidx.compose.ui.semantics.SemanticsNode) {
+                node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.forEach { words += it.text }
+                node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.forEach { words += "[$it]" }
+                node.children.forEach(::walk)
+            }
+            walk(root)
+            words.joinToString(", ")
+        }
+
     @Test fun theAppOpensOnVideosAndBackFromAnotherSectionReturnsThere() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val services = ServiceLocator(app,"home-test-${UUID.randomUUID()}",SettingsStore(app))
@@ -43,7 +56,12 @@ class FolderNavigationTest {
             openFolders()
             rule.waitUntil(15000) { !onVideos() }
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            rule.waitUntil(15000) { onVideos() }
+            try {
+                rule.waitUntil(15000) { onVideos() }
+            } catch (late: androidx.compose.ui.test.ComposeTimeoutException) {
+                // Say what the screen shows instead: this has failed only on the build server's emulators.
+                throw AssertionError("Back did not bring Videos back. On screen: " + screenWords(), late)
+            }
         } finally {
             owner.viewModelStore.clear()
             services.db.close()
