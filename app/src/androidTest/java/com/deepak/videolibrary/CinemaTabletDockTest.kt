@@ -114,7 +114,8 @@ class CinemaTabletDockTest {
         show("OCEAN", atTop = true, size = DpSize(400.dp, 800.dp))
         val dp = page.width / 400f
         val whole = rule.onNodeWithTag("dock").fetchSemanticsNode().boundsInRoot
-        assertEquals("a 56dp tab and 6dp round it", 68f, whole.height / dp, 1.5f)
+        // As tall as the bar at the bottom: a symbol with its name under it (56dp or a little more) and 6dp round it.
+        assertTrue("height ${whole.height / dp}dp", whole.height / dp in 66f..74f)
         assertTrue("at the top", whole.top - page.top < page.height * 0.1f)
         rule.runOnIdle { shrunk = true }
         rule.waitForIdle()
