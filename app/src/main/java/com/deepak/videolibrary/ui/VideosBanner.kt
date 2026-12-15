@@ -78,6 +78,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -109,8 +116,13 @@ internal fun VideosBanner(
     videos: List<VideoEntity>,
     showText: Boolean,
     modifier: Modifier = Modifier,
-    /** On the Videos page: from edge to edge and up behind the top bar, square at the top. Else a rounded card. */
+    /**
+     * On the Videos page: from edge to edge and up behind the top bar, with no edge of its own: its picture fades
+     * into the page below it (owner, 2026-12-16: "banner doesnt look seamless as mock up"). Else a rounded card.
+     */
     bleed: Boolean = false,
+    /** With [bleed]: how far the banner runs up above the page's top, behind the status bar. */
+    rise: Dp = 0.dp,
     onPlay: (VideoEntity) -> Unit,
 ) {
     if (videos.isEmpty()) return
@@ -124,22 +136,29 @@ internal fun VideosBanner(
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // A tall card on a phone, where the picture is the page; a wide one on a tablet, so the rows below stay in view.
         val wide = maxWidth >= 600.dp
-        // Behind the top bar it is that much taller, so the bar lies on the picture and not on the words.
-        val room = if (bleed) 44.dp else 0.dp
-        val height = if (wide) (maxWidth * 0.42f + room).coerceIn(280.dp, 480.dp) else (maxWidth * 1.08f + room).coerceIn(300.dp, 520.dp)
-        val shape = if (bleed) RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp) else MaterialTheme.shapes.large
-        Box(Modifier.fillMaxWidth().height(height).clip(shape).background(BannerBase).testTag(BANNER_TAG)) {
-            HorizontalPager(pager, Modifier.fillMaxSize(), key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page]) }
-            // No glass on the picture itself: only a shade at the top and a deeper one under the words.
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        // Deeper at the top when the top bar's white words lie on it.
-                        0f to Color(if (bleed) 0xA609060F else 0x5509060F), 0.25f to Color.Transparent, 0.45f to Color.Transparent,
-                        0.62f to BannerBase.copy(alpha = 0.22f), 0.80f to BannerBase.copy(alpha = 0.62f), 1f to BannerBase.copy(alpha = 0.94f),
+        val height = bannerHeight(maxWidth, LocalConfiguration.current.screenHeightDp.dp, bleed, rise)
+        // On a tablet's page the picture keeps to the far four fifths and fades out towards the words, as the mockup
+        // has it, so less of a 16:9 frame is cut away.
+        val aside = wide && bleed
+        Box(
+            Modifier.fillMaxWidth().height(height)
+                .then(if (bleed) Modifier else Modifier.clip(MaterialTheme.shapes.large).background(BannerBase))
+                .testTag(BANNER_TAG),
+        ) {
+            // The picture and its shades. On the page they fade out together at the foot, into whatever the page is.
+            Box(Modifier.fillMaxSize().then(if (bleed) Modifier.fadeOut(BannerFoot, BANNER_PICTURE_TAG).background(BannerBase) else Modifier)) {
+                HorizontalPager(pager, Modifier.fillMaxSize(), key = { videos[it].relativePath }) { page -> BannerPicture(vm, videos[page], aside) }
+                // No glass on the picture itself: only a shade at the top and a deeper one under the words.
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            // Deeper at the top when the top bar's white words lie on it.
+                            0f to Color(if (bleed) 0xA609060F else 0x5509060F), 0.25f to Color.Transparent, 0.45f to Color.Transparent,
+                            0.62f to BannerBase.copy(alpha = 0.22f), 0.80f to BannerBase.copy(alpha = 0.62f), 1f to BannerBase.copy(alpha = 0.94f),
+                        ),
                     ),
-                ),
-            )
+                )
+            }
             val current = videos[pager.currentPage.coerceIn(videos.indices)]
             if (dropsOpenFor != null) {
                 Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { dropsOpenFor = null } })
@@ -164,6 +183,8 @@ internal fun VideosBanner(
                 }
                 if (videos.size > 1) {
                     BannerDots(
+                        // On the page the dots lie where the picture has faded away, so they take the page's ink.
+                        ink = if (bleed) MaterialTheme.colorScheme.onBackground else Color.White,
                         count = videos.size,
                         page = { pager.currentPage + pager.currentPageOffsetFraction },
                         chosen = pager.currentPage,
@@ -180,14 +201,61 @@ internal fun VideosBanner(
 
 /** The video's picture, as its card shows it: a cover you chose, its scene poster, else its own frame. */
 @Composable
-private fun BannerPicture(vm: LibraryViewModel, video: VideoEntity) {
+private fun BannerPicture(vm: LibraryViewModel, video: VideoEntity, aside: Boolean = false) {
     val customRevision by com.deepak.videolibrary.thumbs.CustomThumbs.revision.collectAsStateWithLifecycle()
     val artRevision by vm.artworkRevision.collectAsStateWithLifecycle()
     val posterRevision by vm.metadataPosterRevision.collectAsStateWithLifecycle()
     val picture: File? = remember(video.id, video.thumbStatus, customRevision, artRevision, posterRevision) {
         com.deepak.videolibrary.artwork.ArtworkRepository.forShape(vm.videoArtwork(video), false)
     }
-    if (picture != null) FileImage(picture, Modifier.fillMaxSize())
+    if (picture == null) return
+    if (!aside) {
+        FileImage(picture, Modifier.fillMaxSize())
+    } else {
+        // Towards the words the picture fades out; they are at the right in right-to-left languages, and so is its fade.
+        val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val fade = remember(rightToLeft) {
+            if (rightToLeft) Brush.horizontalGradient(0.68f to Color.Black, 1f to Color.Transparent)
+            else Brush.horizontalGradient(0f to Color.Transparent, 0.32f to Color.Black)
+        }
+        Box(Modifier.fillMaxSize()) {
+            FileImage(picture, Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(BANNER_ASIDE).fadeOut(fade))
+        }
+    }
+}
+
+/** Names the banner's picture (with its shades) for tests. */
+internal const val BANNER_PICTURE_TAG = "videos banner picture"
+
+/** How much of a tablet banner's width its picture takes. */
+private const val BANNER_ASIDE = 0.8f
+
+/** The banner's foot on the page: whole down to four fifths, then fading away to nothing at its lower edge. */
+private val BannerFoot = Brush.verticalGradient(0f to Color.Black, 0.78f to Color.Black, 0.9f to Color.Black.copy(alpha = 0.46f), 1f to Color.Transparent)
+
+/** Lets what is drawn here show only as far as [mask] is solid: where the mask is clear, what lies behind shows. */
+private fun Modifier.fadeOut(mask: Brush, tag: String? = null): Modifier =
+    (if (tag != null) testTag(tag) else this)
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            drawRect(mask, blendMode = BlendMode.DstIn)
+        }
+
+/**
+ * How tall the banner is, [width] wide. As a card: tall on a phone, wide on a tablet. On the Videos page ([bleed]) it
+ * also takes in the top bar and the [rise] behind the status bar, and on a tablet it follows the mockup: the smaller
+ * of 42.5% of the width and 64% of the screen's height (owner, 2026-12-16: "make it bigger on tab its cutting"),
+ * or most of a screen too low for that (a phone on its side).
+ */
+internal fun bannerHeight(width: Dp, screenHeight: Dp, bleed: Boolean, rise: Dp): Dp {
+    val wide = width >= 600.dp
+    return when {
+        !bleed -> if (wide) (width * 0.42f).coerceIn(280.dp, 480.dp) else (width * 1.08f).coerceIn(300.dp, 520.dp)
+        !wide -> (width * 1.08f + 44.dp).coerceIn(300.dp, 520.dp) + rise
+        screenHeight < 540.dp -> maxOf(280.dp, screenHeight * 0.86f)
+        else -> minOf(width * 0.425f, screenHeight * 0.64f).coerceIn(440.dp, 820.dp)
+    }
 }
 
 /** Title, details and the buttons for the video that is showing. */
@@ -335,7 +403,7 @@ private const val BANNER_TITLE_SMALLEST = 17
  * the marker reaches for the next dot before it lets go of the last ([dotPillSpan]); read while drawing.
  */
 @Composable
-private fun BannerDots(count: Int, page: () -> Float, chosen: Int, titleOf: (Int) -> String, onPick: (Int) -> Unit) {
+private fun BannerDots(ink: Color, count: Int, page: () -> Float, chosen: Int, titleOf: (Int) -> String, onPick: (Int) -> Unit) {
     Row(
         Modifier.drawBehind {
             val cell = size.width / count
@@ -345,12 +413,12 @@ private fun BannerDots(count: Int, page: () -> Float, chosen: Int, titleOf: (Int
             // Dots run from the right in right-to-left languages, as the banner itself turns.
             fun x(at: Float) = (at + 0.5f) * cell
             fun placed(x: Float) = if (layoutDirection == LayoutDirection.Rtl) size.width - x else x
-            for (i in 0 until count) drawCircle(Color.White.copy(alpha = 0.45f), dot, Offset(placed(x(i.toFloat())), middle))
+            for (i in 0 until count) drawCircle(ink.copy(alpha = 0.45f), dot, Offset(placed(x(i.toFloat())), middle))
             val (back, front) = dotPillSpan(page().coerceIn(0f, (count - 1).toFloat()))
             val from = placed(x(back))
             val to = placed(x(front))
             drawRoundRect(
-                Color.White,
+                ink,
                 topLeft = Offset(minOf(from, to) - reach, middle - dot),
                 size = Size(kotlin.math.abs(to - from) + reach * 2f, dot * 2f),
                 cornerRadius = CornerRadius(dot),

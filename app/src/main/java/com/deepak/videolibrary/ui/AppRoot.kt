@@ -14,6 +14,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -241,11 +243,20 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
     val barShrink = androidx.compose.runtime.remember { BarShrink(barShrinkDistance) }
     val barShrinkOn = rememberBarShrinkSetting().value
     androidx.compose.runtime.SideEffect { barShrink.enabled = barShrinkOn }
+    // "Bar position" in Settings. Until it is chosen: at the top in Cinema Glass and Cinema Droplet on a tablet.
+    val barPosition = rememberBarPositionSetting().value
+    val liquidLook = LocalLibraryTheme.current.liquid
     // Any other page (a section, a folder, a Folders tab, Downloads) starts with the whole bar.
     androidx.compose.runtime.LaunchedEffect(tab, folderDetails, vm.downloadsOpen, vm.foldersTab) { barShrink.expand() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val tabletLayout = maxWidth >= 700.dp
         val useDock = floating || (glassTheme && !tabletLayout)
+        val topTabs = useDock && tabsAtTop(barPosition, liquidLook, maxWidth, maxHeight)
+        // The strip the bar floats in: lower where the tabs' names fit beside their symbols (the bar's place has 16dp each side).
+        val topStrip = topTabsStrip(tabNamesBeside(maxWidth - 32.dp))
+        val topStripPx = if (topTabs) with(androidx.compose.ui.platform.LocalDensity.current) { topStrip.roundToPx() } else 0
+        // Pages may draw above their own top (the Videos banner, up behind the tabs and the status bar), never sideways.
+        val overTopPx = with(androidx.compose.ui.platform.LocalDensity.current) { 400.dp.toPx() }
         Scaffold(
             // The player hides the system bars; using their size even while hidden keeps the library from
             // jumping when it comes back after a video (most visible on tablets in landscape).
@@ -282,6 +293,8 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         LibrarySidebar(selected = tab, labels = TAB_LABELS, icons = TAB_ICONS, modifier = Modifier.width(SIDEBAR_WIDTH).fillMaxHeight(), onSelect = onTabTapped)
                     }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
+                        // The tabs float over this strip (they are drawn last, further down), so pages start under them.
+                        if (topTabs) androidx.compose.foundation.layout.Spacer(Modifier.height(topStrip))
                         Column(Modifier.animateContentSize(tween(260, easing = FastOutSlowInEasing))) {
                         if (tab == FILES_TAB && returnToThumbnails) {
                             TextButton(onClick = {
@@ -301,14 +314,15 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         }
                         }
                         val downloadsButton: @Composable () -> Unit = { DownloadsButton(vm) }
-                        androidx.compose.runtime.CompositionLocalProvider(LocalTopBarEnd provides downloadsButton) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalTopBarEnd provides downloadsButton, LocalTopTabsStrip provides topStripPx) {
                         if (vm.downloadsOpen) {
                             DownloadsPage(vm, onClose = { vm.downloadsOpen = false })
                         } else
                         // Sections and folder pages slide in the direction of travel and fade, like VLC.
                         AnimatedContent(
                             targetState = tab,
-                            modifier = Modifier.weight(1f).nestedScroll(barShrink.connection),
+                            modifier = Modifier.weight(1f).nestedScroll(barShrink.connection)
+                                .drawWithContent { clipRect(top = -overTopPx) { this@drawWithContent.drawContent() } },
                             transitionSpec = {
                                 val forward = targetState > initialState
                                 val enter = slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { width ->
@@ -317,7 +331,8 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                                 val exit = slideOutHorizontally(tween(320, easing = FastOutSlowInEasing)) { width ->
                                     if (forward) -width / 5 else width / 5
                                 } + fadeOut(tween(160))
-                                enter togetherWith exit
+                                // No clip of its own while it turns: the one above keeps the sides and lets the top through.
+                                (enter togetherWith exit) using androidx.compose.animation.SizeTransform(clip = false)
                             },
                             label = "section_transition",
                         ) { currentTab ->
@@ -408,10 +423,12 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         tab,
                         TAB_LABELS,
                         TAB_ICONS,
-                        Modifier.align(androidx.compose.ui.Alignment.BottomCenter).windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBarsIgnoringVisibility).padding(bottom = 12.dp),
+                        if (topTabs) Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = padding.calculateTopPadding() + TOP_TABS_GAP)
+                        else Modifier.align(androidx.compose.ui.Alignment.BottomCenter).windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBarsIgnoringVisibility).padding(bottom = 12.dp),
                         hazeState = if (glassTheme) hazeState else null,
-                        shrunk = barShrink.shrunk,
+                        shrunk = barShrink.shrunk && !topTabs,
                         onExpand = barShrink::expand,
+                        atTop = topTabs,
                         onSelect = onTabTapped,
                     )
                 }
@@ -419,6 +436,13 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
         }
     }
 }
+
+/**
+ * The strip at the top of the window that the tab bar floats in when it is there: the bar (56dp with names beside
+ * symbols, 68dp with names under them) and a little air.
+ */
+internal fun topTabsStrip(namesBeside: Boolean) = if (namesBeside) 64.dp else 76.dp
+private val TOP_TABS_GAP = 4.dp
 
 /** "Server offline", one line with a close button, only while an attached library's server is offline (doc 06 section 5). */
 @androidx.compose.runtime.Composable

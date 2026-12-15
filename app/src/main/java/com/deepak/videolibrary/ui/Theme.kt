@@ -99,6 +99,17 @@ data class LibraryTheme(
     val lensTintAlpha: Float = LENS_TINT_ALPHA,
     /** How much richer colours look through a lens bar (1 = as they are; Android 13+). */
     val lensSaturation: Float = 1f,
+    /**
+     * How much a lens bar softens what is behind it where the Blur slider starts, when that is less than the theme's
+     * own blur (see [lensBlurAt]). Cinema Glass: a little, so covers stay recognisable through the glass (owner,
+     * 2026-12-16: "like water droplet glossy but still viewable", not "white matte").
+     */
+    val lensBlur: Dp = Dp.Unspecified,
+    /**
+     * Cinema Droplet (owner, 2026-12-16: "make this seperate theme"): the bottom bar and its chosen tab are drawn as
+     * one drop of water by a shader (Android 13+; see CinemaDroplet.kt). Only ever with [liquid].
+     */
+    val droplet: Boolean = false,
 )
 
 /** What a selected pill, button or tick is filled with: the frosted film where the theme has one, else the accent. */
@@ -193,7 +204,8 @@ private val CINEMA_GLASS_NIGHT = LibraryTheme(
     glows = listOf(g(0.68f, -0.02f, 0.42f, 0x77324560), g(0.15f, 0f, 0.38f, 0x5E532640)),
     glassTint = c(0x821D1D23), menu = c(0xFF1C1C22), light = false, rim = Color.White, rimStrength = 1.25f,
     glassFallback = c(0xFF2A2A30), blurRadius = 14.dp, accentFill = c(0x33FFFFFF), panelFill = c(0x19FFFFFF),
-    ink = c(0xFFFAFAFC), inkSecondary = c(0xFFAEACB6), lens = true, liquid = true, lensTintAlpha = 0.5f, lensSaturation = 1.45f,
+    ink = c(0xFFFAFAFC), inkSecondary = c(0xFFAEACB6), lens = true, liquid = true, lensTintAlpha = 0.22f, lensSaturation = 1.25f,
+    lensBlur = 3.dp,
 )
 
 /** Cinema Glass by day: cool white with one pale blue light, dark words, a deeper blue for actions. */
@@ -205,9 +217,16 @@ private val CINEMA_GLASS_DAY = CINEMA_GLASS_NIGHT.copy(
 )
 
 /**
+ * Cinema Droplet (owner, 2026-12-16): Cinema Glass's colours and behaviour, with the bottom bar drawn as a drop of
+ * water. A theme of its own, so the two can be compared side by side.
+ */
+private val CINEMA_DROPLET_NIGHT = CINEMA_GLASS_NIGHT.copy(id = "CINEMA_DROPLET_NIGHT", label = "Cinema Droplet Night", droplet = true, lensSaturation = 1.45f, lensTintAlpha = 0.5f)
+private val CINEMA_DROPLET_DAY = CINEMA_GLASS_DAY.copy(id = "CINEMA_DROPLET_DAY", label = "Cinema Droplet Day", droplet = true, lensSaturation = 1.45f)
+
+/**
  * Pixallery's themes (owner, 2026-12-15: "take all themes from pixallery", "remove aurora theme"): six families, each
  * a day and a night look, every one of them glass. Liquid Glass first, and for everyone who hasn't picked one.
- * Cinema Glass is the seventh, added beside them: nothing about the six changed.
+ * Cinema Glass is the seventh and Cinema Droplet the eighth, added beside them: nothing about the six changed.
  */
 val themeFamilies: List<ThemeFamily> = listOf(
     ThemeFamily(
@@ -290,6 +309,11 @@ val themeFamilies: List<ThemeFamily> = listOf(
         "CINEMA_GLASS", "Cinema Glass", "A cinema's dark at night, cool white by day. Glass that bends your covers and lights up under your finger, and a bar you can slide across",
         CINEMA_GLASS_DAY,
         CINEMA_GLASS_NIGHT,
+    ),
+    ThemeFamily(
+        "CINEMA_DROPLET", "Cinema Droplet", "Cinema Glass with a bar like a drop of water: clear in the middle, bending and catching the light at its rim",
+        CINEMA_DROPLET_DAY,
+        CINEMA_DROPLET_NIGHT,
     ),
 ).map { family -> family.copy(day = family.day.copy(description = family.description), night = family.night.copy(description = family.description)) }
 
@@ -394,6 +418,43 @@ private fun <T> rememberAppearanceValue(key: String, read: (String?) -> T): Stat
 /** "Shrink the bottom bar while scrolling" (on unless turned off). */
 @Composable
 internal fun rememberBarShrinkSetting(): State<Boolean> = rememberAppearanceFlag("bar_shrink", default = true)
+
+/** "Bar position" in Settings: [BAR_TOP] or [BAR_BOTTOM] once one is chosen, nothing until then (see [tabsAtTop]). */
+@Composable
+internal fun rememberBarPositionSetting(): State<String?> = rememberAppearanceValue(BAR_POSITION_KEY) { it }
+
+internal const val BAR_POSITION_KEY = "bar_position"
+internal const val BAR_TOP = "TOP"
+internal const val BAR_BOTTOM = "BOTTOM"
+
+/**
+ * Whether the tab bar floats at the top of the window instead of the bottom (owner, 2026-12-16: "make a option to
+ * bottom bar to be at the top or bottom. so i can choose"). What was [chosen] in Settings decides, in every theme.
+ * Until something is chosen: at the top only in a liquid look in a window at least 840dp wide and 600dp tall (a
+ * tablet, as the owner's design has it), and at the bottom everywhere else, as it always was.
+ */
+internal fun tabsAtTop(chosen: String?, liquid: Boolean, width: Dp, height: Dp): Boolean = when (chosen) {
+    BAR_TOP -> true
+    BAR_BOTTOM -> false
+    else -> liquid && width >= 840.dp && height >= 600.dp
+}
+
+/**
+ * At the top: whether each tab's name fits beside its symbol, in a place for the bar [width] wide. Where it does not
+ * (a phone), the name stays under the symbol, as at the bottom.
+ */
+internal fun tabNamesBeside(width: Dp): Boolean = width >= 520.dp
+
+/**
+ * How much a lens bar softens what is behind it with the Blur slider at [scale] (0 to 2, 1 where it starts). A look
+ * with no softer blur of its own ([own] unspecified) has [frost] times the scale, as it always had. One that has
+ * (Cinema Glass) starts at [own], and the slider's upper half takes it the rest of the way to [frost].
+ */
+internal fun lensBlurAt(own: Dp, frost: Dp, scale: Float): Dp = when {
+    own == Dp.Unspecified -> frost * scale
+    scale <= 1f -> own * scale.coerceAtLeast(0f)
+    else -> own + (frost - own) * (scale - 1f).coerceAtMost(1f)
+}
 
 /** The chosen family; earlier themes move to their nearest family. */
 @Composable
@@ -730,8 +791,17 @@ internal fun ThemeSettings() {
             }
         }
         val barShrinks by rememberBarShrinkSetting()
-        SettingsGroup("Bottom bar") {
-            SwitchRow("Shrink bar while scrolling", null, barShrinks) { on -> prefs.edit().putBoolean("bar_shrink", on).apply() }
+        val barPosition by rememberBarPositionSetting()
+        val window = androidx.compose.ui.platform.LocalConfiguration.current
+        val barAtTop = tabsAtTop(barPosition, liquid, window.screenWidthDp.dp, window.screenHeightDp.dp)
+        SettingsGroup("Tab bar") {
+            RowPick("Bar position", listOf("Bottom", "Top"), if (barAtTop) 1 else 0) { i ->
+                prefs.edit().putString(BAR_POSITION_KEY, if (i == 1) BAR_TOP else BAR_BOTTOM).apply()
+            }
+            // At the top the bar never shrinks, so that choice is only offered at the bottom.
+            if (!barAtTop) {
+                SwitchRow("Shrink bar while scrolling", null, barShrinks) { on -> prefs.edit().putBoolean("bar_shrink", on).apply() }
+            }
         }
     }
 }

@@ -63,7 +63,9 @@ class GlassLookTest {
         films.forEach { base -> assertEquals(base, liquidTintAlpha(base, LIQUID_TINT_DEFAULT), 0f) }
         assertEquals(Color(0x821D1D23), glassLook(cinema.night, glassOn = true, tinted = false).glassTint)
         assertEquals(Color(0xAEF5F7FA), glassLook(cinema.day, glassOn = true, tinted = false).glassTint)
-        assertEquals(0.5f, lensTint(glassLook(cinema.night, glassOn = true, tinted = false)).alpha, STEP)
+        // By night the lens bar's film is thin (owner, 2026-12-16: the glass looked "white matte"): the bar is clear,
+        // and its shader dims bright covers under the words instead.
+        assertEquals(0.22f, lensTint(glassLook(cinema.night, glassOn = true, tinted = false)).alpha, STEP)
         assertEquals(0.68f, lensTint(glassLook(cinema.day, glassOn = true, tinted = false)).alpha, STEP)
     }
 
@@ -81,10 +83,12 @@ class GlassLookTest {
 
     @Test fun tintRunsFromClearButReadableToNearlySolid() {
         films.forEach { base ->
-            // No clearer than the film the bars already use where nothing is blurred, and never quite solid.
-            assertTrue("base $base at 0", liquidTintAlpha(base, 0f) >= 0.30f)
-            assertTrue("base $base at 1", liquidTintAlpha(base, 1f) in 0.9f..0.99f)
+            // No clearer than the film the bars already use where nothing is blurred, and never quite solid. The one
+            // film that may go clear altogether is the night lens bar's: its shader keeps the words readable.
+            if (base != cinema.night.lensTintAlpha) assertTrue("base $base at 0", liquidTintAlpha(base, 0f) >= 0.30f)
+            assertTrue("base $base at 1", liquidTintAlpha(base, 1f) in 0.85f..0.99f)
         }
+        assertEquals(0f, liquidTintAlpha(cinema.night.lensTintAlpha, 0f), 0f)
     }
 
     @Test fun aTintOffTheSliderCountsAsItsNearestEnd() {
@@ -102,7 +106,8 @@ class GlassLookTest {
             val thick = glassLook(look, glassOn = true, tinted = false, liquidTint = 1f)
             assertTrue(look.id, clear.glassTint.alpha < look.glassTint.alpha && look.glassTint.alpha < thick.glassTint.alpha)
             assertTrue(look.id, lensTint(clear).alpha < lensTint(look).alpha && lensTint(look).alpha < lensTint(thick).alpha)
-            assertTrue(look.id, lensTint(thick).alpha >= 0.9f - STEP)
+            // Nearly solid at the slider's end (the thin night film reaches a little less than the others).
+            assertTrue(look.id, lensTint(thick).alpha >= 0.85f)
             // Only how see-through the film is changes: its colour, and everything else about the look, stay.
             assertEquals(look.glassTint.copy(alpha = 1f), thick.glassTint.copy(alpha = 1f))
             assertEquals(look, thick.copy(glassTint = look.glassTint, lensTintAlpha = look.lensTintAlpha))

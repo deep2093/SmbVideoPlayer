@@ -75,7 +75,12 @@ import androidx.paging.compose.itemKey
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.thumbs.ThumbStore
 import java.io.File
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun VideosScreen(
     vm: LibraryViewModel,
@@ -128,17 +133,33 @@ fun VideosScreen(
     val bleed = bannerVideos.isNotEmpty()
     val bleedNow by androidx.compose.runtime.rememberUpdatedState(bleed)
     val bannerFadePx = with(androidx.compose.ui.platform.LocalDensity.current) { BANNER_FADE.toPx() }
+    // With the banner the list also runs up behind the status bar, when the page starts right under it (nothing such
+    // as a notice lies between them). Zero otherwise, and always without the banner.
+    val statusBar = androidx.compose.foundation.layout.WindowInsets.systemBarsIgnoringVisibility.getTop(androidx.compose.ui.platform.LocalDensity.current)
+    val riseLimit by androidx.compose.runtime.rememberUpdatedState(statusBar + LocalTopTabsStrip.current)
+    // Taken to start right under them until it is placed, as it nearly always does: so the banner does not jump up a
+    // moment after the page appears. Read only through `rise`, so a page moving (a notice sliding in) composes
+    // nothing again unless the answer changes.
+    val pageTop = remember { androidx.compose.runtime.mutableIntStateOf(riseLimit) }
+    val rise by remember { androidx.compose.runtime.derivedStateOf { bannerRise(bleedNow, pageTop.intValue, riseLimit) } }
+    val riseNow by androidx.compose.runtime.rememberUpdatedState(rise)
     // How much of the banner is still below the top bar, 1 to 0 over its last stretch. Read while drawing.
     val bannerPresence: () -> Float = {
         val first = gridState.layoutInfo.visibleItemsInfo.firstOrNull()
         if (!bleedNow || first == null || first.key != BANNER_KEY) 0f
-        else bannerPresenceAt(first.offset.y + first.size.height, header.height + header.offset, bannerFadePx)
+        else bannerPresenceAt(first.offset.y + first.size.height, header.height + header.offset + riseNow, bannerFadePx)
     }
     // Over the picture the top bar's words and buttons are white, in every theme; off it they are the page's own.
     val overBanner by remember { androidx.compose.runtime.derivedStateOf { bannerPresence() > 0.5f } }
     val pageInk = androidx.compose.material3.LocalContentColor.current
     val headerInk by androidx.compose.animation.animateColorAsState(if (overBanner) androidx.compose.ui.graphics.Color.White else pageInk, label = "top bar ink")
-    VideosPage(bleed, Modifier.fillMaxSize().nestedScroll(header.connection)) {
+    VideosPage(
+        bleed,
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { pageTop.intValue = it.positionInWindow().y.roundToInt() }
+            .nestedScroll(header.connection),
+        rise = rise,
+    ) {
         CollapsingHeader(header, resetKey = page) {
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides headerInk) {
         if (vm.selectedPaths.isNotEmpty() && vm.selectionScope == "videos") {
@@ -197,7 +218,7 @@ fun VideosScreen(
             modifier = Modifier.fillMaxSize().then(
                 if (bleed) {
                     Modifier.drawWithContent {
-                        val top = pageClipTop(bannerPresence(), header.height + header.offset)
+                        val top = pageClipTop(bannerPresence(), header.height + header.offset + riseNow)
                         if (top <= 0f) drawContent() else clipRect(top = top) { this@drawWithContent.drawContent() }
                     }
                 } else {
@@ -213,6 +234,8 @@ fun VideosScreen(
                 null
             },
             bottomInset = if (floatingPadding(vm)) 100.dp else 16.dp,
+            // With the banner the list starts above the page: the scroll thumb still starts at the page's top.
+            topInset = with(androidx.compose.ui.platform.LocalDensity.current) { rise.toDp() },
         ) {
             Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
                 state = gridState,
@@ -229,6 +252,7 @@ fun VideosScreen(
                     item(span = { GridItemSpan(maxLineSpan) }, key = BANNER_KEY, contentType = "banner") {
                         VideosBanner(
                             vm, bannerVideos, showText = banner.text, bleed = true,
+                            rise = with(androidx.compose.ui.platform.LocalDensity.current) { rise.toDp() },
                             // Out to the screen's edges, and fading as its last stretch goes under the top bar.
                             modifier = Modifier.bleedOut(PAGE_MARGIN).graphicsLayer { alpha = bannerPresence() },
                             onPlay = { video -> onPlay(video, listOf(video)) },
@@ -357,6 +381,12 @@ internal fun bannerPresenceAt(bannerBottom: Int, barBottom: Float, fade: Float):
 /** Where the list is cut off at the top: nowhere while the banner lies under the top bar, else at the bar's lower edge. */
 internal fun pageClipTop(bannerPresence: Float, barBottom: Float): Float = if (bannerPresence > 0f) 0f else barBottom.coerceAtLeast(0f)
 
+/**
+ * How far the list runs up above the page's top with the banner: the whole way to the top of the window when the page
+ * starts no lower than the status bar's foot ([pageTop], [statusBar], in pixels from the window's top), else not at all.
+ */
+internal fun bannerRise(bleed: Boolean, pageTop: Int, statusBar: Int): Int = if (bleed && pageTop in 1..statusBar) pageTop else 0
+
 /** Lets a full-width row of a list run out over the list's side margins ([margin] each side) to the screen's edges. */
 internal fun Modifier.bleedOut(margin: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
     val px = margin.roundToPx()
@@ -367,19 +397,20 @@ internal fun Modifier.bleedOut(margin: androidx.compose.ui.unit.Dp): Modifier = 
 /**
  * The Videos page: its top bar, then its list (exactly these two, in this order). Usually the list starts under the
  * bar and both keep the page's side margins. With the banner ([bleed]) the list takes the whole page from the very
- * top and from edge to edge, and the bar lies over it.
+ * top and from edge to edge, and the bar lies over it; the list then also starts [rise] pixels above the page.
  */
 @Composable
-internal fun VideosPage(bleed: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun VideosPage(bleed: Boolean, modifier: Modifier = Modifier, rise: Int = 0, content: @Composable () -> Unit) {
     androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
         val margin = PAGE_MARGIN.roundToPx()
         val inner = (constraints.maxWidth - 2 * margin).coerceAtLeast(0)
         val bar = measurables[0].measure(androidx.compose.ui.unit.Constraints(minWidth = inner, maxWidth = inner, maxHeight = constraints.maxHeight))
         val listWidth = if (bleed) constraints.maxWidth else inner
-        val listHeight = if (bleed) constraints.maxHeight else (constraints.maxHeight - bar.height).coerceAtLeast(0)
+        val up = if (bleed) rise.coerceAtLeast(0) else 0
+        val listHeight = if (bleed) constraints.maxHeight + up else (constraints.maxHeight - bar.height).coerceAtLeast(0)
         val list = measurables[1].measure(androidx.compose.ui.unit.Constraints.fixed(listWidth, listHeight))
         layout(constraints.maxWidth, constraints.maxHeight) {
-            list.place(if (bleed) 0 else margin, if (bleed) 0 else bar.height)
+            list.place(if (bleed) 0 else margin, if (bleed) -up else bar.height)
             bar.place(margin, 0, zIndex = 1f)
         }
     }

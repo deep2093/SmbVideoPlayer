@@ -75,3 +75,10 @@ class UiSession {
  * their own title row call this last so the download button is always in the corner.
  */
 val LocalTopBarEnd = compositionLocalOf<@Composable () -> Unit> { {} }
+
+/**
+ * Cinema Glass on a tablet (owner's design, 2026-12-16: "Wide layouts put the tabs at the top"): how tall the strip
+ * at the top of the window is that the tabs float in, in pixels; 0 when the tabs are at the bottom. Pages start under
+ * it, and the Videos banner runs up behind it.
+ */
+val LocalTopTabsStrip = compositionLocalOf { 0 }

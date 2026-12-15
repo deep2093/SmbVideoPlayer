@@ -23,7 +23,7 @@ class ControlPaletteTest {
     }
 
     @Test fun everyLookIsChecked() {
-        assertEquals(42, variants.size)
+        assertEquals(48, variants.size)
     }
 
     @Test fun theChosenPartStandsOutFromTheOthersInEveryLook() {

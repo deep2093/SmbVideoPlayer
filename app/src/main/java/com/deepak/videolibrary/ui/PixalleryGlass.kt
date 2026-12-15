@@ -144,7 +144,8 @@ fun Modifier.glassChrome(shape: Shape, hazeState: HazeState?, elevation: Dp = 16
         )
         // Cinema Glass: the glass lights up under the finger (over its tint, under its words).
         .then(if (theme.liquid && glassOn) Modifier.touchLight() else Modifier)
-        .then(if (glassOn) Modifier.glassDepth() else Modifier)
+        // Cinema Glass's lens bar has no wash of white over it: it is clear, with only its bright rim.
+        .then(if (glassOn && !(theme.liquid && lensActive)) Modifier.glassDepth() else Modifier)
         .glassRim(shape)
 }
 
@@ -239,8 +240,9 @@ fun rememberLensGlass(): SkyWingLensGlass? {
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class AndroidLensGlass(private val sourceLayer: GraphicsLayer) : SkyWingLensGlass {
-    private var sourceOrigin by mutableStateOf(Offset.Zero)
+internal class AndroidLensGlass(val sourceLayer: GraphicsLayer) : SkyWingLensGlass {
+    var sourceOrigin by mutableStateOf(Offset.Zero)
+        private set
 
     override fun source(active: Boolean): Modifier = Modifier
         .onGloballyPositioned { val o = it.positionInRoot(); if (o != sourceOrigin) sourceOrigin = o }
@@ -258,14 +260,19 @@ private class AndroidLensGlass(private val sourceLayer: GraphicsLayer) : SkyWing
         val effectLayer = rememberGraphicsLayer()
         val shader = remember { RuntimeShader(LENS_SHADER) }
         var barOrigin by remember { mutableStateOf(Offset.Zero) }
-        val applied = remember { FloatArray(5) { -1f } }
+        val applied = remember { FloatArray(6) { -1f } }
         // Cinema Glass: colours look richer through the glass, as through a real lens (1 = as they are).
         val saturation = LocalLibraryTheme.current.lensSaturation
         // The bar blurs what's behind it as much as the other themes' bars do (owner, 2026-12-15: "make blur toolbar
         // when glass effects on"); the lens still bends it at the edges. Cinema Glass's Blur slider scales it (1 in
         // the other themes), and as the scale is part of blurPx, a move of the slider rebuilds the effect below.
         val blurScale = LocalGlassSettings.current.blurScale
-        val blurPx = (with(androidx.compose.ui.platform.LocalDensity.current) { LocalLibraryTheme.current.blurRadius.toPx() } * blurScale).coerceAtLeast(1f)
+        val look = LocalLibraryTheme.current
+        val blurPx = with(androidx.compose.ui.platform.LocalDensity.current) { lensBlurAt(look.lensBlur, look.blurRadius, blurScale).toPx() }.coerceAtLeast(1f)
+        // Cinema Glass by night: bright covers are dimmed under the words, the more the brighter, so the bar keeps
+        // much the same weight as rows of covers and the dark between them pass under it (owner, 2026-12-16: "bottom
+        // bar transpaercy reduce and increase drasstically"). 0 leaves every other look exactly as it was.
+        val calm = if (look.liquid && !look.light) 1f else 0f
         return Modifier
             .onGloballyPositioned {
                 val o = it.positionInRoot()
@@ -278,9 +285,10 @@ private class AndroidLensGlass(private val sourceLayer: GraphicsLayer) : SkyWing
                 }
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val radius = if (outline is Outline.Rounded) outline.roundRect.topLeftCornerRadius.x else 0f
-                if (applied[0] != size.width || applied[1] != size.height || applied[2] != radius || applied[3] != blurPx || applied[4] != saturation) {
+                if (applied[0] != size.width || applied[1] != size.height || applied[2] != radius || applied[3] != blurPx || applied[4] != saturation || applied[5] != calm) {
                     shader.setFloatUniform("size", size.width, size.height)
                     shader.setFloatUniform("radius", radius)
+                    shader.setFloatUniform("calm", calm)
                     shader.setFloatUniform("bevel", minOf(size.height * 0.5f, 36.dp.toPx()))
                     val bent = RenderEffect.createChainEffect(
                         RenderEffect.createRuntimeShaderEffect(shader, "content"),
@@ -298,6 +306,7 @@ private class AndroidLensGlass(private val sourceLayer: GraphicsLayer) : SkyWing
                     applied[2] = radius
                     applied[3] = blurPx
                     applied[4] = saturation
+                    applied[5] = calm
                 }
                 effectLayer.record {
                     translate(sourceOrigin.x - barOrigin.x, sourceOrigin.y - barOrigin.y) { drawLayer(sourceLayer) }
@@ -315,6 +324,7 @@ uniform shader content;
 uniform float2 size;
 uniform float radius;
 uniform float bevel;
+uniform float calm;
 
 float sdRound(float2 p, float2 hs, float r) {
     float2 q = abs(p) - hs + float2(r);
@@ -334,7 +344,12 @@ half4 main(float2 fragCoord) {
     float bend = t * t * bevel * 0.9;
     float2 samplePos = fragCoord - n * bend;
     samplePos = hs + (samplePos - hs) * 0.94;
-    return content.eval(samplePos);
+    half4 c = content.eval(samplePos);
+    // Away from the rim, where the words are: the brighter the picture, the more it is dimmed.
+    float luma = dot(c.rgb, half3(0.2126, 0.7152, 0.0722));
+    float core = smoothstep(2.0, 12.0, depth);
+    c.rgb *= 1.0 - calm * core * 0.5 * smoothstep(0.25, 0.9, luma);
+    return c;
 }
 """
 

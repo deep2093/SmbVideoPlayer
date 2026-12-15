@@ -18,9 +18,9 @@ class PlayerGlassLookTest {
     private val glassOff = GlassSettings(glassOn = false)
     private val cinema = themeFamilies.first { it.key == "CINEMA_GLASS" }
 
-    @Test fun onlyCinemaGlassHasAGlassPlayer() {
+    @Test fun onlyCinemaGlassAndCinemaDropletHaveAGlassPlayer() {
         val glass = libraryThemes.filter { playerGlassOn(it, glassOn) }.map { it.id }.toSet()
-        assertEquals(setOf(cinema.day.id, cinema.night.id), glass)
+        assertEquals(setOf(cinema.day.id, cinema.night.id, "CINEMA_DROPLET_DAY", "CINEMA_DROPLET_NIGHT"), glass)
     }
 
     @Test fun tintedGlassIsStillGlass() {

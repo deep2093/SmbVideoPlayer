@@ -21,11 +21,14 @@ import org.junit.Test
 class SkyWingThemeCatalogTest {
     /** Cinema Glass (owner, 2026-12-15: "go ahead with the new theme, name it Cinema Glass"): a seventh theme beside the six. */
     @Test fun cinemaGlassIsTheSeventhTheme() {
-        val cinema = themeFamilies.last()
+        val cinema = themeFamilies[6]
         assertEquals("CINEMA_GLASS", cinema.key)
         assertEquals("Cinema Glass", cinema.label)
         assertEquals("CINEMA_GLASS", familyKeyFor("CINEMA_GLASS"))
         assertEquals("CINEMA_GLASS", familyKeyFor("CINEMA_GLASS_NIGHT"))
+        // Cinema Droplet (the eighth) is found by its own name, not taken for Cinema Glass.
+        assertEquals("CINEMA_DROPLET", familyKeyFor("CINEMA_DROPLET"))
+        assertEquals("CINEMA_DROPLET", familyKeyFor("CINEMA_DROPLET_DAY"))
         // The approved mockup's colours: near-black with soft white words at night, cool white with dark words by day.
         assertEquals(Color(0xFF0A0A0E), cinema.night.background)
         assertEquals(Color(0xFFFAFAFC), cinema.night.ink)
@@ -33,11 +36,15 @@ class SkyWingThemeCatalogTest {
         assertEquals(Color(0xFFF0F3FA), cinema.day.background)
         assertEquals(Color(0xFF12151D), cinema.day.ink)
         assertEquals(Color(0xFF0063C6), cinema.day.accent)
-        // Its bar bends what is behind it, and it alone has the liquid bar: the other themes stay as they were.
+        // Its bar bends what is behind it. Only it and Cinema Droplet (its twin with another bar) have the liquid bar:
+        // the other themes stay as they were.
         assertTrue(cinema.day.lens && cinema.night.lens)
-        assertEquals(listOf("CINEMA_GLASS_DAY", "CINEMA_GLASS_NIGHT"), libraryThemes.filter { it.liquid }.map { it.id })
+        assertEquals(
+            setOf("CINEMA_GLASS_DAY", "CINEMA_GLASS_NIGHT", "CINEMA_DROPLET_DAY", "CINEMA_DROPLET_NIGHT"),
+            libraryThemes.filter { it.liquid }.map { it.id }.toSet(),
+        )
         // The six earlier themes keep the glass they had: the same tint over a lens bar, colours as they are.
-        themeFamilies.dropLast(1).flatMap { listOf(it.day, it.night) }.forEach { look ->
+        themeFamilies.take(6).flatMap { listOf(it.day, it.night) }.forEach { look ->
             assertFalse(look.id, look.liquid)
             assertEquals(look.id, com.deepak.videolibrary.ui.LENS_TINT_ALPHA, look.lensTintAlpha, 0f)
             assertEquals(look.id, 1f, look.lensSaturation, 0f)
@@ -47,9 +54,9 @@ class SkyWingThemeCatalogTest {
         assertNotNull(cinema.night.accentFill)
     }
 
-    @Test fun sevenFamiliesEachWithADayAndANightLook() {
-        assertEquals(listOf("OCEAN", "PEARL", "GALLERY", "PRISM", "LIQUID_GLASS", "CLEAR_GLASS", "CINEMA_GLASS"), themeFamilies.map { it.key })
-        assertEquals(listOf("Ocean", "Pearl", "Gallery", "Prism", "Liquid Glass", "Clear Glass", "Cinema Glass"), themeFamilies.map { it.label })
+    @Test fun eightFamiliesEachWithADayAndANightLook() {
+        assertEquals(listOf("OCEAN", "PEARL", "GALLERY", "PRISM", "LIQUID_GLASS", "CLEAR_GLASS", "CINEMA_GLASS", "CINEMA_DROPLET"), themeFamilies.map { it.key })
+        assertEquals(listOf("Ocean", "Pearl", "Gallery", "Prism", "Liquid Glass", "Clear Glass", "Cinema Glass", "Cinema Droplet"), themeFamilies.map { it.label })
         assertEquals("LIQUID_GLASS", DEFAULT_FAMILY)
         themeFamilies.forEach { family ->
             assertTrue(family.key, family.day.light && !family.night.light)
@@ -58,7 +65,7 @@ class SkyWingThemeCatalogTest {
             assertTrue(family.key, family.day.glass && family.night.glass)
             assertTrue(family.key, family.description.isNotBlank())
         }
-        assertEquals(14, libraryThemes.size)
+        assertEquals(16, libraryThemes.size)
         assertTrue(themeFamilies.none { it.label == "Aurora" })
         // Gallery and Prism take their colours from the covers, by day and by night.
         listOf("GALLERY", "PRISM").forEach { key ->

@@ -20,7 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -116,25 +117,53 @@ internal fun rememberLiquidFilm(selected: Int, state: LiquidDockState): LiquidFi
  * Draws the film behind a row of [count] equal tabs: [fill] with a fine bright [edge], a little larger and brighter
  * while it is held or dragged.
  */
-internal fun Modifier.liquidFilm(film: LiquidFilm, count: Int, fill: Color, edge: Color): Modifier = drawBehind {
-    if (count <= 0) return@drawBehind
-    val swell = film.swell.value.coerceIn(0f, 1.2f)
-    val tab = size.width / count
-    val width = tab * (1f + 0.09f * swell)
-    val height = size.height * (1f + 0.13f * swell)
-    // The tabs run from the right in right-to-left languages, and the film goes with them.
-    val along = (film.position + 0.5f) * tab
-    val centre = if (layoutDirection == LayoutDirection.Rtl) size.width - along else along
-    val topLeft = Offset(centre - width / 2f, (size.height - height) / 2f)
-    val corner = CornerRadius(height / 2f)
-    drawRoundRect(fill.copy(alpha = (fill.alpha + 0.11f * swell).coerceAtMost(1f)), topLeft, Size(width, height), corner)
-    drawRoundRect(
-        Brush.verticalGradient(
+@Composable
+internal fun Modifier.liquidFilm(film: LiquidFilm, count: Int, fill: Color, edge: Color): Modifier {
+    val theme = LocalLibraryTheme.current
+    // Cinema Droplet only: Cinema Glass keeps its own plain film, so the two themes can be told apart.
+    val glossy = theme.droplet && LocalGlassSettings.current.glassOn && !theme.reduceTransparency
+    if (count <= 0) return this
+    return drawWithCache {
+        val tab = size.width / count
+        val height = size.height
+        if (tab <= 0f || height <= 0f) return@drawWithCache onDrawBehind {}
+        val bounds = Size(tab, height)
+        val half = Offset(tab / 2f, height / 2f)
+        val corner = CornerRadius(minOf(half.x, half.y))
+        val stroke = Stroke(1.dp.toPx())
+        // Older devices keep Haze or the theme's fallback tint. Light the film without a framebuffer read.
+        val shine = if (glossy) Brush.verticalGradient(
+            0f to edge.copy(alpha = 0.38f),
+            0.23f to edge.copy(alpha = 0f),
+            0.76f to edge.copy(alpha = 0f),
+            0.94f to edge.copy(alpha = 0.17f),
+            1f to edge.copy(alpha = 0.04f),
+            endY = height,
+        ) else null
+        val rim = if (glossy) Brush.linearGradient(
+            0.08f to edge.copy(alpha = 0.96f),
+            0.36f to edge.copy(alpha = 0.14f),
+            0.69f to edge.copy(alpha = 0.14f),
+            0.93f to edge.copy(alpha = 0.82f),
+            end = Offset(tab, height),
+        ) else Brush.verticalGradient(
             listOf(edge.copy(alpha = 0.55f), edge.copy(alpha = 0.12f), edge.copy(alpha = 0.3f)),
-            startY = topLeft.y, endY = topLeft.y + height,
-        ),
-        topLeft, Size(width, height), corner, style = Stroke(1.dp.toPx()),
-    )
+            endY = height,
+        )
+        onDrawBehind {
+            val swell = film.swell.value.coerceIn(0f, 1.2f)
+            val along = (film.position + 0.5f) * tab
+            val centre = if (layoutDirection == LayoutDirection.Rtl) size.width - along else along
+            translate(left = centre - half.x) {
+                scale(1f + 0.09f * swell, 1f + 0.13f * swell, pivot = half) {
+                    val body = fill.copy(alpha = (fill.alpha + 0.11f * swell).coerceAtMost(1f))
+                    drawRoundRect(body, size = bounds, cornerRadius = corner)
+                    if (shine != null) drawRoundRect(shine, size = bounds, cornerRadius = corner)
+                    drawRoundRect(rim, size = bounds, cornerRadius = corner, style = stroke)
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -203,7 +232,7 @@ internal fun Modifier.liquidDockDrag(
  * it lifts. Drawn over the glass and under what is on it; it never takes the touch from anything.
  */
 @Composable
-internal fun Modifier.touchLight(): Modifier {
+internal fun Modifier.touchLight(peakAlpha: Float = 0.38f): Modifier {
     val strength = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var at by remember { mutableStateOf(Offset.Zero) }
@@ -232,7 +261,7 @@ internal fun Modifier.touchLight(): Modifier {
                 val tall = 70.dp.toPx()
                 scale(1f, tall / wide, pivot = at) {
                     drawCircle(
-                        Brush.radialGradient(listOf(Color.White.copy(alpha = 0.38f * lit), Color.Transparent), center = at, radius = wide),
+                        Brush.radialGradient(listOf(Color.White.copy(alpha = peakAlpha * lit), Color.Transparent), center = at, radius = wide),
                         radius = wide, center = at,
                     )
                 }

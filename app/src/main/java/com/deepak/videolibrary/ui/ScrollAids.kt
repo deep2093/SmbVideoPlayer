@@ -75,12 +75,14 @@ fun FastScrollBox(
     modifier: Modifier = Modifier,
     labelFor: ((Int) -> String?)? = null,
     bottomInset: Dp = 16.dp,
+    /** How far down the box the scroll thumb's track starts, where the box's top lies behind something. */
+    topInset: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val edgePx = with(density) { 36.dp.toPx() }
-    val trackTopPx = with(density) { 8.dp.toPx() }
+    val trackTopPx = with(density) { (topInset + 8.dp).toPx() }
     val trackBottomPx = with(density) { (bottomInset + 8.dp).toPx() }
     val thumbHeightPx = with(density) { 48.dp.toPx() }
     val label by rememberUpdatedState(labelFor)
