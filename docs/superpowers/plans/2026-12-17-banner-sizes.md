@@ -3,8 +3,9 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 > Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** built on 2026-12-17, after the owner's "yes look ok can build it" (tasks 1 to 4, and 5 but for the install).
-Left: the owner's OK to install it on the tablet, and the owner's own check there.
+**Status:** done on 2026-12-17 for the tablet: built after the owner's "yes look ok can build it", version 1710 installed
+with "Yes, both", and checked there by the owner: "Looks good". Left: a look at the sharp picture at each size once the NAS
+runs server 0.5.3, and the phone's version (a GitHub build, when the owner asks), see "Open" below.
 
 **Goal:** Two settings, Phone banner size and Tablet banner size, each Standard, Bigger or XL with a small picture of it,
 in place of the "Bigger banner" switch.
@@ -179,7 +180,7 @@ tests `VideosBannerModelTest`, `StudioVideosTest`.
 - [x] **Step 3:** One independent review (`ecc:kotlin-reviewer`) of the branch since `f510d586`, with the Review Focus above.
   Important findings are fixed test first.
 - [x] **Step 4:** Push, and build the APK (optimised, as 1708 and 1709 were, with the smoothing engine's files checked).
-- [ ] **Step 5:** With the owner's OK: install it on the tablet. The owner checks each size upright and on its side, turning the
+- [x] **Step 5:** With the owner's OK: install it on the tablet. The owner checks each size upright and on its side, turning the
   tablet, the previews in Settings, and that a film plays smoothly.
 
 ## Order of the work
