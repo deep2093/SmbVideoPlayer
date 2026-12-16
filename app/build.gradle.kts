@@ -201,5 +201,8 @@ dependencies {
     androidTestImplementation("androidx.work:work-testing:2.10.0")
     androidTestImplementation(composeBom)
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    // The screen tests' own Espresso (3.5.0) looks up InputManager.getInstance, which Android 17 no longer has, so
+    // every screen test failed there before it reached the app. 3.7.0 asks the system for the service instead.
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

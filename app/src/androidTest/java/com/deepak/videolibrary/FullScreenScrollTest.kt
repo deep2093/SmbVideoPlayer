@@ -66,6 +66,9 @@ class FullScreenScrollTest {
 
     private fun bounds(tag: String): Rect = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
+    /** A scroll back up of 84dp: the same finger travel on every screen (220 pixels fell short on a denser phone). */
+    private val pullBack: Float get() = with(rule.density) { 84.dp.toPx() }
+
     /** A page as the sections build theirs: a top bar that slides away, over a list. [inset] is what the bars above take. */
     @Composable
     private fun Page(inset: Int, bar: Boolean = true) {
@@ -93,7 +96,7 @@ class FullScreenScrollTest {
         assertEquals(page.top, bounds("list").top, 1f)
         // A scroll back up brings the bar back in over the list, which keeps the whole screen (owner: "when scrolling
         // up its still creating border where top bar is").
-        rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = centerY, endY = centerY + 220f) }
+        rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = centerY, endY = centerY + pullBack) }
         rule.waitForIdle()
         assertEquals(page.top + 90f, bounds("bar").top, 1f)
         assertEquals(page.top, bounds("list").top, 1f)
@@ -130,7 +133,7 @@ class FullScreenScrollTest {
         rule.waitForIdle()
         assertEquals(page.top, bounds("list").top, 1f)
         // A scroll up in the middle of the list: the list keeps the whole screen and nothing lies over it.
-        rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = centerY, endY = centerY + 220f) }
+        rule.onNodeWithTag("list").performTouchInput { swipeDown(startY = centerY, endY = centerY + pullBack) }
         rule.waitForIdle()
         assertEquals(page.top, bounds("list").top, 1f)
         assertTrue("what is in the header is still out of sight", bounds("bar").bottom <= page.top + 1f)
