@@ -5,8 +5,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -38,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -372,8 +376,9 @@ private fun OrderStep(choices: SetupChoices, onChange: (SetupChoices) -> Unit) {
     }
 }
 
-/** The width of a column of ticks: room for its heading on two lines, and for a finger. */
-private val TICK_COLUMN = 76.dp
+/** The width of a column of ticks: room for its heading on two lines, also in large text, and for a finger. */
+@Composable
+private fun tickColumn() = 76.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
 
 /** The kinds of folder down the side, the two pictures across, and the posters on videos. */
 @Composable
@@ -383,7 +388,7 @@ private fun PlacesStep(choices: SetupChoices, onChange: (SetupChoices) -> Unit) 
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
             listOf("Movie poster", "Portraits").forEach {
-                Text(it, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, modifier = Modifier.width(TICK_COLUMN))
+                Text(it, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, modifier = Modifier.width(tickColumn()))
             }
         }
         FOLDER_SECTIONS.forEach { (section, label, note) ->
@@ -406,24 +411,26 @@ private fun PlacesStep(choices: SetupChoices, onChange: (SetupChoices) -> Unit) 
 
 @Composable
 private fun TickCell(name: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Box(Modifier.width(TICK_COLUMN), contentAlignment = Alignment.Center) {
+    Box(Modifier.width(tickColumn()), contentAlignment = Alignment.Center) {
         SkyCheckbox(checked, onChange, Modifier.size(48.dp).semantics { contentDescription = name })
     }
 }
 
-/** Back and on, one width. The one that goes on shows while its work runs. */
+/** Back and on, one size; their words go onto a second line in large text. The one that goes on shows while its work runs. */
 @Composable
 private fun StepButtons(next: String, enabled: Boolean, busy: Boolean, onBack: () -> Unit, onNext: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedButton(onClick = settingsClick(onBack), enabled = enabled, shape = settingsActionShape(), modifier = Modifier.weight(1f).height(48.dp)) {
-            Text("Back", maxLines = 1)
+    val padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val size = Modifier.weight(1f).heightIn(min = 48.dp).fillMaxHeight()
+        OutlinedButton(onClick = settingsClick(onBack), enabled = enabled, shape = settingsActionShape(), contentPadding = padding, modifier = size) {
+            Text("Back")
         }
-        Button(onClick = hapticClick(onNext), enabled = enabled, shape = settingsActionShape(), modifier = Modifier.weight(1f).height(48.dp)) {
+        Button(onClick = hapticClick(onNext), enabled = enabled, shape = settingsActionShape(), contentPadding = padding, modifier = size) {
             if (busy) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(next, maxLines = 1)
+            Text(next, textAlign = TextAlign.Center)
         }
     }
 }

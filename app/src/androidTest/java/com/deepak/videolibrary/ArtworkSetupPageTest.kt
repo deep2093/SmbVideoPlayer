@@ -3,9 +3,12 @@ package com.deepak.videolibrary
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -23,6 +26,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
 import com.deepak.videolibrary.metadata.SceneMetadataSettings
@@ -42,6 +47,7 @@ import com.skywing.api.KeyTestResult
 import com.skywing.client.android.ByteStore
 import com.skywing.client.connect.ApiResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -328,6 +334,37 @@ class ArtworkSetupPageTest {
         waitFor("Step 4 of 4 · Where pictures go")
         rule.onNodeWithContentDescription("Virtual folders, portraits").performScrollTo().assertIsOn()
         rule.onNodeWithContentDescription("Original folders, movie poster").performScrollTo().assertIsOn()
+    }
+
+    /** The phone's text size at 1.5: no button loses a word and no heading breaks inside one. */
+    @Test fun largeTextStaysWhole() {
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.5f)) { page() }
+        }
+        waitFor("Step 1 of 4 · Permission")
+        assertWhole("Allow and continue")
+        tap("Allow and continue")
+        typePassword()
+        waitFor("Step 2 of 4 · Keys")
+        tap("Next")
+        waitFor("Step 3 of 4 · Which service first")
+        tap("Next")
+        waitFor("Step 4 of 4 · Where pictures go")
+        assertWhole("Save and finish")
+        assertWhole("Portraits", lines = 1)
+    }
+
+    private fun assertWhole(text: String, lines: Int? = null) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        val node = rule.onNodeWithText(text, useUnmergedTree = true).performScrollTo().fetchSemanticsNode()
+        rule.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action!!(layouts) }
+        val layout = layouts.single()
+        // Not hasVisualOverflow: it compares the box with the room a centred text could have had.
+        assertEquals("$text loses its end", text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+        val widest = (0 until layout.lineCount).maxOf { layout.getLineRight(it) - layout.getLineLeft(it) }
+        assertTrue("$text is wider than its place", widest <= layout.size.width + 1)
+        assertFalse("$text is higher than its place", layout.didOverflowHeight)
+        if (lines != null) assertEquals("$text breaks", lines, layout.lineCount)
     }
 
     @Test fun aTestNeedsASavedKey() {
