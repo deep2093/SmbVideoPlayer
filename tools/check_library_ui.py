@@ -77,8 +77,11 @@ def gone(label, wait=3):
     time.sleep(wait)
     return not any(n.get('content-desc')==label or label in n.get('text','').splitlines() for n in tree().iter('node'))
 
+def box(node):
+    return tuple(map(int,re.findall(r'\d+',node.attrib['bounds'])))
+
 def tap(node):
-    x1,y1,x2,y2=map(int,re.findall(r'\d+',node.attrib['bounds']))
+    x1,y1,x2,y2=box(node)
     adb('shell','input','tap',(x1+x2)//2,(y1+y2)//2)
     time.sleep(.6)
 
@@ -107,21 +110,27 @@ def page(title):
 THEMES=['Ocean','Pearl','Gallery','Prism','Liquid Glass','Clear Glass','Cinema Glass','Cinema Droplet','Lagoon Glass','Redline','Sugar Pop','Nightwave','Fiesta']
 
 def pick_theme(theme):
-    """The themes stand in one row that scrolls sideways: bring the tile in, then tap it."""
-    for _ in range(12):
-        seen={n.get('content-desc'):n for n in tree().iter('node') if n.get('content-desc') in THEMES}
-        if theme in seen:
-            tap(seen[theme])
-            return
-        if not seen:
+    """The themes stand in one row that scrolls sideways: bring the tile wholly into the row, tap it, and look again
+    whether it was taken. UiAutomator also lists a tile that has been scrolled out of the row."""
+    for _ in range(16):
+        nodes=list(tree().iter('node'))
+        tiles={n.get('content-desc'):n for n in nodes if n.get('content-desc') in THEMES}
+        if not tiles:
             time.sleep(.5)
             continue
-        x1,y1,x2,y2=map(int,re.findall(r'\d+',next(iter(seen.values())).attrib['bounds']))
-        width,_=screen()
-        start,end=(.72,.5) if THEMES.index(theme)>THEMES.index(next(iter(seen))) else (.5,.72)
-        adb('shell','input','swipe',int(width*start),(y1+y2)//2,int(width*end),(y1+y2)//2,400)
+        if theme in tiles and 'true' in (tiles[theme].get('checked'),tiles[theme].get('selected')):
+            return
+        _,top,_,bottom=box(next(iter(tiles.values())))
+        left,_,right,_=next(box(n) for n in nodes if n.get('class')=='android.widget.HorizontalScrollView' and box(n)[1]<=top and bottom<=box(n)[3])
+        inside=[t for t in THEMES if t in tiles and left<=box(tiles[t])[0] and box(tiles[t])[2]<=right]
+        if theme in inside:
+            tap(tiles[theme])
+            continue
+        start,end=(.75,.35) if THEMES.index(theme)>THEMES.index(inside[0]) else (.35,.75)
+        y=(top+bottom)//2
+        adb('shell','input','swipe',int(left+(right-left)*start),y,int(left+(right-left)*end),y,400)
         time.sleep(.6)
-    raise AssertionError('Theme tile not found: '+theme)
+    raise AssertionError('Theme tile not taken: '+theme)
 
 def settings_index():
     # Sub-pages are two levels deep: Back until the index shows.
