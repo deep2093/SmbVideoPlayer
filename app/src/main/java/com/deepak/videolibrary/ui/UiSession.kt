@@ -28,6 +28,9 @@ class UiSession {
     /** Selected Settings page, or null for the Settings index. */
     var settingsSection by mutableStateOf<String?>(null)
 
+    /** The guided artwork setup under way (Build 2). */
+    internal val artworkSetup = ArtworkSetupState()
+
     /** Settings scroll position in pixels. */
     var settingsScroll = 0
     /** Preserve metadata review across the normal full-screen player replacing Settings composition. */

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -18,7 +19,6 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -38,14 +38,17 @@ import com.deepak.videolibrary.server.SavedAdminPassword
 import com.deepak.videolibrary.server.SettingsWrite
 import com.deepak.videolibrary.server.SetupActions
 import com.deepak.videolibrary.server.SetupChoices
+import com.deepak.videolibrary.server.SetupStep
 import com.deepak.videolibrary.server.UnlockAvailability
 import com.deepak.videolibrary.server.UnlockKeys
 import com.deepak.videolibrary.ui.ArtworkSetupPage
+import com.deepak.videolibrary.ui.ArtworkSetupState
 import com.deepak.videolibrary.ui.LeaveGuard
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import com.skywing.api.KeyTestResult
 import com.skywing.client.android.ByteStore
 import com.skywing.client.connect.ApiResult
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -65,6 +68,7 @@ class ArtworkSetupPageTest {
     private var saveAnswers = ArrayDeque<ApiResult<*>>()
     private var testAnswer: ApiResult<KeyTestResult> = ApiResult.Ok(KeyTestResult(true, "Connected successfully."))
     private val finished = mutableListOf<SetupChoices>()
+    private var finishHeld: CompletableDeferred<Unit>? = null
     private val start = SetupChoices(SceneMetadataSettings.STASHDB, true, setOf("original"), emptySet())
 
     private val actions = object : SetupActions {
@@ -84,6 +88,7 @@ class ArtworkSetupPageTest {
         override suspend fun testKey(provider: String): ApiResult<KeyTestResult> = testAnswer.also { calls += "test $provider" }
         override suspend fun finish(choices: SetupChoices): SettingsWrite {
             finished += choices
+            finishHeld?.await()
             return closing(finishAnswers.removeFirstOrNull() ?: SettingsWrite.Saved)
         }
 
@@ -107,6 +112,7 @@ class ArtworkSetupPageTest {
         override fun clear() = Unit
     }
     private val guard = LeaveGuard()
+    private val setup = ArtworkSetupState()
     private var left = 0
 
     private val page: @androidx.compose.runtime.Composable () -> Unit = {
@@ -123,6 +129,7 @@ class ArtworkSetupPageTest {
                             )
                         }
                     },
+                    state = setup,
                     guard = guard,
                     onLeave = { left++ },
                 )
@@ -318,9 +325,10 @@ class ArtworkSetupPageTest {
         waitFor("Step 1 of 4 · Permission")
     }
 
-    @Test fun theStepAndTheChoicesSurviveARestart() {
-        val restart = StateRestorationTester(rule)
-        restart.setContent(page)
+    /** Turning a tablet or a phone rebuilds the page: Settings has a layout of its own from 840 dp up (final review 1). */
+    @Test fun theStepAndTheChoicesSurviveTurningTheScreen() {
+        val turned = mutableStateOf(false)
+        rule.setContent { if (turned.value) Column { page() } else page() }
         waitFor("Step 1 of 4 · Permission")
         tap("Allow and continue")
         typePassword()
@@ -330,10 +338,41 @@ class ArtworkSetupPageTest {
         tap("Next")
         waitFor("Step 4 of 4 · Where pictures go")
         rule.onNodeWithContentDescription("Virtual folders, portraits").performScrollTo().performClick()
-        restart.emulateSavedInstanceStateRestore()
+        rule.runOnIdle { turned.value = true }
         waitFor("Step 4 of 4 · Where pictures go")
         rule.onNodeWithContentDescription("Virtual folders, portraits").performScrollTo().assertIsOn()
-        rule.onNodeWithContentDescription("Original folders, movie poster").performScrollTo().assertIsOn()
+        // Still asked: the choices are not saved yet.
+        var gone = 0
+        rule.runOnIdle { guard.leave { gone++ } }
+        waitFor("Leave without saving your choices?")
+        rule.runOnIdle { assertEquals(0, gone) }
+    }
+
+    /** What is sent is what the page shows while it is sent (final review, minor 3). */
+    @Test fun theChoicesStandStillWhileTheyAreSaved() {
+        finishHeld = CompletableDeferred()
+        toPlaces()
+        tap("Save and finish")
+        rule.waitUntil(5_000) { finished.isNotEmpty() }
+        rule.onNodeWithContentDescription("Virtual folders, portraits").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Scene posters on videos").performScrollTo().assertIsNotEnabled()
+        finishHeld!!.complete(Unit)
+        waitFor("All set")
+    }
+
+    /** Left for good or finished, it starts over; another server starts over too. */
+    @Test fun openedAgainAfterLeavingItStartsOver() {
+        val server = Any()
+        setup.open(server)
+        toKeys()
+        setup.open(server)
+        assertEquals("a tab away and back", SetupStep.KEYS, setup.step)
+        rule.runOnIdle { guard.leave {} }
+        setup.open(server)
+        assertEquals(SetupStep.PERMISSION to null, setup.step to setup.choices)
+        setup.step = SetupStep.ORDER
+        setup.open(Any())
+        assertEquals("another server", SetupStep.PERMISSION, setup.step)
     }
 
     /** The phone's text size at 1.5: no button loses a word and no heading breaks inside one. */

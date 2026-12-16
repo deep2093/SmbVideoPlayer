@@ -129,7 +129,8 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
             // Two rows on the list open something that is not a Settings page.
             "WhatsNew" -> vm.ui.whatsNewOpen = true
             "Hidden" -> guard.leave { vm.ui.setFlag("settings.hidden", true) }
-            else -> guard.leave { section = id }
+            // The page that is open already is not left.
+            else -> if (id != section) guard.leave { section = id }
         }
     }
     val listScroll = remember { ScrollState(vm.ui.settingsScroll) }
@@ -340,7 +341,7 @@ private fun SettingsPageContent(
     when (page) {
         "Drive" -> DrivePage(vm, drive)
         "Server" -> SkyWingServerSettings(onSetup = { open("Server/Setup") })
-        "Server/Setup" -> ArtworkSetupSettings(guard, onLeave = { open("Server") })
+        "Server/Setup" -> ArtworkSetupSettings(vm.ui.artworkSetup, guard, onLeave = { open("Server") })
         "Vpn" -> VpnSettings()
         "Scan" -> {
             SyncAndThumbnailsSettings(vm, scan = true, thumbnails = false, refresh = false)

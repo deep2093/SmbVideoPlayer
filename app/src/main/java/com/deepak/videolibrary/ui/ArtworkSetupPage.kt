@@ -34,8 +34,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +67,7 @@ import com.skywing.api.KeyTestResult
 import com.skywing.client.connect.ApiResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 
 /*
  * Settings → SkyWing Server → Set up artwork (Build 2, design 5.3; the owner's idea, 2026-12-14): the four things the
@@ -85,9 +84,36 @@ internal class LeaveGuard {
     }
 }
 
+/**
+ * The setup under way. It lives with the app session ([UiSession]), not in the page: turning the screen builds the page
+ * again, and another tab takes it away. Never holds a key.
+ */
+internal class ArtworkSetupState {
+    var step by mutableStateOf(SetupStep.PERMISSION)
+
+    /** The choices it started from; null until the server's settings are read. */
+    var start by mutableStateOf<SetupChoices?>(null)
+    var choices by mutableStateOf<SetupChoices?>(null)
+
+    /** Left or finished: opened again, it starts over. */
+    var over = false
+    private var server: WeakReference<Any>? = null
+
+    /** The page opens for [server]: it goes on where it was, unless it was over or belongs to another server. */
+    fun open(server: Any) {
+        if (over || this.server?.get() !== server) {
+            step = SetupStep.PERMISSION
+            start = null
+            choices = null
+            over = false
+        }
+        this.server = WeakReference(server)
+    }
+}
+
 /** The page in Settings: over this library's server, or the way to one. */
 @Composable
-internal fun ArtworkSetupSettings(guard: LeaveGuard, onLeave: () -> Unit) {
+internal fun ArtworkSetupSettings(state: ArtworkSetupState, guard: LeaveGuard, onLeave: () -> Unit) {
     val context = LocalContext.current
     val services = remember(context) { ServiceLocator.get(context) }
     val server = remember(services) { services.server }
@@ -99,19 +125,9 @@ internal fun ArtworkSetupSettings(guard: LeaveGuard, onLeave: () -> Unit) {
         }
         return
     }
-    ArtworkSetupPage(remember(server) { ServerSetup(server, attached) }, unlock = { say -> rememberAdminUnlock(server, say) }, guard, onLeave)
+    remember(server) { state.open(server) }
+    ArtworkSetupPage(remember(server) { ServerSetup(server, attached) }, unlock = { say -> rememberAdminUnlock(server, say) }, state, guard, onLeave)
 }
-
-/** Nothing chosen yet is kept as nothing. */
-private val ChoicesSaver = listSaver<SetupChoices?, Any>(
-    save = { choices ->
-        choices?.let { listOf(it.portraitsFirst, it.videoPosters, ArrayList(it.movieSections), ArrayList(it.portraitSections)) } ?: emptyList()
-    },
-    restore = { saved ->
-        fun names(at: Int) = (saved[at] as List<*>).filterIsInstance<String>().toSet()
-        if (saved.isEmpty()) null else SetupChoices(saved[0] as String, saved[1] as Boolean, names(2), names(3))
-    },
-)
 
 /** The services a key can be saved for: the server's id and the name. */
 private val KEY_SERVICES = listOf("stashdb" to "StashDB", "tpdb" to "ThePornDB")
@@ -127,13 +143,14 @@ private const val THE_STEP = "step"
 internal fun ArtworkSetupPage(
     actions: SetupActions,
     unlock: @Composable (say: (String) -> Unit) -> AdminUnlockFlow,
+    state: ArtworkSetupState,
     guard: LeaveGuard,
     onLeave: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var step by rememberSaveable { mutableStateOf(SetupStep.PERMISSION) }
-    var start by rememberSaveable(stateSaver = ChoicesSaver) { mutableStateOf<SetupChoices?>(null) }
-    var choices by rememberSaveable(stateSaver = ChoicesSaver) { mutableStateOf<SetupChoices?>(null) }
+    var step by state::step
+    var start by state::start
+    var choices by state::choices
     var noAnswer by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -206,8 +223,16 @@ internal fun ArtworkSetupPage(
     val now = choices
     val asksFirst = now != null && leaveNeedsConfirm(start ?: now, now, finished = step == SetupStep.DONE)
     DisposableEffect(guard, asksFirst) {
-        guard.ask = if (asksFirst) ({ go -> leaving = go }) else null
-        onDispose { guard.ask = null }
+        val asking: (() -> Unit) -> Unit = { go ->
+            if (asksFirst) {
+                leaving = go
+            } else {
+                state.over = true
+                go()
+            }
+        }
+        guard.ask = asking
+        onDispose { if (guard.ask === asking) guard.ask = null }
     }
     BackHandler(enabled = step.back() != null) { step.back()?.let(::go) }
 
@@ -224,7 +249,7 @@ internal fun ArtworkSetupPage(
             RowState(
                 "All set",
                 detail = "SkyWing Server looks for pictures on its own. Progress shows on the SkyWing Server page, under Server details.",
-                ok = true, action = "Done", onAction = onLeave,
+                ok = true, action = "Done", onAction = { guard.leave(onLeave) },
             )
         }
     } else {
@@ -266,7 +291,7 @@ internal fun ArtworkSetupPage(
                 )
             }
             SetupStep.ORDER -> OrderStep(now) { choices = it }
-            else -> PlacesStep(now) { choices = it }
+            else -> PlacesStep(now, enabled = working == null) { choices = it }
         }
         message?.let {
             Text(
@@ -288,7 +313,13 @@ internal fun ArtworkSetupPage(
                 when (step) {
                     // Not cleared on the way: the unlock may have something to say (a password not saved).
                     SetupStep.PERMISSION -> unlocked(THE_STEP) { written(actions.allow()) { step = SetupStep.KEYS } }
-                    SetupStep.PLACES -> unlocked(THE_STEP) { written(actions.finish(now)) { step = SetupStep.DONE } }
+                    SetupStep.PLACES -> unlocked(THE_STEP) {
+                        written(actions.finish(now)) {
+                            // A question opened meanwhile has nothing left to ask.
+                            leaving = null
+                            step = SetupStep.DONE
+                        }
+                    }
                     else -> go(step.next())
                 }
             },
@@ -304,6 +335,7 @@ internal fun ArtworkSetupPage(
                 TextButton(onClick = settingsClick {
                     leaving = null
                     guard.ask = null
+                    state.over = true
                     leave()
                 }) { Text("Leave") }
             },
@@ -380,9 +412,9 @@ private fun OrderStep(choices: SetupChoices, onChange: (SetupChoices) -> Unit) {
 @Composable
 private fun tickColumn() = 76.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
 
-/** The kinds of folder down the side, the two pictures across, and the posters on videos. */
+/** The kinds of folder down the side, the two pictures across, and the posters on videos. Not [enabled] while it is saved. */
 @Composable
-private fun PlacesStep(choices: SetupChoices, onChange: (SetupChoices) -> Unit) {
+private fun PlacesStep(choices: SetupChoices, enabled: Boolean, onChange: (SetupChoices) -> Unit) {
     fun Set<String>.with(section: String, on: Boolean) = if (on) this + section else this - section
     SettingsGroup {
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -397,22 +429,22 @@ private fun PlacesStep(choices: SetupChoices, onChange: (SetupChoices) -> Unit) 
                     Text(label, style = MaterialTheme.typography.bodyLarge)
                     Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TickCell("$label, movie poster", section in choices.movieSections) {
+                TickCell("$label, movie poster", section in choices.movieSections, enabled) {
                     onChange(choices.copy(movieSections = choices.movieSections.with(section, it)))
                 }
-                TickCell("$label, portraits", section in choices.portraitSections) {
+                TickCell("$label, portraits", section in choices.portraitSections, enabled) {
                     onChange(choices.copy(portraitSections = choices.portraitSections.with(section, it)))
                 }
             }
         }
-        SwitchRow("Scene posters on videos", null, choices.videoPosters) { onChange(choices.copy(videoPosters = it)) }
+        SwitchRow("Scene posters on videos", null, choices.videoPosters, enabled) { onChange(choices.copy(videoPosters = it)) }
     }
 }
 
 @Composable
-private fun TickCell(name: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun TickCell(name: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Box(Modifier.width(tickColumn()), contentAlignment = Alignment.Center) {
-        SkyCheckbox(checked, onChange, Modifier.size(48.dp).semantics { contentDescription = name })
+        SkyCheckbox(checked, onChange, Modifier.size(48.dp).semantics { contentDescription = name }, enabled = enabled)
     }
 }
 
