@@ -50,6 +50,7 @@ import com.deepak.videolibrary.ui.VideoLibraryTheme
 import com.deepak.videolibrary.ui.belowPageTop
 import com.deepak.videolibrary.ui.rememberCollapsingHeader
 import com.deepak.videolibrary.ui.themeFamilies
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -337,7 +338,7 @@ class FullScreenScrollTest {
     /** Videos as it loads: Continue watching and the videos first, the banner a moment later, above them. */
     @Composable
     private fun Videos(state: LazyGridState, banner: Boolean, stay: Boolean) {
-        if (stay) StayAtTopWhenARowArrives(state, banner)
+        if (stay) StayAtTopWhenARowArrives(state, banner, "banner")
         LazyVerticalGrid(GridCells.Fixed(2), state = state, modifier = Modifier.fillMaxSize()) {
             if (banner) item(span = { GridItemSpan(maxLineSpan) }, key = "banner") { Box(Modifier.fillMaxWidth().height(300.dp).testTag("banner")) }
             item(span = { GridItemSpan(maxLineSpan) }, key = "continue") { Box(Modifier.fillMaxWidth().height(200.dp).testTag("continue")) }
@@ -379,6 +380,30 @@ class FullScreenScrollTest {
         rule.runOnIdle {
             assertEquals(before, state.layoutInfo.visibleItemsInfo.first().key)
             assertEquals(10, state.firstVisibleItemIndex)
+        }
+    }
+
+    @Test fun videosLeftPartOfTheWayDownItsBannerKeepsThatPlaceUnlessTheListIsMovedFirst() {
+        val state = LazyGridState()
+        var banner by mutableStateOf(true)
+        var open by mutableStateOf(true)
+        rule.setContent { Box(Modifier.fillMaxSize().testTag("videos")) { if (open) Videos(state, banner, stay = true) } }
+        for (moved in listOf(false, true)) {
+            rule.runOnIdle { runBlocking { state.scrollToItem(0, 150) } }
+            rule.runOnIdle { open = false; banner = false }
+            rule.waitForIdle()
+            // Opened again, the banner not there yet.
+            rule.runOnIdle { open = true }
+            rule.waitForIdle()
+            if (moved) rule.onNodeWithTag("videos").performTouchInput { swipeUp(durationMillis = 300) }
+            rule.waitForIdle()
+            val before = rule.runOnIdle { state.layoutInfo.visibleItemsInfo.first().key }
+            rule.runOnIdle { banner = true }
+            rule.waitForIdle()
+            rule.runOnIdle {
+                if (moved) assertEquals(before, state.layoutInfo.visibleItemsInfo.first().key)
+                else assertEquals(0 to 150, state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset)
+            }
         }
     }
 

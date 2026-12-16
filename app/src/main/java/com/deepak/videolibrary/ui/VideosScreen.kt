@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.ui
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.res.stringResource
 import com.deepak.videolibrary.R
@@ -184,7 +185,7 @@ fun VideosScreen(
     val riseNow by androidx.compose.runtime.rememberUpdatedState(rise)
     // How much of the banner's top lies behind the bars: what the list was lifted by, or the room the page keeps.
     val under = if (bleed && top != null) top.inset else rise
-    StayAtTopWhenARowArrives(gridState, bleed)
+    StayAtTopWhenARowArrives(gridState, bleed, BANNER_KEY)
     // How much of the banner is still below the top bar, 1 to 0 over its last stretch. Read while drawing.
     val bannerPresence: () -> Float = {
         val first = gridState.layoutInfo.visibleItemsInfo.firstOrNull()
@@ -467,13 +468,31 @@ internal fun bannerRise(bleed: Boolean, pageTop: Int, statusBar: Int): Int = if 
  * showing: one standing at its top would be left at Continue watching, with the banner out of sight above it (owner,
  * 2026-12-16: "its doesnt open from top where banner starts"). So a list at its very top stays at its top when a first
  * row has [arrived]; one that was scrolled anywhere else is left where it is.
+ *
+ * Nor does leaving Videos part of the way down its banner (for Settings, to choose another size) lose that place: the
+ * list goes back to it when the row, known by its [key], is there again. Not if it was moved by hand in the meantime.
  */
 @Composable
-internal fun StayAtTopWhenARowArrives(state: LazyGridState, arrived: Boolean) {
+internal fun StayAtTopWhenARowArrives(state: LazyGridState, arrived: Boolean, key: Any) {
     val was = remember { booleanArrayOf(false) }
+    // How far down that row the page was left, or 0. The list still knows, until it is laid out without the row.
+    val leftAt = remember {
+        val offset = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+            if (state.layoutInfo.visibleItemsInfo.firstOrNull()?.key == key) state.firstVisibleItemScrollOffset else 0
+        }
+        intArrayOf(offset)
+    }
+    androidx.compose.runtime.LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }.first { it }
+        leftAt[0] = 0
+    }
     // After composing and before the list is laid out with the new row, so it still says where it stood without it.
     androidx.compose.runtime.SideEffect {
-        if (arrived && !was[0] && state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0) state.requestScrollToItem(0)
+        if (arrived && !was[0]) {
+            val atTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
+            if (atTop || leftAt[0] > 0) state.requestScrollToItem(0, leftAt[0])
+            leftAt[0] = 0
+        }
         was[0] = arrived
     }
 }

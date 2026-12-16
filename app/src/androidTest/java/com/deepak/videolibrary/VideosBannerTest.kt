@@ -401,6 +401,13 @@ class VideosBannerTest {
         rule.waitForIdle()
     }
 
+    /** Scrolls [pixels] down the banner, once the ten films below it are listed: until then there is nothing to scroll. */
+    private fun scrollDownTheBanner(list: LazyGridState, pixels: Int) {
+        rule.waitUntil("the films are listed", 15_000) { list.layoutInfo.totalItemsCount > 10 }
+        rule.runOnIdle { runBlocking { list.scrollToItem(0, pixels) } }
+        rule.runOnIdle { assertEquals(0 to pixels, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset) }
+    }
+
     /**
      * Settings > Videos banner > Phone and Tablet banner size (owner, 2026-12-17: "Apply changes immediately without
      * restarting"): the banner on Videos takes a newly chosen size at once, also with the list scrolled a little.
@@ -425,9 +432,30 @@ class VideosBannerTest {
             rule.waitUntil("$size is $wanted tall", 5_000) { kotlin.math.abs((tall() - wanted).value) < 1f }
         }
         choose(BannerSize.BIGGER)
-        rule.runOnIdle { runBlocking { list.scrollToItem(0, 200) } }
+        scrollDownTheBanner(list, 200)
         choose(BannerSize.XL)
         choose(BannerSize.STANDARD)
+    }
+
+    /**
+     * Trying the sizes out: from Videos, scrolled a little, to Settings and back. Videos is built anew then and its
+     * banner arrives after its list, which used to leave you below the banner, with its new size out of sight.
+     */
+    @Test fun comingBackFromSettingsTheBannerIsWhereYouLeftIt() = withTheBannerOn {
+        val list = LazyGridState()
+        val onVideos = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent { InLook("CINEMA_GLASS") { if (onVideos.value) VideosScreen(vm, list, onPlay = { _, _ -> }) } }
+        waitForTheBanner()
+        scrollDownTheBanner(list, 300)
+        val rows = rule.runOnIdle { list.layoutInfo.totalItemsCount }
+        rule.runOnIdle { onVideos.value = false }
+        rule.waitForIdle()
+        with(BannerPrefs(app)) { setPhoneSize(BannerSize.XL); setTabletSize(BannerSize.XL) }
+        rule.runOnIdle { onVideos.value = true }
+        rule.waitUntil("the banner is back", 15_000) { list.layoutInfo.totalItemsCount == rows }
+        rule.waitForIdle()
+        rule.runOnIdle { assertEquals(0 to 300, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset) }
+        rule.onNodeWithTag(BANNER_TAG).assertIsDisplayed()
     }
 
     /** Turning the device works the height out again: on a tablet XL is 42% of the screen upright and 78% on its side. */
