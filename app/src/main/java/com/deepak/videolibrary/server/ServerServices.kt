@@ -286,12 +286,10 @@ class ServerServices(
 
     /** The server's shared artwork settings and which keys it holds, kept for Settings (Phase 3B); a refusal keeps the last. */
     /** Reads the server's artwork settings again (after a key changed on the admin page). */
-    suspend fun refreshServerSettings() = saveServerSettings()
+    suspend fun refreshServerSettings(): ApiResult<ArtworkSettingsReply> = saveServerSettings()
 
-    private suspend fun saveServerSettings() {
-        val reply = admin.settings()
-        if (reply is ApiResult.Ok) keepServerSettings(reply.value)
-    }
+    private suspend fun saveServerSettings(): ApiResult<ArtworkSettingsReply> =
+        admin.settings().also { if (it is ApiResult.Ok) keepServerSettings(it.value) }
 
     /** Keeps the server's settings reply (read or just saved) and tells the settings screens. */
     fun keepServerSettings(reply: ArtworkSettingsReply) {

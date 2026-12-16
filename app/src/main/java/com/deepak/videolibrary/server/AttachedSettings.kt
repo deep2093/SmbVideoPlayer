@@ -4,6 +4,8 @@ import com.deepak.videolibrary.artwork.ArtworkPreferences
 import com.deepak.videolibrary.artwork.ArtworkSettings
 import com.deepak.videolibrary.metadata.SceneMetadataPreferences
 import com.deepak.videolibrary.metadata.SceneMetadataSettings
+import com.skywing.api.ArtworkSettingsReply
+import com.skywing.client.connect.ApiResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,14 +98,27 @@ class AttachedSettings(
     fun setupStart(): SetupStart? = shared.setupStart(art.deviceSettings.value, scenes.deviceSettings.value)
 
     /**
-     * The guided setup's changes, both halves in one send: what is this device's own stays here, and nothing goes when
-     * the server has it already. The setup asks for the unlock itself on [SettingsWrite.NeedsPassword].
+     * The guided setup's [change], both halves in one send. The server's row is read again first ([reread]), and the
+     * change is made to that: another device may have changed what the steps do not show (final review 2). Nothing goes
+     * when the server has it already; what is this device's own stays here, once it is saved. The setup asks for the
+     * unlock itself on [SettingsWrite.NeedsPassword].
      */
-    suspend fun applySetup(nextArt: ArtworkSettings, nextScenes: SceneMetadataSettings): SettingsWrite = sending.withLock {
-        art.updateDevice { own -> deviceOnly(own, nextArt) }
-        scenes.updateDevice { own -> deviceOnly(own, nextScenes) }
+    suspend fun applySetup(
+        reread: suspend () -> ApiResult<ArtworkSettingsReply>,
+        change: (SetupStart) -> Pair<ArtworkSettings, SceneMetadataSettings>,
+    ): SettingsWrite = sending.withLock {
+        val row = reread()
+        if (row !is ApiResult.Ok) {
+            return@withLock SettingsWrite.Failed(if (row == ApiResult.Unreachable) NEEDS_SERVER else adminProblem(row) ?: NEEDS_SERVER)
+        }
+        val start = setupStart() ?: return@withLock SettingsWrite.Failed(NEEDS_SERVER)
+        val (nextArt, nextScenes) = change(start)
         val result = if (shared.alreadyHas(nextArt, nextScenes)) SettingsWrite.Saved else shared.write(nextArt, nextScenes)
-        if (result == SettingsWrite.Saved) refresh()
+        if (result == SettingsWrite.Saved) {
+            art.updateDevice { own -> deviceOnly(own, nextArt) }
+            scenes.updateDevice { own -> deviceOnly(own, nextScenes) }
+            refresh()
+        }
         result
     }
 

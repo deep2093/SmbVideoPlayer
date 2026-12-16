@@ -45,6 +45,15 @@ class AttachedSettingsTest {
         gate = gate,
     )
 
+    /** The server's row as it is kept: nobody changed it meanwhile. */
+    private val reread: suspend () -> ApiResult<ArtworkSettingsReply> = { ApiResult.Ok(kept!!) }
+
+    /** On for this device alone; it stays on only with the device's own consent. */
+    private fun portraitsOnVideosHere() {
+        art.update { it.copy(adultConsent = true, portraitsOnVideos = true) }
+        assertEquals(true, art.deviceSettings.value.portraitsOnVideos)
+    }
+
     @After fun close() {
         scope.cancel()
         context.getSharedPreferences("artwork-settings-$id", Context.MODE_PRIVATE).edit().clear().commit()
@@ -81,19 +90,16 @@ class AttachedSettingsTest {
     // The guided setup (Build 2, design 5.3): one write of both halves, what is this device's own stays here.
     @Test fun applySetupSendsOnceAndReturnsSaved() = runBlocking {
         firstSave.complete(Unit)
-        art.update { it.copy(portraitsOnVideos = true) }
+        portraitsOnVideosHere()
         val attached = AttachedSettings(art, scenes, shared, scope) {}
         attached.refresh()
         gate.unlock("sample".toCharArray())
-        val start = attached.setupStart()!!
-        val (nextArt, nextScenes) = applySetupChoices(
-            start.art, start.scenes, start.choices.copy(videoPosters = false, portraitSections = setOf(SceneMetadataSettings.SECTION_VIRTUAL)),
-        )
-        assertEquals(SettingsWrite.Saved, attached.applySetup(nextArt, nextScenes))
+        val choices = attached.setupStart()!!.choices.copy(videoPosters = false, portraitSections = setOf(SceneMetadataSettings.SECTION_VIRTUAL))
+        assertEquals(SettingsWrite.Saved, attached.applySetup(reread) { applySetupChoices(it.art, it.scenes, choices) })
         assertEquals(1, saves)
         assertEquals(listOf(SceneMetadataSettings.SECTION_VIRTUAL), kept!!.settings.portraitSections)
         assertEquals(true to false, kept!!.settings.matchOnline to kept!!.settings.videoPosters)
-        assertEquals("shown at once", nextScenes, scenes.settings.value)
+        assertEquals("shown at once", setOf(SceneMetadataSettings.SECTION_VIRTUAL), scenes.settings.value.portraitSections)
         assertEquals("only on this device", false, art.deviceSettings.value.portraitsOnVideos)
     }
 
@@ -101,8 +107,7 @@ class AttachedSettingsTest {
         firstSave.complete(Unit)
         val attached = AttachedSettings(art, scenes, shared, scope) {}
         attached.refresh()
-        val (nextArt, nextScenes) = allowLookUps(attached.setupStart()!!)
-        assertEquals(SettingsWrite.NeedsPassword, attached.applySetup(nextArt, nextScenes))
+        assertEquals(SettingsWrite.NeedsPassword, attached.applySetup(reread, ::allowLookUps))
         assertEquals(0, saves)
         assertEquals("the setup asks itself", false, attached.passwordNeeded.value)
     }
@@ -112,8 +117,47 @@ class AttachedSettingsTest {
         kept = kept!!.copy(settings = kept!!.settings.copy(matchOnline = true))
         val attached = AttachedSettings(art, scenes, shared, scope) {}
         attached.refresh()
-        val (nextArt, nextScenes) = allowLookUps(attached.setupStart()!!)
-        assertEquals(SettingsWrite.Saved, attached.applySetup(nextArt, nextScenes))
+        assertEquals(SettingsWrite.Saved, attached.applySetup(reread, ::allowLookUps))
         assertEquals(0, saves)
+    }
+
+    // Final review 2: another device changed the row since this one read it. Only what the steps showed may change.
+    @Test fun applySetupChangesTheNewestRow() = runBlocking {
+        firstSave.complete(Unit)
+        val attached = AttachedSettings(art, scenes, shared, scope) {}
+        attached.refresh()
+        gate.unlock("sample".toCharArray())
+        val choices = attached.setupStart()!!.choices.copy(videoPosters = false)
+        val elsewhere = kept!!.copy(settings = kept!!.settings.copy(collageTiles = 6, stashDbEndpoint = "https://stash.example.test/graphql"))
+        val result = attached.applySetup({ kept = elsewhere; ApiResult.Ok(elsewhere) }) { applySetupChoices(it.art, it.scenes, choices) }
+        assertEquals(SettingsWrite.Saved, result)
+        assertEquals(6 to "https://stash.example.test/graphql", kept!!.settings.collageTiles to kept!!.settings.stashDbEndpoint)
+        assertEquals(false, kept!!.settings.videoPosters)
+    }
+
+    // "Saved" from an old copy would be untrue: the look-ups were turned off on another device meanwhile.
+    @Test fun applySetupLooksAgainBeforeItSaysSaved() = runBlocking {
+        firstSave.complete(Unit)
+        kept = kept!!.copy(settings = kept!!.settings.copy(matchOnline = true))
+        val attached = AttachedSettings(art, scenes, shared, scope) {}
+        attached.refresh()
+        gate.unlock("sample".toCharArray())
+        val off = kept!!.copy(settings = kept!!.settings.copy(matchOnline = false))
+        assertEquals(SettingsWrite.Saved, attached.applySetup({ kept = off; ApiResult.Ok(off) }, ::allowLookUps))
+        assertEquals(1, saves)
+        assertEquals(true, kept!!.settings.matchOnline)
+    }
+
+    @Test fun applySetupSendsNothingWithoutTheNewestRow() = runBlocking {
+        firstSave.complete(Unit)
+        portraitsOnVideosHere()
+        val attached = AttachedSettings(art, scenes, shared, scope) {}
+        attached.refresh()
+        gate.unlock("sample".toCharArray())
+        val choices = attached.setupStart()!!.choices.copy(portraitSections = setOf(SceneMetadataSettings.SECTION_VIRTUAL))
+        val result = attached.applySetup({ ApiResult.Unreachable }) { applySetupChoices(it.art, it.scenes, choices) }
+        assertEquals(SettingsWrite.Failed(NEEDS_SERVER), result)
+        assertEquals(0, saves)
+        assertEquals("this device's own stays too", true, art.deviceSettings.value.portraitsOnVideos)
     }
 }

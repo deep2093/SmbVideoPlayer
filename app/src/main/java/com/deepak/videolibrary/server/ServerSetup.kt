@@ -7,7 +7,7 @@ import kotlinx.coroutines.withContext
 
 /** What the guided artwork setup does outside its own page (Build 2, design 5.3): a pretend one in the tests. */
 interface SetupActions {
-    /** Reads the server's settings again; null when they are not known and it does not answer. */
+    /** Reads the server's settings; null when it does not answer, also with an older copy here. */
     suspend fun start(): SetupChoices?
 
     /** Whether the server holds a key for [provider] (`stashdb` or `tpdb`), as last read. */
@@ -26,8 +26,7 @@ interface SetupActions {
 
 class ServerSetup(private val server: ServerServices, private val attached: AttachedSettings) : SetupActions {
     override suspend fun start(): SetupChoices? = withContext(Dispatchers.IO) {
-        server.refreshServerSettings()
-        attached.setupStart()?.choices
+        if (server.refreshServerSettings() is ApiResult.Ok) attached.setupStart()?.choices else null
     }
 
     override fun keySaved(provider: String): Boolean {
@@ -36,9 +35,7 @@ class ServerSetup(private val server: ServerServices, private val attached: Atta
     }
 
     override suspend fun allow(): SettingsWrite = withContext(Dispatchers.IO) {
-        val start = attached.setupStart() ?: return@withContext SettingsWrite.Failed(NEEDS_SERVER)
-        val (art, scenes) = allowLookUps(start)
-        attached.applySetup(art, scenes)
+        attached.applySetup(server::refreshServerSettings, ::allowLookUps)
     }
 
     override suspend fun saveKey(provider: String, key: String): ApiResult<*> = withContext(Dispatchers.IO) {
@@ -52,9 +49,7 @@ class ServerSetup(private val server: ServerServices, private val attached: Atta
         withContext(Dispatchers.IO) { server.admin.testKey(provider) }
 
     override suspend fun finish(choices: SetupChoices): SettingsWrite = withContext(Dispatchers.IO) {
-        val start = attached.setupStart() ?: return@withContext SettingsWrite.Failed(NEEDS_SERVER)
-        val (art, scenes) = applySetupChoices(start.art, start.scenes, choices)
-        attached.applySetup(art, scenes)
+        attached.applySetup(server::refreshServerSettings) { applySetupChoices(it.art, it.scenes, choices) }
     }
 }
 
