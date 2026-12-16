@@ -4,8 +4,9 @@
 > Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Status:** done on 2026-12-17 for the tablet: built after the owner's "yes look ok can build it", version 1710 installed
-with "Yes, both", and checked there by the owner: "Looks good". Left: a look at the sharp picture at each size once the NAS
-runs server 0.5.3, and the phone's version (a GitHub build, when the owner asks), see "Open" below.
+with "Yes, both", and checked there by the owner: "Looks good". The same file went on the phone ("install on phone to test
+first"). Left: the owner's look at it on the phone, with the question under "Open" below, and a look at the sharp picture at
+each size once the NAS runs server 0.5.3.
 
 **Goal:** Two settings, Phone banner size and Tablet banner size, each Standard, Bigger or XL with a small picture of it,
 in place of the "Bigger banner" switch.
@@ -63,11 +64,11 @@ So on a tablet on its side XL is only 26 dp taller than Bigger: the 78 % limit s
    list, so anyone who had scrolled part of the way over it came back below it, the new size out of sight
    (`StayAtTopWhenARowArrives`; found by the review).
 
-**Open, for the phone's version:** the 88 dp of bars above are the tests' phone. A real phone's status bar is taller, and
-with the 78 % limit (bars included) XL is then hardly taller than Bigger. Worked out with the app's own rule: 384 x 832 dp
-with 98 dp of bars gives Bigger 639 dp and XL 649 dp; 360 x 780 dp gives 609 dp for both. The rule is the owner's, so it
-stands. If XL should stand out on the phone, raise the limit for phones (84 % gives 671 dp on the first one), after
-measuring the owner's phone. The tablet is not touched by it.
+**Open, for the phone:** the 88 dp of bars above are the tests' phone. The owner's phone was measured on 2026-12-17: 384 x
+832 dp, a status bar of 40 dp, so 104 dp of bars where the page has its line of buttons over the banner (Cinema Glass and
+the like). Worked out with the app's own rule, Standard is 562 dp there, Bigger 645 and XL 649: the 78 % limit (bars
+included) leaves XL under 1 mm taller than Bigger. The rule is the owner's, so it stands until the owner has tried it. With
+a limit of 84 % for phones XL would be 677 dp, about 6 mm over Bigger. The tablet is not touched by it.
 
 **Left as it is (small):** the small pictures show one fixed phone and one fixed tablet, so on a smaller tablet (800 x 1280
 dp) Bigger and XL are closer together than their pictures; in a narrow split window on a tablet the note says "In use on
