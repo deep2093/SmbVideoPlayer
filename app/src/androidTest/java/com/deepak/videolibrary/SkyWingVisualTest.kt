@@ -101,7 +101,8 @@ class SkyWingVisualTest {
                     File(output, "$device-${theme.value}-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            libraryThemes.forEach { palette ->
+            // Every theme once, by day and by night in turn: both looks of all of them take longer than GitHub's check may.
+            themeFamilies.mapIndexed { i, family -> if (i % 2 == 0) family.day else family.night }.forEach { palette ->
                 rule.runOnIdle {
                     val family = themeFamilies.first { palette == it.day || palette == it.night }
                     prefs.edit().putString("theme", family.key).putString("theme_mode", if (palette.light) "DAY" else "NIGHT")
@@ -110,8 +111,9 @@ class SkyWingVisualTest {
                     player.value = false
                 }
                 rule.waitForIdle()
-                capture("folders")
-                listOf("Videos", "Files", "Settings").forEach { label ->
+                // Settings begins at the top of its list again, not where the theme before left it.
+                rule.runOnIdle { vm.ui.settingsScroll = 0 }
+                listOf("Folders", "Videos", "Files", "Settings").forEach { label ->
                     rule.onAllNodesWithText(label).onLast().performClick()
                     capture(label.lowercase())
                     if (label == "Videos") {
@@ -132,17 +134,25 @@ class SkyWingVisualTest {
                     }
                 }
                 capture("settings-list")
+                // On a phone a page takes the list's place; on a tablet it opens beside it, with nothing to go back to.
+                fun backToTheList() {
+                    if (device == "phone") rule.onNodeWithContentDescription("Back to Settings").performClick()
+                    // Its last row in sight: the rows further up are clear of the bar that floats over the list's foot.
+                    rule.onNodeWithText("What's new").performScrollTo()
+                }
                 rule.onNodeWithText("Network drive").performClick()
                 rule.onNodeWithText("Other addresses (optional)").assertExists()
                 capture("settings-connection")
-                rule.onNodeWithContentDescription("Back to Settings").performClick()
-                rule.onNodeWithText("Layout").performScrollTo().performClick()
+                backToTheList()
+                rule.onNodeWithText("Layout").performClick()
+                rule.onNodeWithText("Show folders as a list").assertExists()
                 capture("settings-appearance")
-                rule.onNodeWithContentDescription("Back to Settings").performClick()
-                // The Theme page: the six day-and-night tiles, Day/Night, Glass effect and Clear/Tinted.
-                rule.onNodeWithText("Theme").performScrollTo().performClick()
+                backToTheList()
+                // The Theme page: the day-and-night tiles, Day/Night, Glass effect and Clear/Tinted.
+                rule.onNodeWithText("Theme").performClick()
+                rule.onNodeWithText("Haptic feedback").assertExists()
                 capture("settings-theme")
-                rule.onNodeWithContentDescription("Back to Settings").performClick()
+                backToTheList()
                 rule.runOnIdle { player.value = true }
                 capture("player-chrome-preview")
             }

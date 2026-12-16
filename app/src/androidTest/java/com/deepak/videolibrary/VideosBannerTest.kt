@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -464,7 +465,8 @@ class VideosBannerTest {
         val upright = DpSize(1056.dp, 1691.dp)
         val onItsSide = DpSize(1691.dp, 1056.dp)
         val held = androidx.compose.runtime.mutableStateOf(upright)
-        rule.setContent { OnScreen(held.value) { InLook("CINEMA_GLASS") { VideosScreen(vm, rememberLazyGridState(), onPlay = { _, _ -> }) } } }
+        // Only measured: drawing the page this small brought GitHub's Android 15 emulator down, which has no graphics card.
+        rule.setContent { OnScreen(held.value, drawn = false) { InLook("CINEMA_GLASS") { VideosScreen(vm, rememberLazyGridState(), onPlay = { _, _ -> }) } } }
         for ((screen, share) in listOf(upright to 0.42f, onItsSide to 0.78f, upright to 0.42f)) {
             rule.runOnIdle { held.value = screen }
             waitForTheBanner()
@@ -476,9 +478,9 @@ class VideosBannerTest {
         }
     }
 
-    /** [content] on a screen of [size], drawn small enough to fit this one; the tag "screen" is all of it. */
+    /** [content] on a screen of [size], made small enough to fit this one (not [drawn]: only laid out); the tag "screen" is all of it. */
     @androidx.compose.runtime.Composable
-    private fun OnScreen(size: DpSize, content: @androidx.compose.runtime.Composable () -> Unit) {
+    private fun OnScreen(size: DpSize, drawn: Boolean = true, content: @androidx.compose.runtime.Composable () -> Unit) {
         val device = Configuration(LocalConfiguration.current).apply {
             screenWidthDp = size.width.value.toInt()
             screenHeightDp = size.height.value.toInt()
@@ -487,7 +489,9 @@ class VideosBannerTest {
         }
         DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
             androidx.compose.runtime.CompositionLocalProvider(LocalConfiguration provides device) {
-                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().testTag("screen")) { content() }
+                androidx.compose.foundation.layout.Box(
+                    androidx.compose.ui.Modifier.fillMaxSize().testTag("screen").then(if (drawn) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.drawWithContent { }),
+                ) { content() }
             }
         }
     }
