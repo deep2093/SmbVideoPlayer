@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import kotlin.math.floor
 import kotlin.math.roundToLong
 
@@ -63,8 +64,19 @@ internal fun bannerPullOn(pulled: Float, draggedX: Float, leftoverX: Float, righ
     return if (draggedX * on < 0f) 0f else pulled + (leftoverX * on).coerceAtLeast(0f)
 }
 
-/** How much taller the banner is with "Bigger banner" on. */
+/** Settings > Videos banner > Phone banner size and Tablet banner size (owner, 2026-12-17). See [bannerHeight]. */
+enum class BannerSize(val label: String) { STANDARD("Standard"), BIGGER("Bigger"), XL("XL") }
+
+/** How much taller than Standard the banner is at Bigger and at XL. */
 internal const val BANNER_LARGE = 1.18f
+internal const val BANNER_XL = 1.25f
+
+/** XL's limits: this share of the screen's height, and this much over Bigger. */
+internal const val BANNER_XL_MOST = 0.78f
+internal val BANNER_XL_OVER = 40.dp
+
+/** XL on a tablet held upright: this share of the screen's height, and no other limit. */
+internal const val BANNER_XL_UPRIGHT = 0.42f
 
 /** The Folders row: what is ticked, in a few words. */
 internal fun bannerSummary(folders: Set<String>): String = when {

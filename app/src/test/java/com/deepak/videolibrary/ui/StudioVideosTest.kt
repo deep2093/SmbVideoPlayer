@@ -12,10 +12,10 @@ class StudioVideosTest {
         riseDp: Int = 24,
         text: Boolean = true,
         fontScale: Float = 1f,
-        large: Boolean = false,
+        size: BannerSize = BannerSize.STANDARD,
     ) = studioPosterInset(
         style, widthDp.dp,
-        bannerHeight(widthDp.dp, 780.dp, bleed = true, rise = riseDp.dp, large = large),
+        bannerHeight(widthDp.dp, 780.dp, bleed = true, rise = riseDp.dp, size = size),
         riseDp.dp, text, fontScale,
     )
 
@@ -38,6 +38,6 @@ class StudioVideosTest {
 
     @Test fun statusBarsDontChangeTheCropAndBiggerBannersCanUseMoreArt() {
         assertEquals(inset(riseDp = 0).value, inset(riseDp = 48).value, 0.01f)
-        assertTrue(inset(large = true) < inset())
+        assertTrue(inset(size = BannerSize.BIGGER) < inset())
     }
 }

@@ -286,7 +286,7 @@ internal fun VideosBanner(
     ) {
         // A tall card on a phone, where the picture is the page; a wide one on a tablet, so the rows below stay in view.
         val wide = maxWidth >= 600.dp
-        val height = bannerHeight(maxWidth, LocalConfiguration.current.screenHeightDp.dp, bleed, rise, large)
+        val height = bannerHeight(maxWidth, LocalConfiguration.current.screenHeightDp.dp, bleed, rise, if (large) BannerSize.BIGGER else BannerSize.STANDARD)
         // The picture runs from edge to edge on a tablet too (owner, 2026-12-16: "black border on left hand side
         // covering most of the banner"; it used to keep to the far four fifths and fade out towards the words).
         // Only where the title and details are shown does a soft shade lie under them, at their side.
@@ -440,17 +440,30 @@ private fun Modifier.fadeOut(mask: Brush, tag: String? = null): Modifier =
  * How tall the banner is, [width] wide. As a card: tall on a phone, wide on a tablet. On the Videos page ([bleed]) it
  * also takes in the top bar and the [rise] behind the status bar, and on a tablet it follows the mockup: the smaller
  * of 42.5% of the width and 64% of the screen's height (owner, 2026-12-16: "make it bigger on tab its cutting"),
- * or most of a screen too low for that (a phone on its side). [large] ("Bigger banner", a test) makes it about a fifth
- * taller, except on that low screen, where it already has most of the height.
+ * or most of a screen too low for that (a phone on its side), which is all the height there is for any [size].
+ *
+ * Bigger is about a fifth taller. XL is a quarter taller, up to 78% of the screen's height and 40 dp over Bigger; on a
+ * tablet held upright it is 42% of the screen's height instead. It is never less than Bigger.
  */
-internal fun bannerHeight(width: Dp, screenHeight: Dp, bleed: Boolean, rise: Dp, large: Boolean = false): Dp {
+internal fun bannerHeight(width: Dp, screenHeight: Dp, bleed: Boolean, rise: Dp, size: BannerSize = BannerSize.STANDARD): Dp {
     val wide = width >= 600.dp
-    val by = if (large) BANNER_LARGE else 1f
-    return when {
-        !bleed -> (if (wide) (width * 0.42f).coerceIn(280.dp, 480.dp) else (width * 1.08f).coerceIn(300.dp, 520.dp)) * by
-        !wide -> (width * 1.08f + 44.dp).coerceIn(300.dp, 520.dp) * by + rise
-        screenHeight < 540.dp -> maxOf(280.dp, screenHeight * 0.86f)
-        else -> minOf(width * 0.425f, screenHeight * 0.64f).coerceIn(440.dp, 820.dp) * by
+    if (bleed && wide && screenHeight < 540.dp) return maxOf(280.dp, screenHeight * 0.86f)
+    val plain = when {
+        !bleed -> if (wide) (width * 0.42f).coerceIn(280.dp, 480.dp) else (width * 1.08f).coerceIn(300.dp, 520.dp)
+        !wide -> (width * 1.08f + 44.dp).coerceIn(300.dp, 520.dp)
+        else -> minOf(width * 0.425f, screenHeight * 0.64f).coerceIn(440.dp, 820.dp)
+    }
+    // What a phone's banner runs up behind is added once, whatever its size.
+    val above = if (bleed && !wide) rise else 0.dp
+    val bigger = plain * BANNER_LARGE + above
+    return when (size) {
+        BannerSize.STANDARD -> plain + above
+        BannerSize.BIGGER -> bigger
+        BannerSize.XL -> maxOf(
+            bigger,
+            if (bleed && wide && screenHeight > width) screenHeight * BANNER_XL_UPRIGHT
+            else minOf(plain * BANNER_XL + above, screenHeight * BANNER_XL_MOST, bigger + BANNER_XL_OVER),
+        )
     }
 }
 
