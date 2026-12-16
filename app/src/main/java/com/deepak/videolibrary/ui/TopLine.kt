@@ -6,7 +6,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.Dp
@@ -19,9 +21,19 @@ import androidx.compose.ui.unit.dp
  * page scrolls, so nothing of the page has to come back down for them.
  */
 
-/** What one page has on the line: [start] before the tabs, [end] after them. */
+/**
+ * What one page has on the line: [start] before the tabs, [end] after them. [hasStart] is false while the page has
+ * nothing to put before them (Videos, which has no title): then nothing is drawn there, its glass neither.
+ */
 @Stable
-internal class TopLineBar(val owner: Any, val start: @Composable () -> Unit, val end: @Composable () -> Unit)
+internal class TopLineBar(
+    val owner: Any, val start: @Composable () -> Unit, val end: @Composable () -> Unit, hasStart: State<Boolean>,
+) {
+    val hasStart: Boolean by hasStart
+}
+
+/** The glass behind what a page has at the start of the line. */
+internal const val TOP_LINE_START_TAG = "top-line-start"
 
 /** The line itself: one bar for each section that has put one there. */
 @Stable
@@ -59,19 +71,21 @@ internal fun topLineHeight(low: Boolean): Dp = if (low) 40.dp else 48.dp
  * with them (the Videos banner's white, say).
  */
 @Composable
-internal fun onTopLine(start: @Composable () -> Unit, end: @Composable () -> Unit): Boolean {
+internal fun onTopLine(hasStart: Boolean = true, start: @Composable () -> Unit, end: @Composable () -> Unit): Boolean {
     val seat = LocalTopLine.current ?: return false
     val owner = remember { Any() }
     // Read through state: what the page draws now is on the line in the same frame (a letter typed into search,
     // say), and the line is told of a new bar only when there is one.
     val startNow = rememberUpdatedState(start)
     val endNow = rememberUpdatedState(end)
+    val hasStartNow = rememberUpdatedState(hasStart)
     val ink = rememberUpdatedState(LocalContentColor.current)
     val bar = remember(owner) {
         TopLineBar(
             owner,
             start = { CompositionLocalProvider(LocalContentColor provides ink.value) { startNow.value() } },
             end = { CompositionLocalProvider(LocalContentColor provides ink.value) { endNow.value() } },
+            hasStart = hasStartNow,
         )
     }
     DisposableEffect(seat, bar) {

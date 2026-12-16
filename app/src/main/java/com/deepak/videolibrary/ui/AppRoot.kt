@@ -65,6 +65,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -522,7 +523,18 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         ) {
                             val capsule = androidx.compose.foundation.shape.CircleShape
                             val glass = Modifier.glassChrome(capsule, if (glassTheme) hazeState else null, elevation = 0.dp)
-                            Box(Modifier.weight(1f)) { Box(glass.padding(horizontal = 12.dp)) { lineBar.start() } }
+                            Box(Modifier.weight(1f)) {
+                                // A page with nothing to put here has no empty glass either; its search field brings the
+                                // glass and takes it away. Another section's title is there at once.
+                                val still = LocalLibraryTheme.current.studio != null && !motion
+                                androidx.compose.runtime.key(tab) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        lineBar.hasStart,
+                                        enter = if (still) androidx.compose.animation.EnterTransition.None else fadeIn(tween(200)),
+                                        exit = if (still) androidx.compose.animation.ExitTransition.None else fadeOut(tween(120)),
+                                    ) { Box(glass.testTag(TOP_LINE_START_TAG).padding(horizontal = 12.dp)) { lineBar.start() } }
+                                }
+                            }
                             if (linePlace == TopLinePlace.BESIDE_TABS) {
                                 // The tabs lie between the two ends.
                                 androidx.compose.foundation.layout.Spacer(Modifier.width(dockWidth(namesBeside = true) + TOP_LINE_GAP * 2))

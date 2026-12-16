@@ -181,8 +181,8 @@ fun SearchableTopBar(
     placeholder: String,
     modifier: Modifier = Modifier,
     navigation: (@Composable () -> Unit)? = null,
-    /** The app's mark alone in place of the title, in the theme's own colour (Videos; owner, 2026-12-16). */
-    markOnly: Boolean = false,
+    /** False: no title, only the buttons (Videos; owner, 2026-12-16: "remove skywing logo in videos section"). */
+    titled: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val hubTitle = LocalHubTitle.current
@@ -223,8 +223,7 @@ fun SearchableTopBar(
     // [wide]: the title takes all the room there is, pushing the buttons to the far end; else only what it needs.
     val titlePart: @Composable RowScope.(Boolean) -> Unit = { wide ->
         navigation?.invoke()
-        if (markOnly) {
-            AppIconMark(size = 32.dp, themed = true)
+        if (!titled) {
             // Where the bar is in the page, the buttons still go to the far end.
             Spacer(Modifier.weight(1f, fill = wide))
         } else if (design == StudioStyle.REDLINE && (hubTitle ?: title).equals(APP_NAME, ignoreCase = true)) {
@@ -265,6 +264,7 @@ fun SearchableTopBar(
     // On the tab line (see TopLine.kt): the title before the tabs, the buttons after them; the search field takes
     // the title's end. Nothing is drawn here then.
     if (onTopLine(
+            hasStart = titled || navigation != null || searching,
             start = {
                 val height = topLineHeight(LocalTopLineLow.current)
                 AnimatedContent(targetState = searching, transitionSpec = turn, label = "search_top_line") { open ->

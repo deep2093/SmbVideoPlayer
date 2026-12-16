@@ -187,6 +187,53 @@ class FullScreenScrollTest {
         assertEquals(0f, bounds("place").height, 0.5f)
     }
 
+    /** Owner, 2026-12-16: "remove skywing logo in videos section on top left corner". */
+    @Test fun aPageWithNoTitleHasNothingBeforeTheTabsButItsSearchFieldWhileThatIsOpen() {
+        val line = com.deepak.videolibrary.ui.TopLine()
+        var searching by mutableStateOf(false)
+        rule.setContent {
+            Column(Modifier.fillMaxSize()) {
+                // As the app's line does it: nothing is drawn at the start while the page has nothing for it.
+                Box(Modifier.fillMaxWidth().height(56.dp)) { line.bar(2)?.let { if (it.hasStart) it.start() } }
+                androidx.compose.runtime.CompositionLocalProvider(com.deepak.videolibrary.ui.LocalTopLine provides androidx.compose.runtime.remember { com.deepak.videolibrary.ui.TopLineSeat(line, 2) }) {
+                    com.deepak.videolibrary.ui.SearchableTopBar("Videos", searching, { searching = it }, "", {}, "Search videos", titled = false)
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertEquals("nothing to draw there", false, line.bar(2)!!.hasStart)
+        searching = true
+        rule.waitForIdle()
+        assertEquals("the field's place", true, line.bar(2)!!.hasStart)
+        rule.onNodeWithContentDescription("Close search").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertEquals("nothing again", false, line.bar(2)!!.hasStart)
+    }
+
+    /** A page that has a title keeps its place on the line, searching or not. */
+    @Test fun aPageWithATitleAlwaysHasSomethingBeforeTheTabs() {
+        val line = com.deepak.videolibrary.ui.TopLine()
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(com.deepak.videolibrary.ui.LocalTopLine provides androidx.compose.runtime.remember { com.deepak.videolibrary.ui.TopLineSeat(line, 2) }) {
+                com.deepak.videolibrary.ui.SearchableTopBar("Folders", false, {}, "", {}, "Search folders")
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(true, line.bar(2)!!.hasStart)
+    }
+
+    @Test fun withNoTitleAndNoTabLineTheButtonsAreStillAtTheFarEnd() {
+        rule.setContent {
+            Box(Modifier.fillMaxWidth().testTag("place")) {
+                com.deepak.videolibrary.ui.SearchableTopBar("Videos", false, {}, "", {}, "Search videos", titled = false)
+            }
+        }
+        rule.onNodeWithText("Videos").assertDoesNotExist()
+        rule.onNodeWithContentDescription("SkyWing icon").assertDoesNotExist()
+        val search = rule.onNodeWithContentDescription("Search").fetchSemanticsNode().boundsInRoot
+        assertTrue("at the far end (${search.right}, ${bounds("place").right})", bounds("place").right - search.right < 48f)
+    }
+
     /** Owner, 2026-12-16: "on phone search icon and 3 dot on top right corner is too big make it bit smaller. on tab its look alright". */
     @Test fun onAPhoneTheLinesButtonsAreSmallerAndOnATabletAsTheyWere() {
         val line = com.deepak.videolibrary.ui.TopLine()

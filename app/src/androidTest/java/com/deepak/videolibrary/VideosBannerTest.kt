@@ -347,9 +347,9 @@ class VideosBannerTest {
             assertEquals("from the very top", 0f, banner.top, 0.5f)
             assertEquals("from the left edge", 0f, banner.left, 0.5f)
             assertEquals("to the right edge", root.width, banner.width, 1f)
-            // The page's title lies on the picture, and the first video is still below the banner.
-            val title = rule.onNodeWithContentDescription("SkyWing icon").fetchSemanticsNode().boundsInRoot
-            assertTrue("the top bar is over the banner", title.bottom < banner.bottom && title.top >= banner.top)
+            // The page's buttons lie on the picture, and the first video is still below the banner.
+            val search = rule.onNodeWithContentDescription("Search").fetchSemanticsNode().boundsInRoot
+            assertTrue("the top bar is over the banner", search.bottom < banner.bottom && search.top >= banner.top)
             rule.onNodeWithText("Play").assertIsDisplayed()
             if (InstrumentationRegistry.getArguments().getString("bannerShot") == "true") {
                 fun shot(name: String) {

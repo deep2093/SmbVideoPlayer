@@ -33,7 +33,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 
@@ -138,26 +137,18 @@ internal const val APP_NAME = "SkyWing"
 
 /** The launcher icon, drawn small inside the app (headers, sidebar): its background and foreground layers, round. */
 @Composable
-internal fun AppIconMark(
-    size: androidx.compose.ui.unit.Dp = 30.dp,
-    modifier: Modifier = Modifier,
-    /** In the theme's own accent in the eight earlier themes too, where the mark is otherwise the launcher's blue. */
-    themed: Boolean = false,
-) {
+internal fun AppIconMark(size: androidx.compose.ui.unit.Dp = 30.dp, modifier: Modifier = Modifier) {
     val look = LocalLibraryTheme.current
     val style = look.studio
-    val own = style == null && themed
-    // On a light accent (white at night in most of them) the wing is drawn dark, or it would not show.
-    val wing = if (own && look.accent.luminance() > 0.55f) androidx.compose.ui.graphics.ColorFilter.tint(Color(0xFF14161B)) else null
     val mark = if (style == StudioStyle.REDLINE) androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
         else androidx.compose.foundation.shape.CircleShape
     Box(modifier.size(size).clip(mark)) {
         // The icon's blue, lit from the upper right: the part of the background layer a launcher shows.
         Canvas(Modifier.fillMaxSize()) {
             drawRect(Brush.radialGradient(
-                0f to if (own) androidx.compose.ui.graphics.lerp(look.accent, Color.White, 0.30f) else if (style == null) IconSkyLight else look.studioColor(0),
-                0.4f to if (style == null && !own) IconSky else look.accent,
-                1f to if (style == null && !own) IconSkyDeep else androidx.compose.ui.graphics.lerp(look.accent, Color.Black, 0.34f),
+                0f to if (style == null) IconSkyLight else look.studioColor(0),
+                0.4f to if (style == null) IconSky else look.accent,
+                1f to if (style == null) IconSkyDeep else androidx.compose.ui.graphics.lerp(look.accent, Color.Black, 0.34f),
                 center = Offset(this.size.width * 0.83f, 0f), radius = this.size.width * 1.67f,
             ))
         }
@@ -166,7 +157,6 @@ internal fun AppIconMark(
             androidx.compose.ui.res.painterResource(com.deepak.videolibrary.R.drawable.ic_launcher_foreground),
             contentDescription = "$APP_NAME icon",
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            colorFilter = wing,
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 scaleX = 1.45f
                 scaleY = 1.45f

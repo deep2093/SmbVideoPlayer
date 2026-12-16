@@ -7,10 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModel
@@ -25,6 +27,7 @@ import com.deepak.videolibrary.ui.GlassSettings
 import com.deepak.videolibrary.ui.LibraryViewModel
 import com.deepak.videolibrary.ui.LocalGlassSettings
 import com.deepak.videolibrary.ui.LocalLibraryTheme
+import com.deepak.videolibrary.ui.TOP_LINE_START_TAG
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import com.deepak.videolibrary.ui.rememberSleeves
 import com.deepak.videolibrary.ui.themeFamilies
@@ -39,14 +42,17 @@ import java.util.UUID
 
 /**
  * Owner, 2026-12-16, of the five handoff themes: "when scrolling up top header show scrolling doesnt take full screen
- * fix this too", "just put theme matched skywing logo in video section" in every theme, and of Sugar Pop's folder pocket
- * "check this if its flicker fix it".
+ * fix this too", of Videos in every theme "remove skywing logo in videos section on top left corner", and of Sugar Pop's
+ * folder pocket "check this if its flicker fix it".
  */
 class StudioFullScreenTest {
     @get:Rule val rule = createComposeRule()
 
-    /** The app's mark, which Videos carries in place of a title. */
-    private val appName = hasContentDescription("SkyWing icon")
+    /** The search button, on Videos' top line in every theme. */
+    private val searchButton = hasContentDescription("Search")
+
+    /** The app's mark, which Videos carried at its top left until the owner had it taken away. */
+    private val appMark = hasContentDescription("SkyWing icon")
     private val aVideo = hasText("Film", substring = true)
 
     /** The whole app in [key]'s night look over a library of 60 videos of its own. */
@@ -79,7 +85,7 @@ class StudioFullScreenTest {
                 }
             }
             rule.waitUntil(15_000) {
-                rule.onAllNodes(appName).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodes(aVideo).fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodes(searchButton).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodes(aVideo).fetchSemanticsNodes().isNotEmpty()
             }
             rule.waitForIdle()
             body()
@@ -105,32 +111,53 @@ class StudioFullScreenTest {
     /** Another look in place of the one the app was opened in, for the pictures below. */
     private var lookNow by mutableStateOf<com.deepak.videolibrary.ui.LibraryTheme?>(null)
 
-    /** Opt-in (`-e studioShot true`): the top of Videos in every look, to see each theme's mark by eye. */
-    @Test fun theMarkInEveryLookByEye() {
+    /** Opt-in (`-e studioShot true`): the top of Videos in every look, to see by eye. */
+    @Test fun theTopOfVideosInEveryLookByEye() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("studioShot") == "true")
         appIn("OCEAN") {
             for (family in themeFamilies) for (look in listOf(family.day, family.night)) {
                 lookNow = look
                 rule.waitForIdle()
-                shot("mark-${look.id}")
+                shot("top-${look.id}")
             }
             lookNow = null
         }
     }
 
-    private fun titleTop() = rule.onAllNodes(appName).onFirst().fetchSemanticsNode().boundsInRoot
+    private fun searchPlace() = rule.onAllNodes(searchButton).onFirst().fetchSemanticsNode().boundsInRoot
 
-    /** The title floats over the list and stays where it is; the list goes on up under it, to the top of the window. */
+    /** The buttons float over the list and stay where they are; the list goes on up under them, to the top of the window. */
     private fun theListScrollsTheWholeScreenIn(key: String) = appIn(key) {
-        val before = titleTop()
+        // Nothing at the top left: no mark, and no empty glass where it was.
+        assertEquals("$key: no mark", 0, rule.onAllNodes(appMark).fetchSemanticsNodes().size)
+        assertEquals("$key: no empty glass", 0, rule.onAllNodes(hasTestTag(TOP_LINE_START_TAG)).fetchSemanticsNodes().size)
+        val before = searchPlace()
         shot("$key-top")
         rule.onRoot().performTouchInput { swipeUp(startY = height * 0.75f, endY = height * 0.25f) }
         rule.waitForIdle()
         shot("$key-scrolled")
-        rule.onAllNodes(appName).onFirst().assertIsDisplayed()
-        assertEquals("$key: the title stays put", before.top, titleTop().top, 1f)
+        rule.onAllNodes(searchButton).onFirst().assertIsDisplayed()
+        assertEquals("$key: the buttons stay put", before.top, searchPlace().top, 1f)
         val highest = rule.onAllNodes(aVideo).fetchSemanticsNodes().minOf { it.boundsInRoot.top }
-        assertTrue("$key: a video lies above the title's line ($highest, ${before.bottom})", highest < before.bottom)
+        assertTrue("$key: a video lies above the buttons' line ($highest, ${before.bottom})", highest < before.bottom)
+    }
+
+    /** With no title at the top left of Videos, the search field brings its glass there and takes it away again. */
+    @Test fun theSearchFieldOnVideosBringsItsGlassAndTakesItAway() = appIn("CINEMA_GLASS") {
+        fun glass() = rule.onAllNodes(hasTestTag(TOP_LINE_START_TAG)).fetchSemanticsNodes().size
+        assertEquals("no mark", 0, rule.onAllNodes(appMark).fetchSemanticsNodes().size)
+        assertEquals("none before", 0, glass())
+        rule.onAllNodes(searchButton).onFirst().performClick()
+        rule.onNode(hasContentDescription("Close search")).assertIsDisplayed()
+        assertEquals(1, glass())
+        // Fading away, not gone at a stroke.
+        rule.mainClock.autoAdvance = false
+        rule.onNode(hasContentDescription("Close search")).performClick()
+        repeat(3) { rule.mainClock.advanceTimeByFrame() }
+        assertEquals("on its way out", 1, glass())
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertEquals("gone again", 0, glass())
     }
 
     @Test fun redlineScrollsTheWholeScreen() = theListScrollsTheWholeScreenIn("REDLINE")
@@ -138,16 +165,17 @@ class StudioFullScreenTest {
     @Test fun nightwaveScrollsTheWholeScreen() = theListScrollsTheWholeScreenIn("NIGHTWAVE")
     @Test fun fiestaScrollsTheWholeScreen() = theListScrollsTheWholeScreenIn("FIESTA")
 
-    /** The themes that were not asked about are as they were: the title is part of the page and goes up with it. */
-    @Test fun anEarlierThemeStillSlidesItsTitleAwayAndCarriesTheMarkAloneOnVideos() = appIn("OCEAN") {
-        // The mark and no name beside it: "SkyWing" and "Videos" are written nowhere on the page but the tab.
+    /** The themes that were not asked about are as they were: the top bar is part of the page and goes up with it. */
+    @Test fun anEarlierThemeStillSlidesItsBarAwayAndHasNoMarkAndNoNameOnVideos() = appIn("OCEAN") {
+        // No mark and no name: "SkyWing" is nowhere on the page, and "Videos" only on its tab.
+        assertEquals(0, rule.onAllNodes(appMark).fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodes(hasText("SkyWing")).fetchSemanticsNodes().size)
         assertEquals(1, rule.onAllNodes(hasText("Videos")).fetchSemanticsNodes().size)
-        val before = titleTop()
+        val before = searchPlace()
         rule.onRoot().performTouchInput { swipeUp(startY = height * 0.75f, endY = height * 0.25f) }
         rule.waitForIdle()
-        val after = rule.onAllNodes(appName).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
-        assertTrue("the title went up with the page", after == null || after.top < before.top - 1f)
+        val after = rule.onAllNodes(searchButton).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
+        assertTrue("the bar went up with the page", after == null || after.top < before.top - 1f)
     }
 
     /** Sugar Pop's pocket: its side covers stay on show while the next ones are being read. */

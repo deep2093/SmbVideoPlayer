@@ -232,10 +232,9 @@ fun VideosScreen(
             onQueryChange = { vm.query.value = it },
             placeholder = stringResource(R.string.ui_search_videos_by_filename_1c7bc42),
             modifier = Modifier.padding(top = 8.dp),
-            // The whole list carries the app's mark alone, in every theme and in the theme's colour (owner,
-            // 2026-12-16: "you didnt removed skywing text just put theme matched skywing logo in video section");
-            // a folder's page keeps the folder's name.
-            markOnly = selectedGroup == null,
+            // The whole list has no title, its tab says where you are (owner, 2026-12-16: "remove skywing logo in
+            // videos section on top left corner"); a folder's page keeps the folder's name.
+            titled = selectedGroup != null,
             navigation = if (selectedGroup != null) {
                 {
                     IconButton(onClick = {
