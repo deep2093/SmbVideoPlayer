@@ -49,6 +49,14 @@ class SettingsPagesTest {
         assertTrue(searchSettings("seek").any { it.page == "Server" })
     }
 
+    /** Build 2: opened from the SkyWing Server page, and found by its name. */
+    @Test fun theArtworkSetupIsUnderSkyWingServer() {
+        assertEquals("Set up artwork", settingsTitle("Server/Setup"))
+        assertEquals("Server", settingsParent("Server/Setup"))
+        assertEquals("Server/Setup", searchSettings("set up").single().page)
+        assertEquals("Server", searchSettings("fingerprint or pin").single().page)
+    }
+
     @Test fun searchFindsAPageByItsName() {
         assertEquals("Theme", searchSettings("theme").first().page)
         assertEquals("Vpn", searchSettings("remote").first().page)

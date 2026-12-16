@@ -81,20 +81,20 @@ import java.util.Date
  * else is a row, and a job with a field or several steps opens in a sheet.
  */
 
-/** Attach this library to a server; once attached, its status, keys, artwork, devices and the admin steps. */
+/** Attach this library to a server; once attached, its status, keys, artwork, devices and the admin steps. [onSetup] opens the artwork setup. */
 @Composable
-internal fun SkyWingServerSettings() {
+internal fun SkyWingServerSettings(onSetup: () -> Unit) {
     val context = LocalContext.current.applicationContext
     var server by remember { mutableStateOf(ServiceLocator.get(context).server) }
     var detached by remember { mutableStateOf<String?>(null) }
     val current = server
     if (current != null) {
-        ServerAdminPage(current, onDetached = { message ->
+        ServerAdminPage(current, onSetup, onDetached = { message ->
             detached = message
             server = null
         })
     } else {
-        AttachServerRows(notice = detached, onAttached = {
+        AttachServerRows(notice = detached, onSetup = onSetup, onAttached = {
             detached = null
             server = ServiceLocator.get(context).server
         })
@@ -125,7 +125,7 @@ private class AdminSteps(
 
 /** The page while attached (doc 06 section 10): status, scans, keys, artwork, devices, the admin password, Stop using. */
 @Composable
-private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit) {
+private fun ServerAdminPage(server: ServerServices, onSetup: () -> Unit, onDetached: (String) -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val admin = server.session.admin
@@ -259,6 +259,7 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
         server,
         AdminSteps(busy, message, messageAt, from = ::from, start = ::run, startUnlocked = ::unlocked, report = ::report, say = { message = it }),
         refresh,
+        onSetup,
     )
 
     SettingsGroup("Devices") {
@@ -469,7 +470,7 @@ private fun SheetButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 
 /** Attaching (doc 06 sections 3.1 and 9): not connected, the folders to match, the first sync, done, or what stopped. */
 @Composable
-private fun AttachServerRows(notice: String?, onAttached: () -> Unit) {
+private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val flow = remember { attachFlow(context) }
@@ -556,7 +557,11 @@ private fun AttachServerRows(notice: String?, onAttached: () -> Unit) {
             RowState("Filling the library from the server…", ok = null, busy = true)
         }
         is AttachStep.Done -> SettingsGroup {
-            RowState("Connected", detail = doneLines(current).joinToString("\n"), ok = true, action = "Done", onAction = onAttached)
+            RowState("Connected", detail = doneLines(current).joinToString("\n"), ok = true, action = "Set up artwork") {
+                onAttached()
+                onSetup()
+            }
+            RowDo("Later", note = "Set up artwork is on this page, under Artwork.", onClick = onAttached)
         }
         is AttachStep.Problem -> SettingsGroup {
             RowState(
@@ -655,7 +660,7 @@ private val STILLS_SHORT_LABELS = listOf("Nightly", "All now")
  * typed in its sheet and sent once; it is never shown again, logged or kept on this device.
  */
 @Composable
-private fun ArtworkAdminGroups(server: ServerServices, steps: AdminSteps, refresh: Int) {
+private fun ArtworkAdminGroups(server: ServerServices, steps: AdminSteps, refresh: Int, onSetup: () -> Unit) {
     val context = LocalContext.current
     val admin = server.admin
     var keys by remember { mutableStateOf(server.savedServerSettings()?.keys) }
@@ -688,6 +693,7 @@ private fun ArtworkAdminGroups(server: ServerServices, steps: AdminSteps, refres
         footer = "Seek previews are made for videos that have none yet. Nightly works for an hour each night. " +
             "All now does every video in one go, then goes back to Nightly.",
     ) {
+        RowGo("Set up artwork", note = "Permission, keys and where pictures go, step by step", enabled = !steps.busy, onClick = onSetup)
         val choices = STILLS_BACKFILL_CHOICES
         // No pill until the server has said which one is set; a tap on the one already set does nothing.
         RowPick("Seek previews for videos", STILLS_SHORT_LABELS, choices.indexOf(stills), enabled = !steps.busy) { index ->

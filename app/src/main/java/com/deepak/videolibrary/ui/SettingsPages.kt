@@ -27,6 +27,7 @@ internal val SETTINGS_PAGES = listOf(
     SettingsPage("Artwork/Review", "Review matches"),
     SettingsPage("Artwork/Movies", "Movie posters"),
     SettingsPage("Artwork/Portraits", "Performer portraits"),
+    SettingsPage("Server/Setup", "Set up artwork"),
 )
 
 internal fun settingsTitle(id: String): String = SETTINGS_PAGES.firstOrNull { it.id == id }?.title ?: "Settings"

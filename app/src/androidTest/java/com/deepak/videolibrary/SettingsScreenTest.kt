@@ -199,6 +199,23 @@ class SettingsScreenTest {
         }
     }
 
+    /** The artwork setup (Build 2) can be found by search with no server attached: it says so and leads to the way there. */
+    @Test fun theArtworkSetupNeedsAServer() {
+        val device = ServiceLocator.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        org.junit.Assume.assumeTrue("this device's library uses a server", device.server == null)
+        withSettings { vm ->
+            rule.onNode(hasSetTextAction()).performTextInput("set up artwork")
+            rule.waitForIdle()
+            rule.onAllNodesWithText("Set up artwork").onFirst().performClick()
+            rule.waitForIdle()
+            rule.runOnIdle { assertEquals("Server/Setup", vm.ui.settingsSection) }
+            rule.onNodeWithText("Pair with your SkyWing Server first.").assertIsDisplayed()
+            rule.onNodeWithText("SkyWing Server").performClick()
+            rule.waitForIdle()
+            rule.runOnIdle { assertEquals("Server", vm.ui.settingsSection) }
+        }
+    }
+
     @Test fun searchSaysSoWhenNothingMatches() = withSettings {
         rule.onNode(hasSetTextAction()).performTextInput("zzzz")
         rule.waitForIdle()

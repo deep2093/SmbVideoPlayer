@@ -315,7 +315,7 @@ internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: 
 }
 
 /** The folder sections movie posters and portraits can go in: saved id, name, one-line note. */
-private val FOLDER_SECTIONS = listOf(
+internal val FOLDER_SECTIONS = listOf(
     Triple(com.deepak.videolibrary.metadata.SceneMetadataSettings.SECTION_ORIGINAL, "Original folders", "Movie folders inside the folders you added"),
     Triple(com.deepak.videolibrary.metadata.SceneMetadataSettings.SECTION_VIRTUAL, "Virtual folders", "Folders made from file names"),
     Triple(com.deepak.videolibrary.metadata.SceneMetadataSettings.SECTION_CUSTOM, "Custom folders", "Your folders and their name groups"),

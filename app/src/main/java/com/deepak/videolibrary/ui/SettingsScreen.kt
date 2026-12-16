@@ -117,6 +117,8 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
     var section by vm.ui::settingsSection
     // Before the hidden-items list can take the screen, so what is typed survives a look at it too.
     val drive = remember { DriveForm(vm.settings) }
+    // A page with something not saved asks before any way out of it: the arrow, Back, or another page of the list.
+    val guard = remember { LeaveGuard() }
     if (vm.ui.flag("settings.hidden")) {
         // No sliding bar of its own: it starts below the bars.
         Box(Modifier.fillMaxSize().belowPageTop()) { HiddenItemsScreen(vm) { vm.ui.setFlag("settings.hidden", false) } }
@@ -126,8 +128,8 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
         when (id) {
             // Two rows on the list open something that is not a Settings page.
             "WhatsNew" -> vm.ui.whatsNewOpen = true
-            "Hidden" -> vm.ui.setFlag("settings.hidden", true)
-            else -> section = id
+            "Hidden" -> guard.leave { vm.ui.setFlag("settings.hidden", true) }
+            else -> guard.leave { section = id }
         }
     }
     val listScroll = remember { ScrollState(vm.ui.settingsScroll) }
@@ -140,7 +142,7 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
         val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         // Back goes up one level. Beside the list there is nothing above a page, so Back leaves Settings as usual.
         BackHandler(enabled = if (wide) section?.let(::settingsParent) != null else section != null) {
-            section = section?.let(::settingsParent)
+            guard.leave { section = section?.let(::settingsParent) }
         }
         if (wide) {
             val shown = section ?: FIRST_WIDE_PAGE
@@ -158,8 +160,8 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                     label = "settings_page_fade",
                 ) { page ->
                     val parent = settingsParent(page)
-                    SettingsPane(vm, settingsTitle(page), onBack = if (parent == null) null else ({ section = parent }), scroll = rememberScrollState()) {
-                        SettingsPageContent(vm, page, drive, onPreviewVideo, open)
+                    SettingsPane(vm, settingsTitle(page), onBack = if (parent == null) null else ({ guard.leave { section = parent } }), scroll = rememberScrollState()) {
+                        SettingsPageContent(vm, page, drive, guard, onPreviewVideo, open)
                     }
                 }
             }
@@ -179,8 +181,8 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                 if (page == null) {
                     SettingsPane(vm, "Settings", onBack = null, scroll = listScroll) { SettingsList(vm, selected = null, open = open) }
                 } else {
-                    SettingsPane(vm, settingsTitle(page), onBack = { section = settingsParent(page) }, scroll = rememberScrollState()) {
-                        SettingsPageContent(vm, page, drive, onPreviewVideo, open)
+                    SettingsPane(vm, settingsTitle(page), onBack = { guard.leave { section = settingsParent(page) } }, scroll = rememberScrollState()) {
+                        SettingsPageContent(vm, page, drive, guard, onPreviewVideo, open)
                     }
                 }
             }
@@ -331,12 +333,14 @@ private fun SettingsPageContent(
     vm: LibraryViewModel,
     page: String,
     drive: DriveForm,
+    guard: LeaveGuard,
     onPreviewVideo: (com.deepak.videolibrary.data.VideoEntity) -> Unit,
     open: (String) -> Unit,
 ) {
     when (page) {
         "Drive" -> DrivePage(vm, drive)
-        "Server" -> SkyWingServerSettings()
+        "Server" -> SkyWingServerSettings(onSetup = { open("Server/Setup") })
+        "Server/Setup" -> ArtworkSetupSettings(guard, onLeave = { open("Server") })
         "Vpn" -> VpnSettings()
         "Scan" -> {
             SyncAndThumbnailsSettings(vm, scan = true, thumbnails = false, refresh = false)
