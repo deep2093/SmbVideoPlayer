@@ -42,7 +42,7 @@ private fun Context.canAuthenticate(authenticators: Int): Boolean =
  */
 class KeystoreUnlockKeys(private val context: Context, private val libraryId: String) : UnlockKeys {
     override fun makeKeys(withCheck: Boolean): SecretKey {
-        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) { "Android 11 or newer" }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw IllegalStateException("Android 11 or newer")
         delete()
         if (withCheck) make(checkAlias(libraryId), KeyProperties.AUTH_BIOMETRIC_STRONG)
         return make(passwordAlias(libraryId), KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
