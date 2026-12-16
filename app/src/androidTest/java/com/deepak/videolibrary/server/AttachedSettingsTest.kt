@@ -55,7 +55,7 @@ class AttachedSettingsTest {
 
     // Final review I5: one tap that changes both settings stores keeps both halves on the server.
     @Test fun oneTapChangingBothStoresKeepsBoth() = runBlocking {
-        val attached = AttachedSettings(art, scenes, shared, gate, scope) {}
+        val attached = AttachedSettings(art, scenes, shared, scope) {}
         attached.refresh()
         scenes.update { it.copy(portraitSections = setOf(SceneMetadataSettings.SECTION_VIRTUAL)) }
         art.update { it.copy(collageTiles = 6) }
@@ -70,7 +70,7 @@ class AttachedSettingsTest {
     // M6 (re-graded): a device-only change (Wi-Fi only) sends nothing, so a device that is not the admin sees no error.
     @Test fun aDeviceOnlyChangeSendsNothing() = runBlocking {
         firstSave.complete(Unit)
-        val attached = AttachedSettings(art, scenes, shared, gate, scope) {}
+        val attached = AttachedSettings(art, scenes, shared, scope) {}
         attached.refresh()
         art.update { it.copy(wifiOnly = !it.wifiOnly) }
         delay(500)

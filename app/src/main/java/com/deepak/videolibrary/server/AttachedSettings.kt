@@ -4,7 +4,6 @@ import com.deepak.videolibrary.artwork.ArtworkPreferences
 import com.deepak.videolibrary.artwork.ArtworkSettings
 import com.deepak.videolibrary.metadata.SceneMetadataPreferences
 import com.deepak.videolibrary.metadata.SceneMetadataSettings
-import com.skywing.client.connect.ApiResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +23,6 @@ class AttachedSettings(
     private val art: ArtworkPreferences,
     private val scenes: SceneMetadataPreferences,
     val shared: SharedSettings,
-    private val gate: AdminGate,
     private val scope: CoroutineScope,
     private val onChanged: () -> Unit,
 ) {
@@ -66,13 +64,13 @@ class AttachedSettings(
         _notice.value = null
     }
 
-    /** The admin password for the waiting change; null when it was sent, else the text to show. */
-    suspend fun unlockAndSend(password: CharArray): String? {
-        val result = gate.unlock(password)
-        if (result !is ApiResult.Ok) return adminProblem(result) ?: NEEDS_SERVER
-        sendWaiting()
-        return null
+    /** Shows [text] as a notice: what came of asking for the unlock. */
+    fun say(text: String) {
+        _notice.value = text
     }
+
+    /** One screen at a time asks for the unlock a change waits for: the Artwork page holds the prompts twice. */
+    val asking = Mutex()
 
     /** The admin unlock is open, however it was opened: the change that waited for it goes now. */
     fun sendWaiting() {
@@ -83,7 +81,7 @@ class AttachedSettings(
         send()
     }
 
-    /** The password was not given: the change is dropped and the server's row shows again. */
+    /** The unlock was not given: the change is dropped and the server's row shows again. */
     fun cancelPassword() {
         waiting = null
         _passwordNeeded.value = false

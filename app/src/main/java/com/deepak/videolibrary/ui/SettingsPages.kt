@@ -44,7 +44,7 @@ internal val SETTINGS_SEARCH: List<SettingsSearchEntry> =
     rows("Drive", "Server address", "Share name", "Username", "Password", "Remember password", "Other addresses", "Starting folder", "Domain",
         "Require SMB signing", "Require SMB encryption", "Test the connection") +
     rows("Server", "Pair with a server", "Scan now", "Server details", "StashDB key", "ThePornDB key", "Seek previews for videos",
-        "Use this device's artwork settings", "Maintenance", "Devices", "Admin password", "New pairing code", "Stop using SkyWing Server") +
+        "Use this device's artwork settings", "Maintenance", "Devices", "Admin password", "Fingerprint or PIN unlock", "New pairing code", "Stop using SkyWing Server") +
     rows("Vpn", "WireGuard", "Configuration", "Connect automatically", "Disconnect on exit", "This app only") +
     rows("Scan", "Scan now", "Resume interrupted scan", "Retry scan errors", "Scan errors", "Scan details", "Automatic refresh") +
     rows("Hidden", "Hidden files and folders") +

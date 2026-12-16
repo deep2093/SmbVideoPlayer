@@ -317,17 +317,16 @@ class AdminUnlockFlowTest {
     @Test fun keepAfterChangeResealsOrForgets() = runBlocking {
         val changed = "changed".toCharArray()
         val flow = flow()
-        flow.keepAfterChange(changed)
-        assertTrue("nothing was saved, nothing to keep", prompts.isEmpty() && messages.isEmpty() && !saved.isSaved())
+        assertTrue(flow.keepAfterChange(changed))
+        assertTrue("nothing was saved, nothing to keep", prompts.isEmpty() && !saved.isSaved())
         save("right")
         phoneSays(PromptResult.Passed, PromptResult.Cancelled)
-        flow.keepAfterChange(changed)
+        assertTrue(flow.keepAfterChange(changed))
         assertEquals(listOf(PromptKind.KEEP_AFTER_CHANGE), prompts)
         assertEquals("changed", readBack())
-        assertTrue(flow.on.value && messages.isEmpty())
-        flow.keepAfterChange(changed)
+        assertTrue(flow.on.value)
+        assertFalse("the caller says it is off now", flow.keepAfterChange(changed))
         assertFalse(saved.isSaved() || flow.on.value)
-        assertEquals(listOf(UNLOCK_OFF_AFTER_CHANGE), messages)
         assertEquals("the caller wipes its own", "changed", String(changed))
     }
 

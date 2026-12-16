@@ -10,12 +10,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,8 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.deepak.videolibrary.ServiceLocator
 import com.deepak.videolibrary.server.AttachFlow
 import com.deepak.videolibrary.server.AttachStep
@@ -38,9 +36,12 @@ import com.deepak.videolibrary.server.Attachment
 import com.deepak.videolibrary.server.COPY_SETTINGS_BUTTON
 import com.deepak.videolibrary.server.COPY_SETTINGS_CONFIRM
 import com.deepak.videolibrary.server.NEEDS_SERVER
+import com.deepak.videolibrary.server.SCREEN_LOCK_LINE
 import com.deepak.videolibrary.server.STILLS_BACKFILL_CHOICES
 import com.deepak.videolibrary.server.ServerServices
 import com.deepak.videolibrary.server.SettingsWrite
+import com.deepak.videolibrary.server.UNLOCK_OFF_AFTER_CHANGE
+import com.deepak.videolibrary.server.UnlockAvailability
 import com.deepak.videolibrary.server.adminProblem
 import com.deepak.videolibrary.server.artworkJobLines
 import com.deepak.videolibrary.server.cacheClearedText
@@ -51,6 +52,7 @@ import com.deepak.videolibrary.server.reviewCountsText
 import com.deepak.videolibrary.server.runStartedText
 import com.deepak.videolibrary.server.scanNotStarted
 import com.deepak.videolibrary.server.serverStatusLine
+import com.deepak.videolibrary.server.unlockAvailability
 import com.skywing.api.AdminStatus
 import com.skywing.api.ArtworkRunStarted
 import com.skywing.api.DeviceInfo
@@ -136,11 +138,18 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
     var pairCode by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    var waitingForPassword by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
     var renaming by remember { mutableStateOf<DeviceInfo?>(null) }
     var changingPassword by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     val time = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    val unlock = rememberAdminUnlock(server) { message = it }
+    val phoneUnlocks by unlock.on.collectAsState()
+    // Looked at again on coming back, as a screen lock may have been set or removed in the phone's own settings.
+    var phoneUnlock by remember { mutableStateOf(unlockAvailability(context)) }
+    LifecycleResumeEffect(context) {
+        phoneUnlock = unlockAvailability(context)
+        onPauseOrDispose { }
+    }
 
     fun run(action: suspend () -> Unit) {
         if (busy) return
@@ -166,10 +175,8 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
         message = adminProblem(result) ?: done
     }
 
-    /** Runs a ⚠ action at once while unlocked; otherwise asks for the admin password first (D-040). */
-    fun unlocked(action: suspend () -> Unit) {
-        if (server.gate.isOpen()) run(action) else waitingForPassword = action
-    }
+    /** Runs a ⚠ action at once while unlocked; otherwise after the phone's fingerprint or PIN, or the password (D-040). */
+    fun unlocked(action: suspend () -> Unit) = unlock.ask(then = { run(action) })
 
     /** The next step starts from the group [where]: its answer shows there, and the last answer goes. */
     fun from(where: String) {
@@ -270,6 +277,27 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
         RowGo("Admin password", value = "Change", enabled = !busy) {
             from(AT_ADMIN)
             changingPassword = true
+        }
+        if (phoneUnlocks || phoneUnlock == UnlockAvailability.READY || phoneUnlock == UnlockAvailability.NO_SCREEN_LOCK) {
+            RowInfo(
+                "Fingerprint or PIN unlock", if (phoneUnlocks) "On" else "Off",
+                note = when {
+                    phoneUnlocks -> null
+                    phoneUnlock == UnlockAvailability.NO_SCREEN_LOCK -> SCREEN_LOCK_LINE
+                    else -> "Tick the box the next time you type the admin password."
+                },
+            )
+        }
+        if (phoneUnlocks) {
+            RowDo("Forget the saved password", enabled = !busy) {
+                from(AT_ADMIN)
+                run {
+                    unlock.forget()
+                    // So the next step asks, as the words say.
+                    server.gate.close()
+                    message = "Forgotten. Type the password next time."
+                }
+            }
         }
         RowDo("New pairing code", note = "A one-time code for pairing another device.", enabled = !busy) {
             from(AT_ADMIN)
@@ -379,13 +407,15 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
                 close()
                 run {
                     try {
-                        val unlock = admin.unlock(old)
-                        if (unlock is ApiResult.Ok) {
+                        val opened = admin.unlock(old)
+                        if (opened is ApiResult.Ok) {
                             // A new password ends every unlock.
                             server.gate.close()
-                            report(admin.changePassword(old, new), "Admin password changed.")
+                            val changed = admin.changePassword(old, new)
+                            val stillOn = changed !is ApiResult.Ok || unlock.keepAfterChange(new)
+                            report(changed, "Admin password changed." + if (stillOn) "" else " $UNLOCK_OFF_AFTER_CHANGE")
                         } else {
-                            report(unlock, "")
+                            report(opened, "")
                         }
                     } finally {
                         old.fill('\u0000')
@@ -397,38 +427,7 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
     }
 
     // Last, so it opens over a sheet that asked for it.
-    waitingForPassword?.let { action ->
-        var password by remember { mutableStateOf("") }
-        fun close() {
-            password = ""
-            waitingForPassword = null
-        }
-        AlertDialog(
-            onDismissRequest = { close() },
-            title = { SettingsDialogTitle("Admin password") },
-            text = {
-                PillTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = "Admin password",
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(enabled = password.isNotEmpty() && !busy, onClick = settingsClick {
-                    val chars = password.toCharArray()
-                    close()
-                    run {
-                        val result = server.gate.unlock(chars)
-                        if (result is ApiResult.Ok) action() else report(result, "")
-                    }
-                }) { Text("Unlock") }
-            },
-            dismissButton = { TextButton(onClick = settingsClick { close() }) { Text("Cancel") } },
-        )
-    }
+    AdminUnlockDialog(unlock)
 }
 
 /** A paired device's kind, for the right of its row; null for one this version does not know (never the server's own text). */

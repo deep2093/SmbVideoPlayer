@@ -126,12 +126,11 @@ class AdminUnlockFlow(
 
     /**
      * The admin password is [newPassword] now: the phone's prompt seals it in place of a saved one, else the saved one
-     * goes, as it no longer works. Does nothing while none is saved. The caller wipes [newPassword].
+     * goes, as it no longer works. False when it went; true when it was kept or none was saved. The caller wipes
+     * [newPassword].
      */
-    suspend fun keepAfterChange(newPassword: CharArray) {
-        if (!withContext(io) { saved.isSaved() }) return
-        if (!keep(PromptKind.KEEP_AFTER_CHANGE, newPassword)) onMessage(UNLOCK_OFF_AFTER_CHANGE)
-    }
+    suspend fun keepAfterChange(newPassword: CharArray): Boolean =
+        !withContext(io) { saved.isSaved() } || keep(PromptKind.KEEP_AFTER_CHANGE, newPassword)
 
     fun forget() {
         saved.forget()
