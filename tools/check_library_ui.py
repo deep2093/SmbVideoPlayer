@@ -85,16 +85,18 @@ def tap(node):
     adb('shell','input','tap',(x1+x2)//2,(y1+y2)//2)
     time.sleep(.6)
 
+SECTIONS=['Phone','Folders','Videos','Files','Settings']
+
 def tab(name):
-    """Open one of the app's sections from the bar, the lowest thing on the screen. While a page is scrolled down the bar
-    shows only the open section's name; a swipe back up makes it whole again."""
+    """Open one of the app's sections from the bar, the lowest thing on the screen. On a page scrolled down the bar is a
+    small pill with the open section's name: a tap on the pill brings the whole bar back."""
     for _ in range(6):
-        seen=[n for n in tree().iter('node') if n.get('text')==name]
-        if seen:
-            tap(max(seen,key=lambda n:int(re.findall(r'\d+',n.attrib['bounds'])[1])))
-            return
-        width,height=screen()
-        adb('shell','input','swipe',int(width*.75),int(height*.4),int(width*.75),int(height*.65),350)
+        named=sorted((n for n in tree().iter('node') if n.get('text') in SECTIONS),key=lambda n:box(n)[1])
+        bar=[n for n in named if box(n)[1]>=box(named[-1])[1]-20]
+        if bar:
+            tap(next((n for n in bar if n.get('text')==name),bar[-1]))
+            if any(n.get('text')==name for n in bar):
+                return
         time.sleep(.6)
     raise AssertionError('No section in the bar: '+name)
 

@@ -24,13 +24,16 @@ def swipe(start,end):
     width,height=map(int,re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1])
     adb('shell','input','swipe',str(width//10),str(int(height*start)),str(width//10),str(int(height*end)),'350');time.sleep(1)
 def tab(name):
-    # The bar is the lowest thing on the screen; scrolled down it shows only the open section, and a swipe up makes it whole.
+    # The bar is the lowest thing on the screen. On a page scrolled down it is a small pill with the open section's name:
+    # a tap on the pill brings the whole bar back.
     for _ in range(6):
-        seen=[n for n in tree().iter('node') if n.get('text')==name]
-        if seen:
-            x1,y1,x2,y2=max(([int(v) for v in re.findall(r'\d+',n.get('bounds'))] for n in seen),key=lambda b:b[1])
-            adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2));time.sleep(1);return
-        swipe(.4,.65)
+        named=[([int(v) for v in re.findall(r'\d+',n.get('bounds'))],n.get('text')) for n in tree().iter('node') if n.get('text') in ('Phone','Folders','Videos','Files','Settings')]
+        bar={text:b for b,text in named if b[1]>=max(b[1] for b,_ in named)-20}
+        if bar:
+            x1,y1,x2,y2=bar.get(name) or next(iter(bar.values()))
+            adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2));time.sleep(1)
+            if name in bar:return
+        else:time.sleep(1)
     raise AssertionError('Optimized UI has no section '+name)
 adb('shell','am','force-stop',APP)
 adb('install','-r','optimized/update.apk')
