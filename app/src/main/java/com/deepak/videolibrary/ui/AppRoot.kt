@@ -267,9 +267,11 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
         val topTabs = useDock && tabsAtTop(barPosition, liquidLook, maxWidth, maxHeight)
         // The strip the bar floats in: lower where the tabs' names fit beside their symbols (the bar's place has 16dp each side).
         val topStrip = topTabsStrip(tabNamesBeside(maxWidth - 32.dp))
-        // Cinema Glass and Cinema Droplet: pages reach the very top of the window, and keep the room the bars there
-        // need in their own sliding header (see PageTop.kt). The other themes start their pages below the bars.
-        val fullTop = liquidLook
+        // Cinema Glass, Cinema Droplet and the five handoff themes: pages reach the very top of the window, and keep
+        // the room the bars there need in their own sliding header (see PageTop.kt). The other themes start their
+        // pages below the bars. (Owner, 2026-12-16, of the handoff themes: "when scrolling up top header show
+        // scrolling doesnt take full screen fix this too".)
+        val fullTop = liquidLook || design != null
         var noticesHeight by remember { mutableIntStateOf(0) }
         // The pages' own top bars float on a line at the top of the window (see TopLine.kt): beside the tabs where
         // there is room at both ends of them, under them where there is not, by itself where the tabs are at the bottom.
@@ -353,7 +355,13 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         .then(if (glassTheme && useDock && lensGlass != null) lensGlass.source(lensOn) else Modifier),
                 ) {
                     if (tabletLayout && !useDock) {
-                        LibrarySidebar(selected = tab, labels = TAB_LABELS, icons = TAB_ICONS, modifier = Modifier.width(SIDEBAR_WIDTH).fillMaxHeight(), onSelect = onTabTapped)
+                        // The handoff themes' own side panel starts under the status bar, as it did before their pages
+                        // reached the top of the window; Cinema Glass and Cinema Droplet's is as it was.
+                        LibrarySidebar(
+                            selected = tab, labels = TAB_LABELS, icons = TAB_ICONS,
+                            modifier = Modifier.width(SIDEBAR_WIDTH).fillMaxHeight().then(if (fullTop && !liquidLook) Modifier.padding(top = statusTop) else Modifier),
+                            onSelect = onTabTapped,
+                        )
                     }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         // The other themes: the tabs at the top float over this room, and a notice has a strip of its own.
@@ -506,7 +514,12 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                             .semantics { isTraversalGroup = true; traversalIndex = -1f },
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                     ) {
-                        androidx.compose.runtime.CompositionLocalProvider(LocalLensGlass provides (if (glassTheme) lensGlass else null)) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalLensGlass provides (if (glassTheme) lensGlass else null),
+                            // A phone's line is lower, with smaller buttons (owner, 2026-12-16: "on phone search icon
+                            // and 3 dot on top right corner is too big ... on tab its look alright").
+                            LocalTopLineLow provides !tabletLayout,
+                        ) {
                             val capsule = androidx.compose.foundation.shape.CircleShape
                             val glass = Modifier.glassChrome(capsule, if (glassTheme) hazeState else null, elevation = 0.dp)
                             Box(Modifier.weight(1f)) { Box(glass.padding(horizontal = 12.dp)) { lineBar.start() } }

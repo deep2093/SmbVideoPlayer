@@ -215,7 +215,13 @@ class ServerArtwork(
         /** Set by tests only: the instance the read functions use in place of the attached library's. */
         @Volatile var testActive: ServerArtwork? = null
 
+        /**
+         * Set by tests only: no library counts as attached, whatever the device's own library is. A test that checks
+         * the app's own stores must not be answered by the server a real device happens to be attached to.
+         */
+        @Volatile var testDetached: Boolean = false
+
         /** The attached library's server artwork, or null when the library is not attached (never builds services). */
-        fun active(): ServerArtwork? = testActive ?: ServiceLocator.peek()?.server?.artwork
+        fun active(): ServerArtwork? = if (testDetached) null else testActive ?: ServiceLocator.peek()?.server?.artwork
     }
 }

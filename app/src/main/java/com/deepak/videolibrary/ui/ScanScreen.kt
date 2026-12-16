@@ -49,8 +49,8 @@ import com.deepak.videolibrary.scan.ScanStatus
 internal fun SyncAndThumbnailsSettings(vm: LibraryViewModel, scan: Boolean = true, thumbnails: Boolean = true, refresh: Boolean = scan) {
     if (scan) {
         // Attached to SkyWing Server: the server's scan instead (doc 06 section 4).
-        val serverContext = LocalContext.current.applicationContext
-        val server = remember { com.deepak.videolibrary.ServiceLocator.get(serverContext).server }
+        // Asked of the page's own library, the one its scan and its numbers come from.
+        val server = remember(vm) { vm.serviceLocator.server }
         if (server != null) ServerScanGroup(vm, server) else LibraryScanGroups(vm)
         if (refresh) AutomaticSyncSummary()
     }

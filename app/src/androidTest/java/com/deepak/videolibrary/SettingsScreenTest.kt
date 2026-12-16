@@ -112,8 +112,10 @@ class SettingsScreenTest {
     @Test fun theVideosBannerIsOffUntilYouSwitchItOn() {
         val prefs = InstrumentationRegistry.getInstrumentation().targetContext
             .getSharedPreferences("videos_banner", android.content.Context.MODE_PRIVATE)
-        val before = prefs.all["on"]
-        prefs.edit().remove("on").commit()
+        // The device's own banner choices (its folders, its order) are set aside and put back whole: with folders
+        // chosen the page does not say "None", and the test used to drop a saved order (the owner's phone, 2026-12-16).
+        val before = HashMap(prefs.all)
+        prefs.edit().clear().commit()
         try {
             withSettings { vm ->
                 // The Settings list says Off.
@@ -135,7 +137,16 @@ class SettingsScreenTest {
                 rule.runOnIdle { assertEquals("SHUFFLE", prefs.getString("order", null)) }
             }
         } finally {
-            prefs.edit().apply { remove("order"); if (before is Boolean) putBoolean("on", before) else remove("on") }.commit()
+            prefs.edit().clear().apply {
+                for ((key, value) in before) when (value) {
+                    is Boolean -> putBoolean(key, value)
+                    is String -> putString(key, value)
+                    is Int -> putInt(key, value)
+                    is Long -> putLong(key, value)
+                    is Float -> putFloat(key, value)
+                    is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }.commit()
         }
     }
 
@@ -143,17 +154,28 @@ class SettingsScreenTest {
      * Owner's report, 2026-12-15: after a scan the Scan page offers "Scan details", and "when hit on that tab its
      * crashed the app". The sheet opens and shows the scan's numbers.
      */
-    @Test fun scanDetailsOpensAndShowsTheScansNumbers() = withSettings(
-        prepare = { services ->
-            runBlocking { services.db.dao().insertSession(ScanSessionEntity(mode = "REFRESH", status = ScanStatus.COMPLETED, startedAt = 1)) }
-        },
-    ) {
-        rule.onNodeWithText("Scan").performScrollTo().performClick()
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("Scan details").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Scan details").performScrollTo().performClick()
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("Folders read").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Folders read").assertIsDisplayed()
-        rule.onNodeWithText("Videos found").assertIsDisplayed()
+    @Test fun scanDetailsOpensAndShowsTheScansNumbers() {
+        // The page shows the scan of its own library, also on a device whose own library is attached to SkyWing
+        // Server: there it showed the server's scan instead, with no "Scan details" (the owner's phone, 2026-12-16).
+        val device = ServiceLocator.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        val startedHere = device.server == null
+        if (startedHere) device.startServer()
+        try {
+            withSettings(
+                prepare = { services ->
+                    runBlocking { services.db.dao().insertSession(ScanSessionEntity(mode = "REFRESH", status = ScanStatus.COMPLETED, startedAt = 1)) }
+                },
+            ) {
+                rule.onNodeWithText("Scan").performScrollTo().performClick()
+                rule.waitUntil(10_000) { rule.onAllNodesWithText("Scan details").fetchSemanticsNodes().isNotEmpty() }
+                rule.onNodeWithText("Scan details").performScrollTo().performClick()
+                rule.waitUntil(10_000) { rule.onAllNodesWithText("Folders read").fetchSemanticsNodes().isNotEmpty() }
+                rule.onNodeWithText("Folders read").assertIsDisplayed()
+                rule.onNodeWithText("Videos found").assertIsDisplayed()
+            }
+        } finally {
+            if (startedHere) device.stopServer()
+        }
     }
 
     @Test fun searchSaysSoWhenNothingMatches() = withSettings {

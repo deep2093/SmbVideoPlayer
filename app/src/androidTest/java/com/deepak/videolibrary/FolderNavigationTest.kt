@@ -56,9 +56,12 @@ class FolderNavigationTest {
         notes.edit().putString("seen", com.deepak.videolibrary.ui.WhatsNew.RELEASE).commit()
         try {
             rule.setContent { MaterialTheme { AppRoot(vm) } }
-            // On Videos its name is there twice: on its tab and as the page's title.
-            fun onVideos() = rule.onAllNodesWithText("Videos").fetchSemanticsNodes().size >= 2
+            // On Videos its tab is the chosen one. (The page's own title is the app's mark alone.)
+            fun onVideos() = rule.onAllNodes(hasText("Videos") and isSelected()).fetchSemanticsNodes().isNotEmpty()
             rule.waitUntil(15000) { onVideos() }
+            // Owner, 2026-12-16: "just put theme matched skywing logo in video section": the mark, and Videos only on its tab.
+            rule.waitUntil(15000) { rule.onAllNodesWithContentDescription("SkyWing icon").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(1, rule.onAllNodesWithText("Videos").fetchSemanticsNodes().size)
             openFolders()
             rule.waitUntil(15000) { !onVideos() }
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)

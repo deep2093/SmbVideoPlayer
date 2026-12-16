@@ -47,6 +47,12 @@ internal class TopLineSeat(val line: TopLine, val tab: Int)
 /** The page's place on the tab line; null where there is no such line (a phone, the tabs at the bottom, the other themes). */
 internal val LocalTopLine = compositionLocalOf<TopLineSeat?> { null }
 
+/** Whether the line is drawn low, with smaller buttons: on a phone, where two full-size buttons took a quarter of its width. */
+internal val LocalTopLineLow = compositionLocalOf { false }
+
+/** The height of what lies on the line, and of each button on it. */
+internal fun topLineHeight(low: Boolean): Dp = if (low) 40.dp else 48.dp
+
 /**
  * Puts [start] and [end] on the tab line, for as long as the caller is on the page, and says whether there was a line
  * to put them on. Where there is none the caller draws its bar in place, as it always did. The page's own ink goes

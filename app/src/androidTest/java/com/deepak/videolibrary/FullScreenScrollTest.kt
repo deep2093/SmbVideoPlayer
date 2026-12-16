@@ -187,6 +187,35 @@ class FullScreenScrollTest {
         assertEquals(0f, bounds("place").height, 0.5f)
     }
 
+    /** Owner, 2026-12-16: "on phone search icon and 3 dot on top right corner is too big make it bit smaller. on tab its look alright". */
+    @Test fun onAPhoneTheLinesButtonsAreSmallerAndOnATabletAsTheyWere() {
+        val line = com.deepak.videolibrary.ui.TopLine()
+        var low by mutableStateOf(true)
+        rule.setContent {
+            Column(Modifier.fillMaxSize()) {
+                androidx.compose.runtime.CompositionLocalProvider(com.deepak.videolibrary.ui.LocalTopLineLow provides low) {
+                    Box(Modifier.testTag("end")) { line.bar(2)?.end?.invoke() }
+                    Box(Modifier.testTag("start")) { line.bar(2)?.start?.invoke() }
+                }
+                androidx.compose.runtime.CompositionLocalProvider(com.deepak.videolibrary.ui.LocalTopLine provides androidx.compose.runtime.remember { com.deepak.videolibrary.ui.TopLineSeat(line, 2) }) {
+                    com.deepak.videolibrary.ui.SearchableTopBar("Videos", false, {}, "", {}, "Search videos")
+                }
+            }
+        }
+        rule.waitForIdle()
+        val dp = rule.density.density
+        // A button's own bounds are its 40dp round either way: what changes is the room each one takes on the line.
+        val phone = bounds("end")
+        assertEquals("a phone's line", 40f, phone.height / dp, 0.6f)
+        assertEquals(40f, bounds("start").height / dp, 0.6f)
+        low = false
+        rule.waitForIdle()
+        val tablet = bounds("end")
+        assertEquals("a tablet's line", 48f, tablet.height / dp, 0.6f)
+        assertEquals(48f, bounds("start").height / dp, 0.6f)
+        assertTrue("each button takes 8dp less on a phone (${phone.width / dp}, ${tablet.width / dp})", (tablet.width - phone.width) / dp >= 7.4f)
+    }
+
     @Test fun whereThereIsNoTabLineThePagesBarStaysInItsPlace() {
         rule.setContent {
             Box(Modifier.testTag("place")) { com.deepak.videolibrary.ui.SearchableTopBar("Videos", false, {}, "", {}, "Search videos") }

@@ -60,6 +60,7 @@ class ServerArtworkTest {
 
     @After fun close() {
         ServerArtwork.testActive = null
+        ServerArtwork.testDetached = false
         CustomThumbs.dropIndexForTest()
         db.close()
         artDb.close()
@@ -219,6 +220,19 @@ class ServerArtworkTest {
 
     @Test fun notAttachedNeverAsks() = test {
         ServerArtwork.testActive = null
+        // A device whose own library is attached must not answer for this one (it did on the owner's phone).
+        val device = com.deepak.videolibrary.ServiceLocator.get(target)
+        val startedHere = device.server == null
+        if (startedHere) device.startServer()
+        try {
+            ServerArtwork.testDetached = true
+            notAttached()
+        } finally {
+            if (startedHere) device.stopServer()
+        }
+    }
+
+    private suspend fun notAttached() {
         val videoId = video("itm_1")
         val own = CustomThumbs.save(files, videoId, bitmap())
         feed(ArtworkEntry("item", "itm_1", thumb = picture(2), changeSeq = 2))

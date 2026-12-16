@@ -181,6 +181,8 @@ fun SearchableTopBar(
     placeholder: String,
     modifier: Modifier = Modifier,
     navigation: (@Composable () -> Unit)? = null,
+    /** The app's mark alone in place of the title, in the theme's own colour (Videos; owner, 2026-12-16). */
+    markOnly: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val hubTitle = LocalHubTitle.current
@@ -221,7 +223,11 @@ fun SearchableTopBar(
     // [wide]: the title takes all the room there is, pushing the buttons to the far end; else only what it needs.
     val titlePart: @Composable RowScope.(Boolean) -> Unit = { wide ->
         navigation?.invoke()
-        if (design == StudioStyle.REDLINE && (hubTitle ?: title).equals(APP_NAME, ignoreCase = true)) {
+        if (markOnly) {
+            AppIconMark(size = 32.dp, themed = true)
+            // Where the bar is in the page, the buttons still go to the far end.
+            Spacer(Modifier.weight(1f, fill = wide))
+        } else if (design == StudioStyle.REDLINE && (hubTitle ?: title).equals(APP_NAME, ignoreCase = true)) {
             Text(
                 androidx.compose.ui.text.buildAnnotatedString {
                     append("SKY ")
@@ -260,12 +266,22 @@ fun SearchableTopBar(
     // the title's end. Nothing is drawn here then.
     if (onTopLine(
             start = {
+                val height = topLineHeight(LocalTopLineLow.current)
                 AnimatedContent(targetState = searching, transitionSpec = turn, label = "search_top_line") { open ->
                     if (open) searchRow()
-                    else Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { titlePart(false) }
+                    else Row(Modifier.heightIn(min = height), verticalAlignment = Alignment.CenterVertically) { titlePart(false) }
                 }
             },
-            end = { if (!searching) Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { buttonsPart() } },
+            end = {
+                val height = topLineHeight(LocalTopLineLow.current)
+                // Keyed on the height: a button measures itself against the least size once, so when a phone is turned
+                // into a wide window the buttons are made again at their full size.
+                if (!searching) androidx.compose.runtime.key(height) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.material3.LocalMinimumInteractiveComponentSize provides height,
+                    ) { Row(Modifier.heightIn(min = height), verticalAlignment = Alignment.CenterVertically) { buttonsPart() } }
+                }
+            },
         )
     ) return
     AnimatedContent(

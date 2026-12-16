@@ -162,6 +162,38 @@ private val Pocket = GenericShape { size, direction ->
     close()
 }
 
+/**
+ * A pocket's two side covers. One primary cover remains the source of truth; side sleeves are decorative when no other
+ * covers are available. Reads do not start for cards flicking through the viewport. A hidden item, cover override or
+ * server change may leave the primary filename unchanged, so [sleeveKey] (the grid's cover key: its server, item
+ * counts and artwork revisions) asks for them again.
+ *
+ * The sleeves showing stay until the next ones are read: that key moves with every thumbnail made while a scan runs,
+ * and emptying them first made every pocket blink (owner, 2026-12-16: "check this if its flicker fix it").
+ */
+@Composable
+internal fun rememberSleeves(cover: File?, sleeveKey: Any?, sideCovers: (suspend () -> List<File>)?): List<File> {
+    var read by remember { mutableStateOf(emptyList<File>()) }
+    val latest by rememberUpdatedState(sideCovers)
+    LaunchedEffect(cover, sleeveKey, sideCovers != null) {
+        if (cover == null || sideCovers == null) {
+            read = emptyList()
+            return@LaunchedEffect
+        }
+        delay(150)
+        read = try {
+            latest?.invoke().orEmpty().distinct()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A detached server or missing thumbnail must never prevent opening a folder.
+            emptyList()
+        }
+    }
+    // Never the main cover twice, a cover that has just changed included.
+    return remember(read, cover) { read.filterNot { it == cover }.take(2) }
+}
+
 @Composable
 internal fun StudioFolderPocket(
     cover: File?,
@@ -172,25 +204,7 @@ internal fun StudioFolderPocket(
     sideCovers: (suspend () -> List<File>)?,
     caption: @Composable () -> Unit,
 ) {
-    // One primary cover remains the source of truth. Side sleeves are decorative when no other
-    // covers are available. Do not start thumbnail reads for cards flicking through the viewport.
-    // A hidden item, cover override or server change may leave the primary filename unchanged.
-    // The grid's cover key also carries its server, item counts and artwork revisions.
-    var sides by remember(cover, sleeveKey, sideCovers != null) { mutableStateOf(emptyList<File>()) }
-    val latest by rememberUpdatedState(sideCovers)
-    LaunchedEffect(cover, sleeveKey, sideCovers != null) {
-        sides = emptyList()
-        if (cover == null || sideCovers == null) return@LaunchedEffect
-        delay(150)
-        sides = try {
-            latest?.invoke().orEmpty().filterNot { it == cover }.distinct().take(2)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // A detached server or missing thumbnail must never prevent opening a folder.
-            emptyList()
-        }
-    }
+    val sides = rememberSleeves(cover, sleeveKey, sideCovers)
     val motion = LocalStudioMotion.current
     val fan by animateFloatAsState(
         if (motion && pressed) 1f else 0f,

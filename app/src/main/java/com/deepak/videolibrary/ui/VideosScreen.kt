@@ -219,7 +219,6 @@ fun VideosScreen(
         CollapsingHeader(header, resetKey = page) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.material3.LocalContentColor provides headerInk,
-            LocalHubTitle provides if (studio != null && selectedGroup == null) APP_NAME else LocalHubTitle.current,
         ) {
         if (vm.selectedPaths.isNotEmpty() && vm.selectionScope == "videos") {
             VideoSelectionHeader(vm, Modifier.padding(top = 8.dp))
@@ -233,6 +232,10 @@ fun VideosScreen(
             onQueryChange = { vm.query.value = it },
             placeholder = stringResource(R.string.ui_search_videos_by_filename_1c7bc42),
             modifier = Modifier.padding(top = 8.dp),
+            // The whole list carries the app's mark alone, in every theme and in the theme's colour (owner,
+            // 2026-12-16: "you didnt removed skywing text just put theme matched skywing logo in video section");
+            // a folder's page keeps the folder's name.
+            markOnly = selectedGroup == null,
             navigation = if (selectedGroup != null) {
                 {
                     IconButton(onClick = {

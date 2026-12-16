@@ -177,11 +177,12 @@ internal fun DrivePicker(
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = if (studio) 4.dp else 0.dp)
                                 .studioPanel(item.hashCode()).heightIn(min = 52.dp)
-                                .clickable(enabled = !busy && (entry.isDirectory || !inherited)) {
+                                // A file its folder already includes stays a row you can land on; tapping it does nothing.
+                                .clickable(enabled = !busy) {
                                     if (entry.isDirectory) {
                                         haptics.tap()
                                         path = item
-                                    } else {
+                                    } else if (!inherited) {
                                         haptics.toggle(!checked)
                                         toggleFile(item)
                                     }
