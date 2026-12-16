@@ -100,7 +100,7 @@ internal class ArtworkSetupState {
     private var server: WeakReference<Any>? = null
 
     /** The page opens for [server]: it goes on where it was, unless it was over or belongs to another server. */
-    fun open(server: Any) {
+    fun open(server: Any): ArtworkSetupState {
         if (over || this.server?.get() !== server) {
             step = SetupStep.PERMISSION
             start = null
@@ -108,6 +108,7 @@ internal class ArtworkSetupState {
             over = false
         }
         this.server = WeakReference(server)
+        return this
     }
 }
 
@@ -125,8 +126,8 @@ internal fun ArtworkSetupSettings(state: ArtworkSetupState, guard: LeaveGuard, o
         }
         return
     }
-    remember(server) { state.open(server) }
-    ArtworkSetupPage(remember(server) { ServerSetup(server, attached) }, unlock = { say -> rememberAdminUnlock(server, say) }, state, guard, onLeave)
+    val setup = remember(state, server) { state.open(server) }
+    ArtworkSetupPage(remember(server) { ServerSetup(server, attached) }, unlock = { say -> rememberAdminUnlock(server, say) }, setup, guard, onLeave)
 }
 
 /** The services a key can be saved for: the server's id and the name. */
