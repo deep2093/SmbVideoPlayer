@@ -19,9 +19,11 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-14-server-artwork"
+    const val RELEASE = "2026-12-17-artwork-setup"
 
     val notes: List<Pair<String, String>> = listOf(
+        "Set up artwork, step by step" to "Four short steps on the SkyWing Server page: permission to look online, the two keys, which service comes first, and where pictures go.",
+        "Fingerprint or PIN for admin steps" to "Type the server's admin password once and tick \"Use fingerprint or PIN next time\". After that the phone asks for your fingerprint or PIN instead. It is off until you tick it, and you can forget the saved password at any time.",
         "Covers from SkyWing Server" to "While this library uses SkyWing Server, thumbnails, covers, posters and portraits come from the server, so every device shows the same ones. They are kept on this device, so they show when the server is away too.",
         "Your choices go everywhere" to "A cover, a moving cover or a frame you choose is sent to the server, and your other devices show it after their next sync. Choices made while the server is away are sent later.",
         "Your old covers come along" to "The first time, the covers and matches you chose on this device are copied to the server, once. A note tells you when it is done.",
