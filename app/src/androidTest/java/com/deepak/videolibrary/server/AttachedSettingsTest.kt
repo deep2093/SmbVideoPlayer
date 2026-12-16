@@ -77,5 +77,43 @@ class AttachedSettingsTest {
         assertEquals(0, saves)
         assertEquals(null, attached.notice.value)
     }
-}
 
+    // The guided setup (Build 2, design 5.3): one write of both halves, what is this device's own stays here.
+    @Test fun applySetupSendsOnceAndReturnsSaved() = runBlocking {
+        firstSave.complete(Unit)
+        art.update { it.copy(portraitsOnVideos = true) }
+        val attached = AttachedSettings(art, scenes, shared, scope) {}
+        attached.refresh()
+        gate.unlock("sample".toCharArray())
+        val start = attached.setupStart()!!
+        val (nextArt, nextScenes) = applySetupChoices(
+            start.art, start.scenes, start.choices.copy(videoPosters = false, portraitSections = setOf(SceneMetadataSettings.SECTION_VIRTUAL)),
+        )
+        assertEquals(SettingsWrite.Saved, attached.applySetup(nextArt, nextScenes))
+        assertEquals(1, saves)
+        assertEquals(listOf(SceneMetadataSettings.SECTION_VIRTUAL), kept!!.settings.portraitSections)
+        assertEquals(true to false, kept!!.settings.matchOnline to kept!!.settings.videoPosters)
+        assertEquals("shown at once", nextScenes, scenes.settings.value)
+        assertEquals("only on this device", false, art.deviceSettings.value.portraitsOnVideos)
+    }
+
+    @Test fun applySetupNeedsPasswordWhenTheGateIsClosed() = runBlocking {
+        firstSave.complete(Unit)
+        val attached = AttachedSettings(art, scenes, shared, scope) {}
+        attached.refresh()
+        val (nextArt, nextScenes) = allowLookUps(attached.setupStart()!!)
+        assertEquals(SettingsWrite.NeedsPassword, attached.applySetup(nextArt, nextScenes))
+        assertEquals(0, saves)
+        assertEquals("the setup asks itself", false, attached.passwordNeeded.value)
+    }
+
+    @Test fun applySetupSendsNothingWhenTheServerAlreadyHasIt() = runBlocking {
+        firstSave.complete(Unit)
+        kept = kept!!.copy(settings = kept!!.settings.copy(matchOnline = true))
+        val attached = AttachedSettings(art, scenes, shared, scope) {}
+        attached.refresh()
+        val (nextArt, nextScenes) = allowLookUps(attached.setupStart()!!)
+        assertEquals(SettingsWrite.Saved, attached.applySetup(nextArt, nextScenes))
+        assertEquals(0, saves)
+    }
+}

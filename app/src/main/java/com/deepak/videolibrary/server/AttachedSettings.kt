@@ -92,6 +92,21 @@ class AttachedSettings(
     suspend fun copyDevice(): SettingsWrite =
         shared.copyDevice(art.deviceSettings.value, scenes.deviceSettings.value).also { if (it == SettingsWrite.Saved) refresh() }
 
+    /** What the guided artwork setup starts from (Build 2); null while the server's row is not known. */
+    fun setupStart(): SetupStart? = shared.setupStart(art.deviceSettings.value, scenes.deviceSettings.value)
+
+    /**
+     * The guided setup's changes, both halves in one send: what is this device's own stays here, and nothing goes when
+     * the server has it already. The setup asks for the unlock itself on [SettingsWrite.NeedsPassword].
+     */
+    suspend fun applySetup(nextArt: ArtworkSettings, nextScenes: SceneMetadataSettings): SettingsWrite = sending.withLock {
+        art.updateDevice { own -> deviceOnly(own, nextArt) }
+        scenes.updateDevice { own -> deviceOnly(own, nextScenes) }
+        val result = if (shared.alreadyHas(nextArt, nextScenes)) SettingsWrite.Saved else shared.write(nextArt, nextScenes)
+        if (result == SettingsWrite.Saved) refresh()
+        result
+    }
+
     private fun requestArt(next: ArtworkSettings) {
         art.updateDevice { own -> deviceOnly(own, next) }
         wanted.updateAndGet { now -> next to (now?.second ?: scenes.settings.value) }

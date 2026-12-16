@@ -37,6 +37,14 @@ class SharedSettings(
     fun effective(device: ArtworkSettings, scenes: SceneMetadataSettings): Pair<ArtworkSettings, SceneMetadataSettings>? =
         kept()?.let { ServerArtSettings.fromServer(it.settings, device, scenes) }
 
+    /** What the guided artwork setup starts from (Build 2); null when no copy is kept. */
+    fun setupStart(device: ArtworkSettings, scenes: SceneMetadataSettings): SetupStart? =
+        kept()?.let { setupStart(it.settings, device, scenes) }
+
+    /** The server's row says [art] and [scenes] already, and somebody set it. */
+    fun alreadyHas(art: ArtworkSettings, scenes: SceneMetadataSettings): Boolean =
+        kept()?.settings == ServerArtSettings.toServer(art, scenes).copy(neverSet = false)
+
     /** Sends [art] and [scenes] as the shared row. */
     suspend fun write(art: ArtworkSettings, scenes: SceneMetadataSettings): SettingsWrite {
         val current = kept()?.settings ?: return SettingsWrite.Failed(NEEDS_SERVER)
