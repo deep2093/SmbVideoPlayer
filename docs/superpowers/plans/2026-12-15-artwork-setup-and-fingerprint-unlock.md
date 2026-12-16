@@ -10,6 +10,35 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-15-artwork-setup-and-fingerprint-unlock-design.md` (read it first; section numbers below refer to it).
 
+## As built (2026-12-17, app 0.14.0, version 1711)
+
+All tasks are built. One independent review read the whole change: no critical finding, no security finding, two
+important ones, both fixed with a test that failed first. What differs from the text below:
+
+- **The setup's progress lives with the open app** (`ArtworkSetupState` in `UiSession`), not in `rememberSaveable`:
+  Settings builds its pages again when the width passes 840 dp and when another tab is opened, and saved state does not
+  cover either. Leaving or finishing starts it over the next time, as does another server. A typed key is never kept.
+- **Every write of the setup reads the server's settings again first**, inside the same lock as the Artwork page's
+  changes, and changes only what the steps showed. "Saved" never comes from an old copy, and the setup opens only when
+  the server answers.
+- **Step 4 stands still while it saves.**
+- Buttons and tick columns grow with the phone's text size.
+
+Left for later, from the same review (none loses data or opens anything):
+
+- The admin page's own result line replaces "Not saved. Tick the box next time" at once.
+- After the fingerprint nothing shows while the server is asked.
+- "Wrong password" is not read out by TalkBack.
+- The first import sends the settings as shown instead of the device's own (`ServiceLocator.deviceArtSettings`, older
+  than this branch).
+- The real Keystore checks on the emulator (PIN and fingerprint: save, read, cancel, second finger, PIN removed) were
+  done once by hand-written tests that were not kept.
+
+Checks on the final code: 649 unit tests, 0 failed; lint 0 errors; the whole emulator suite (`skywing_test`, Android 16)
+342 tests, 0 failed, 17 skipped as before; the optimised build starts there and opens the new page.
+
+Open: the pull request, and the device checks of the design's section 7 (not run).
+
 ## Global Constraints
 
 - Started 2026-12-17 ("start Build 2"), on top of `feature/android-banner-pictures` at `1da71d0c`. The design's section 0 (brought up to date) comes before the rest of the design; this plan already follows it.
@@ -66,16 +95,16 @@
   suspend fun AttachedSettings.sendWaiting()        // after the gate opened by any path: clears passwordNeeded, sends the waiting change
   ```
 
-- [ ] **Step 1: Write the failing tests** in `AdminGateTest`:
+- [x] **Step 1: Write the failing tests** in `AdminGateTest`:
   - `opensOnlyWhenTheServerSaysYes`: unlock with `Refused("wrong_password")` → `isOpen()` false; with `Ok(Unit)` → true.
   - `zeroesThePasswordEveryTime`: for `Ok`, `Refused`, and an `unlockCall` that throws `IOException`, the array passed in is all `'\u0000'` afterwards (the throw still propagates).
   - `closesAfterNineMinutes`: open at `now = 0`; `now = OPEN_MS - 1` → open; `now = OPEN_MS` → closed.
   - `closeShutsAtOnce`.
   In `SettingsWriteTest`, build `SharedSettings` with a gate over a fake `unlockCall`; replace every `shared.unlocked()` with `gate.unlock("pw".toCharArray())` returning `Ok`. Keep all existing assertions.
-- [ ] **Step 2:** Run `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest --tests "com.deepak.videolibrary.server.AdminGateTest" --tests "com.deepak.videolibrary.server.SettingsWriteTest"`. Expected: compile FAIL (`AdminGate` unknown).
-- [ ] **Step 3: Implement.** `AdminGate` as above. `SharedSettings.write` checks `gate.isOpen()`; `needsPassword()` calls `gate.close()`. `AttachedSettings.unlockAndSend(password)` = `gate.unlock` then `sendWaiting()`; `sendWaiting()` holds the existing logic after `shared.unlocked()`. `ServerServices` creates `gate`; `ServiceLocator` passes `built.gate`. `ServerAdminPage`: drop `unlockedUntil`; `unlocked()` uses `server.gate.isOpen()`; `report()` calls `server.gate.close()` on `UnlockRequired`/`unlock_required`; the password dialog calls `server.gate.unlock(chars)`; after a successful `changePassword` call `server.gate.close()`. Remove `UNLOCK_MS` from `ServerSettings.kt` and `SharedSettings`. `ServerServices.close()` closes the gate.
-- [ ] **Step 4:** Run the Step 2 command. Expected: PASS. Then `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`. Expected: all unit tests pass; androidTest compiles (fix `AttachedSettingsTest`'s constructor call to pass a gate).
-- [ ] **Step 5: Commit** `git commit -m "One admin unlock for the whole app (admin page, artwork pages, setup)"` with the files above.
+- [x] **Step 2:** Run `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest --tests "com.deepak.videolibrary.server.AdminGateTest" --tests "com.deepak.videolibrary.server.SettingsWriteTest"`. Expected: compile FAIL (`AdminGate` unknown).
+- [x] **Step 3: Implement.** `AdminGate` as above. `SharedSettings.write` checks `gate.isOpen()`; `needsPassword()` calls `gate.close()`. `AttachedSettings.unlockAndSend(password)` = `gate.unlock` then `sendWaiting()`; `sendWaiting()` holds the existing logic after `shared.unlocked()`. `ServerServices` creates `gate`; `ServiceLocator` passes `built.gate`. `ServerAdminPage`: drop `unlockedUntil`; `unlocked()` uses `server.gate.isOpen()`; `report()` calls `server.gate.close()` on `UnlockRequired`/`unlock_required`; the password dialog calls `server.gate.unlock(chars)`; after a successful `changePassword` call `server.gate.close()`. Remove `UNLOCK_MS` from `ServerSettings.kt` and `SharedSettings`. `ServerServices.close()` closes the gate.
+- [x] **Step 4:** Run the Step 2 command. Expected: PASS. Then `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`. Expected: all unit tests pass; androidTest compiles (fix `AttachedSettingsTest`'s constructor call to pass a gate).
+- [x] **Step 5: Commit** `git commit -m "One admin unlock for the whole app (admin page, artwork pages, setup)"` with the files above.
 
 ### Task 2: The saved password store
 
@@ -108,7 +137,7 @@
   ```
   `ByteStore` is the kit's `com.skywing.client.android.ByteStore` (`read`, `write`, `clear`), implemented by `FileByteStore`.
 
-- [ ] **Step 1: Write the failing tests.** In `UnlockFakes.kt`: `SoftwareKeys : UnlockKeys` (javax `KeyGenerator.getInstance("AES")`, flags `checkValid`, `enrolled`, counter `made`) and `MemoryStore : ByteStore`.
+- [x] **Step 1: Write the failing tests.** In `UnlockFakes.kt`: `SoftwareKeys : UnlockKeys` (javax `KeyGenerator.getInstance("AES")`, flags `checkValid`, `enrolled`, counter `made`) and `MemoryStore : ByteStore`.
   - `savesAndReadsBack`: save `"pässwörd€"`, read back equal.
   - `fileIsVersionIvCiphertext`: `enrolled = true` → first byte 1; `false` → 2; size = 1 + 12 + utf8 length + 16.
   - `startSaveForgetsTheOldCopyFirst`: saved, then `startSave()` without `finishSave` → `isSaved()` false.
@@ -118,10 +147,10 @@
   - `missingKeyWipes`, `corruptFileWipes` (store holds `byteArrayOf(1, 2, 3)`), `tamperedFileWipes` (flip the last byte → `finishRead` null, not saved).
   - `nothingSavedIsNothingSaved`.
   - `PasswordCharsTest.roundTripsUnicode` for `utf8Bytes`/`utf8Chars`.
-- [ ] **Step 2:** Run `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest --tests "com.deepak.videolibrary.server.SavedAdminPasswordTest" --tests "com.deepak.videolibrary.server.PasswordCharsTest"`. Expected: compile FAIL.
-- [ ] **Step 3: Implement** as in Interfaces. `Cipher.getInstance("AES/GCM/NoPadding")`; encrypt with the key's own random IV (`cipher.iv`); decrypt with `GCMParameterSpec(128, iv)`. Zero the plaintext byte array after `doFinal`.
-- [ ] **Step 4:** Run the Step 2 command. Expected: PASS.
-- [ ] **Step 5: Commit** `"Saved admin password: sealed copy with fresh keys, wiped when the phone's fingerprints change"`.
+- [x] **Step 2:** Run `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest --tests "com.deepak.videolibrary.server.SavedAdminPasswordTest" --tests "com.deepak.videolibrary.server.PasswordCharsTest"`. Expected: compile FAIL.
+- [x] **Step 3: Implement** as in Interfaces. `Cipher.getInstance("AES/GCM/NoPadding")`; encrypt with the key's own random IV (`cipher.iv`); decrypt with `GCMParameterSpec(128, iv)`. Zero the plaintext byte array after `doFinal`.
+- [x] **Step 4:** Run the Step 2 command. Expected: PASS.
+- [x] **Step 5: Commit** `"Saved admin password: sealed copy with fresh keys, wiped when the phone's fingerprints change"`.
 
 ### Task 3: The unlock flow (all decisions, JVM-tested)
 
@@ -165,7 +194,7 @@
   ```
   Flow rules (spec 5.2): gate open → `then()`. Saved and `READY` → `startRead()`; `Gone` → typed with `KEYS_CHANGED_NOTE`; `Ready` → `phone.confirm(UNLOCK, cipher)`; `Passed` → `finishRead` → `gate.unlock` on `io` → `Ok`: `then()`; `wrong_password`/`password_not_set`: `forget()`, typed with `SAVED_NO_LONGER_WORKS`; other results: `onMessage(adminProblem(result))`, keep the copy. `Cancelled`/`Failed` → typed (no note). Not saved → typed with extra `TICK_BOX` if `READY`, `SCREEN_LOCK_LINE` if `NO_SCREEN_LOCK`, else `NONE`. `submit`: unlock with a copy; on `Ok` and `remember`: `startSave()` (null → `onMessage(NOT_SAVED_NOTE)`), `phone.confirm(SAVE, …)`, `Passed` → `finishSave`, else `onMessage(NOT_SAVED_NOTE)`; then `then()`. On a refused unlock the dialog stays, with `adminProblem(result)` as its note (design 0.5). An ask that ends without `then` calls `onCancel` (cancelled, or the server out of reach with a saved copy). The tick shows only while nothing is saved, so the first save never replaces a working copy.
 
-- [ ] **Step 1: Write the failing tests** with fakes: `unlockCall` recording every array it got, `SoftwareKeys` + `MemoryStore` from `UnlockFakes.kt`, a scripted `PhonePrompt`, `scope = CoroutineScope(Dispatchers.Unconfined)`, `io = Dispatchers.Unconfined`:
+- [x] **Step 1: Write the failing tests** with fakes: `unlockCall` recording every array it got, `SoftwareKeys` + `MemoryStore` from `UnlockFakes.kt`, a scripted `PhonePrompt`, `scope = CoroutineScope(Dispatchers.Unconfined)`, `io = Dispatchers.Unconfined`:
   - `openGateRunsAtOnce` (no prompt, no unlock call).
   - `savedCopyUsesThePhonePromptAndUnlocks` (unlock got the saved password; `then` ran once).
   - `phoneCancelShowsTypedDialog` (`typed.value == TypedAsk(TypedExtra.NONE, null)`; copy kept).
@@ -179,10 +208,10 @@
   - `secondAskWhileWaitingIsIgnored` (two `ask` calls before `submit` → one `then`).
   - `keepAfterChangeResealsOrForgets` (Passed → new password reads back; Cancelled → not saved + `UNLOCK_OFF_AFTER_CHANGE`).
   - `passwordArraysAreZeroedOnEveryPath` (every array the fake `unlockCall` received is all `'\u0000'` after each scenario above).
-- [ ] **Step 2:** Run `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest --tests "com.deepak.videolibrary.server.AdminUnlockFlowTest"`. Expected: compile FAIL.
-- [ ] **Step 3: Implement** `AdminUnlockFlow` and the texts per the rules above.
-- [ ] **Step 4:** Run the Step 2 command, then the whole unit suite. Expected: PASS.
-- [ ] **Step 5: Commit** `"Unlock flow: phone prompt first, typing always possible, opt-in save"`.
+- [x] **Step 2:** Run `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest --tests "com.deepak.videolibrary.server.AdminUnlockFlowTest"`. Expected: compile FAIL.
+- [x] **Step 3: Implement** `AdminUnlockFlow` and the texts per the rules above.
+- [x] **Step 4:** Run the Step 2 command, then the whole unit suite. Expected: PASS.
+- [x] **Step 5: Commit** `"Unlock flow: phone prompt first, typing always possible, opt-in save"`.
 
 ### Task 4: The Android pieces (Keystore keys, availability, the phone's prompt)
 
@@ -204,11 +233,11 @@
   ```
   `checkKeyValid()`: `Cipher.init(ENCRYPT_MODE, checkKey)`; `KeyPermanentlyInvalidatedException`, `InvalidKeyException`, `UnrecoverableKeyException` or a missing key → false. `strongBiometricEnrolled()`: API 30+ and `BiometricManager.canAuthenticate(BIOMETRIC_STRONG) == BIOMETRIC_SUCCESS`. `unlockAvailability`: below API 30 → `NEEDS_ANDROID_11`; `canAuthenticate(BIOMETRIC_STRONG or DEVICE_CREDENTIAL) == BIOMETRIC_SUCCESS` → `READY`; else `!KeyguardManager.isDeviceSecure` → `NO_SCREEN_LOCK`; else `UNAVAILABLE`. `PlatformPhonePrompt`: `BiometricPrompt.Builder(activity)` with title per kind ("Unlock admin actions" / "Confirm to save" / "Confirm to keep using fingerprint or PIN"), subtitle "SkyWing Server", `setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)`, **no** `setNegativeButton` (it throws with `DEVICE_CREDENTIAL`); `authenticate(CryptoObject(cipher), CancellationSignal, mainExecutor, callback)` inside `suspendCancellableCoroutine` (cancel the signal on cancellation); `ERROR_USER_CANCELED`/`ERROR_CANCELED`/`ERROR_NEGATIVE_BUTTON` → `Cancelled`, other errors → `Failed`; `onAuthenticationFailed` (one bad finger) does nothing.
 
-- [ ] **Step 1: Write the failing tests.** `KeystoreAliasTest.aliasesDifferPerLibrary` (`passwordAlias("a") != passwordAlias("b")`, neither equals a `checkAlias`). `UnlockAvailabilityTest` (instrumented): `availabilityMatchesThisEmulator` (API 29 → `NEEDS_ANDROID_11`; API 30+ on the emulator with no screen lock → `NO_SCREEN_LOCK`); `savingWithoutAScreenLockFailsQuietly` (API 30+: `SavedAdminPassword(KeystoreUnlockKeys(context, "test-lib"), FileByteStore(tempFile)).startSave()` returns null, nothing saved, no crash).
-- [ ] **Step 2:** Run the unit test (`--tests "com.deepak.videolibrary.server.KeystoreAliasTest"`) and the instrumented class with `.\gradlew.bat --init-script $INIT :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.deepak.videolibrary.server.UnlockAvailabilityTest"`. Expected: compile FAIL.
-- [ ] **Step 3: Implement** per Interfaces and the Global Constraints key parameters. `startSave()` turns the exception from key generation without a screen lock into `null`.
-- [ ] **Step 4:** Run both. Expected: PASS (if the Gradle runner hits the UTP listener error, install both APKs and use `adb shell am instrument -w -e class <class> <test package>/androidx.test.runner.AndroidJUnitRunner`, as the last round did).
-- [ ] **Step 5: Commit** `"Keystore keys and the phone's own prompt for the admin unlock (Android 11+)"`.
+- [x] **Step 1: Write the failing tests.** `KeystoreAliasTest.aliasesDifferPerLibrary` (`passwordAlias("a") != passwordAlias("b")`, neither equals a `checkAlias`). `UnlockAvailabilityTest` (instrumented): `availabilityMatchesThisEmulator` (API 29 → `NEEDS_ANDROID_11`; API 30+ on the emulator with no screen lock → `NO_SCREEN_LOCK`); `savingWithoutAScreenLockFailsQuietly` (API 30+: `SavedAdminPassword(KeystoreUnlockKeys(context, "test-lib"), FileByteStore(tempFile)).startSave()` returns null, nothing saved, no crash).
+- [x] **Step 2:** Run the unit test (`--tests "com.deepak.videolibrary.server.KeystoreAliasTest"`) and the instrumented class with `.\gradlew.bat --init-script $INIT :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.deepak.videolibrary.server.UnlockAvailabilityTest"`. Expected: compile FAIL.
+- [x] **Step 3: Implement** per Interfaces and the Global Constraints key parameters. `startSave()` turns the exception from key generation without a screen lock into `null`.
+- [x] **Step 4:** Run both. Expected: PASS (if the Gradle runner hits the UTP listener error, install both APKs and use `adb shell am instrument -w -e class <class> <test package>/androidx.test.runner.AndroidJUnitRunner`, as the last round did).
+- [x] **Step 5: Commit** `"Keystore keys and the phone's own prompt for the admin unlock (Android 11+)"`.
 
 ### Task 5: The unlock on screen
 
@@ -228,11 +257,11 @@
   The dialog: title "Admin password", the note (if any) above a `PasswordPillField`, then per `extra`: a 48 dp checkbox row `REMEMBER_TICK` (unticked at start), or the `SCREEN_LOCK_LINE` text, or nothing; buttons "Unlock" / "Cancel".
   Wiring: `ServerAdminPage.unlocked(action)` = `if (server.gate.isOpen()) run(action) else unlock.ask(then = { run(action) })`; remove `waitingForPassword` and its dialog. Change admin password: after `changePassword` returns `Ok`, `gate.close()` and, if `unlock.isSaved()`, `unlock.keepAfterChange(new)` before zeroing. Admin group (design 0.6): `RowInfo("Fingerprint or PIN unlock", "On"/"Off")`, with the note "Tick the box the next time you type the admin password." while off and possible, or `SCREEN_LOCK_LINE` with no screen lock; while on, `RowDo("Forget the saved password")` (calls `unlock.forget()`, then says "Forgotten. Type the password next time."). No rows when the phone can't (`NEEDS_ANDROID_11`, `UNAVAILABLE`) and nothing is saved. `AttachedSettingsPrompts`: it keeps observing `attached.passwordNeeded`; when true it calls `unlock.ask(then = { scope.launch { attached.sendWaiting() } }, onCancel = { attached.cancelPassword() }, why = "Changing what may be looked up online needs SkyWing Server's admin password.")` instead of showing its own dialog. The Artwork page holds these prompts twice (both its sections), so only the first to see the request may ask. `detachServer`: `forgetKey = { runCatching { deviceKey(libraryId).forget() }; runCatching { running.savedPassword.forget() } }`.
 
-- [ ] **Step 1: Write the failing test** `AdminPasswordDialogTest`: `tickBoxShowsWhenReady` (node with text `REMEMBER_TICK` exists, is off); `screenLockLineInsteadOfTheTickBox` (text `SCREEN_LOCK_LINE` shown, no `REMEMBER_TICK`); `unlockPassesTheTick` (type "x", tick, tap Unlock → callback got `true` and an array equal to "x"); `noteShowsAboveTheField` (`SAVED_NO_LONGER_WORKS`).
-- [ ] **Step 2:** Run the class on the emulator. Expected: compile FAIL.
-- [ ] **Step 3: Implement** the dialog, `rememberAdminUnlock` (`PlatformPhonePrompt(LocalContext.current as Activity)`, scope `rememberCoroutineScope()`), and the wiring above.
-- [ ] **Step 4:** Run the class, then `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug`. Expected: PASS, lint 0 errors. Then once by hand on the emulator with a PIN set (`adb shell locksettings set-pin`), against `SavedAdminPassword` with the real Keystore keys: save with the PIN, read back with the PIN; clear the PIN and see it gone.
-- [ ] **Step 5: Commit** `"Admin actions unlock with fingerprint or PIN; Forget on the Admin card; detach forgets it"`.
+- [x] **Step 1: Write the failing test** `AdminPasswordDialogTest`: `tickBoxShowsWhenReady` (node with text `REMEMBER_TICK` exists, is off); `screenLockLineInsteadOfTheTickBox` (text `SCREEN_LOCK_LINE` shown, no `REMEMBER_TICK`); `unlockPassesTheTick` (type "x", tick, tap Unlock → callback got `true` and an array equal to "x"); `noteShowsAboveTheField` (`SAVED_NO_LONGER_WORKS`).
+- [x] **Step 2:** Run the class on the emulator. Expected: compile FAIL.
+- [x] **Step 3: Implement** the dialog, `rememberAdminUnlock` (`PlatformPhonePrompt(LocalContext.current as Activity)`, scope `rememberCoroutineScope()`), and the wiring above.
+- [x] **Step 4:** Run the class, then `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug`. Expected: PASS, lint 0 errors. Then once by hand on the emulator with a PIN set (`adb shell locksettings set-pin`), against `SavedAdminPassword` with the real Keystore keys: save with the PIN, read back with the PIN; clear the PIN and see it gone.
+- [x] **Step 5: Commit** `"Admin actions unlock with fingerprint or PIN; Forget on the Admin card; detach forgets it"`.
 
 ### Task 6: The setup's choices
 
@@ -268,7 +297,7 @@
       // Saved without a send when the server's row already says the same (and was ever set)
   ```
 
-- [ ] **Step 1: Write the failing tests** in `ArtworkSetupTest`:
+- [x] **Step 1: Write the failing tests** in `ArtworkSetupTest`:
   - `startsFromTheServersValues` (portrait sections hidden while portraits are off).
   - `finishTurnsOnMatchOnlineAndKeepsTheRest` (`ServerArtSettings.toServer(result).matchOnline` true; `disabledProviders`, `stashDbEndpoint`, `videoMode` unchanged).
   - `portraitsTickedTurnOnPortraitConsent` (`enabled`, `adultConsent`, `portraitsOnFolders` true, `portraitsOnVideos` false).
@@ -279,10 +308,10 @@
   - `leaveAsksOnlyAfterChanges` (same choices → false; changed → true; finished → false).
   - `keyStatusTexts` (each branch above).
   In `AttachedSettingsTest` (instrumented): `applySetupSendsOnceAndReturnsSaved` (one save call carrying the choices; `portraitsOnVideos` false in the local prefs), `applySetupNeedsPasswordWhenTheGateIsClosed` (consent change with a closed gate → `SettingsWrite.NeedsPassword`, nothing sent), `applySetupSendsNothingWhenTheServerAlreadyHasIt`.
-- [ ] **Step 2:** Run `--tests "com.deepak.videolibrary.server.ArtworkSetupTest"` and the instrumented class. Expected: compile FAIL.
-- [ ] **Step 3: Implement** per Interfaces. `applySetupChoices` sets on scenes `enabled = true`, `allowedOnlineLookup = true`, `primary`, `videoPosters`, `movieSections`, `portraitSections`; on art the portrait fields as spec 5.3; nothing else.
-- [ ] **Step 4:** Run both. Expected: PASS.
-- [ ] **Step 5: Commit** `"Artwork setup: choices from the server's values, one write at the end"`.
+- [x] **Step 2:** Run `--tests "com.deepak.videolibrary.server.ArtworkSetupTest"` and the instrumented class. Expected: compile FAIL.
+- [x] **Step 3: Implement** per Interfaces. `applySetupChoices` sets on scenes `enabled = true`, `allowedOnlineLookup = true`, `primary`, `videoPosters`, `movieSections`, `portraitSections`; on art the portrait fields as spec 5.3; nothing else.
+- [x] **Step 4:** Run both. Expected: PASS.
+- [x] **Step 5: Commit** `"Artwork setup: choices from the server's values, one write at the end"`.
 
 ### Task 7: The setup page
 
@@ -317,7 +346,7 @@
   - Leaving (Back on step 1, the page's arrow, Back, another page of the list): `leaveNeedsConfirm(...)` ? the question "Leave without saving your choices?" with "The permission and any keys you saved stay." (Leave / Stay) : leave. System Back on steps 2-4 goes to the step before.
   - Step, start choices and choices in `rememberSaveable` (a `Saver` for `SetupChoices`); a typed key is not kept.
 
-- [ ] **Step 1: Write the failing tests.** `ArtworkSetupPageTest` with a fake `SetupActions` and an `AdminUnlockFlow` over a fake gate:
+- [x] **Step 1: Write the failing tests.** `ArtworkSetupPageTest` with a fake `SetupActions` and an `AdminUnlockFlow` over a fake gate:
   - `walksFourStepsAndSavesOnce` (Allow, Next, Next, tick "Virtual folders, portraits", "Save and finish" → `finish` called once with `"virtual" in portraitSections`; "All set" shown).
   - `thePermissionIsSavedBeforeTheKeys` (`allow` called once, before any `testKey`; a `Failed` from it keeps step 1 with its text).
   - `keyIsSavedThenTested` (type a key, "Save and test" → `saveKey` then `testKey`; "Key saved · Works ✓" shown; field empty).
@@ -327,17 +356,17 @@
   - `noAnswerSaysSoAndTriesAgain` (`start` null first, then choices).
   `SettingsPagesTest.theArtworkSetupIsUnderSkyWingServer` (title, parent "Server", found by "set up").
   `SettingsScreenTest`: the page `"Server/Setup"` on a library with no server says so and leads back to SkyWing Server.
-- [ ] **Step 2:** Run the classes. Expected: compile FAIL.
-- [ ] **Step 3: Implement** the page, the route with its guard, the entry points, and `ServerSetup`.
-- [ ] **Step 4:** Run the classes. Expected: PASS.
-- [ ] **Step 5: Commit** `"Guided artwork setup: permission, keys, which service first, where pictures go"`.
+- [x] **Step 2:** Run the classes. Expected: compile FAIL.
+- [x] **Step 3: Implement** the page, the route with its guard, the entry points, and `ServerSetup`.
+- [x] **Step 4:** Run the classes. Expected: PASS.
+- [x] **Step 5: Commit** `"Guided artwork setup: permission, keys, which service first, where pictures go"`.
 
 ### Task 8: Whole check and hand-over
 
 **Files:** `app/build.gradle.kts` (versionName `0.14.0`, unless the theme work already moved it); "What's new" for that version.
 
-- [ ] **Step 1:** `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`. Expected: all unit tests pass (baseline + the new ones), lint 0 errors.
-- [ ] **Step 2:** Full emulator suite `:app:connectedDebugAndroidTest`. Expected: all pass (baseline 304 + the new ones; 17 skipped as before).
-- [ ] **Step 3:** One independent review agent (`ecc:kotlin-reviewer`) over the branch diff, with the spec's section 6 as the security brief. Fix critical and important findings test-first; log minors in the ledger.
+- [x] **Step 1:** `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`. Expected: all unit tests pass (baseline + the new ones), lint 0 errors.
+- [x] **Step 2:** Full emulator suite `:app:connectedDebugAndroidTest`. Expected: all pass (baseline 304 + the new ones; 17 skipped as before).
+- [x] **Step 3:** One independent review agent (`ecc:kotlin-reviewer`) over the branch diff, with the spec's section 6 as the security brief. Fix critical and important findings test-first; log minors in the ledger.
 - [ ] **Step 4:** Push; ask the owner which branch the pull request goes into, then open it (never merge).
 - [ ] **Step 5:** Build the app file (optimised, as the banner's were, with the smoothing engine's files checked): a PC build goes on the tablet, the phone needs the GitHub build. The owner runs spec section 7's device checks 1-7 one at a time. Report compile, unit, emulator and device lines separately; update the hand-over note in the shared notes folder.
