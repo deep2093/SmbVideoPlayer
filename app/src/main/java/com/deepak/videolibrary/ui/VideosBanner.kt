@@ -315,11 +315,14 @@ internal fun VideosBanner(
                             } else Modifier,
                         ),
                     contentPadding = PaddingValues(horizontal = posterInset),
+                    // The next picture is made ready before it slides in, so it does not sharpen under the eye. Poster
+                    // cards already show at both sides.
+                    beyondViewportPageCount = if (poster) 0 else 1,
                     pageSpacing = if (poster) 12.dp else 0.dp,
                     key = { videos[it].relativePath },
                 ) { page ->
                     if (studio == null) {
-                        rememberVideoCover(vm, videos[page], tall = false)?.let { FileImage(it, Modifier.fillMaxSize()) }
+                        rememberVideoCover(vm, videos[page], tall = false)?.let { BannerPicture(vm, it, Modifier.fillMaxSize()) }
                     } else {
                         StudioBannerArt(vm, videos[page], studio, poster, rise, showText) {
                             val distance = (page - pager.currentPage) - pager.currentPageOffsetFraction

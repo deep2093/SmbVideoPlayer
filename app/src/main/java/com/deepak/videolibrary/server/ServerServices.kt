@@ -137,6 +137,21 @@ class ServerServices(
         onChanged = ::artworkChanged,
     )
 
+    /** The Videos banner's large pictures, fetched when the banner shows them (server 0.5.3, D-114). */
+    val largePictures = ServerLargePictures(
+        File(filesDir, "server-art/large"),
+        urlFor = { want ->
+            address()?.takeUnless { closing }
+                ?.let { via -> artworkApi.pictureUrl(want.ownerKind, want.ownerId, want.slot, want.version, via) }
+                ?.let(::largeUrl)
+        },
+        fetch = ::download,
+        widthOf = { file ->
+            android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                .also { android.graphics.BitmapFactory.decodeFile(file.path, it) }.outWidth
+        },
+    )
+
     /** Writes [url]'s picture to [into], at most [PICTURE_BYTES]; false for a refusal or a picture too large. */
     private suspend fun download(url: HttpUrl, into: File): Boolean = withContext(Dispatchers.IO) {
         into.outputStream().use { output -> copyPicture(url, output) }

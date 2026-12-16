@@ -54,6 +54,7 @@ private val JOB_KINDS = linkedMapOf(
     "portrait" to "Portraits",
     "download" to "Picture downloads",
     "folder_scene" to "Folder scene pictures",
+    "large" to "Large pictures",
 )
 
 private val JOB_STATES = linkedMapOf("pending" to "waiting", "running" to "running", "failed" to "failed", "done" to "done")

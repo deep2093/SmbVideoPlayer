@@ -112,7 +112,7 @@ internal fun StudioBannerArt(
         contentAlignment = Alignment.Center,
     ) {
         if (image != null) {
-            FileImage(image, Modifier.fillMaxSize())
+            BannerPicture(vm, image, Modifier.fillMaxSize())
         } else {
             // Keep the user's file in place when artwork generation is disabled.
             val hue = theme.studioColor(video.id.hashCode())
