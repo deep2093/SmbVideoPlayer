@@ -114,8 +114,9 @@ fun VideosScreen(
     val library by vm.namespace.collectAsStateWithLifecycle()
     val banner by rememberBannerSettings(library)
     val bannerShown = banner.on && group == null && matchFolder == null && query.isEmpty() && !searchExpanded
-    // What the loaded videos were asked for: another library or other settings must never show the last one's videos.
-    val bannerSource = library to banner
+    // What the loaded videos were asked for: another library, folders or order must never show the last one's videos.
+    // How the banner looks is no part of it: at another size it keeps its videos, and never goes away for a moment.
+    val bannerSource = Triple(library, banner.folders, banner.order)
     val shuffled = banner.order == BannerOrder.SHUFFLE
     // Shuffle: a new order each time Videos opens (and for other folders or another library), gone through a
     // handful at a time. [0] is the order's seed, [1] the handful it has come to.

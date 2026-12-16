@@ -172,32 +172,6 @@ class SettingsScreenTest {
     }
 
     /**
-     * Runs [body] with no banner choice made. The device's own (its folders, its order) are set aside and put back
-     * whole: with folders chosen the page does not say "None", and a test used to drop a saved order (the owner's
-     * phone, 2026-12-16).
-     */
-    private fun withBannerChoices(body: (android.content.SharedPreferences) -> Unit) {
-        val prefs = InstrumentationRegistry.getInstrumentation().targetContext
-            .getSharedPreferences("videos_banner", android.content.Context.MODE_PRIVATE)
-        val before = HashMap(prefs.all)
-        prefs.edit().clear().commit()
-        try {
-            body(prefs)
-        } finally {
-            prefs.edit().clear().apply {
-                for ((key, value) in before) when (value) {
-                    is Boolean -> putBoolean(key, value)
-                    is String -> putString(key, value)
-                    is Int -> putInt(key, value)
-                    is Long -> putLong(key, value)
-                    is Float -> putFloat(key, value)
-                    is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
-                }
-            }.commit()
-        }
-    }
-
-    /**
      * Owner's report, 2026-12-15: after a scan the Scan page offers "Scan details", and "when hit on that tab its
      * crashed the app". The sheet opens and shows the scan's numbers.
      */

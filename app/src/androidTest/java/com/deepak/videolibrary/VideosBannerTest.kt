@@ -1,12 +1,17 @@
 package com.deepak.videolibrary
 
 import android.app.Application
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -28,10 +33,15 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.settings.SettingsStore
+import com.deepak.videolibrary.ui.BANNER_TAG
+import com.deepak.videolibrary.ui.BannerPrefs
+import com.deepak.videolibrary.ui.BannerSize
 import com.deepak.videolibrary.ui.LibraryViewModel
 import com.deepak.videolibrary.ui.ScreenColors
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import com.deepak.videolibrary.ui.VideosBanner
+import com.deepak.videolibrary.ui.VideosScreen
+import com.deepak.videolibrary.ui.bannerHeight
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -335,17 +345,8 @@ class VideosBannerTest {
      * behind the top bar. With `-e bannerShot true` it also saves pictures by night and by day.
      */
     @Test fun onVideosTheBannerRunsEdgeToEdgeBehindTheTopBar() {
-        val prefs = app.getSharedPreferences("videos_banner", android.content.Context.MODE_PRIVATE)
-        val before = prefs.all.toMap()
-        val library = vm.namespace.value
-        runBlocking {
-            add("Films/A Quiet Morning Before the Long Drive North.mp4", 3).also { paint(it, 0xFF1B2B4D.toInt(), 0xFF7A3B2E.toInt(), 0xCCFFC58A.toInt()) }
-            add("Films/Deep/Night Harbour.mp4", 2).also { paint(it, 0xFF06202B.toInt(), 0xFF0F5E63.toInt(), 0xAA7FE3D8.toInt()) }
-            for (n in 1..8) add("Other/Clip $n.mp4", 10L + n).also { paint(it, 0xFF2A2A33.toInt(), 0xFF56566A.toInt(), 0x66FFFFFF) }
-        }
-        prefs.edit().clear().putBoolean("on", true).putBoolean("text", true).putStringSet("folders:$library", setOf("Films")).commit()
         val day = androidx.compose.runtime.mutableStateOf(false)
-        try {
+        withTheBannerOn {
             rule.setContent {
                 InLook("CINEMA_GLASS", day = day.value) {
                     val look = com.deepak.videolibrary.ui.LocalLibraryTheme.current
@@ -381,18 +382,118 @@ class VideosBannerTest {
                 rule.waitForIdle()
                 shot("videos-day.png")
             }
-        } finally {
-            prefs.edit().clear().commit()
-            prefs.edit().apply {
-                before.forEach { (key, value) ->
-                    @Suppress("UNCHECKED_CAST")
-                    when (value) {
-                        is Boolean -> putBoolean(key, value)
-                        is String -> putString(key, value)
-                        is Set<*> -> putStringSet(key, value as Set<String>)
+        }
+    }
+
+    /** Runs [body] with the banner on, two films in its folder and eight more beside it, all painted samples. */
+    private fun withTheBannerOn(body: () -> Unit) = withBannerChoices { prefs ->
+        runBlocking {
+            add("Films/A Quiet Morning Before the Long Drive North.mp4", 3).also { paint(it, 0xFF1B2B4D.toInt(), 0xFF7A3B2E.toInt(), 0xCCFFC58A.toInt()) }
+            add("Films/Deep/Night Harbour.mp4", 2).also { paint(it, 0xFF06202B.toInt(), 0xFF0F5E63.toInt(), 0xAA7FE3D8.toInt()) }
+            for (n in 1..8) add("Other/Clip $n.mp4", 10L + n).also { paint(it, 0xFF2A2A33.toInt(), 0xFF56566A.toInt(), 0x66FFFFFF) }
+        }
+        prefs.edit().putBoolean("on", true).putBoolean("text", true).putStringSet("folders:${vm.namespace.value}", setOf("Films")).commit()
+        body()
+    }
+
+    private fun waitForTheBanner() {
+        rule.waitUntil(15_000) { rule.onAllNodes(hasTestTag(BANNER_TAG)).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+    }
+
+    /**
+     * Settings > Videos banner > Phone and Tablet banner size (owner, 2026-12-17: "Apply changes immediately without
+     * restarting"): the banner on Videos takes a newly chosen size at once, also with the list scrolled a little.
+     */
+    @Test fun theBannerTakesItsNewSizeAtOnce() = withTheBannerOn {
+        val list = LazyGridState()
+        var screen = 0.dp
+        rule.setContent {
+            InLook("CINEMA_GLASS") {
+                screen = LocalConfiguration.current.screenHeightDp.dp
+                VideosScreen(vm, list, onPlay = { _, _ -> })
+            }
+        }
+        waitForTheBanner()
+        val width = with(rule.density) { rule.onRoot().fetchSemanticsNode().size.width.toDp() }
+        fun tall() = with(rule.density) { rule.onNodeWithTag(BANNER_TAG).fetchSemanticsNode().size.height.toDp() }
+        // What it runs up behind on this screen, from the height it begins with.
+        val above = tall() - bannerHeight(width, screen, bleed = true, rise = 0.dp)
+        fun choose(size: BannerSize) {
+            with(BannerPrefs(app)) { if (width < 600.dp) setPhoneSize(size) else setTabletSize(size) }
+            val wanted = bannerHeight(width, screen, bleed = true, rise = above, size = size)
+            rule.waitUntil("$size is $wanted tall", 5_000) { kotlin.math.abs((tall() - wanted).value) < 1f }
+        }
+        choose(BannerSize.BIGGER)
+        rule.runOnIdle { runBlocking { list.scrollToItem(0, 200) } }
+        choose(BannerSize.XL)
+        choose(BannerSize.STANDARD)
+    }
+
+    /** Turning the device works the height out again: on a tablet XL is 42% of the screen upright and 78% on its side. */
+    @Test fun theBannerFollowsTheScreenWhenItTurns() = withTheBannerOn {
+        BannerPrefs(app).setTabletSize(BannerSize.XL)
+        val upright = DpSize(1056.dp, 1691.dp)
+        val onItsSide = DpSize(1691.dp, 1056.dp)
+        val held = androidx.compose.runtime.mutableStateOf(upright)
+        rule.setContent { OnScreen(held.value) { InLook("CINEMA_GLASS") { VideosScreen(vm, rememberLazyGridState(), onPlay = { _, _ -> }) } } }
+        for ((screen, share) in listOf(upright to 0.42f, onItsSide to 0.78f, upright to 0.42f)) {
+            rule.runOnIdle { held.value = screen }
+            waitForTheBanner()
+            val whole = rule.onNodeWithTag("screen").fetchSemanticsNode().boundsInRoot
+            val banner = rule.onNodeWithTag(BANNER_TAG).fetchSemanticsNode().boundsInRoot
+            assertEquals("$screen: from the very top", whole.top, banner.top, 1f)
+            assertEquals("$screen: edge to edge", whole.width, banner.width, 1f)
+            assertEquals("$screen: its share of the height", share, banner.height / whole.height, 0.003f)
+        }
+    }
+
+    /** [content] on a screen of [size], drawn small enough to fit this one; the tag "screen" is all of it. */
+    @androidx.compose.runtime.Composable
+    private fun OnScreen(size: DpSize, content: @androidx.compose.runtime.Composable () -> Unit) {
+        val device = Configuration(LocalConfiguration.current).apply {
+            screenWidthDp = size.width.value.toInt()
+            screenHeightDp = size.height.value.toInt()
+            smallestScreenWidthDp = minOf(screenWidthDp, screenHeightDp)
+            orientation = if (screenWidthDp > screenHeightDp) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        }
+        DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalConfiguration provides device) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().testTag("screen")) { content() }
+            }
+        }
+    }
+
+    /**
+     * Pictures of the three sizes for the owner's check, only when asked for (`-e bannerShot true`): a phone and a
+     * tablet both ways up, in a dark, a light and a Studio look.
+     */
+    @Test fun picturesOfTheSizesWhenAskedFor() {
+        if (InstrumentationRegistry.getArguments().getString("bannerShot") != "true") return
+        withTheBannerOn {
+            val screens = mapOf("phone" to DpSize(411.dp, 914.dp), "upright" to DpSize(1056.dp, 1691.dp), "side" to DpSize(1691.dp, 1056.dp), "phoneside" to DpSize(914.dp, 411.dp))
+            val looks = listOf(Triple("night", "CINEMA_GLASS", false), Triple("day", "CINEMA_GLASS", true), Triple("studio", "SUGAR_POP", false), Triple("posters", "NIGHTWAVE", false))
+            val screen = androidx.compose.runtime.mutableStateOf("phone")
+            val look = androidx.compose.runtime.mutableStateOf(looks.first())
+            rule.setContent {
+                OnScreen(screens.getValue(screen.value)) {
+                    InLook(look.value.second, day = look.value.third) {
+                        val page = com.deepak.videolibrary.ui.LocalLibraryTheme.current.background
+                        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(page)) {
+                            VideosScreen(vm, rememberLazyGridState(), onPlay = { _, _ -> })
+                        }
                     }
                 }
-            }.commit()
+            }
+            for (name in screens.keys) for (theme in looks) for (size in BannerSize.entries) {
+                with(BannerPrefs(app)) { setPhoneSize(size); setTabletSize(size) }
+                rule.runOnIdle { screen.value = name; look.value = theme }
+                waitForTheBanner()
+                rule.mainClock.advanceTimeBy(700)
+                rule.waitForIdle()
+                val image = rule.onNodeWithTag("screen").captureToImage().asAndroidBitmap()
+                File(app.getExternalFilesDir(null), "size-$name-${theme.first}-${size.name}.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
         }
     }
 }
