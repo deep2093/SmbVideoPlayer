@@ -33,6 +33,7 @@ class AttachedSettingsTest {
     )
     private val firstSave = CompletableDeferred<Unit>()
     @Volatile private var saves = 0
+    private val gate = AdminGate({ ApiResult.Ok(Unit) })
     private val shared = SharedSettings(
         kept = { kept },
         save = { row ->
@@ -41,6 +42,7 @@ class AttachedSettingsTest {
             ApiResult.Ok(ArtworkSettingsReply(row.copy(neverSet = false), ProviderKeysSaved()))
         },
         keep = { kept = it },
+        gate = gate,
     )
 
     @After fun close() {
@@ -53,7 +55,7 @@ class AttachedSettingsTest {
 
     // Final review I5: one tap that changes both settings stores keeps both halves on the server.
     @Test fun oneTapChangingBothStoresKeepsBoth() = runBlocking {
-        val attached = AttachedSettings(art, scenes, shared, { ApiResult.Ok(Unit) }, scope) {}
+        val attached = AttachedSettings(art, scenes, shared, gate, scope) {}
         attached.refresh()
         scenes.update { it.copy(portraitSections = setOf(SceneMetadataSettings.SECTION_VIRTUAL)) }
         art.update { it.copy(collageTiles = 6) }
@@ -68,7 +70,7 @@ class AttachedSettingsTest {
     // M6 (re-graded): a device-only change (Wi-Fi only) sends nothing, so a device that is not the admin sees no error.
     @Test fun aDeviceOnlyChangeSendsNothing() = runBlocking {
         firstSave.complete(Unit)
-        val attached = AttachedSettings(art, scenes, shared, { ApiResult.Ok(Unit) }, scope) {}
+        val attached = AttachedSettings(art, scenes, shared, gate, scope) {}
         attached.refresh()
         art.update { it.copy(wifiOnly = !it.wifiOnly) }
         delay(500)

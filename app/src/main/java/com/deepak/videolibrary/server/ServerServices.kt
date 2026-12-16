@@ -80,6 +80,8 @@ class ServerServices(
     private val background = CoroutineScope(job + Dispatchers.IO)
 
     val session = DeviceSession(OkHttpClient(), deviceKey(libraryId), attachment.profiles, secrets(libraryId, filesDir), Clock.systemUTC())
+    /** The admin unlock, one for every screen that needs it (Build 2). */
+    val gate = AdminGate({ password -> session.admin.unlock(password) })
     val library = LibraryApi(session)
     val userData = UserDataApi(session)
     val streams = ItemStreams(session)
@@ -337,6 +339,7 @@ class ServerServices(
 
     fun close() {
         closing = true
+        gate.close()
         hub.onBackground()
         background.cancel()
     }

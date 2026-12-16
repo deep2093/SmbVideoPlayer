@@ -23,11 +23,12 @@ class SettingsWriteTest {
     private val saved = mutableListOf<SharedRow>()
     private var reply: (SharedRow) -> ApiResult<ArtworkSettingsReply> = { ApiResult.Ok(ArtworkSettingsReply(it.copy(neverSet = false), ProviderKeysSaved())) }
     private var now = 1_000L
+    private val gate = AdminGate({ ApiResult.Ok(Unit) }, { now })
     private val shared = SharedSettings(
         kept = { kept },
         save = { row -> saved += row; reply(row) },
         keep = { kept = it },
-        clock = { now },
+        gate = gate,
     )
     private val device = ArtworkSettings()
     private val scenes = SceneMetadataSettings()
@@ -50,12 +51,12 @@ class SettingsWriteTest {
         val (art, sc) = shared.effective(device, scenes)!!
         assertEquals(SettingsWrite.NeedsPassword, shared.write(art.copy(adultConsent = false), sc))
         assertTrue("nothing is sent before the password", saved.isEmpty())
-        shared.unlocked()
+        gate.unlock("sample".toCharArray())
         assertEquals(SettingsWrite.Saved, shared.write(art.copy(adultConsent = false), sc))
         now += 10 * 60_000
         assertEquals("an unlock lasts under 10 minutes here", SettingsWrite.NeedsPassword, shared.write(art.copy(adultConsent = true), sc))
         reply = { ApiResult.UnlockRequired }
-        shared.unlocked()
+        gate.unlock("sample".toCharArray())
         assertEquals(SettingsWrite.NeedsPassword, shared.write(art.copy(adultConsent = true), sc))
     }
 

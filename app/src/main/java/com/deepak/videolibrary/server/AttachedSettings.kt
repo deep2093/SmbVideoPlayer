@@ -24,7 +24,7 @@ class AttachedSettings(
     private val art: ArtworkPreferences,
     private val scenes: SceneMetadataPreferences,
     val shared: SharedSettings,
-    private val unlock: suspend (CharArray) -> ApiResult<*>,
+    private val gate: AdminGate,
     private val scope: CoroutineScope,
     private val onChanged: () -> Unit,
 ) {
@@ -68,19 +68,19 @@ class AttachedSettings(
 
     /** The admin password for the waiting change; null when it was sent, else the text to show. */
     suspend fun unlockAndSend(password: CharArray): String? {
-        val result = try {
-            unlock(password)
-        } finally {
-            password.fill('\u0000')
-        }
+        val result = gate.unlock(password)
         if (result !is ApiResult.Ok) return adminProblem(result) ?: NEEDS_SERVER
-        shared.unlocked()
+        sendWaiting()
+        return null
+    }
+
+    /** The admin unlock is open, however it was opened: the change that waited for it goes now. */
+    fun sendWaiting() {
         _passwordNeeded.value = false
-        val change = waiting ?: return null
+        val change = waiting ?: return
         waiting = null
         wanted.set(change)
         send()
-        return null
     }
 
     /** The password was not given: the change is dropped and the server's row shows again. */

@@ -21,7 +21,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -137,8 +136,6 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
     var pairCode by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    // The unlock lasts 10 minutes on the server; this device asks again a minute early.
-    var unlockedUntil by remember { mutableLongStateOf(0L) }
     var waitingForPassword by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
     var renaming by remember { mutableStateOf<DeviceInfo?>(null) }
     var changingPassword by remember { mutableStateOf(false) }
@@ -165,13 +162,13 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
 
     /** Says what happened; an expired unlock asks for the password next time. */
     fun report(result: ApiResult<*>, done: String) {
-        if (result is ApiResult.UnlockRequired || (result as? ApiResult.Refused)?.code == "unlock_required") unlockedUntil = 0
+        if (result is ApiResult.UnlockRequired || (result as? ApiResult.Refused)?.code == "unlock_required") server.gate.close()
         message = adminProblem(result) ?: done
     }
 
     /** Runs a ⚠ action at once while unlocked; otherwise asks for the admin password first (D-040). */
     fun unlocked(action: suspend () -> Unit) {
-        if (System.currentTimeMillis() < unlockedUntil) run(action) else waitingForPassword = action
+        if (server.gate.isOpen()) run(action) else waitingForPassword = action
     }
 
     /** The next step starts from the group [where]: its answer shows there, and the last answer goes. */
@@ -385,7 +382,7 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
                         val unlock = admin.unlock(old)
                         if (unlock is ApiResult.Ok) {
                             // A new password ends every unlock.
-                            unlockedUntil = 0
+                            server.gate.close()
                             report(admin.changePassword(old, new), "Admin password changed.")
                         } else {
                             report(unlock, "")
@@ -424,17 +421,8 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
                     val chars = password.toCharArray()
                     close()
                     run {
-                        val result = try {
-                            admin.unlock(chars)
-                        } finally {
-                            chars.fill('\u0000')
-                        }
-                        if (result is ApiResult.Ok) {
-                            unlockedUntil = System.currentTimeMillis() + UNLOCK_MS
-                            action()
-                        } else {
-                            report(result, "")
-                        }
+                        val result = server.gate.unlock(chars)
+                        if (result is ApiResult.Ok) action() else report(result, "")
                     }
                 }) { Text("Unlock") }
             },
@@ -658,7 +646,6 @@ private fun attachFlow(context: Context): AttachFlow {
 }
 
 private const val HOME_PORT = 8097
-private const val UNLOCK_MS = 9 * 60_000L
 
 /** The seek previews choice in short words, in the order of [STILLS_BACKFILL_CHOICES] (nightly, allNow). */
 private val STILLS_SHORT_LABELS = listOf("Nightly", "All now")

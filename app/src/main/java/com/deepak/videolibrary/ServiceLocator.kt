@@ -164,8 +164,9 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
                 kept = { built.savedServerSettings() },
                 save = { row -> built.admin.saveSettings(row).also { if (it is com.skywing.client.connect.ApiResult.Ok) built.keepServerSettings(it.value) } },
                 keep = {},
+                gate = built.gate,
             ),
-            unlock = { password -> built.session.admin.unlock(password) },
+            gate = built.gate,
             scope = settingsScope,
             onChanged = { artwork.settingsChanged() },
         ).also { it.refresh() }

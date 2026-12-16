@@ -25,30 +25,23 @@ fun startUpSwitchesArtworkOn(attached: Boolean, enabled: Boolean): Boolean = !at
 /**
  * The server's one shared artwork settings row while attached (D-107): [kept] is the copy read last, [save] the admin
  * call, [keep] stores its answer. A change of a consent or of the StashDB address needs a fresh unlock (the server
- * checks it too); [unlocked] marks one, which this device trusts for 9 minutes (the server's lasts 10).
+ * checks it too): [gate] says whether there is one.
  */
 class SharedSettings(
     private val kept: () -> ArtworkSettingsReply?,
     private val save: suspend (SharedRow) -> ApiResult<ArtworkSettingsReply>,
     private val keep: (ArtworkSettingsReply) -> Unit,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val gate: AdminGate,
 ) {
-    @Volatile private var unlockedUntil = 0L
-
     /** The app's two settings as the server's row over the device's own; null when no copy is kept. */
     fun effective(device: ArtworkSettings, scenes: SceneMetadataSettings): Pair<ArtworkSettings, SceneMetadataSettings>? =
         kept()?.let { ServerArtSettings.fromServer(it.settings, device, scenes) }
-
-    /** The admin password was just accepted. */
-    fun unlocked() {
-        unlockedUntil = clock() + UNLOCK_MS
-    }
 
     /** Sends [art] and [scenes] as the shared row. */
     suspend fun write(art: ArtworkSettings, scenes: SceneMetadataSettings): SettingsWrite {
         val current = kept()?.settings ?: return SettingsWrite.Failed(NEEDS_SERVER)
         val row = ServerArtSettings.toServer(art, scenes)
-        if (asksPassword(current, row) && clock() >= unlockedUntil) return SettingsWrite.NeedsPassword
+        if (asksPassword(current, row) && !gate.isOpen()) return SettingsWrite.NeedsPassword
         return send(row)
     }
 
@@ -75,14 +68,10 @@ class SharedSettings(
     }
 
     private fun needsPassword(): SettingsWrite {
-        unlockedUntil = 0
+        gate.close()
         return SettingsWrite.NeedsPassword
     }
 
     private fun asksPassword(old: SharedRow, new: SharedRow): Boolean =
         old.adultConsent != new.adultConsent || old.matchOnline != new.matchOnline || old.stashDbEndpoint != new.stashDbEndpoint
-
-    private companion object {
-        const val UNLOCK_MS = 9 * 60_000L
-    }
 }
