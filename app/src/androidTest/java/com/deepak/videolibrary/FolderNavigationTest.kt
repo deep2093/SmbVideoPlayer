@@ -48,6 +48,12 @@ class FolderNavigationTest {
         val vm = ViewModelProvider(owner, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = LibraryViewModel(app,services) as T
         })[LibraryViewModel::class.java]
+        // On a device that has not shown this release's "What's new" yet, that window opens over the page and Back
+        // closes it instead of leaving the section (how this failed on the build server's fresh emulators). The notes
+        // count as read for the test, and what the device had is put back after.
+        val notes = app.getSharedPreferences("whats_new", android.content.Context.MODE_PRIVATE)
+        val notesSeen = notes.getString("seen", null)
+        notes.edit().putString("seen", com.deepak.videolibrary.ui.WhatsNew.RELEASE).commit()
         try {
             rule.setContent { MaterialTheme { AppRoot(vm) } }
             // On Videos its name is there twice: on its tab and as the page's title.
@@ -63,6 +69,7 @@ class FolderNavigationTest {
                 throw AssertionError("Back did not bring Videos back. On screen: " + screenWords(), late)
             }
         } finally {
+            if (notesSeen == null) notes.edit().remove("seen").commit() else notes.edit().putString("seen", notesSeen).commit()
             owner.viewModelStore.clear()
             services.db.close()
         }
@@ -75,12 +82,16 @@ class FolderNavigationTest {
             @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = LibraryViewModel(app,services) as T
         })[LibraryViewModel::class.java]
         val visible = mutableStateOf(true)
+        // The virtual folder this makes is kept with the device's own (they are stored per drive, not per library),
+        // so it is taken away again: every run used to leave one more "Movies" behind.
+        var made: String? = null
         try {
             // "Person000 Test.mp4" has no hyphen and no comma, so its folder is its first two words.
             repeat(80) { i ->
                 services.db.dao().insertVideo(VideoEntity(relativePath="Test/Person%03d Test.mp4".format(i),name="Person%03d Test.mp4".format(i),parentDir="Test",size=1,modified=1,groupKey="x",lastSeenSession=1,addedAt=1))
             }
             val id = vm.createVirtualSet("Movies")!!
+            made = id
             vm.setVirtualSetMembers(id, listOf("Test"), emptyList())
             vm.openVirtualSetId = id
             rule.setContent { if(visible.value) MaterialTheme { AppRoot(vm) } }
@@ -104,6 +115,7 @@ class FolderNavigationTest {
         } finally {
             rule.runOnIdle { visible.value = false }
             rule.waitForIdle()
+            made?.let { vm.deleteVirtualSet(it) }
             owner.viewModelStore.clear()
             services.db.close()
         }
