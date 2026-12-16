@@ -6,6 +6,35 @@ theme changes (ask the owner which one). App-only: no server change, no kit chan
 (`2026-12-14-compact-design-design.md`, which names this as part 2). Task plan:
 `docs/superpowers/plans/2026-12-15-artwork-setup-and-fingerprint-unlock.md`.
 
+## 0. Brought up to date (2026-12-17, before any code)
+
+These points replace what the sections below say where they differ. Reasons are in the plan's ledger.
+
+1. **Settings is a plain list of rows now** (owner, 2026-12-15). The setup is the page `"Server/Setup"` ("Set up
+   artwork"), built from `SettingsGroup`, `RowState`, `RowPick`, `RowInfo`, `RowGo`, `RowDo`, `SwitchRow`, `SkyCheckbox`
+   and `PasswordPillField`. It is opened by a row "Set up artwork" at the top of the Artwork group. After attaching, the
+   Connected row's one button is "Set up artwork" and a row under it says "Later".
+2. **The permission is written in step 1**, by "Allow and continue" (the server's `matchOnline`). The server tests a
+   provider key only once a permission is on (`ProviderGate.keyTest`), so writing it at the end, as 5.3 says, would make
+   every "Save and test" of a first setup fail. Leaving afterwards keeps the permission and the keys; the question says
+   so. Portraits' own permission (`adultConsent`) is still written at the end, when portraits are ticked.
+3. **A server whose settings were never saved** starts the setup from this device's own artwork settings, with the
+   server's permissions and StashDB address: what the server itself takes over at the first artwork sync (D-093). Else a
+   setup right after attaching would put the server's defaults in their place.
+4. **A failed key test shows the server's own sentence** (as the key sheet does): it also covers a service that is down
+   or busy, for which "The service refused this key" would be wrong.
+5. **A refused typed password keeps the dialog open** and says why above the field, everywhere (the artwork pages do so
+   today; the admin page closed it).
+6. **Admin group:** a row "Fingerprint or PIN unlock" with On or Off, and while on a row "Forget the saved password".
+   The rows are absent on a phone that can't do it.
+7. **The manifest needs `USE_BIOMETRIC`** (no question to the owner; the platform prompt refuses to work without it).
+8. **`setUnlockedDeviceRequired` only from Android 15 (API 35).** Before that, unlocking the phone by a weak face unlock
+   left such a key unusable, and the saved password would be wiped for no reason. Every use asks for fingerprint or PIN
+   in any case.
+9. **Leaving the setup by the page's own back arrow, Back, or another page of the list** asks the same question; there
+   is no separate ✕.
+10. **The server queues look-ups as soon as its settings are saved**; its progress is under "Server details" now.
+
 ## 1. Why
 
 The owner attaches SkyWing to their own SkyWing Server on the NAS for artwork. Today the artwork choices are spread

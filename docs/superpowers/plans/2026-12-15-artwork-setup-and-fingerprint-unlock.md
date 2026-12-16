@@ -12,15 +12,16 @@
 
 ## Global Constraints
 
-- **Do not start until the owner says yes.** Task 0 first: ask the owner which branch has the finished theme changes, rebase onto it.
+- Started 2026-12-17 ("start Build 2"), on top of `feature/android-banner-pictures` at `1da71d0c`. The design's section 0 (brought up to date) comes before the rest of the design; this plan already follows it.
 - App-only: no change under `windows/`, the server repo or the kit. minSdk 29, compileSdk 36 stay.
 - **No new dependency.** Use the platform `BiometricPrompt`; fingerprint/PIN unlock only on API 30+ (`Build.VERSION.SDK_INT >= Build.VERSION_CODES.R`). Android 10 keeps typing.
-- Password key: alias `skywing-admin-<libraryId>`, AES-256, GCM, no padding, `setUserAuthenticationRequired(true)`, `setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)`, `setUnlockedDeviceRequired(true)`, StrongBox if available (on any `StrongBoxUnavailableException`, `ProviderException` or `KeyStoreException`, retry once without StrongBox).
+- Password key: alias `skywing-admin-<libraryId>`, AES-256, GCM, no padding, `setUserAuthenticationRequired(true)`, `setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)`, `setUnlockedDeviceRequired(true)` on API 35+ only, StrongBox if available (on any `StrongBoxUnavailableException`, `ProviderException` or `KeyStoreException`, retry once without StrongBox).
 - Check key: alias `skywing-admin-check-<libraryId>`, AES-256 GCM, `setUserAuthenticationRequired(true)`, `setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)`, `setInvalidatedByBiometricEnrollment(true)`; made only when a strong biometric is enrolled.
 - Saved file: `filesDir/server-admin/<libraryId>.bin` through `FileByteStore`; layout `[version 1 = with check key | 2 = PIN only][12-byte IV][ciphertext + 16-byte tag]` of the UTF-8 password.
 - Never log, show or send the password or key text. Logs carry exception class names only (`Log.w(tag, "...: ${e.javaClass.simpleName}")`, as today). Zero every `CharArray`/`ByteArray` that held the password in `finally`.
 - Screen copy is exact as in the spec (sections 5.2-5.4); new fixed texts live in `server/AdminText.kt` as `const val`s.
-- New screens use only the shared settings pieces (`SettingsStaticCard`, `SwitchRow`, `SettingsChoice`, `EqualButtons`, `PillTextField`, `ui/Haptics.kt`) and `MaterialTheme` colours; touch targets at least 48 dp.
+- New screens use only the shared settings pieces (`SettingsRows.kt`: `SettingsGroup`, `RowGo`, `RowDo`, `RowPick`, `RowInfo`, `RowState`; `SwitchRow`, `SkyCheckbox`, `PillTextField`, `PasswordPillField`, `settingsClick`, `settingsActionShape`) and `MaterialTheme` colours; touch targets at least 48 dp. One filled button per group at most.
+- Screen tests live in `app/src/androidTest/java/com/deepak/videolibrary/` (no `ui` folder there).
 - Git: commit per task, no attribution lines, push allowed; never merge; ask before any tag. Never touch the worktree `skywing-app-design`, its branches, or the PC's Y: and Z: drives. No film or folder names, server address or secrets in code, tests, commits or reports.
 - Commands are PowerShell from the worktree root `E:\Projects\Skywing Player\skywing-app-build2`; `$INIT` is your scratchpad copy of `skywing-kit-local.init.gradle.kts` (it reads the kit token from `%USERPROFILE%\.gradle\gradle.properties`; never print it). Instrumented tests need emulator `skywing_test` running.
 - Report compile, unit tests, emulator tests and device checks as separate lines; a check that didn't run is "not run".
@@ -39,15 +40,15 @@
 
 **Files:** none changed.
 
-- [ ] **Step 1:** Ask the owner which branch holds the finished theme changes. `git fetch origin`, then `git rebase origin/<that branch>` on `feature/android-artwork-setup` (only docs differ, so it is clean).
-- [ ] **Step 2:** Copy the init script into your scratchpad as `$INIT`.
-- [ ] **Step 3:** Baseline: `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug`. Expected: BUILD SUCCESSFUL; note the unit test count (470 on the Pixallery branch) and lint errors (0).
+- [x] **Step 1:** `git fetch origin`, then `git rebase origin/feature/android-banner-pictures` on `feature/android-artwork-setup` (done at `1da71d0c`).
+- [x] **Step 2:** Copy the init script into your scratchpad as `$INIT`, and the smoothing engine's five files into `app/src/main/jniLibs/arm64-v8a/`.
+- [x] **Step 3:** Baseline: `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug`. Result: BUILD SUCCESSFUL, 591 unit tests, 0 failed, lint 0 errors (257 warnings). On the emulator the banner branch had 304, 0 failed, 17 skipped.
 
 ### Task 1: One admin gate
 
 **Files:**
 - Create: `app/src/main/java/com/deepak/videolibrary/server/AdminGate.kt`
-- Modify: `server/SharedSettings.kt`, `server/AttachedSettings.kt`, `server/ServerServices.kt`, `ServiceLocator.kt` (lines ~160-170), `ui/ServerSettings.kt` (`ServerAdminPage`)
+- Modify: `server/SharedSettings.kt`, `server/AttachedSettings.kt`, `server/ServerServices.kt`, `ServiceLocator.kt` (`buildServer`), `ui/ServerSettings.kt` (`ServerAdminPage`)
 - Test: `app/src/test/java/com/deepak/videolibrary/server/AdminGateTest.kt`, modify `SettingsWriteTest.kt`, `app/src/androidTest/.../server/AttachedSettingsTest.kt`
 
 **Interfaces:**
@@ -72,7 +73,7 @@
   - `closeShutsAtOnce`.
   In `SettingsWriteTest`, build `SharedSettings` with a gate over a fake `unlockCall`; replace every `shared.unlocked()` with `gate.unlock("pw".toCharArray())` returning `Ok`. Keep all existing assertions.
 - [ ] **Step 2:** Run `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest --tests "com.deepak.videolibrary.server.AdminGateTest" --tests "com.deepak.videolibrary.server.SettingsWriteTest"`. Expected: compile FAIL (`AdminGate` unknown).
-- [ ] **Step 3: Implement.** `AdminGate` as above. `SharedSettings.write` checks `gate.isOpen()`; `needsPassword()` calls `gate.close()`. `AttachedSettings.unlockAndSend(password)` = `gate.unlock` then `sendWaiting()`; `sendWaiting()` holds the existing logic after `shared.unlocked()`. `ServerServices` creates `gate`; `ServiceLocator` passes `built.gate`. `ServerAdminPage`: drop `unlockedUntil`; `unlocked()` uses `server.gate.isOpen()`; `report()` calls `server.gate.close()` on `UnlockRequired`/`unlock_required`; the password dialog calls `server.gate.unlock(chars)`; after a successful `changePassword` call `server.gate.close()`. Remove `UNLOCK_MS` from `ServerSettings.kt` and `SharedSettings`.
+- [ ] **Step 3: Implement.** `AdminGate` as above. `SharedSettings.write` checks `gate.isOpen()`; `needsPassword()` calls `gate.close()`. `AttachedSettings.unlockAndSend(password)` = `gate.unlock` then `sendWaiting()`; `sendWaiting()` holds the existing logic after `shared.unlocked()`. `ServerServices` creates `gate`; `ServiceLocator` passes `built.gate`. `ServerAdminPage`: drop `unlockedUntil`; `unlocked()` uses `server.gate.isOpen()`; `report()` calls `server.gate.close()` on `UnlockRequired`/`unlock_required`; the password dialog calls `server.gate.unlock(chars)`; after a successful `changePassword` call `server.gate.close()`. Remove `UNLOCK_MS` from `ServerSettings.kt` and `SharedSettings`. `ServerServices.close()` closes the gate.
 - [ ] **Step 4:** Run the Step 2 command. Expected: PASS. Then `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin`. Expected: all unit tests pass; androidTest compiles (fix `AttachedSettingsTest`'s constructor call to pass a gate).
 - [ ] **Step 5: Commit** `git commit -m "One admin unlock for the whole app (admin page, artwork pages, setup)"` with the files above.
 
@@ -146,7 +147,8 @@
       private val onMessage: (String) -> Unit,
   ) {
       val typed: StateFlow<TypedAsk?>
-      fun ask(then: () -> Unit, onCancel: () -> Unit = {})   // ignored while an ask is waiting
+      val on: StateFlow<Boolean>                             // a copy is saved now (for the Admin group)
+      fun ask(then: () -> Unit, onCancel: () -> Unit = {}, why: String? = null)   // ignored while an ask is waiting; onCancel whenever then will not run; why = the dialog's line while there is no note
       fun submit(password: CharArray, remember: Boolean)     // from the typed dialog; zeroes password
       fun cancel()                                            // typed dialog Cancel/dismiss → onCancel
       suspend fun keepAfterChange(newPassword: CharArray)    // when saved: re-seal or forget + UNLOCK_OFF_AFTER_CHANGE; does not zero the caller's array
@@ -160,9 +162,8 @@
   const val SCREEN_LOCK_LINE = "To unlock with fingerprint or PIN, set a screen lock on this phone."
   const val UNLOCK_OFF_AFTER_CHANGE = "Fingerprint or PIN unlock is off. Tick the box next time you type the password."
   const val REMEMBER_TICK = "Use fingerprint or PIN next time"
-  fun unlockLine(on: Boolean): String  // "Unlock with fingerprint or PIN: on" / "...: off"
   ```
-  Flow rules (spec 5.2): gate open → `then()`. Saved and `READY` → `startRead()`; `Gone` → typed with `KEYS_CHANGED_NOTE`; `Ready` → `phone.confirm(UNLOCK, cipher)`; `Passed` → `finishRead` → `gate.unlock` on `io` → `Ok`: `then()`; `wrong_password`/`password_not_set`: `forget()`, typed with `SAVED_NO_LONGER_WORKS`; other results: `onMessage(adminProblem(result))`, keep the copy. `Cancelled`/`Failed` → typed (no note). Not saved → typed with extra `TICK_BOX` if `READY`, `SCREEN_LOCK_LINE` if `NO_SCREEN_LOCK`, else `NONE`. `submit`: unlock with a copy; on `Ok` and `remember`: `startSave()` (null → `onMessage(NOT_SAVED_NOTE)`), `phone.confirm(SAVE, …)`, `Passed` → `finishSave`, else `onMessage(NOT_SAVED_NOTE)`; then `then()`. On a refused unlock: `onMessage(adminProblem(result))`, dialog closes (as today). The tick shows only while nothing is saved, so the first save never replaces a working copy.
+  Flow rules (spec 5.2): gate open → `then()`. Saved and `READY` → `startRead()`; `Gone` → typed with `KEYS_CHANGED_NOTE`; `Ready` → `phone.confirm(UNLOCK, cipher)`; `Passed` → `finishRead` → `gate.unlock` on `io` → `Ok`: `then()`; `wrong_password`/`password_not_set`: `forget()`, typed with `SAVED_NO_LONGER_WORKS`; other results: `onMessage(adminProblem(result))`, keep the copy. `Cancelled`/`Failed` → typed (no note). Not saved → typed with extra `TICK_BOX` if `READY`, `SCREEN_LOCK_LINE` if `NO_SCREEN_LOCK`, else `NONE`. `submit`: unlock with a copy; on `Ok` and `remember`: `startSave()` (null → `onMessage(NOT_SAVED_NOTE)`), `phone.confirm(SAVE, …)`, `Passed` → `finishSave`, else `onMessage(NOT_SAVED_NOTE)`; then `then()`. On a refused unlock the dialog stays, with `adminProblem(result)` as its note (design 0.5). An ask that ends without `then` calls `onCancel` (cancelled, or the server out of reach with a saved copy). The tick shows only while nothing is saved, so the first save never replaces a working copy.
 
 - [ ] **Step 1: Write the failing tests** with fakes: `unlockCall` recording every array it got, `SoftwareKeys` + `MemoryStore` from `UnlockFakes.kt`, a scripted `PhonePrompt`, `scope = CoroutineScope(Dispatchers.Unconfined)`, `io = Dispatchers.Unconfined`:
   - `openGateRunsAtOnce` (no prompt, no unlock call).
@@ -173,6 +174,8 @@
   - `changedFingerprintsForgetAndAskToType` (`checkValid = false` → note `KEYS_CHANGED_NOTE`).
   - `typedWithTickSavesAfterThePhoneConfirms`, `cancelledSaveLeavesNothingSaved` (message `NOT_SAVED_NOTE`, `then` still ran, `isSaved()` false).
   - `tickBoxOnlyWhenReadyAndNothingSaved`, `screenLockLineWhenNoLock`, `nothingExtraOnAndroid10`.
+  - `refusedPasswordKeepsTheDialogAndSaysWhy` (note "Wrong password", then the right one runs `then`; with the tick on, nothing was saved by the refused one).
+  - `everyEndWithoutTheActionCallsOnCancel` (typed cancel; saved copy and the server out of reach).
   - `secondAskWhileWaitingIsIgnored` (two `ask` calls before `submit` → one `then`).
   - `keepAfterChangeResealsOrForgets` (Passed → new password reads back; Cancelled → not saved + `UNLOCK_OFF_AFTER_CHANGE`).
   - `passwordArraysAreZeroedOnEveryPath` (every array the fake `unlockCall` received is all `'\u0000'` after each scenario above).
@@ -185,7 +188,7 @@
 
 **Files:**
 - Create: `server/KeystoreUnlockKeys.kt`, `ui/PhoneUnlockPrompt.kt`
-- Modify: `server/ServerServices.kt` (`savedPassword`)
+- Modify: `server/ServerServices.kt` (`savedPassword`), `app/src/main/AndroidManifest.xml` (`android.permission.USE_BIOMETRIC`)
 - Test: `app/src/test/.../server/KeystoreAliasTest.kt`, `app/src/androidTest/.../server/UnlockAvailabilityTest.kt`
 
 **Interfaces:**
@@ -211,30 +214,31 @@
 
 **Files:**
 - Create: `ui/AdminUnlock.kt`
-- Modify: `ui/ServerSettings.kt` (`ServerAdminPage`: `unlocked()`, the password dialog, Change admin password, Admin card line), `ui/AttachedSettingsPrompts.kt`, `ServiceLocator.kt` (`detachServer`: forget the saved copy next to the device key)
-- Test: `app/src/androidTest/.../ui/AdminPasswordDialogTest.kt`; `app/src/test/.../server/DetachOrderTest.kt` (only if the step order it checks changes)
+- Modify: `ui/ServerSettings.kt` (`ServerAdminPage`: `unlocked()`, the password dialog, Change admin password, the Admin group's rows), `ui/SettingsPages.kt` (search), `ui/AttachedSettingsPrompts.kt`, `server/AttachedSettings.kt` (`unlockAndSend` goes), `ServiceLocator.kt` (`detachServer`: forget the saved copy next to the device key)
+- Test: `app/src/androidTest/.../AdminPasswordDialogTest.kt`; `app/src/test/.../server/DetachOrderTest.kt` (only if the step order it checks changes)
 
 **Interfaces:**
 - Consumes: `AdminUnlockFlow`, `TypedAsk`, `TypedExtra`, texts (Task 3); `PlatformPhonePrompt`, `unlockAvailability`, `ServerServices.savedPassword` (Task 4); `ServerServices.gate` (Task 1).
 - Produces:
   ```kotlin
-  @Composable internal fun rememberAdminUnlock(server: ServerServices, onMessage: (String) -> Unit): AdminUnlockFlow   // also renders AdminPasswordDialog while flow.typed != null
+  @Composable internal fun rememberAdminUnlock(server: ServerServices, onMessage: (String) -> Unit): AdminUnlockFlow
+  @Composable internal fun AdminUnlockDialog(flow: AdminUnlockFlow)   // AdminPasswordDialog while flow.typed != null; placed last, so it opens over a sheet
   @Composable internal fun AdminPasswordDialog(ask: TypedAsk, onUnlock: (CharArray, Boolean) -> Unit, onCancel: () -> Unit)
   ```
-  The dialog: title "Admin password", the note (if any) above a `PillTextField` (password), then per `extra`: a 48 dp checkbox row `REMEMBER_TICK` (unticked at start), or the `SCREEN_LOCK_LINE` text, or nothing; buttons "Unlock" / "Cancel".
-  Wiring: `ServerAdminPage.unlocked(action)` = `if (server.gate.isOpen()) run(action) else unlock.ask(then = { run(action) })`; remove `waitingForPassword` and its dialog. Change admin password: after `changePassword` returns `Ok`, `gate.close()` and, if `unlock.isSaved()`, `unlock.keepAfterChange(new)` before zeroing. Admin card (spec 5.4): `Text(unlockLine(unlock.isSaved()))` with a "Forget" `TextButton` when on (calls `unlock.forget()`, then message "Forgotten. Type the password next time."). `AttachedSettingsPrompts`: it keeps observing `attached.passwordNeeded`; when true it calls `unlock.ask(then = { scope.launch { attached.sendWaiting() } }, onCancel = { attached.cancelPassword() })` instead of showing its own dialog. `detachServer`: `forgetKey = { runCatching { deviceKey(libraryId).forget() }; runCatching { running.savedPassword.forget() } }`.
+  The dialog: title "Admin password", the note (if any) above a `PasswordPillField`, then per `extra`: a 48 dp checkbox row `REMEMBER_TICK` (unticked at start), or the `SCREEN_LOCK_LINE` text, or nothing; buttons "Unlock" / "Cancel".
+  Wiring: `ServerAdminPage.unlocked(action)` = `if (server.gate.isOpen()) run(action) else unlock.ask(then = { run(action) })`; remove `waitingForPassword` and its dialog. Change admin password: after `changePassword` returns `Ok`, `gate.close()` and, if `unlock.isSaved()`, `unlock.keepAfterChange(new)` before zeroing. Admin group (design 0.6): `RowInfo("Fingerprint or PIN unlock", "On"/"Off")`, with the note "Tick the box the next time you type the admin password." while off and possible, or `SCREEN_LOCK_LINE` with no screen lock; while on, `RowDo("Forget the saved password")` (calls `unlock.forget()`, then says "Forgotten. Type the password next time."). No rows when the phone can't (`NEEDS_ANDROID_11`, `UNAVAILABLE`) and nothing is saved. `AttachedSettingsPrompts`: it keeps observing `attached.passwordNeeded`; when true it calls `unlock.ask(then = { scope.launch { attached.sendWaiting() } }, onCancel = { attached.cancelPassword() }, why = "Changing what may be looked up online needs SkyWing Server's admin password.")` instead of showing its own dialog. The Artwork page holds these prompts twice (both its sections), so only the first to see the request may ask. `detachServer`: `forgetKey = { runCatching { deviceKey(libraryId).forget() }; runCatching { running.savedPassword.forget() } }`.
 
 - [ ] **Step 1: Write the failing test** `AdminPasswordDialogTest`: `tickBoxShowsWhenReady` (node with text `REMEMBER_TICK` exists, is off); `screenLockLineInsteadOfTheTickBox` (text `SCREEN_LOCK_LINE` shown, no `REMEMBER_TICK`); `unlockPassesTheTick` (type "x", tick, tap Unlock → callback got `true` and an array equal to "x"); `noteShowsAboveTheField` (`SAVED_NO_LONGER_WORKS`).
 - [ ] **Step 2:** Run the class on the emulator. Expected: compile FAIL.
 - [ ] **Step 3: Implement** the dialog, `rememberAdminUnlock` (`PlatformPhonePrompt(LocalContext.current as Activity)`, scope `rememberCoroutineScope()`), and the wiring above.
-- [ ] **Step 4:** Run the class, then `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug`. Expected: PASS, lint 0 errors.
+- [ ] **Step 4:** Run the class, then `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug`. Expected: PASS, lint 0 errors. Then once by hand on the emulator with a PIN set (`adb shell locksettings set-pin`), against `SavedAdminPassword` with the real Keystore keys: save with the PIN, read back with the PIN; clear the PIN and see it gone.
 - [ ] **Step 5: Commit** `"Admin actions unlock with fingerprint or PIN; Forget on the Admin card; detach forgets it"`.
 
 ### Task 6: The setup's choices
 
 **Files:**
 - Create: `server/ArtworkSetup.kt`
-- Modify: `server/AttachedSettings.kt` (`applySetup`), `server/AdminText.kt` (setup texts)
+- Modify: `server/AttachedSettings.kt` (`setupStart`, `applySetup`), `server/SharedSettings.kt` (`setupStart`), `server/AdminText.kt` (setup texts)
 - Test: `app/src/test/.../server/ArtworkSetupTest.kt`; `app/src/androidTest/.../server/AttachedSettingsTest.kt` (add cases)
 
 **Interfaces:**
@@ -249,12 +253,19 @@
   fun setupChoicesFrom(art: ArtworkSettings, scenes: SceneMetadataSettings): SetupChoices   // portraitSections empty unless art.enabled && art.adultConsent && art.portraitsOnFolders
   fun applySetupChoices(art: ArtworkSettings, scenes: SceneMetadataSettings, choices: SetupChoices): Pair<ArtworkSettings, SceneMetadataSettings>   // spec 5.3 "Save and finish"
   fun leaveNeedsConfirm(start: SetupChoices, now: SetupChoices, finished: Boolean): Boolean
+  data class SetupStart(val art: ArtworkSettings, val scenes: SceneMetadataSettings, val choices: SetupChoices)
+  fun setupStart(row: SharedRow, device: ArtworkSettings, scenes: SceneMetadataSettings): SetupStart
+      // row.neverSet → the device's own two settings with the row's consents and StashDB address; choices from the device's own (design 0.3)
+      // else → ServerArtSettings.fromServer(row, device, scenes) and its choices
+  fun allowLookUps(start: SetupStart): Pair<ArtworkSettings, SceneMetadataSettings>   // step 1: scenes enabled and allowedOnlineLookup on, nothing else
   fun keyStatusText(saved: Boolean, test: ApiResult<KeyTestResult>?): String
-      // !saved → "No key yet"; saved, no test → "Key saved"; Ok(ok=true) → "Key saved · Works ✓"; Ok(ok=false) → "The service refused this key";
+      // !saved → "No key yet"; saved, no test → "Key saved"; Ok(ok=true) → "Key saved · Works ✓"; Ok(ok=false) → the server's sentence (design 0.4);
       // Unreachable → "The server didn't answer"; other → adminProblem(test) ?: "Key saved"
+  fun AttachedSettings.setupStart(): SetupStart?   // null while the server's row is not known
   suspend fun AttachedSettings.applySetup(art: ArtworkSettings, scenes: SceneMetadataSettings): SettingsWrite
       // as requestArt + requestScenes together: device-only fields (deviceOnly(...), e.g. portraitsOnVideos) go to the local prefs;
-      // then one shared.write of both halves under the send lock; refresh() on Saved; returns the result
+      // then one shared.write of both halves under the send lock; refresh() on Saved; returns the result;
+      // Saved without a send when the server's row already says the same (and was ever set)
   ```
 
 - [ ] **Step 1: Write the failing tests** in `ArtworkSetupTest`:
@@ -263,9 +274,11 @@
   - `portraitsTickedTurnOnPortraitConsent` (`enabled`, `adultConsent`, `portraitsOnFolders` true, `portraitsOnVideos` false).
   - `noPortraitsLeavesConsentAsItWas` (`portraitsOnFolders` false; `adultConsent` unchanged for both start values).
   - `stepsGoInOrderAndBackLeavesFromTheFirst`, `stepLines`.
+  - `aRowNeverSetStartsFromTheDevicesOwn` (video mode, collage tiles and ticks from the device; consents and StashDB address from the row), `aSetRowStartsFromTheServers`.
+  - `allowTurnsOnOnlyTheLookUps` (`matchOnline` true, every other field of the row unchanged).
   - `leaveAsksOnlyAfterChanges` (same choices → false; changed → true; finished → false).
   - `keyStatusTexts` (each branch above).
-  In `AttachedSettingsTest` (instrumented): `applySetupSendsOnceAndReturnsSaved` (one save call carrying the choices; `portraitsOnVideos` false in the local prefs), `applySetupNeedsPasswordWhenTheGateIsClosed` (consent change with a closed gate → `SettingsWrite.NeedsPassword`, nothing sent).
+  In `AttachedSettingsTest` (instrumented): `applySetupSendsOnceAndReturnsSaved` (one save call carrying the choices; `portraitsOnVideos` false in the local prefs), `applySetupNeedsPasswordWhenTheGateIsClosed` (consent change with a closed gate → `SettingsWrite.NeedsPassword`, nothing sent), `applySetupSendsNothingWhenTheServerAlreadyHasIt`.
 - [ ] **Step 2:** Run `--tests "com.deepak.videolibrary.server.ArtworkSetupTest"` and the instrumented class. Expected: compile FAIL.
 - [ ] **Step 3: Implement** per Interfaces. `applySetupChoices` sets on scenes `enabled = true`, `allowedOnlineLookup = true`, `primary`, `videoPosters`, `movieSections`, `portraitSections`; on art the portrait fields as spec 5.3; nothing else.
 - [ ] **Step 4:** Run both. Expected: PASS.
@@ -274,42 +287,57 @@
 ### Task 7: The setup page
 
 **Files:**
-- Create: `ui/ArtworkSetupPage.kt`
-- Modify: `ui/SettingsScreen.kt` (route `"Connection/SkyWingServer/Setup"`, title "Set up artwork"), `ui/ServerSettings.kt` (attach card's last step: "Set up artwork" + "Later"; "Set up artwork…" button at the top of `ArtworkAdminCard`; `SkyWingServerSettings(onSetup: () -> Unit)`), step 2 key rows (extend `ServerKeyRow` with `testAfterSave: Boolean = false` and a status line, or a small new row; builder's choice per spec 8)
-- Test: `app/src/androidTest/.../ui/ArtworkSetupPageTest.kt`
+- Create: `ui/ArtworkSetupPage.kt`, `server/ServerSetup.kt` (the `ServerServices`-backed `SetupActions`)
+- Modify: `ui/SettingsPages.kt` (page `"Server/Setup"`, "Set up artwork"), `ui/SettingsScreen.kt` (its content, and the leave question on the back arrow, Back and the list), `ui/ServerSettings.kt` (`SkyWingServerSettings(onSetup: () -> Unit)`; after attaching: the Connected row's button "Set up artwork" and a row "Later"; a row "Set up artwork" first in the Artwork group)
+- Test: `app/src/androidTest/.../ArtworkSetupPageTest.kt`; `app/src/test/.../ui/SettingsPagesTest.kt` and `app/src/androidTest/.../SettingsScreenTest.kt` (add cases)
 
 **Interfaces:**
 - Consumes: everything from Tasks 1-6.
 - Produces:
   ```kotlin
-  interface SetupActions {   // the page's only way out; ServerServices-backed in the app, fake in tests
-      fun startChoices(): SetupChoices
-      fun keySaved(provider: String): Boolean
+  interface SetupActions {   // the page's only way out; ServerServices-backed in the app, fake in tests (server package)
+      suspend fun start(): SetupChoices?                  // reads the server's settings again; null = not known and no answer
+      fun keySaved(provider: String): Boolean             // "stashdb" | "tpdb"
+      suspend fun allow(): SettingsWrite                  // step 1's permission
       suspend fun saveKey(provider: String, key: String): ApiResult<*>
       suspend fun testKey(provider: String): ApiResult<KeyTestResult>
       suspend fun finish(choices: SetupChoices): SettingsWrite
   }
-  @Composable internal fun ArtworkSetupPage(actions: SetupActions, unlock: AdminUnlockFlow, gateOpen: () -> Boolean, onLeave: () -> Unit)
+  /** Set by a page that must ask before it is left; [go] runs when leaving is fine. */
+  internal class LeaveGuard { var ask: ((go: () -> Unit) -> Unit)?; fun leave(go: () -> Unit) }
+  @Composable internal fun ArtworkSetupPage(actions: SetupActions, unlock: AdminUnlockFlow, gateOpen: () -> Boolean, guard: LeaveGuard, onLeave: () -> Unit)
   ```
-  Screens and copy exactly as spec 5.3 (sketches and texts). Step 1: "Allow and continue" → `unlock.ask(then = { step = KEYS })`; if the gate is already open it shows "Unlocked ✓" and Next. A refused or cancelled unlock keeps step 1 with the message (for `password_not_set`: "Set the admin password on the NAS first."); the owner can only Close from there, because steps 2 and 4 need the unlock. Step 2: "Save and test" → if `!gateOpen()` ask first, then `saveKey` then `testKey`; status via `keyStatusText`; the ThePornDB note only while that key is missing. Step 4: tick table of three rows × (Movie poster, Portraits) checkboxes with `contentDescription` "<row>, movie poster" / "<row>, portraits"; "Scene posters on videos" `SwitchRow`. "Save and finish" → `finish(choices)`; `NeedsPassword` → `unlock.ask(then = { retry once })`; `Failed(text)` → show text, stay; `Saved` → the "All set" screen with "Done" → `onLeave()`. Close (✕) and Back on step 1 → `leaveNeedsConfirm(...)` ? dialog "Leave without saving your choices?" (Leave / Stay) : `onLeave()`. Step and choices in `rememberSaveable` (a `Saver` for `SetupChoices`).
+  Steps and copy as design 5.3 with section 0. Every step: the line "Step n of 4 · …" with four small marks, then its group, then Back and Next (two equal buttons, 48 dp).
+  - Before the first step: a spinner while `start()` runs; null → `RowState` with `NEEDS_SERVER` and "Try again".
+  - Step 1: "Allow and continue" → `unlock.ask(then = { allow() })`; `Saved` → step 2; `NeedsPassword` → ask once more; `Failed(text)` → the text, stay. A cancelled unlock keeps step 1.
+  - Step 2, a group per service: name and status (`keyStatusText`), a `PasswordPillField`, and one button: "Save and test" while a key is typed (save, then test; the field is emptied), else "Test" (only with a saved key). `UnlockRequired` from a save → `unlock.ask` and once more. The ThePornDB note shows only while that key is missing.
+  - Step 3: `RowPick("People portraits: try first", ["StashDB", "ThePornDB"])` with "If the first has no picture, the other one is asked.", and `RowInfo("Scene pictures and movie posters", "ThePornDB", "StashDB also helps recognise scenes.")`.
+  - Step 4: the tick table, three rows × (Movie poster, Portraits), each tick box 48 dp with `contentDescription` "<row>, movie poster" / "<row>, portraits"; `SwitchRow("Scene posters on videos")`. "Save and finish" → `finish(choices)`; `NeedsPassword` → `unlock.ask(then = { once more })`; `Failed(text)` → the text, stay; `Saved` → "All set".
+  - "All set": `RowState("All set", "SkyWing Server looks for pictures on its own. Progress shows on the SkyWing Server page, under Server details.", ok = true, action = "Done")` → `onLeave()`.
+  - Leaving (Back on step 1, the page's arrow, Back, another page of the list): `leaveNeedsConfirm(...)` ? the question "Leave without saving your choices?" with "The permission and any keys you saved stay." (Leave / Stay) : leave. System Back on steps 2-4 goes to the step before.
+  - Step, start choices and choices in `rememberSaveable` (a `Saver` for `SetupChoices`); a typed key is not kept.
 
-- [ ] **Step 1: Write the failing test** `ArtworkSetupPageTest` with a fake `SetupActions` and an `AdminUnlockFlow` over a fake gate:
-  - `walksFourStepsAndSavesOnce` (Next ×3, tick "Virtual folders, portraits", "Save and finish" → `finish` called once with `"virtual" in portraitSections`; "All set" text shown).
+- [ ] **Step 1: Write the failing tests.** `ArtworkSetupPageTest` with a fake `SetupActions` and an `AdminUnlockFlow` over a fake gate:
+  - `walksFourStepsAndSavesOnce` (Allow, Next, Next, tick "Virtual folders, portraits", "Save and finish" → `finish` called once with `"virtual" in portraitSections`; "All set" shown).
+  - `thePermissionIsSavedBeforeTheKeys` (`allow` called once, before any `testKey`; a `Failed` from it keeps step 1 with its text).
   - `keyIsSavedThenTested` (type a key, "Save and test" → `saveKey` then `testKey`; "Key saved · Works ✓" shown; field empty).
   - `tpdbNoteOnlyWhileItsKeyIsMissing`.
-  - `closeAfterChangesAsksFirst` ("Leave without saving your choices?" shown; "Stay" keeps the page).
+  - `leavingAfterChangesAsksFirst` ("Leave without saving your choices?" shown; "Stay" keeps the page; "Leave" leaves), `leavingWithoutChangesJustLeaves`.
   - `finishAsksAgainWhenTheUnlockRanOut` (`finish` returns `NeedsPassword` first, then `Saved`; the flow re-opens the gate → `finish` called twice, "All set" shown).
-- [ ] **Step 2:** Run the class on the emulator. Expected: compile FAIL.
-- [ ] **Step 3: Implement** the page, the route, the two entry points, and the `ServerServices`-backed `SetupActions`.
-- [ ] **Step 4:** Run the class. Expected: PASS.
+  - `noAnswerSaysSoAndTriesAgain` (`start` null first, then choices).
+  `SettingsPagesTest.theArtworkSetupIsUnderSkyWingServer` (title, parent "Server", found by "set up").
+  `SettingsScreenTest`: the page `"Server/Setup"` on a library with no server says so and leads back to SkyWing Server.
+- [ ] **Step 2:** Run the classes. Expected: compile FAIL.
+- [ ] **Step 3: Implement** the page, the route with its guard, the entry points, and `ServerSetup`.
+- [ ] **Step 4:** Run the classes. Expected: PASS.
 - [ ] **Step 5: Commit** `"Guided artwork setup: permission, keys, which service first, where pictures go"`.
 
 ### Task 8: Whole check and hand-over
 
-**Files:** `app/build.gradle.kts` (versionName `0.14.0`, unless the theme work already moved it); the progress ledger (git-ignored) `.superpowers/sdd/build-2/progress.md` in this worktree.
+**Files:** `app/build.gradle.kts` (versionName `0.14.0`, unless the theme work already moved it); "What's new" for that version.
 
 - [ ] **Step 1:** `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`. Expected: all unit tests pass (baseline + the new ones), lint 0 errors.
-- [ ] **Step 2:** Full emulator suite `:app:connectedDebugAndroidTest`. Expected: all pass (baseline 192 + the new ones; skips as before).
+- [ ] **Step 2:** Full emulator suite `:app:connectedDebugAndroidTest`. Expected: all pass (baseline 304 + the new ones; 17 skipped as before).
 - [ ] **Step 3:** One independent review agent (`ecc:kotlin-reviewer`) over the branch diff, with the spec's section 6 as the security brief. Fix critical and important findings test-first; log minors in the ledger.
-- [ ] **Step 4:** Push; open a PR into the theme branch the owner named (never merge); app CI "Android APK" runs (paid minutes are fine, keep reruns few).
-- [ ] **Step 5:** Install the preview APK on the phone; the owner runs spec section 7's device checks 1-7 one at a time. Report compile, unit, emulator and device lines separately; update the hand-over note in the shared notes folder.
+- [ ] **Step 4:** Push; ask the owner which branch the pull request goes into, then open it (never merge).
+- [ ] **Step 5:** Build the app file (optimised, as the banner's were, with the smoothing engine's files checked): a PC build goes on the tablet, the phone needs the GitHub build. The owner runs spec section 7's device checks 1-7 one at a time. Report compile, unit, emulator and device lines separately; update the hand-over note in the shared notes folder.
