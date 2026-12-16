@@ -3,7 +3,8 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 > Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** planned, not started. It waits for the owner's yes.
+**Status:** built on 2026-12-17, after the owner's "yes look ok can build it" (tasks 1 to 4, and 5 but for the install).
+Left: the owner's OK to install it on the tablet, and the owner's own check there.
 
 **Goal:** Two settings, Phone banner size and Tablet banner size, each Standard, Bigger or XL with a small picture of it,
 in place of the "Bigger banner" switch.
@@ -49,6 +50,28 @@ So on a tablet on its side XL is only 26 dp taller than Bigger: the 78 % limit s
 5. The top left corner of Videos stays empty, as the owner asked on 2026-12-16. The brief's pictures show a "Videos" label
    there; its text does not ask for one.
 
+**Decided while building:**
+
+6. The small pictures are at most 150 dp wide each, and the chosen one has a ring, a lighter fill and a bolder word but no
+   tick, as in the mockup the owner approved.
+7. The banner in them is drawn in the theme's accent. The accent's fill, which the theme tiles use, is nearly clear glass in
+   the glass themes, and the sizes could not be told apart (`ControlPaletteTest` checks every look).
+8. The banner's videos depend on the library, the folders and the order only, no longer on every setting of the page, so a
+   new size never empties it for a moment.
+9. Coming back from Settings you are where you left the banner. Videos is built anew then and the banner arrives after the
+   list, so anyone who had scrolled part of the way over it came back below it, the new size out of sight
+   (`StayAtTopWhenARowArrives`; found by the review).
+
+**Open, for the phone's version:** the 88 dp of bars above are the tests' phone. A real phone's status bar is taller, and
+with the 78 % limit (bars included) XL is then hardly taller than Bigger. Worked out with the app's own rule: 384 x 832 dp
+with 98 dp of bars gives Bigger 639 dp and XL 649 dp; 360 x 780 dp gives 609 dp for both. The rule is the owner's, so it
+stands. If XL should stand out on the phone, raise the limit for phones (84 % gives 671 dp on the first one), after
+measuring the owner's phone. The tablet is not touched by it.
+
+**Left as it is (small):** the small pictures show one fixed phone and one fixed tablet, so on a smaller tablet (800 x 1280
+dp) Bigger and XL are closer together than their pictures; in a narrow split window on a tablet the note says "In use on
+this phone"; at Android's largest letter size (2.0) the name "Standard" is cut on its tile.
+
 **Not in it:** other sizes or a slider, a size for a phone on its side, sharing the choice between devices.
 
 ## Global Constraints
@@ -79,7 +102,7 @@ So on a tablet on its side XL is only 26 dp taller than Bigger: the 78 % limit s
 **Interfaces:** produces `enum class BannerSize(val label: String) { STANDARD("Standard"), BIGGER("Bigger"), XL("XL") }`
 and `internal fun bannerHeight(width: Dp, screenHeight: Dp, bleed: Boolean, rise: Dp, size: BannerSize = BannerSize.STANDARD): Dp`.
 
-- [ ] **Step 1: Write the failing tests.** With `tall(width, height, size, rise = 88)`:
+- [x] **Step 1: Write the failing tests.** With `tall(width, height, size, rise = 88)`:
   - `(411 * 1.08f + 44f) * 1.25f + 88f` for 411 x 914 at XL, and at most 40 dp over Bigger;
   - `860 * 0.78f` for 411 x 860 at XL (Bigger is 664 there);
   - XL equals Bigger for 360 x 640, 700 x 1200 and 845 x 1056;
@@ -88,13 +111,13 @@ and `internal fun bannerHeight(width: Dp, screenHeight: Dp, bleed: Boolean, rise
   - one height, `411 * 0.86f`, for 914 x 411 at all three;
   - Standard <= Bigger <= XL over a grid of widths 320 to 2600 and heights 320 to 1700, with the page and as a card.
   The existing tests keep their numbers; only `large = true` becomes `size = BannerSize.BIGGER`.
-- [ ] **Step 2:** Run `:app:testDebugUnitTest --tests '*BannerSizeTest'`. Expected: it does not compile.
-- [ ] **Step 3: Implement.** Split today's `when` into the plain height and the inset that is added once (`rise` on a phone's
+- [x] **Step 2:** Run `:app:testDebugUnitTest --tests '*BannerSizeTest'`. Expected: it does not compile.
+- [x] **Step 3: Implement.** Split today's `when` into the plain height and the inset that is added once (`rise` on a phone's
   page, else 0), return early for the low screen, then: `BIGGER` = plain x `BANNER_LARGE` + inset; `XL` = the larger of
   Bigger and, upright at 600 dp or wider on the page, `screenHeight * 0.42f`, else the least of plain x 1.25 + inset,
   `screenHeight * 0.78f` and Bigger + 40 dp.
-- [ ] **Step 4:** Run the four test classes. Expected: PASS.
-- [ ] **Step 5: Commit** `"Banner sizes: the heights of Standard, Bigger and XL"`.
+- [x] **Step 4:** Run the four test classes. Expected: PASS.
+- [x] **Step 5: Commit** `"Banner sizes: the heights of Standard, Bigger and XL"`.
 
 ### Task 2: The two choices, and the old switch
 
@@ -105,14 +128,14 @@ tests `VideosBannerModelTest`, `StudioVideosTest`.
 `internal fun bannerSizeOf(saved: String?, wasLarge: Boolean): BannerSize`; `BannerPrefs.setPhoneSize(BannerSize)` and
 `setTabletSize(BannerSize)`, keys `size_phone` and `size_tablet`; `VideosBanner(phoneSize, tabletSize)` in place of `large`.
 
-- [ ] **Step 1: Write the failing tests.** `bannerSizeOf(null, true)` is BIGGER, `(null, false)` STANDARD, `("XL", true)` XL,
+- [x] **Step 1: Write the failing tests.** `bannerSizeOf(null, true)` is BIGGER, `(null, false)` STANDARD, `("XL", true)` XL,
   `("STANDARD", true)` STANDARD, `("HUGE", false)` STANDARD. In `StudioVideosTest`: at XL Nightwave still has room for its
   posters, and the poster is no smaller than at Bigger.
-- [ ] **Step 2:** Run both classes. Expected: they do not compile.
-- [ ] **Step 3: Implement.** `load` reads each size through `bannerSizeOf(prefs.getString(key, null), prefs.getBoolean("large", false))`.
+- [x] **Step 2:** Run both classes. Expected: they do not compile.
+- [x] **Step 3: Implement.** `load` reads each size through `bannerSizeOf(prefs.getString(key, null), prefs.getBoolean("large", false))`.
   In `VideosBanner` the size is `if (wide) tabletSize else phoneSize`.
-- [ ] **Step 4:** Run the whole unit suite. Expected: PASS.
-- [ ] **Step 5: Commit** `"Banner sizes: one choice for phones, one for tablets, taken over from Bigger banner"`.
+- [x] **Step 4:** Run the whole unit suite. Expected: PASS.
+- [x] **Step 5: Commit** `"Banner sizes: one choice for phones, one for tablets, taken over from Bigger banner"`.
 
 ### Task 3: The settings with their small pictures
 
@@ -121,40 +144,41 @@ tests `VideosBannerModelTest`, `StudioVideosTest`.
 
 **Interfaces:** `@Composable internal fun BannerSizeRow(title: String, note: String, phone: Boolean, landscape: Boolean, selected: BannerSize, enabled: Boolean, onSelect: (BannerSize) -> Unit)`.
 
-- [ ] **Step 1: Write the failing test** `theBannerHasASizeForPhonesAndOneForTablets`: with `on` and the old `large` set, both
+- [x] **Step 1: Write the failing test** `theBannerHasASizeForPhonesAndOneForTablets`: with `on` and the old `large` set, both
   rows show Bigger chosen; a tap on XL in the phone row saves `size_phone = XL`, leaves `size_tablet` unset and the tablet
   row on Bigger. "Bigger banner" is gone from the page and from the search; both new rows are found by it.
-- [ ] **Step 2:** Run the class on the emulator. Expected: FAIL, the rows are not there.
-- [ ] **Step 3: Implement.** Three tiles side by side, each one `selectable` with `Role.RadioButton` inside a
+- [x] **Step 2:** Run the class on the emulator. Expected: FAIL, the rows are not there.
+- [x] **Step 3: Implement.** Three tiles side by side, each one `selectable` with `Role.RadioButton` inside a
   `selectableGroup()`, named "Phone banner size, XL"; ring and tick as on the theme tiles (`ThemeSwatchRow`), dimmed while
   the banner is off. Inside: a small screen (411 x 914 dp with 88 dp of bars, or 1056 x 1691 dp, turned when `landscape`),
   the banner as a block of the theme's accent that fades at its foot, its height `bannerHeight` over the screen's height,
   and faint cards below. The group's footer gains "Each device keeps its own sizes. A phone on its side shows the banner as
   before."
-- [ ] **Step 4:** Run the class. Expected: PASS.
-- [ ] **Step 5: Commit** `"Banner sizes: choose them by picture in Settings"`.
+- [x] **Step 4:** Run the class. Expected: PASS.
+- [x] **Step 5: Commit** `"Banner sizes: choose them by picture in Settings"`.
 
 ### Task 4: On screen, both ways up
 
 **Files:** test `androidTest/.../VideosBannerTest.kt`.
 
-- [ ] **Step 1: Write the tests.** `theBannerTakesItsNewSizeAtOnce`: Videos is showing, the size is saved, and the banner's
+- [x] **Step 1: Write the tests.** `theBannerTakesItsNewSizeAtOnce`: Videos is showing, the size is saved, and the banner's
   height becomes that of `bannerHeight` for the window without anything being opened again, also when the list was scrolled
   down. `theBannerFollowsTheScreenWhenItTurns`: the same page with a window of 1056 x 1691 dp, then 1691 x 1056 dp, then
   back: 42 %, 78 % and 42 % of the height, starting at the very top each time.
-- [ ] **Step 2:** Run them, then break `if (wide) tabletSize else phoneSize` once to see both fail. Expected: PASS, FAIL, PASS.
-- [ ] **Step 3: Commit** `"Banner sizes: tests for changing it and for turning the device"`.
+- [x] **Step 2:** Run them, then break `if (wide) tabletSize else phoneSize` once to see both fail. Expected: PASS, FAIL, PASS.
+- [x] **Step 3: Commit** `"Banner sizes: tests for changing it and for turning the device"`.
 
 ### Task 5: The whole check and the app file
 
-- [ ] **Step 1:** `:app:testDebugUnitTest :app:lintDebug`, then the whole `:app:connectedDebugAndroidTest` on the emulator.
+- [x] **Step 1:** `:app:testDebugUnitTest :app:lintDebug`, then the whole `:app:connectedDebugAndroidTest` on the emulator.
   Expected: all pass (before: 581 unit tests; 297 on the emulator, 17 skipped), lint 0 errors.
-- [ ] **Step 2:** Look at it: the emulator at the tablet's size (`wm size 1848x2960`, `wm density 280`) and at a phone's, with
+  Result: 590 unit tests before the review's fix and 591 after it, 0 failed; 304 on the emulator (skywing_test, Android 16, API 36), 0 failed, 17 skipped; lint 0 errors, 257 warnings.
+- [x] **Step 2:** Look at it: the emulator at the tablet's size (`wm size 1848x2960`, `wm density 280`) and at a phone's, with
   the sample videos of `onVideosTheBannerRunsEdgeToEdgeBehindTheTopBar`, all sizes, both ways up, in a dark and a light
   look and in one Studio theme. Then `wm size reset` and `wm density reset`. The pictures go to the owner.
-- [ ] **Step 3:** One independent review (`ecc:kotlin-reviewer`) of the branch since `f510d586`, with the Review Focus above.
+- [x] **Step 3:** One independent review (`ecc:kotlin-reviewer`) of the branch since `f510d586`, with the Review Focus above.
   Important findings are fixed test first.
-- [ ] **Step 4:** Push, and build the APK (optimised, as 1708 and 1709 were, with the smoothing engine's files checked).
+- [x] **Step 4:** Push, and build the APK (optimised, as 1708 and 1709 were, with the smoothing engine's files checked).
 - [ ] **Step 5:** With the owner's OK: install it on the tablet. The owner checks each size upright and on its side, turning the
   tablet, the previews in Settings, and that a film plays smoothly.
 
