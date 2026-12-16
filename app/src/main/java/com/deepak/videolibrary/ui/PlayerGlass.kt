@@ -3,6 +3,7 @@ package com.deepak.videolibrary.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -43,13 +44,46 @@ internal val PLAYER_PANEL_VEIL = Color(0xCC121318)
 internal val PLAYER_CLEAR_VEIL = Color(0x1F080A0E)
 internal val PLAYER_CLEAR_PANEL_VEIL = Color(0x80121318)
 
+/** A dark, high contrast palette for both day and night on a moving picture. */
+internal val LibraryTheme.playbackAccent: Color get() = when (studio) {
+    StudioStyle.LAGOON_GLASS -> Color(0xFF79F0FF)
+    StudioStyle.REDLINE -> Color(0xFFFF8C81)
+    StudioStyle.SUGAR_POP -> Color(0xFFFFDE52)
+    StudioStyle.NIGHTWAVE -> Color(0xFFD4FF46)
+    StudioStyle.FIESTA -> Color(0xFF59F1D6)
+    null -> Color.White
+}
+
+internal val LibraryTheme.playbackPanel: Color get() = when (studio) {
+    StudioStyle.LAGOON_GLASS -> Color(0xFF061A2B)
+    StudioStyle.REDLINE -> Color(0xFF271E1B)
+    StudioStyle.SUGAR_POP -> Color(0xFF311C43)
+    StudioStyle.NIGHTWAVE -> Color(0xFF191522)
+    StudioStyle.FIESTA -> Color(0xFF0C2347)
+    null -> Color(0xFF1A1A1E)
+}
+
 /** The veil on round buttons and pills right now. */
 @Composable
-internal fun playerVeil(): Color = if (LocalLibraryTheme.current.clear) PLAYER_CLEAR_VEIL else PLAYER_GLASS_VEIL
+internal fun playerVeil(): Color {
+    val theme = LocalLibraryTheme.current
+    return when {
+        theme.studio == StudioStyle.LAGOON_GLASS -> theme.playbackPanel.copy(alpha = 0.70f)
+        theme.clear -> PLAYER_CLEAR_VEIL
+        else -> PLAYER_GLASS_VEIL
+    }
+}
 
 /** The veil on menus and panels right now. */
 @Composable
-internal fun playerPanelVeil(): Color = if (LocalLibraryTheme.current.clear) PLAYER_CLEAR_PANEL_VEIL else PLAYER_PANEL_VEIL
+internal fun playerPanelVeil(): Color {
+    val theme = LocalLibraryTheme.current
+    return when {
+        theme.studio == StudioStyle.LAGOON_GLASS -> theme.playbackPanel.copy(alpha = 0.85f)
+        theme.clear -> PLAYER_CLEAR_PANEL_VEIL
+        else -> PLAYER_PANEL_VEIL
+    }
+}
 
 /** The soft light across the glass, top to bottom (the mockup's 168 degree gradient). */
 private val PLAYER_GLASS_LIGHT = Brush.verticalGradient(
@@ -62,7 +96,7 @@ private val PLAYER_GLASS_RIM = Brush.linearGradient(
     0.66f to Color(0x21FFFFFF), 0.9f to Color(0x81FFFFFF), 1f to Color(0xCCFFFFFF),
 )
 
-/** Whether the player's controls are glass in [theme]: only in Cinema Glass, and only while "Glass effect" is on. */
+/** Whether the player's controls are glass in [theme]: in a liquid theme while "Glass effect" is on. */
 internal fun playerGlassOn(theme: LibraryTheme, settings: GlassSettings): Boolean =
     theme.liquid && settings.glassOn && !theme.reduceTransparency
 
@@ -99,8 +133,7 @@ private fun Modifier.playerGlassRim(shape: Shape, inset: Dp): Modifier = drawWit
 }
 
 /**
- * Glass for a round button or a pill over the video: veil, light, rim, and it lights up under the finger. Unchanged
- * unless [playerGlassOn]. [inset]: how far the glass lies inside the bounds (see [InsetShape]).
+ * A round control over the video. Studio themes use a dark button with a themed fill when glass is off. [inset]: how far the glass lies inside the bounds (see [InsetShape]).
  *
  * Touches: the glass is clipped to its shape, and the light under the finger watches touches inside that shape (it
  * never takes one). So give it the same shape and size as the button's own clip, as every caller does: then the same
@@ -109,7 +142,12 @@ private fun Modifier.playerGlassRim(shape: Shape, inset: Dp): Modifier = drawWit
  */
 @Composable
 fun Modifier.playerGlass(shape: Shape, inset: Dp = 0.dp, lit: Boolean = true): Modifier {
-    if (!playerGlassOn()) return this
+    if (!playerGlassOn()) {
+        val theme = LocalLibraryTheme.current
+        if (theme.studio == null) return this
+        val face = if (inset > 0.dp) InsetShape(shape, inset) else shape
+        return background(theme.playbackPanel, face)
+    }
     return this
         // The light under the finger is a wide pool: this keeps it inside the button. It is a real clip and not only
         // a drawn one on purpose: the light then watches touches only on the button's face, so a touch beside the face
@@ -121,26 +159,49 @@ fun Modifier.playerGlass(shape: Shape, inset: Dp = 0.dp, lit: Boolean = true): M
         .playerGlassRim(shape, inset)
 }
 
-/**
- * A menu or panel over the video: filled with [solid] as it always was, or in Cinema Glass a thick dark veil with the
- * glass's light and rim. Nothing is clipped, so what is inside is laid out, scrolled and drawn as before.
- */
+/** Paint only the overlay, leaving the video surface and its colours untouched. */
 @Composable
-fun Modifier.playerGlassPanel(shape: Shape, solid: Color): Modifier =
-    if (!playerGlassOn()) {
-        background(solid, shape)
-    } else {
-        background(playerPanelVeil(), shape).background(PLAYER_GLASS_LIGHT, shape).border(1.dp, PLAYER_GLASS_RIM, shape)
+fun Modifier.playerGlassPanel(shape: Shape, solid: Color): Modifier {
+    val theme = LocalLibraryTheme.current
+    val panel = theme.studio?.let { RoundedCornerShape(it.corners().dp) } ?: shape
+    return when {
+        playerGlassOn() -> studioEnter(Unit).background(playerPanelVeil(), panel)
+            .background(PLAYER_GLASS_LIGHT, panel).border(1.dp, PLAYER_GLASS_RIM, panel)
+        theme.studio != null -> studioEnter(Unit).background(theme.playbackPanel, panel).playerEdge(theme, panel)
+        else -> background(solid, shape)
     }
+}
 
-/** The panel colour of a Material dialog opened from the player: its own, or the glass veil in Cinema Glass. */
+private fun Modifier.playerEdge(theme: LibraryTheme, shape: Shape): Modifier {
+    val print = theme.studio == StudioStyle.REDLINE
+    return border(if (print) 2.dp else 1.dp, theme.playbackAccent.copy(alpha = if (print) 1f else 0.50f), shape)
+}
+
+/** Small, temporary readouts for speed, zoom and frame rate. */
 @Composable
-fun playerDialogColor(): Color = if (playerGlassOn()) playerPanelVeil() else AlertDialogDefaults.containerColor
+internal fun Modifier.playerReadout(fallback: Color, corners: Dp): Modifier {
+    val theme = LocalLibraryTheme.current
+    val style = theme.studio ?: return background(fallback, RoundedCornerShape(corners))
+    val shape = RoundedCornerShape(minOf(style.corners().dp, corners))
+    return background(theme.playbackPanel, shape).playerEdge(theme, shape)
+}
+
+@Composable
+fun playerDialogColor(): Color = when {
+    playerGlassOn() -> playerPanelVeil()
+    LocalLibraryTheme.current.studio != null -> LocalLibraryTheme.current.playbackPanel
+    else -> AlertDialogDefaults.containerColor
+}
 
 /** The rim as a Material button's own border (the locked screen's Unlock button). */
 internal fun playerGlassStroke(): BorderStroke = BorderStroke(1.dp, PLAYER_GLASS_RIM)
 
-/** On such a dialog: the glass's rim round its panel. Nothing in the other themes. */
 @Composable
-fun Modifier.playerDialogRim(): Modifier =
-    if (playerGlassOn()) border(1.dp, PLAYER_GLASS_RIM, AlertDialogDefaults.shape) else this
+fun Modifier.playerDialogRim(): Modifier {
+    val theme = LocalLibraryTheme.current
+    return when {
+        playerGlassOn() -> studioEnter(Unit).border(1.dp, PLAYER_GLASS_RIM, AlertDialogDefaults.shape)
+        theme.studio != null -> studioEnter(Unit).playerEdge(theme, AlertDialogDefaults.shape)
+        else -> this
+    }
+}

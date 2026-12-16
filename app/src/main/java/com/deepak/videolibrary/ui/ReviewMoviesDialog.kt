@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.MaterialTheme
@@ -26,7 +25,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -68,6 +66,7 @@ internal fun ReviewMoviesDialog(vm: LibraryViewModel, onPreviewVideo: (com.deepa
         "Review movie posters",
         "Use this takes that movie's poster. Reject all stops suggesting that folder for good. Play opens a video from the folder, and you come back here.",
         onDismiss,
+        category = ReviewCategory.MOVIE,
     ) {
         if (failed) Text("That poster could not be downloaded. Try again.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (queue.isEmpty()) {
@@ -75,12 +74,12 @@ internal fun ReviewMoviesDialog(vm: LibraryViewModel, onPreviewVideo: (com.deepa
         } else {
             LazyColumn(Modifier.weight(1f, fill = false), state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(queue, key = { it.identity }) { item ->
-                    ReviewCard {
+                    ReviewCard(if (LocalStudioMotion.current) Modifier.animateItem() else Modifier) {
                         // The full path on the drive, so it is clear which folder is being asked about.
                         ReviewCardHeader("Folder: " + item.name, item.identity.removePrefix("original:"), enabled = !busy) { vm.rejectMovie(item.identity) }
                         item.candidates.forEach { movie ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                RemoteThumb(vm, movie.previewUrl, Modifier.size(width = 56.dp, height = 84.dp).clip(RoundedCornerShape(8.dp)))
+                                RemoteThumb(vm, movie.previewUrl, Modifier.size(width = 56.dp, height = 84.dp).reviewPicture(8.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(movie.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(

@@ -96,7 +96,7 @@ private fun LibraryScanGroups(vm: LibraryViewModel) {
             onAction = { if (working) vm.stopScan() else vm.startScan(if (s == null) ScanMode.INITIAL else ScanMode.REFRESH) },
         )
         if (active) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().studioEnter(Unit).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (s != null && s.currentDir.isNotEmpty()) {
                     Text(
@@ -155,15 +155,15 @@ private fun LibraryScanGroups(vm: LibraryViewModel) {
     if (confirmEmpty) {
         AlertDialog(
             onDismissRequest = { confirmEmpty = false },
-            title = { Text("Remove missing library entries?") },
+            title = { SettingsDialogTitle("Remove missing library entries?") },
             text = { Text("This clears the retained index and its video assignments. Files on your drive stay untouched. Export your library first if these files may reappear.") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(onClick = settingsClick {
                     session?.let { vm.confirmEmptyLibrary(it.id) }
                     confirmEmpty = false
                 }) { Text("Remove entries") }
             },
-            dismissButton = { TextButton(onClick = { confirmEmpty = false }) { Text("Keep index") } },
+            dismissButton = { TextButton(onClick = settingsClick { confirmEmpty = false }) { Text("Keep index") } },
         )
     }
 }
@@ -310,10 +310,10 @@ private fun DismissibleThumbnailFailures(vm: LibraryViewModel, failures: List<Vi
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
         items(failures, key = { it.id }) { video ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selected = video }, modifier = Modifier.weight(1f)) {
+                TextButton(onClick = settingsClick { selected = video }, modifier = Modifier.weight(1f)) {
                     Text(video.name, modifier = Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                IconButton(onClick = { vm.dismissThumbnailFailures(listOf(video.relativePath)) }) {
+                IconButton(onClick = settingsClick { vm.dismissThumbnailFailures(listOf(video.relativePath)) }) {
                     Icon(Icons.Filled.Close, contentDescription = "Remove ${video.name} from the failed list")
                 }
             }
@@ -322,7 +322,7 @@ private fun DismissibleThumbnailFailures(vm: LibraryViewModel, failures: List<Vi
     selected?.let { video ->
         AlertDialog(
             onDismissRequest = { selected = null },
-            title = { Text(video.name) },
+            title = { SettingsDialogTitle(video.name) },
             text = {
                 Column {
                     Text(
@@ -333,7 +333,7 @@ private fun DismissibleThumbnailFailures(vm: LibraryViewModel, failures: List<Vi
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(onClick = settingsClick {
                     vm.openFailureFolder(video.relativePath)
                     selected = null
                     onLeave()
@@ -341,15 +341,15 @@ private fun DismissibleThumbnailFailures(vm: LibraryViewModel, failures: List<Vi
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = {
+                    TextButton(onClick = settingsClick {
                         vm.retryThumbnail(video.id)
                         selected = null
                     }) { Text("Retry this file") }
-                    TextButton(onClick = {
+                    TextButton(onClick = settingsClick {
                         vm.dismissThumbnailFailures(listOf(video.relativePath))
                         selected = null
                     }) { Text("Clear") }
-                    TextButton(onClick = { selected = null }) { Text("Close") }
+                    TextButton(onClick = settingsClick { selected = null }) { Text("Close") }
                 }
             },
         )

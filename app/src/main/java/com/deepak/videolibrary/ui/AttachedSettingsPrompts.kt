@@ -36,7 +36,7 @@ internal fun AttachedSettingsPrompts() {
     if (asking) {
         AlertDialog(
             onDismissRequest = { password = ""; problem = null; attached.cancelPassword() },
-            title = { Text("Admin password") },
+            title = { SettingsDialogTitle("Admin password") },
             text = {
                 androidx.compose.foundation.layout.Column {
                     Text("Changing what may be looked up online needs SkyWing Server's admin password.")
@@ -52,7 +52,7 @@ internal fun AttachedSettingsPrompts() {
                 }
             },
             confirmButton = {
-                TextButton(enabled = password.isNotEmpty() && !busy, onClick = {
+                TextButton(enabled = password.isNotEmpty() && !busy, onClick = settingsClick {
                     val chars = password.toCharArray()
                     password = ""
                     busy = true
@@ -62,14 +62,14 @@ internal fun AttachedSettingsPrompts() {
                     }
                 }) { Text("Unlock") }
             },
-            dismissButton = { TextButton(onClick = { password = ""; problem = null; attached.cancelPassword() }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = settingsClick { password = ""; problem = null; attached.cancelPassword() }) { Text("Cancel") } },
         )
     }
     notice?.let { text ->
         AlertDialog(
             onDismissRequest = { attached.closeNotice() },
             text = { Text(text) },
-            confirmButton = { TextButton(onClick = { attached.closeNotice() }) { Text("OK") } },
+            confirmButton = { TextButton(onClick = settingsClick { attached.closeNotice() }) { Text("OK") } },
         )
     }
 }

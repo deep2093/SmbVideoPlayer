@@ -73,7 +73,12 @@ internal data class SwitchPalette(val onTrack: Color, val offTrack: Color, val t
 
 /** [onDark]: the control sits on a panel that is dark in every look (the player's), whatever the theme. */
 internal fun choicePalette(theme: LibraryTheme, onDark: Boolean = false): ChoicePalette =
-    if (onDark || !theme.light) {
+    if (theme.studio != null && !onDark) {
+        ChoicePalette(
+            track = theme.ink.copy(alpha = 0.075f), pill = theme.accent,
+            onPill = studioInk(theme.accent), label = theme.ink,
+        )
+    } else if (onDark || !theme.light) {
         ChoicePalette(track = Color(0x1AFFFFFF), pill = Color(0xFFF4F5F8), onPill = Color(0xFF111216), label = if (onDark) Color.White else theme.ink)
     } else {
         ChoicePalette(track = Color(0x12000000), pill = Color(0xFF17181C), onPill = Color.White, label = theme.ink)
@@ -106,19 +111,22 @@ internal fun SkyChoice(
 ) {
     val palette = choicePalette(LocalLibraryTheme.current, onDark)
     val haptics = rememberHaptics()
+    val style = LocalLibraryTheme.current.studio
+    val animated = style == null || LocalStudioMotion.current
+    val corner = if (style == StudioStyle.REDLINE) 2.dp else 24.dp
     val known = selected in options.indices
     // The pill slides from part to part, but appears in place when a value first arrives, and fades where it was.
     var last by remember { mutableIntStateOf(if (known) selected else -1) }
     SideEffect { if (known) last = selected }
     val position by animateFloatAsState(
         (if (known) selected else maxOf(last, 0)).toFloat(),
-        if (last >= 0) spring(dampingRatio = 0.8f, stiffness = 520f) else snap(),
+        if (animated && last >= 0) spring(dampingRatio = if (style == StudioStyle.FIESTA) 0.65f else 0.8f, stiffness = 520f) else snap(),
         label = "choice pill",
     )
-    val pillAlpha by animateFloatAsState(if (known) 1f else 0f, label = "choice pill shown")
+    val pillAlpha by animateFloatAsState(if (known) 1f else 0f, if (animated) spring() else snap(), label = "choice pill shown")
     Row(
         modifier.fillMaxWidth().alpha(if (enabled) 1f else DISABLED_ALPHA)
-            .clip(RoundedCornerShape(24.dp)).background(palette.track)
+            .clip(RoundedCornerShape(corner)).background(palette.track)
             // Drawn, not composed: the slide costs no recomposition. The pill sits 3dp inside its part.
             .drawBehind {
                 if (options.isEmpty() || pillAlpha == 0f) return@drawBehind
@@ -128,17 +136,17 @@ internal fun SkyChoice(
                 val start = part * position + inset
                 val left = if (layoutDirection == LayoutDirection.Rtl) size.width - start - width else start
                 val height = size.height - 2 * inset
-                drawRoundRect(palette.pill, Offset(left, inset), Size(width, height), CornerRadius(minOf(21.dp.toPx(), height / 2)), alpha = pillAlpha)
+                drawRoundRect(palette.pill, Offset(left, inset), Size(width, height), CornerRadius(minOf(if (style == StudioStyle.REDLINE) 1.dp.toPx() else 21.dp.toPx(), height / 2)), alpha = pillAlpha)
             }
             .selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEachIndexed { index, label ->
             val active = index == selected
-            val color by animateColorAsState(if (active) palette.onPill else palette.label, label = "choice words")
+            val color by animateColorAsState(if (active) palette.onPill else palette.label, if (animated) spring() else snap(), label = "choice words")
             Box(
                 // The whole 48dp part takes the tap, not just the pill inside it.
-                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(corner))
                     .selectable(selected = active, enabled = enabled, role = Role.RadioButton) {
                         if (!active) haptics.tick()
                         onSelect(index)
@@ -160,12 +168,14 @@ internal fun SkyChoice(
 internal fun SkyChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onDark: Boolean = false, onClick: () -> Unit) {
     val palette = choicePalette(LocalLibraryTheme.current, onDark)
     val haptics = rememberHaptics()
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     FilterChip(
+        interactionSource = interaction,
         selected = selected,
         onClick = { if (!selected) haptics.tick(); onClick() },
         label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
-        modifier = modifier,
-        shape = CircleShape,
+        modifier = modifier.studioPress(interaction),
+        shape = if (LocalLibraryTheme.current.studio == StudioStyle.REDLINE) MaterialTheme.shapes.small else CircleShape,
         colors = FilterChipDefaults.filterChipColors(
             containerColor = palette.track, labelColor = palette.label,
             selectedContainerColor = palette.pill, selectedLabelColor = palette.onPill,

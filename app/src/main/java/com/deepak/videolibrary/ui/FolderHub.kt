@@ -45,6 +45,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -113,10 +117,18 @@ internal fun HubTab(
     menuItems: @Composable androidx.compose.foundation.layout.ColumnScope.(dismiss: () -> Unit) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val studio = LocalLibraryTheme.current.studio
+    val feedback = rememberHaptics()
+    val tabSelected = selected
     Box(
         Modifier.fillMaxWidth()
-            .combinedClickable(onClick = hapticClick(onClick), onLongClick = { menu = true }, onLongClickLabel = "Options for $title")
-            .padding(vertical = 14.dp, horizontal = 4.dp),
+            .semantics { role = Role.Tab; this.selected = tabSelected }
+            .combinedClickable(onClick = {
+                if (studio != null && !selected) feedback.tick() else feedback.tap()
+                onClick()
+            }, onLongClick = { menu = true }, onLongClickLabel = "Options for $title")
+            .folderTab(selected)
+            .padding(vertical = if (studio == null) 14.dp else 11.dp, horizontal = if (studio == null) 4.dp else 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         SkyDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { menuItems { menu = false } }
@@ -124,8 +136,12 @@ internal fun HubTab(
             title,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = if (studio == null) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+            color = when {
+                studio != null && selected -> studioInk(folderTabFill())
+                selected -> MaterialTheme.colorScheme.onSurface
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
         )
     }
 }
@@ -178,8 +194,9 @@ internal fun FolderSelectionBar(
 ) {
     PinHeader()
     var confirmRemove by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Stop selecting") }
+    val feedback = rememberHaptics()
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).studioEnter("select").studioPanel(2), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = hapticClick(onClose)) { Icon(Icons.Filled.Close, contentDescription = "Stop selecting") }
         Text("$count selected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1)
         SelectAllToggle(allSelected = total in 1..count, onSelectAll = onSelectAll, onDeselectAll = onClose)
         SelectionActions(onDownload, onHide, onRemove?.let { { confirmRemove = true } })
@@ -191,6 +208,7 @@ internal fun FolderSelectionBar(
             text = { Text("They are taken off this page only. Files on your drive are not touched.") },
             confirmButton = {
                 TextButton(onClick = {
+                    feedback.confirm()
                     confirmRemove = false
                     onRemove()
                 }) { Text(removeLabel) }
@@ -230,7 +248,8 @@ internal fun OnScrollTopRequest(vm: LibraryViewModel, active: Boolean = true, ac
 /** Scrolls a grid to the top on a repeated tap of its section's button. */
 @Composable
 internal fun ScrollTopOnRequest(vm: LibraryViewModel, state: androidx.compose.foundation.lazy.grid.LazyGridState, active: Boolean = true) {
-    OnScrollTopRequest(vm, active) { state.glideToTop() }
+    val glide = LocalLibraryTheme.current.studio == null || LocalStudioMotion.current
+    OnScrollTopRequest(vm, active) { if (glide) state.glideToTop() else state.scrollToItem(0) }
 }
 
 /** From far down, jump most of the way first so the glide to the top stays short and smooth. */
@@ -252,11 +271,19 @@ internal suspend fun androidx.compose.foundation.lazy.LazyListState.glideToTop()
 @Composable
 internal fun SelectAllToggle(allSelected: Boolean, onSelectAll: () -> Unit, onDeselectAll: () -> Unit) {
     val label = if (allSelected) "Unselect all" else "Select all"
-    IconButton(onClick = { if (allSelected) onDeselectAll() else onSelectAll() }) {
+    val feedback = rememberHaptics()
+    val studio = LocalLibraryTheme.current.studio
+    val animate = studio == null || LocalStudioMotion.current
+    IconButton(onClick = {
+        if (studio != null) feedback.toggle(!allSelected)
+        if (allSelected) onDeselectAll() else onSelectAll()
+    }) {
         androidx.compose.animation.AnimatedContent(
             targetState = allSelected,
             transitionSpec = {
-                (androidx.compose.animation.fadeIn(tween(180)) + androidx.compose.animation.scaleIn(tween(220), initialScale = 0.6f)) togetherWith
+                if (!animate) {
+                    androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                } else (androidx.compose.animation.fadeIn(tween(180)) + androidx.compose.animation.scaleIn(tween(220), initialScale = 0.6f)) togetherWith
                     (androidx.compose.animation.fadeOut(tween(120)) + androidx.compose.animation.scaleOut(tween(160), targetScale = 0.6f))
             },
             label = "select_all_toggle",
@@ -289,6 +316,7 @@ object FolderSections {
 @Composable
 internal fun FolderTabsSetting(vm: LibraryViewModel) {
     val shown = vm.folderSections
+    val feedback = rememberHaptics()
     val rows = FolderSections.arranged(shown)
     rows.forEach { section ->
         val on = section in shown
@@ -301,9 +329,11 @@ internal fun FolderTabsSetting(vm: LibraryViewModel) {
             )
             Text(vm.sectionName(section), modifier = Modifier.weight(1f), color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
             IconButton(enabled = on && at > 0, onClick = {
+                feedback.tick()
                 vm.updateFolderSections(shown.toMutableList().apply { add(at - 1, removeAt(at)) })
             }) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move ${vm.sectionName(section)} earlier") }
             IconButton(enabled = on && at in 0 until shown.lastIndex, onClick = {
+                feedback.tick()
                 vm.updateFolderSections(shown.toMutableList().apply { add(at + 1, removeAt(at)) })
             }) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move ${vm.sectionName(section)} later") }
         }

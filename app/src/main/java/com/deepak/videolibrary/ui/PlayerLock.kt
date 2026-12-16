@@ -35,6 +35,8 @@ import kotlinx.coroutines.delay
  */
 @Composable
 internal fun BoxScope.PlayerLockOverlay(hint: Int, onTap: () -> Unit, onUnlock: () -> Unit) {
+    val motion = LocalLibraryTheme.current.studio == null || LocalStudioMotion.current
+    val feedback = rememberStudioHaptics()
     var hintVisible by remember { mutableStateOf(true) }
     LaunchedEffect(hint) {
         hintVisible = true
@@ -52,15 +54,15 @@ internal fun BoxScope.PlayerLockOverlay(hint: Int, onTap: () -> Unit, onUnlock: 
     androidx.compose.animation.AnimatedVisibility(
         visible = hintVisible,
         modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 28.dp),
-        enter = androidx.compose.animation.fadeIn(),
-        exit = androidx.compose.animation.fadeOut(),
+        enter = if (motion) androidx.compose.animation.fadeIn() else androidx.compose.animation.EnterTransition.None,
+        exit = if (motion) androidx.compose.animation.fadeOut() else androidx.compose.animation.ExitTransition.None,
     ) {
         // Cinema Glass: a glass pill, through the button's own colours and border: a thick veil (its word lies on the
         // bare picture) and the rim. Every other theme keeps Material's button. No light under the finger here: the
         // button's face is smaller than its touch area.
         val glass = playerGlassOn()
         FilledTonalButton(
-            onClick = onUnlock,
+            onClick = { feedback?.confirm(); onUnlock() },
             colors = if (glass) {
                 ButtonDefaults.filledTonalButtonColors(containerColor = playerPanelVeil(), contentColor = Color.White)
             } else {

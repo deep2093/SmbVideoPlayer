@@ -96,6 +96,14 @@ fun <T> rememberFolderOrder(listId: String, items: List<T>, key: (T) -> String):
 fun ReorderFoldersDialog(listId: String, entries: List<Pair<String, String>>, onClose: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val order = remember { mutableStateListOf<Pair<String, String>>().also { it.addAll(entries) } }
+    val feedback = rememberHaptics()
+    val studio = LocalLibraryTheme.current.studio != null
+    fun move(from: Int, to: Int) {
+        val moved = FolderOrder.move(order.toList(), from, to)
+        order.clear()
+        order.addAll(moved)
+        feedback.tick()
+    }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Reorder folders") },
@@ -104,16 +112,22 @@ fun ReorderFoldersDialog(listId: String, entries: List<Pair<String, String>>, on
                 Text("Use the arrows to move a folder up or down. Your order stays until you change it.", style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp).padding(top = 8.dp)) {
                     itemsIndexed(order, key = { _, e -> e.first }) { index, entry ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val placement = if (LocalStudioMotion.current) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier
+                        Row(
+                            placement.fillMaxWidth().padding(vertical = if (studio) 4.dp else 0.dp)
+                                .studioPanel(entry.first.hashCode()).padding(start = if (studio) 10.dp else 0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text("${index + 1}", modifier = Modifier.padding(end = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(entry.second, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            IconButton(enabled = index > 0, onClick = { val moved = FolderOrder.move(order.toList(), index, 0); order.clear(); order.addAll(moved) }) {
+                            IconButton(enabled = index > 0, onClick = { move(index, 0) }) {
                                 Icon(Icons.Filled.VerticalAlignTop, contentDescription = "Move to top")
                             }
-                            IconButton(enabled = index > 0, onClick = { val moved = FolderOrder.move(order.toList(), index, index - 1); order.clear(); order.addAll(moved) }) {
+                            IconButton(enabled = index > 0, onClick = { move(index, index - 1) }) {
                                 Icon(Icons.Filled.ArrowUpward, contentDescription = "Move up")
                             }
-                            IconButton(enabled = index < order.lastIndex, onClick = { val moved = FolderOrder.move(order.toList(), index, index + 1); order.clear(); order.addAll(moved) }) {
+                            IconButton(enabled = index < order.lastIndex, onClick = { move(index, index + 1) }) {
                                 Icon(Icons.Filled.ArrowDownward, contentDescription = "Move down")
                             }
                         }
@@ -121,10 +135,10 @@ fun ReorderFoldersDialog(listId: String, entries: List<Pair<String, String>>, on
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { FolderOrder.save(context, listId, order.map { it.first }); onClose() }) { Text("Done") } },
+        confirmButton = { TextButton(onClick = { FolderOrder.save(context, listId, order.map { it.first }); feedback.confirm(); onClose() }) { Text("Done") } },
         dismissButton = {
             Row {
-                TextButton(onClick = { FolderOrder.clear(context, listId); onClose() }) { Text("Reset") }
+                TextButton(onClick = hapticClick { FolderOrder.clear(context, listId); onClose() }) { Text("Reset") }
                 TextButton(onClick = onClose) { Text("Cancel") }
             }
         },
@@ -254,14 +268,18 @@ internal fun rememberFolderReorder(
 ): FolderReorder {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val haptics = appFeedback()
+    val studio = LocalLibraryTheme.current.studio != null
+    val feedback = rememberHaptics()
     val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.toPx() }
     val reorder = remember(gridState) { FolderReorder(gridState, scope, edge) }
     reorder.enabled = enabled && keys.size > 1
     if (reorder.dragging == null) reorder.keys = keys
     reorder.keyOfItem = keyOfItem
     reorder.onPlace = { FolderOrder.save(context, listId, it) }
-    reorder.onTick = { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+    reorder.onTick = {
+        if (studio) feedback.tick() else haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
     return reorder
 }
 
@@ -281,16 +299,24 @@ internal fun androidx.compose.foundation.lazy.grid.LazyGridItemScope.Reorderable
 ) {
     val lifted = reorder != null && reorder.dragging == key
     val shape = MaterialTheme.shapes.medium
+    val studio = LocalLibraryTheme.current.studio != null
+    val motion = LocalStudioMotion.current
+    val placement = if (!studio || motion) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier
+    val lift = if (motion) androidx.compose.animation.core.animateFloatAsState(
+        if (lifted) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = .66f, stiffness = 510f),
+        label = "Folder lift",
+    ) else null
     androidx.compose.foundation.layout.Box(
-        Modifier
-            .animateItem(fadeInSpec = null, fadeOutSpec = null)
+        placement
             .zIndex(if (lifted) 1f else 0f)
             .graphicsLayer {
-                if (lifted) {
-                    scaleX = 1.06f
-                    scaleY = 1.06f
-                    alpha = 0.92f
-                    shadowElevation = 18.dp.toPx()
+                val amount = lift?.value ?: if (lifted) 1f else 0f
+                if (amount > 0f) {
+                    val scale = if (studio && !motion) 1f else 1f + .06f * amount
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 1f - .08f * amount
+                    shadowElevation = 18.dp.toPx() * amount
                     this.shape = shape
                 }
             },

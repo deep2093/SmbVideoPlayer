@@ -177,8 +177,10 @@ private data class LiquidMenuShape(val rect: Rect, val corner: Float) : Shape {
 internal fun LiquidMenuPanel(expanded: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     // 0 is the drop, 1 the open menu. Opening overshoots a little, like the rest of the liquid glass; closing does not.
     val grow = remember { Animatable(0f) }
-    LaunchedEffect(expanded) {
-        if (expanded) grow.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 300f, visibilityThreshold = 0.001f))
+    val motion = LocalLibraryTheme.current.studio == null || LocalStudioMotion.current
+    LaunchedEffect(expanded, motion) {
+        if (!motion) grow.snapTo(if (expanded) 1f else 0f)
+        else if (expanded) grow.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 300f, visibilityThreshold = 0.001f))
         // A menu that was never opened has nothing to fold: every card on a page carries a closed one.
         else if (grow.value != 0f) grow.animateTo(0f, spring(dampingRatio = 1f, stiffness = 400f, visibilityThreshold = 0.005f))
     }

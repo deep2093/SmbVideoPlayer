@@ -90,6 +90,7 @@ fun VideosScreen(
     onBackToFolders: (() -> Unit)? = null,
 ) {
     val videos = vm.videoPages.collectAsLazyPagingItems()
+    val studio = LocalLibraryTheme.current.studio
     val query by vm.query.collectAsStateWithLifecycle()
     val group by vm.groupFilter.collectAsStateWithLifecycle()
     val matchFolder by vm.matchFolderFilter.collectAsStateWithLifecycle()
@@ -194,7 +195,9 @@ fun VideosScreen(
     val pageInk = androidx.compose.material3.LocalContentColor.current
     // (A light look's banner is light at its top, and keeps the page's dark ink.)
     val lightBanner = LocalLibraryTheme.current.light
-    val headerInk by androidx.compose.animation.animateColorAsState(if (overBanner && !lightBanner) androidx.compose.ui.graphics.Color.White else pageInk, label = "top bar ink")
+    val ink = if (overBanner && !lightBanner) Color.White else pageInk
+    val headerInk = if (studio != null && !LocalStudioMotion.current) ink else
+        androidx.compose.animation.animateColorAsState(ink, label = "top bar ink").value
     // The banner's picture is its own shade under the status bar.
     // Asked through the newest of it: the same page shows another list when a folder is opened or left.
     val presenceNow by androidx.compose.runtime.rememberUpdatedState(bannerPresence)
@@ -214,7 +217,10 @@ fun VideosScreen(
         rise = rise,
     ) {
         CollapsingHeader(header, resetKey = page) {
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides headerInk) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides headerInk,
+            LocalHubTitle provides if (studio != null && selectedGroup == null) APP_NAME else LocalHubTitle.current,
+        ) {
         if (vm.selectedPaths.isNotEmpty() && vm.selectionScope == "videos") {
             VideoSelectionHeader(vm, Modifier.padding(top = 8.dp))
         } else if (vm.selectedPaths.isNotEmpty() && vm.selectionScope == CONTINUE_SCOPE) {
@@ -259,9 +265,13 @@ fun VideosScreen(
         }
         }
         val columns = libraryColumns(vm, folders = false)
-        // Grid rows before the first video, so the fast scroller can map a position to a filename.
+        val unfiltered = group == null && matchFolder == null && query.isEmpty()
+        val showContinue = unfiltered && continueWatching.isNotEmpty()
+        val showGridTitle = studio != null && unfiltered && !searchExpanded && vm.selectedPaths.isEmpty() && videos.itemCount > 0
+        // Keep the full-span rows in sync with the grid, including the Studio sort and layout controls.
         val headerRows = (if (bannerVideos.isNotEmpty()) 1 else 0) +
-            (if (group == null && matchFolder == null && query.isEmpty() && continueWatching.isNotEmpty()) 1 else 0) +
+            (if (showContinue) 1 else 0) +
+            (if (showGridTitle) 1 else 0) +
             (if (videos.loadState.refresh is androidx.paging.LoadState.Loading) 1 else 0) +
             (if (videos.loadState.refresh is androidx.paging.LoadState.Error) 1 else 0) +
             (if (count == 0 && videos.loadState.refresh is androidx.paging.LoadState.NotLoading) 1 else 0)
@@ -315,12 +325,12 @@ fun VideosScreen(
                         )
                     }
                 }
-                if (group == null && matchFolder == null && query.isEmpty() && continueWatching.isNotEmpty()) {
+                if (showContinue) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "continue") {
                         Column {
                             Text(stringResource(R.string.ui_continue_watching_8fca30f),
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(vertical = 12.dp),
+                                style = if (studio == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                                modifier = Modifier.padding(vertical = if (studio == null) 12.dp else 8.dp),
                             )
                             androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(continueWatching, key = { it.id }) { video ->
@@ -328,7 +338,7 @@ fun VideosScreen(
                                         video,
                                         onClick = { onPlay(video, listOf(video)) },
                                         vm = vm,
-                                        modifier = Modifier.width(280.dp),
+                                        modifier = Modifier.width(if (studio == null) 280.dp else 168.dp),
                                         onRemoveFromContinue = {
                                             vm.hideContinue(video.relativePath)
                                         },
@@ -337,6 +347,11 @@ fun VideosScreen(
                                 }
                             }
                         }
+                    }
+                }
+                if (showGridTitle) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "studio-title") {
+                        if (studio == StudioStyle.REDLINE) RedlineBrowser(vm) else StudioVideoGridTitle(vm)
                     }
                 }
                 if (videos.loadState.refresh is androidx.paging.LoadState.Loading) {
@@ -488,6 +503,29 @@ internal fun VideosPage(bleed: Boolean, modifier: Modifier = Modifier, rise: Int
     }
 }
 
+/** The same artwork overrides, crops and invalidation keys serve the feature and the grid. */
+@Composable
+internal fun rememberVideoCover(
+    vm: LibraryViewModel,
+    video: VideoEntity,
+    tall: Boolean,
+    insideVirtualGeneratedFolder: Boolean = false,
+): File? {
+    // Custom thumbnail first, then the automatic one; refreshed as soon as a custom thumbnail changes.
+    val customRevision by com.deepak.videolibrary.thumbs.CustomThumbs.revision.collectAsStateWithLifecycle()
+    val artRevision by vm.artworkRevision.collectAsStateWithLifecycle()
+    val metadataRevision by vm.metadataPosterRevision.collectAsStateWithLifecycle()
+    val metadataSettings by vm.metadataSettings.collectAsStateWithLifecycle()
+    val artworkOn = rememberArtworkEnabled(vm)
+    val library by vm.namespace.collectAsStateWithLifecycle()
+    return remember(
+        library, video.id, video.relativePath, video.thumbStatus, video.customGroup, video.groupKey,
+        customRevision, artRevision, artworkOn, metadataRevision, metadataSettings, tall, insideVirtualGeneratedFolder,
+    ) {
+        com.deepak.videolibrary.artwork.ArtworkRepository.forShape(vm.videoArtwork(video, insideVirtualGeneratedFolder), tall)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun VideoCard(
@@ -507,16 +545,10 @@ internal fun VideoCard(
     // list is being selected.
     val selectingHere = vm.selectedPaths.isNotEmpty() && vm.selectionScope == selectionScope
     val context = LocalContext.current
-    // Custom thumbnail first, then the automatic one; refreshed as soon as a custom thumbnail changes.
-    val customRevision by com.deepak.videolibrary.thumbs.CustomThumbs.revision.collectAsStateWithLifecycle()
-    val artRevision by vm.artworkRevision.collectAsStateWithLifecycle()
-    val metadataRevision by vm.metadataPosterRevision.collectAsStateWithLifecycle()
-    val metadataSettings by vm.metadataSettings.collectAsStateWithLifecycle()
-    val artworkOn = rememberArtworkEnabled(vm)
+    val studio = LocalLibraryTheme.current.studio
+    val print = studio == StudioStyle.REDLINE
     val tall = aspect < 1f
-    val thumb: File? = remember(video.id, video.thumbStatus, video.customGroup, video.groupKey, customRevision, artRevision, metadataRevision, metadataSettings, tall, insideVirtualGeneratedFolder) {
-        com.deepak.videolibrary.artwork.ArtworkRepository.forShape(vm.videoArtwork(video, insideVirtualGeneratedFolder), tall)
-    }
+    val thumb = rememberVideoCover(vm, video, tall, insideVirtualGeneratedFolder)
     var pickThumbnail by remember(video.relativePath) { mutableStateOf(false) }
     var changeCover by remember(video.relativePath) { mutableStateOf(false) }
     val namespace by vm.namespace.collectAsStateWithLifecycle()
@@ -531,18 +563,24 @@ internal fun VideoCard(
             ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.thumbs.VideoDurations.get(context, video) }
     }
     val totalMs = progress?.durationMs?.takeIf { it > 0L } ?: probedDuration ?: 0L
+    val haptics = rememberHaptics()
+    val compactResume = studio != null && onRemoveFromContinue != null
+    val resumeLabel = if (compactResume && totalMs > watchedMs && watchedMs > 0L) {
+        DateUtils.formatElapsedTime((totalMs - watchedMs) / 1_000) + " left"
+    } else null
     val artwork: @Composable () -> Unit = {
         Box(
             if (listMode) {
-                Modifier.width(128.dp).height(if (tall) 170.dp else 80.dp)
+                if (print) Modifier.width(if (tall) 88.dp else 110.dp).aspectRatio(aspect)
+                else Modifier.width(128.dp).height(if (tall) 170.dp else 80.dp)
             } else {
                 Modifier.fillMaxWidth().aspectRatio(aspect)
             },
         ) {
-            FileImage(thumb, Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)))
+            FileImage(thumb, Modifier.fillMaxSize().clip(RoundedCornerShape(if (print) 0.dp else 14.dp)))
             if (totalMs > 0L) {
                 Text(
-                    DateUtils.formatElapsedTime(totalMs / 1_000),
+                    resumeLabel ?: DateUtils.formatElapsedTime(totalMs / 1_000),
                     color = androidx.compose.ui.graphics.Color.White,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier
@@ -556,10 +594,13 @@ internal fun VideoCard(
                 )
             }
             if (onRemoveFromContinue != null && !selectingHere) {
+                val button = if (compactResume) LocalLibraryTheme.current.studioColor(if (studio == StudioStyle.SUGAR_POP) 4 else 0) else Color.White
                 androidx.compose.material3.FilledIconButton(
-                    onClick = onClick,
+                    onClick = { if (compactResume) haptics.tap(); onClick() },
                     modifier = Modifier.align(androidx.compose.ui.Alignment.Center).width(48.dp).height(48.dp),
-                    colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black),
+                    colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                        containerColor = button, contentColor = if (compactResume) studioInk(button) else Color.Black,
+                    ),
                 ) { Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, "Resume ${video.name}") }
             }
             if (totalMs > 0L && watchedMs > 0L) {
@@ -598,23 +639,28 @@ internal fun VideoCard(
             }
         }
     }
-    val haptics = rememberHaptics()
+    val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(modifier) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = {
-                haptics.tap()
-                if (selectingHere) vm.toggleSelected(video.relativePath, selectionScope) else onClick()
-            }, onLongClick = {
-                // Holding a video opens its menu, the same as folders (Select is in the menu). While selecting,
-                // holding ticks it like a tap.
-                if (selectingHere) {
-                    vm.toggleSelected(video.relativePath, selectionScope)
-                } else {
-                    menuOpen = true
-                }
-            }, onLongClickLabel = "Options for ${video.name}"),
+            Modifier.fillMaxWidth()
+                .then(if (studio != null) Modifier.studioPress(touch) else Modifier)
+                .then(if (studio == null) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier.studioPanel(video.id.hashCode().and(3)))
+                .combinedClickable(
+                    interactionSource = touch,
+                    indication = androidx.compose.foundation.LocalIndication.current,
+                    onClick = {
+                        haptics.tap()
+                        if (selectingHere) vm.toggleSelected(video.relativePath, selectionScope) else onClick()
+                    },
+                    onLongClick = {
+                        if (selectingHere) vm.toggleSelected(video.relativePath, selectionScope) else menuOpen = true
+                    },
+                    onLongClickLabel = "Options for ${video.name}",
+                ),
         ) {
-            if (listMode) {
+            if (print && listMode && !selectingHere) {
+                RedlineListing(video, totalMs, watchedMs, artwork)
+            } else if (listMode) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     artwork()
                     Box(Modifier.weight(1f)) { caption() }

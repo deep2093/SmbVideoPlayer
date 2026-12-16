@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Icon
@@ -31,6 +32,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -147,6 +149,11 @@ fun Modifier.glassChrome(shape: Shape, hazeState: HazeState?, elevation: Dp = 16
     val theme = LocalLibraryTheme.current
     val settings = LocalGlassSettings.current
     val glassOn = settings.glassOn && !theme.reduceTransparency
+    // Redline's paper bars use a hard edge instead of a reflection.
+    if (theme.studio == StudioStyle.REDLINE) {
+        val paper = RoundedCornerShape(2.dp)
+        return clip(paper).background(theme.menu).border(2.dp, theme.ink, paper)
+    }
     val blur = glassOn && hazeState != null
     val lens = LocalLensGlass.current
     val lensActive = lens != null && settings.lensOn && glassOn
@@ -196,6 +203,18 @@ fun Modifier.glassChrome(shape: Shape, hazeState: HazeState?, elevation: Dp = 16
 @Composable
 fun Modifier.glassPanel(shape: Shape): Modifier {
     val theme = LocalLibraryTheme.current
+    if (theme.studio != null && !theme.liquid) {
+        // Preserve the caller's shape for circular items, cards, and nested controls.
+        val paper = theme.studio == StudioStyle.REDLINE
+        val face = if (paper) RoundedCornerShape(2.dp) else shape
+        val fill = when {
+            theme.reduceTransparency || !LocalGlassSettings.current.glassOn -> theme.menu
+            paper -> theme.card
+            else -> lerp(theme.card, theme.studioColor(0), 0.055f)
+        }
+        val edge = if (paper) theme.ink else theme.accent.copy(alpha = 0.25f)
+        return clip(face).background(fill).border(if (paper) 2.dp else 1.dp, edge, face)
+    }
     val film = theme.panelFill
     return if (film != null && LocalGlassSettings.current.glassOn && !theme.reduceTransparency) {
         this.clip(shape).background(film).then(if (theme.clear) Modifier.glassGloss(shape) else Modifier.glassDepth()).glassRim(shape)
@@ -399,15 +418,25 @@ half4 main(float2 fragCoord) {
 /** Dark colours for the player, whatever the app theme; same type and shapes as the rest of the app. */
 @Composable
 fun PlayerDarkColors(content: @Composable () -> Unit) {
+    val theme = LocalLibraryTheme.current
+    val palette = androidx.compose.material3.darkColorScheme(
+        primary = Color.White, onPrimary = Color.Black,
+        secondary = Color.White, onSecondary = Color.Black,
+        tertiary = Color.White, onTertiary = Color.Black,
+        background = Color.Black, onBackground = Color.White,
+        surface = Color(0xFF1A1A1E), onSurface = Color.White,
+        surfaceVariant = Color(0xFF2A2A30), onSurfaceVariant = Color(0xD9FFFFFF),
+        surfaceContainerHigh = Color(0xFF26262C), outline = Color(0x99FFFFFF), outlineVariant = Color(0x4DFFFFFF),
+    )
+    val accent = theme.playbackAccent
+    val panel = theme.playbackPanel
     androidx.compose.material3.MaterialTheme(
-        colorScheme = androidx.compose.material3.darkColorScheme(
-            primary = Color.White, onPrimary = Color.Black,
-            secondary = Color.White, onSecondary = Color.Black,
-            tertiary = Color.White, onTertiary = Color.Black,
-            background = Color.Black, onBackground = Color.White,
-            surface = Color(0xFF1A1A1E), onSurface = Color.White,
-            surfaceVariant = Color(0xFF2A2A30), onSurfaceVariant = Color(0xD9FFFFFF),
-            surfaceContainerHigh = Color(0xFF26262C), outline = Color(0x99FFFFFF), outlineVariant = Color(0x4DFFFFFF),
+        colorScheme = if (theme.studio == null) palette else palette.copy(
+            primary = accent, onPrimary = studioInk(accent), surfaceTint = accent,
+            tertiary = accent, onTertiary = studioInk(accent),
+            secondaryContainer = panel, onSecondaryContainer = accent,
+            surface = panel, surfaceVariant = lerp(panel, Color.White, 0.10f),
+            surfaceContainerHigh = panel, surfaceContainer = panel,
         ),
         typography = androidx.compose.material3.MaterialTheme.typography,
         shapes = androidx.compose.material3.MaterialTheme.shapes,

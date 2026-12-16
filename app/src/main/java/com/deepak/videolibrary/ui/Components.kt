@@ -88,6 +88,7 @@ fun PillTextField(
     focusRequester: FocusRequester? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val fieldShape = if (LocalLibraryTheme.current.studio == StudioStyle.REDLINE) MaterialTheme.shapes.small else CircleShape
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = value,
@@ -95,8 +96,8 @@ fun PillTextField(
         modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused }
-            .background(colors.surface, CircleShape)
-            .themedOutline(CircleShape, emphasised = focused)
+            .background(colors.surface, fieldShape)
+            .themedOutline(fieldShape, emphasised = focused)
             .semantics { contentDescription = label },
         enabled = enabled,
         singleLine = singleLine,
@@ -183,6 +184,9 @@ fun SearchableTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val hubTitle = LocalHubTitle.current
+    val design = LocalLibraryTheme.current.studio
+    val quiet = design != null && !LocalStudioMotion.current
+    val haptics = rememberHaptics()
     val topBarEnd = LocalTopBarEnd.current
     // The field in place of the title, with a back arrow that closes it.
     val searchRow: @Composable () -> Unit = {
@@ -190,6 +194,7 @@ fun SearchableTopBar(
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = {
+                if (design != null) haptics.tap()
                 onQueryChange("")
                 onSearchingChange(false)
             }) { Icon(Icons.Filled.ArrowBack, contentDescription = "Close search") }
@@ -216,6 +221,18 @@ fun SearchableTopBar(
     // [wide]: the title takes all the room there is, pushing the buttons to the far end; else only what it needs.
     val titlePart: @Composable RowScope.(Boolean) -> Unit = { wide ->
         navigation?.invoke()
+        if (design == StudioStyle.REDLINE && (hubTitle ?: title).equals(APP_NAME, ignoreCase = true)) {
+            Text(
+                androidx.compose.ui.text.buildAnnotatedString {
+                    append("SKY ")
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = LocalLibraryTheme.current.accent))
+                    append("WING")
+                    pop()
+                },
+                modifier = Modifier.weight(1f, fill = wide).semantics { contentDescription = APP_NAME },
+                style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        } else {
         if (hubTitle != null) AppIconMark(modifier = Modifier.padding(end = 10.dp))
         Text(
             hubTitle ?: title,
@@ -224,9 +241,10 @@ fun SearchableTopBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = wide),
         )
+        }
     }
     val buttonsPart: @Composable RowScope.() -> Unit = {
-        IconButton(onClick = { onSearchingChange(true) }) { Icon(Icons.Filled.Search, contentDescription = "Search") }
+        IconButton(onClick = { if (design != null) haptics.tap(); onSearchingChange(true) }) { Icon(Icons.Filled.Search, contentDescription = "Search") }
         AdaptiveToolbarActions {
             actions()
             topBarEnd()
@@ -234,7 +252,8 @@ fun SearchableTopBar(
     }
     val turn: AnimatedContentTransitionScope<Boolean>.() -> ContentTransform = {
         val direction = if (targetState) 1 else -1
-        (fadeIn(tween(200)) + slideInHorizontally(tween(240)) { direction * it / 8 }) togetherWith
+        if (quiet) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+        else (fadeIn(tween(200)) + slideInHorizontally(tween(240)) { direction * it / 8 }) togetherWith
             (fadeOut(tween(120)) + slideOutHorizontally(tween(240)) { -direction * it / 8 })
     }
     // On the tab line (see TopLine.kt): the title before the tabs, the buttons after them; the search field takes
@@ -368,6 +387,7 @@ fun BreadcrumbBar(
 @Composable
 fun FolderTransition(path: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val layers = arrayOf(androidx.compose.ui.graphics.rememberGraphicsLayer(), androidx.compose.ui.graphics.rememberGraphicsLayer())
+    val quiet = LocalLibraryTheme.current.studio != null && !LocalStudioMotion.current
     val first = remember { booleanArrayOf(true) }
     val lastDepth = remember { intArrayOf(pathDepth(path)) }
     var active by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -388,7 +408,8 @@ fun FolderTransition(path: String, modifier: Modifier = Modifier, content: @Comp
         }
         path
     }
-    LaunchedEffect(path) {
+    LaunchedEffect(path, quiet) {
+        if (quiet) progress = 1f
         if (progress < 1f) {
             androidx.compose.animation.core.animate(
                 initialValue = progress,

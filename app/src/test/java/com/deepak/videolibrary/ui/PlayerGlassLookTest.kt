@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Cinema Glass in the player (owner, 2026-12-15): only that theme gets glass controls, and only with the glass effect
+ * Glass controls appear in the liquid themes with the glass effect
  * on. The glass has no blur behind it (the video picture is never blurred), so its veils alone must keep white symbols
  * and words readable, even over a white picture.
  */
@@ -18,9 +18,20 @@ class PlayerGlassLookTest {
     private val glassOff = GlassSettings(glassOn = false)
     private val cinema = themeFamilies.first { it.key == "CINEMA_GLASS" }
 
-    @Test fun onlyCinemaGlassAndCinemaDropletHaveAGlassPlayer() {
+    @Test fun onlyCinemaGlassCinemaDropletAndLagoonHaveGlassPlayers() {
         val glass = libraryThemes.filter { playerGlassOn(it, glassOn) }.map { it.id }.toSet()
-        assertEquals(setOf(cinema.day.id, cinema.night.id, "CINEMA_DROPLET_DAY", "CINEMA_DROPLET_NIGHT"), glass)
+        assertEquals(setOf(cinema.day.id, cinema.night.id, "CINEMA_DROPLET_DAY", "CINEMA_DROPLET_NIGHT",
+            "LAGOON_GLASS_DAY", "LAGOON_GLASS_NIGHT"), glass)
+    }
+
+    @Test fun studioPlayerColorsKeepTextAndControlsReadableInEveryTheme() {
+        val looks = libraryThemes.filter { it.studio != null }
+        assertEquals(StudioStyle.entries.size * 2, looks.size)
+        looks.forEach { look ->
+            assertTrue(look.id, contrast(Color.White, look.playbackPanel) >= 4.5f)
+            assertTrue(look.id, contrast(look.playbackAccent, look.playbackPanel) >= 4.5f)
+            assertTrue(look.id, contrast(studioInk(look.playbackAccent), look.playbackAccent) >= 4.5f)
+        }
     }
 
     @Test fun tintedGlassIsStillGlass() {

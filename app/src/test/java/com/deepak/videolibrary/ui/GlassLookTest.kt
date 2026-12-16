@@ -122,7 +122,7 @@ class GlassLookTest {
 
     @Test fun theOtherThemesTakeNoNoticeOfTheTintSlider() {
         val others = libraryThemes.filterNot { it.liquid }
-        assertEquals(12, others.size)
+        assertEquals(20, others.size)
         others.forEach { other ->
             listOf(0f, LIQUID_TINT_DEFAULT, 1f).forEach { tint ->
                 assertSame(other, glassLook(other, glassOn = true, tinted = false, liquidTint = tint))

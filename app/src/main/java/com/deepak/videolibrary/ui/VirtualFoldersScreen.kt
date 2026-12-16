@@ -291,6 +291,10 @@ private fun VirtualSetCard(vm: LibraryViewModel, set: VirtualSet, aspect: Float,
     val selectPage = SelectionPages.VIRTUAL
     Box {
         FolderTile(
+            sleeveKey = key,
+            sideCovers = {
+                vm.folderSleeves(vm.virtualSetKey(set.id), com.deepak.videolibrary.data.LibraryScope(vm.namespace.value, members = set.members()))
+            },
             title = set.name,
             detail = if (set.isEmpty) "Empty · tap to choose" else "$count videos",
             cover = cover,
@@ -597,6 +601,8 @@ private fun VirtualGroupCard(
     val artworkOn = rememberArtworkEnabled(vm)
     Box {
         FolderTile(
+            sleeveKey = key,
+            sideCovers = { vm.folderSleeves(vm.virtualSubKey(set.id, group.identity), rows = group.videos) },
             title = group.title,
             detail = "$count ${if (count == 1) "video" else "videos"}",
             cover = cover,

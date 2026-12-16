@@ -50,7 +50,7 @@ internal object WhatsNew {
 internal fun WhatsNewDialog(onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("What's new") },
+        title = { SettingsDialogTitle("What's new") },
         text = {
             Column(
                 Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
@@ -64,6 +64,6 @@ internal fun WhatsNewDialog(onClose: () -> Unit) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("Got it") } },
+        confirmButton = { TextButton(onClick = settingsClick(onClose)) { Text("Got it") } },
     )
 }

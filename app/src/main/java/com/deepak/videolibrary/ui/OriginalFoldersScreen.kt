@@ -248,6 +248,10 @@ private fun OriginalFolderCard(vm: LibraryViewModel, folder: DirectorySummary, a
     val title = vm.originalDisplayName(folder.path)
     Box {
         FolderTile(
+            sleeveKey = key,
+            sideCovers = {
+                vm.folderSleeves("original:${folder.path}", com.deepak.videolibrary.data.LibraryScope(vm.namespace.value, directory = folder.path, subtree = true))
+            },
             title = title,
             detail = "${folder.count} items",
             cover = cover,

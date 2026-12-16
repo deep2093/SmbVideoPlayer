@@ -99,7 +99,12 @@ internal fun LiquidDrops(
     onLight: Boolean = false,
 ) {
     val progress = remember { Animatable(0f) }
-    LaunchedEffect(open) {
+    val motion = LocalLibraryTheme.current.studio == null || LocalStudioMotion.current
+    LaunchedEffect(open, motion) {
+        if (!motion) {
+            progress.snapTo(if (open) 1f else 0f)
+            return@LaunchedEffect
+        }
         // Out with a little bounce; back in without one, so nothing pokes out of the button at the end.
         progress.animateTo(if (open) 1f else 0f, if (open) spring(dampingRatio = 0.62f, stiffness = 260f) else spring(dampingRatio = 1f, stiffness = 380f))
     }

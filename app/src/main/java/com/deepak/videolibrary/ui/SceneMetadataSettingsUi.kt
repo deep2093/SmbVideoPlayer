@@ -168,9 +168,13 @@ internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: 
     // the same one.
     if (part == "review") {
         val waiting = rememberReviewWaiting(vm)
+        StudioReviewOverview(waiting)
         val unclear = waiting.scenes + waiting.movies
         SettingsGroup(footer = "Matches that weren't clear enough to apply.") {
-            RowGo("Scene and poster matches", value = if (unclear > 0) "$unclear waiting" else "None") { vm.ui.reviewRequest++ }
+            RowGo(
+                "Scene and poster matches", value = if (unclear > 0) "$unclear waiting" else "None",
+                leading = if (LocalLibraryTheme.current.studio != null) ({ ReviewMark(ReviewCategory.SCENE) }) else null,
+            ) { vm.ui.reviewRequest++ }
         }
     }
 
@@ -466,7 +470,7 @@ private fun SceneMatchCandidate(
         // the top of the scrolling review list. User-supplied renamed names are preserved.
         Column(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(if (LocalLibraryTheme.current.studio == null) RoundedCornerShape(12.dp) else MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -491,7 +495,7 @@ private fun SceneMatchCandidate(
         }
         Column(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(if (LocalLibraryTheme.current.studio == null) RoundedCornerShape(12.dp) else MaterialTheme.shapes.small)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -513,11 +517,7 @@ private fun SceneMatchCandidate(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        // The same two answers, in the same words, as every other review window; side by side under a wide suggestion.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReviewButton("Use this", onConfirm, Modifier.weight(1f), ReviewKind.PRIMARY)
-            ReviewButton("Not this one", onReject, Modifier.weight(1f))
-        }
+        ReviewSceneAnswers(onConfirm, onReject)
     }
 }
 
@@ -540,12 +540,18 @@ internal fun LocalSceneThumbnail(
             ?: video?.let { SceneDurationLookup.durationMs(service, it) }
     }
     val source = video?.let { ThumbStore.displayFile(service.artworkContext, it.id, it.thumbStatus) }
+    val feedback = if (LocalLibraryTheme.current.studio != null) rememberHaptics() else null
+    val play: () -> Unit = {
+        video?.let {
+            feedback?.tap()
+            onPreviewVideo(it)
+        }
+    }
     Box(
         Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = video != null, onClickLabel = "Play video to verify metadata") {
-                video?.let(onPreviewVideo)
-            },
+            .liquidPress(video != null && LocalStudioMotion.current)
+            .reviewPicture(12.dp, source = true)
+            .clickable(enabled = video != null, onClickLabel = "Play video to verify metadata", onClick = play),
     ) {
         FileImage(source, Modifier.fillMaxSize())
         // The picture plays the film: a play mark says so.
@@ -560,7 +566,7 @@ internal fun LocalSceneThumbnail(
         SceneLengthBadge(length, Modifier.align(Alignment.BottomEnd))
     }
     TextButton(
-        onClick = { video?.let(onPreviewVideo) },
+        onClick = play,
         enabled = video != null,
         modifier = Modifier.fillMaxWidth(),
     ) { Text("Play video") }
@@ -602,7 +608,7 @@ internal fun ProviderSceneThumbnail(url: String?, durationMs: Long?, vm: Library
     }
     Box(
         Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(12.dp))
+            .reviewPicture(12.dp)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
@@ -686,6 +692,7 @@ internal fun SceneMetadataReviewDialog(
         "Review scene matches",
         "Choose the right scene for each file, or reject the suggestions.",
         onDismiss,
+        category = ReviewCategory.SCENE,
         actions = { ReviewIconButton(androidx.compose.material.icons.Icons.Rounded.Refresh, "Refresh", { refresh++ }) },
     ) {
             androidx.compose.foundation.lazy.LazyColumn(
@@ -700,7 +707,7 @@ internal fun SceneMetadataReviewDialog(
                     val record = records[i]
                     var searchText by remember(record.path) { mutableStateOf(record.path.substringAfterLast('/').substringBeforeLast('.')) }
                     var searchNote by remember(record.path) { mutableStateOf<String?>(null) }
-                    ReviewCard {
+                    ReviewCard(if (LocalStudioMotion.current) Modifier.animateItem() else Modifier) {
                         // The file's name with "Reject all" at the end of its line, as in the server's review window.
                         ReviewCardHeader(record.path.substringAfterLast('/'), null, enabled = true) {
                             service.sceneMetadataStore.dismiss(record.path)

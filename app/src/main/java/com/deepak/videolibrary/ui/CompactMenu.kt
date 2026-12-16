@@ -78,7 +78,11 @@ internal fun CompactMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List
         }
     }
     if (liquid) LiquidMenuPanel(expanded, dismiss, lines)
-    else DropdownMenu(expanded = expanded, onDismissRequest = dismiss, shape = RoundedCornerShape(16.dp)) { lines() }
+    else DropdownMenu(
+        expanded = expanded, onDismissRequest = dismiss,
+        shape = if (LocalLibraryTheme.current.studio != null) androidx.compose.material3.MaterialTheme.shapes.medium else RoundedCornerShape(16.dp),
+        modifier = Modifier.studioEnter("actions"),
+    ) { lines() }
 }
 
 /**
@@ -88,6 +92,11 @@ internal fun CompactMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List
 @Composable
 internal fun SkyDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     if (LocalLibraryTheme.current.liquid) LiquidMenuPanel(expanded, onDismissRequest) { LiquidMenuLines.content() }
+    else if (LocalLibraryTheme.current.studio != null) DropdownMenu(
+        expanded = expanded, onDismissRequest = onDismissRequest, content = content,
+        shape = androidx.compose.material3.MaterialTheme.shapes.medium,
+        modifier = Modifier.studioEnter("menu"),
+    )
     else DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, content = content)
 }
 

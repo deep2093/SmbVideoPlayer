@@ -5,6 +5,8 @@ import com.deepak.videolibrary.R
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -185,7 +187,7 @@ internal fun FileClipboardBar(vm: LibraryViewModel) {
         it.state == WorkInfo.State.RUNNING
     } ?: transfers.firstOrNull { it.state == WorkInfo.State.ENQUEUED }
     vm.explorerClipboard?.let { clip ->
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().studioEnter(clip).studioPanel(1).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "${if (clip.third) "Cut" else "Copied"}: ${if (vm.clipboardBatch.size > 1) {
                     "${vm.clipboardBatch.size} videos"
@@ -198,15 +200,15 @@ internal fun FileClipboardBar(vm: LibraryViewModel) {
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
             )
-            TextButton(onClick = { vm.pasteDestination = vm.settings.rootPath }) { Text(stringResource(R.string.ui_paste_9db2f69)) }
-            TextButton(onClick = vm::clearClipboard) { Text(stringResource(R.string.ui_clear_719ea39)) }
+            TextButton(onClick = hapticClick { vm.pasteDestination = vm.settings.rootPath }) { Text(stringResource(R.string.ui_paste_9db2f69)) }
+            TextButton(onClick = hapticClick(vm::clearClipboard)) { Text(stringResource(R.string.ui_clear_719ea39)) }
         }
     }
     if (active != null) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().studioEnter(active.id).studioPanel(2).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val bytes = active.progress.getLong("bytes", 0)
             Text(if (bytes > 0) "Copying: ${bytes / 1048576} MB" else "File operation queued / running", modifier = Modifier.weight(1f))
-            TextButton(onClick = { vm.cancelTransfer(active.id) }) { Text(stringResource(R.string.ui_cancel_77dfd21)) }
+            TextButton(onClick = hapticClick { vm.cancelTransfer(active.id) }) { Text(stringResource(R.string.ui_cancel_77dfd21)) }
         }
         LinearProgressIndicator(Modifier.fillMaxWidth())
     }
@@ -315,7 +317,7 @@ private fun SelectionBar(vm: LibraryViewModel) {
     var merge by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     BackHandler { vm.clearSelection() }
-    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+    Column(Modifier.fillMaxWidth().studioEnter(vm.selectionScope).studioPanel(0).padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${vm.selectedPaths.size} selected", Modifier.weight(1f))
             val total = if (vm.selectionScope == "explorer") vm.explorerSelectable().size else 0
@@ -324,14 +326,14 @@ private fun SelectionBar(vm: LibraryViewModel) {
                 onSelectAll = { vm.selectAll(vm.selectionScope) },
                 onDeselectAll = vm::clearSelection,
             )
-            TextButton(onClick = vm::clearSelection) { Text(stringResource(R.string.ui_done_e9b450d)) }
+            TextButton(onClick = hapticClick(vm::clearSelection)) { Text(stringResource(R.string.ui_done_e9b450d)) }
         }
-        Row {
-            TextButton(onClick = vm::downloadSelected) { Text("Download") }
-            TextButton(onClick = { vm.stageSelected(true) }) { Text(stringResource(R.string.ui_cut_38d13bd)) }
-            TextButton(onClick = { vm.stageSelected(false) }) { Text(stringResource(R.string.ui_copy_af74f7c)) }
-            if (vm.explorerClipboard != null) TextButton(onClick = { vm.pasteDestination = vm.settings.rootPath }) { Text(stringResource(R.string.ui_paste_9db2f69)) }
-            TextButton(onClick = { merge = true }) { Text(stringResource(R.string.ui_merge_into_56f0e1a)) }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton(onClick = hapticClick(vm::downloadSelected)) { Text("Download") }
+            TextButton(onClick = hapticClick { vm.stageSelected(true) }) { Text(stringResource(R.string.ui_cut_38d13bd)) }
+            TextButton(onClick = hapticClick { vm.stageSelected(false) }) { Text(stringResource(R.string.ui_copy_af74f7c)) }
+            if (vm.explorerClipboard != null) TextButton(onClick = hapticClick { vm.pasteDestination = vm.settings.rootPath }) { Text(stringResource(R.string.ui_paste_9db2f69)) }
+            TextButton(onClick = hapticClick { merge = true }) { Text(stringResource(R.string.ui_merge_into_56f0e1a)) }
         }
     }
     if (merge) {
@@ -368,12 +370,12 @@ internal fun HiddenItemsScreen(vm: LibraryViewModel, back: () -> Unit) {
     val hidden by vm.hiddenItems.collectAsStateWithLifecycle()
     BackHandler(onBack = back)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text(stringResource(R.string.ui_settings_861b68c)) }
+        Row(Modifier.studioEnter("hidden-items"), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = hapticClick(back)) { Text(stringResource(R.string.ui_settings_861b68c)) }
             Text(stringResource(R.string.ui_hidden_files_and_folders_28d2aec), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         }
         Text(stringResource(R.string.ui_hidden_items_stay_on_your_smb_drive_and_re_26d930b))
-        TextButton(enabled = hidden.isNotEmpty(), onClick = vm::unhideAll) { Text("Unhide all (${hidden.size})") }
+        TextButton(enabled = hidden.isNotEmpty(), onClick = hapticClick(vm::unhideAll)) { Text("Unhide all (${hidden.size})") }
         if (hidden.isEmpty()) SettingsStaticCard("Hidden items") {
             Text(stringResource(R.string.ui_no_hidden_items_b5145e2))
         }
@@ -396,7 +398,7 @@ internal fun HiddenItemsScreen(vm: LibraryViewModel, back: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        TextButton(onClick = { vm.unhide(item) }) { Text(stringResource(R.string.ui_unhide_37f0297)) }
+                        TextButton(onClick = hapticClick { vm.unhide(item) }) { Text(stringResource(R.string.ui_unhide_37f0297)) }
                     }
                 }
             }
@@ -409,7 +411,7 @@ internal fun ThumbnailFailures(vm: LibraryViewModel) {
     val failures by vm.failedThumbnails.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<VideoEntity?>(null) }
     if (failures.isNotEmpty()) {
-        Text("Failed thumbnails (${failures.size})", style = MaterialTheme.typography.titleMedium)
+        Text("Failed thumbnails (${failures.size})", modifier = Modifier.studioEnter("thumbnail-failures"), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.ui_tap_a_filename_for_the_reason_these_stay_l_cb2e815),
             style = MaterialTheme.typography.bodySmall,
         )

@@ -1,6 +1,8 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.deepak.videolibrary.ServiceLocator
 import com.deepak.videolibrary.data.VideoEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -36,11 +37,10 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreviewVideo: (VideoEntity) -> Unit) {
     val context = LocalContext.current
-    val service = remember(context) { ServiceLocator.get(context) }
+    val service = vm.serviceLocator
     val changes by service.sceneMetadataStore.revision.collectAsStateWithLifecycle()
     val portraits by vm.portraitReview.collectAsStateWithLifecycle()
     val movies by vm.movieReview.collectAsStateWithLifecycle()
-    var movieReviewOpen by remember { mutableStateOf(false) }
     var forced by remember { mutableStateOf(false) }
     var scenesWaiting by remember { mutableIntStateOf(0) }
     var askedAt by rememberSaveable { mutableIntStateOf(0) }
@@ -110,7 +110,7 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
     }
     LaunchedEffect(waiting) { askedAt = minOf(askedAt, waiting) }
 
-    if (canShow && !vm.ui.metadataReviewOpen && !vm.ui.portraitReviewOpen && !movieReviewOpen &&
+    if (canShow && !vm.ui.metadataReviewOpen && !vm.ui.portraitReviewOpen && !vm.ui.movieReviewOpen &&
         reviewPromptDue(forced, settled, waiting, askedAt, System.currentTimeMillis(), quietUntil)
     ) {
         ReviewWindow(
@@ -121,18 +121,25 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
             maxWidth = 480.dp,
         ) {
             // One line for each kind that is waiting, with how many, as a list in Settings has them.
-            if (waiting > 0) SettingsRows {
-                if (scenesWaiting > 0) RowGo("Review scenes", value = scenesWaiting.toString()) {
+            // Stacked labels can outgrow a short landscape window. Keep Later visible and let the rows scroll.
+            if (waiting > 0) SettingsRows(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                if (scenesWaiting > 0) RowGo(
+                    "Review scenes", value = scenesWaiting.toString(), leading = { ReviewMark(ReviewCategory.SCENE) },
+                ) {
                     askedAt = waiting; forced = false
                     vm.ui.metadataReviewOpen = true
                 }
-                if (portraitsWaiting > 0) RowGo("Review portraits", value = portraitsWaiting.toString()) {
+                if (portraitsWaiting > 0) RowGo(
+                    "Review portraits", value = portraitsWaiting.toString(), leading = { ReviewMark(ReviewCategory.PORTRAIT) },
+                ) {
                     askedAt = waiting; forced = false
                     vm.ui.portraitReviewOpen = true
                 }
-                if (moviesWaiting > 0) RowGo("Review movie posters", value = moviesWaiting.toString()) {
+                if (moviesWaiting > 0) RowGo(
+                    "Review movie posters", value = moviesWaiting.toString(), leading = { ReviewMark(ReviewCategory.MOVIE) },
+                ) {
                     askedAt = waiting; forced = false
-                    movieReviewOpen = true
+                    vm.ui.movieReviewOpen = true
                 }
             }
             // (With nothing waiting, Close at the top of the window is the one way out.)
@@ -145,7 +152,7 @@ internal fun MatchReviewPrompt(vm: LibraryViewModel, canShow: Boolean, onPreview
     if (canShow && vm.ui.portraitReviewOpen) {
         ReviewPortraitsDialog(vm, onPreviewVideo = onPreviewVideo, onDismiss = { vm.ui.portraitReviewOpen = false })
     }
-    if (canShow && movieReviewOpen) ReviewMoviesDialog(vm, onPreviewVideo = onPreviewVideo, onDismiss = { movieReviewOpen = false })
+    if (canShow && vm.ui.movieReviewOpen) ReviewMoviesDialog(vm, onPreviewVideo = onPreviewVideo, onDismiss = { vm.ui.movieReviewOpen = false })
     // The review window is shown here (not inside Settings) so the pop-up works from any page. It hides while a
     // video plays and returns at the same file afterwards.
     if (canShow && vm.ui.metadataReviewOpen) {

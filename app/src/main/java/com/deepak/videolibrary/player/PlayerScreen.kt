@@ -115,6 +115,7 @@ fun PlayerScreen(
     onQueueEnded: () -> Unit = {},
     onClose: () -> Unit,
 ) {
+    val studioTouch = rememberStudioHaptics()
     val context = LocalContext.current
     // While this screen streams, the WireGuard tunnel (if any) must not be taken down automatically.
     DisposableEffect(Unit) {
@@ -1324,10 +1325,14 @@ fun PlayerScreen(
             Text(
                 "Release to seek: ${formatPlaybackTime(seekingTarget)}",
                 color = Color.White,
-                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).background(Color(0xCC101010), RoundedCornerShape(12.dp)).padding(12.dp),
+                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).playerReadout(Color(0xCC101010), 12.dp).padding(12.dp),
             )
         }
-        if (boost) Text("$holdSpeed×", color = Color.White, modifier = Modifier.align(Alignment.TopCenter).padding(16.dp))
+        if (boost) {
+            val label = Modifier.align(Alignment.TopCenter).padding(16.dp)
+            Text("$holdSpeed×", color = Color.White, modifier = if (LocalLibraryTheme.current.studio == null) label
+                else label.studioEnter(Unit).playerReadout(Color.Transparent, 16.dp).padding(horizontal = 14.dp, vertical = 6.dp))
+        }
         LaunchedEffect(gestureMessage) {
             if (gestureMessage.isNotEmpty()) {
                 delay(1_100)
@@ -1338,7 +1343,7 @@ fun PlayerScreen(
             Text(
                 gestureMessage,
                 color = Color.White,
-                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).background(Color(0xA6000000), RoundedCornerShape(14.dp)).padding(12.dp),
+                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).playerReadout(Color(0xA6000000), 14.dp).padding(12.dp),
             )
         }
         androidx.compose.animation.AnimatedVisibility(
@@ -1418,7 +1423,7 @@ fun PlayerScreen(
             } else null
             Column(
                 Modifier.align(Alignment.TopStart).padding(top = 56.dp, start = 12.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+                    .playerReadout(Color(0x99000000), 8.dp).padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 Text(line1, color = Color.White, style = MaterialTheme.typography.labelSmall)
                 if (line2 != null) Text(line2, color = Color(0xFFB0BEC5), style = MaterialTheme.typography.labelSmall)
@@ -1453,6 +1458,7 @@ fun PlayerScreen(
                     )
                     if (trackType == C.TRACK_TYPE_TEXT) {
                         TextButton(onClick = {
+                            studioTouch?.tap()
                             player.trackSelectionParameters = player.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1469,6 +1475,7 @@ fun PlayerScreen(
                             val format = group.getTrackFormat(index)
                             val label = trackLabel(format, index)
                             TextButton(enabled = supported, onClick = {
+                                studioTouch?.tap()
                                 player.trackSelectionParameters = player.trackSelectionParameters
                                     .buildUpon()
                                     .setTrackTypeDisabled(trackType, false)
@@ -1493,7 +1500,7 @@ fun PlayerScreen(
                         }
                     }
                 }
-                TextButton(onClick = { showTracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) }
+                TextButton(onClick = { studioTouch?.tap(); showTracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) }
             }
         }
         if (showSettings && controlsVisible) {
@@ -1526,7 +1533,7 @@ fun PlayerScreen(
                 // Compact (design phase, owner 2026-12-14): short names, no explanations, the rarely used parts under Advanced.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Playback", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { showSettings = false }) { Icon(Icons.Filled.Close, stringResource(R.string.ui_close_bbfa773), tint = Color.White) }
+                    IconButton(onClick = { studioTouch?.tap(); showSettings = false }) { Icon(Icons.Filled.Close, stringResource(R.string.ui_close_bbfa773), tint = Color.White) }
                 }
                 Text("Hold to speed up", color = Color.White, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1540,7 +1547,7 @@ fun PlayerScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.ui_picture_in_picture_7a61e37), color = Color.White, modifier = Modifier.weight(1f))
-                    enterPip?.let { start -> TextButton(onClick = { showSettings = false; start() }) { Text("Start", color = Color.White) } }
+                    enterPip?.let { start -> TextButton(onClick = { studioTouch?.tap(); showSettings = false; start() }) { Text("Start", color = Color.White) } }
                     SkySwitch(checked = pipEnabled, onDark = true, onCheckedChange = {
                         pipEnabled = it
                         prefs.edit().putBoolean("pip_enabled", it).apply()
@@ -1575,11 +1582,12 @@ fun PlayerScreen(
                 }
                 Row(Modifier.onGloballyPositioned { advancedTop = it.positionInParent().y.toInt() }) {
                     TextButton(onClick = {
+                        studioTouch?.tap()
                         zoom = 1f
                         aspectIndex = 0
                         revealControls()
                     }) { Text(stringResource(R.string.ui_reset_zoom_e573797), color = Color.White) }
-                    TextButton(onClick = { showAdvanced = !showAdvanced; revealControls() }) {
+                    TextButton(onClick = { studioTouch?.tap(); showAdvanced = !showAdvanced; revealControls() }) {
                         Text(if (showAdvanced) "Advanced ▾" else "Advanced ▸", color = Color.White)
                     }
                 }
@@ -1626,6 +1634,7 @@ fun PlayerScreen(
                         Text(qualityNote, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
                     if (nativeAvailable) TextButton(enabled = !gpuChecking, onClick = {
+                        studioTouch?.tap()
                         player.pause()
                         gpuChecking = true
                         gpuCheckStatus = "Starting the GPU quality check (about 1 minute, video paused)…"
@@ -1643,10 +1652,12 @@ fun PlayerScreen(
                     }) { Text("Re-run GPU quality check", color = Color.White) }
                     if (gpuChecking) Text(gpuCheckStatus, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     if (nativeAvailable) TextButton(enabled = !gpuChecking, onClick = {
+                        studioTouch?.tap()
                         player.pause()
                         showGpuLab = true
                     }) { Text("GPU lab (diagnostics)", color = Color.White) }
                     TextButton(onClick = {
+                        studioTouch?.tap()
                         gestureScope.launch {
                             val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GpuPlaybackReport.save(context) }
                             if (uri == null) {
@@ -1666,11 +1677,12 @@ fun PlayerScreen(
         }
         message?.let { warning ->
             Row(
-                Modifier.align(Alignment.BottomCenter).background(Color(0xDD202020)).padding(8.dp),
+                Modifier.align(Alignment.BottomCenter).playerReadout(Color(0xDD202020), 0.dp).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(warning, color = Color.White, modifier = Modifier.weight(1f))
                 TextButton(onClick = {
+                    studioTouch?.tap()
                     retry = 0
                     retryPending = true
                 }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }

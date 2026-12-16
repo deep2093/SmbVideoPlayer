@@ -87,6 +87,7 @@ internal fun ReviewPortraitsDialog(vm: LibraryViewModel, onPreviewVideo: (VideoE
         "Review suggestions",
         "Tap the right picture to use it. Reject all keeps the automatic thumbnail and stops suggesting this one.",
         close,
+        category = ReviewCategory.PORTRAIT,
     ) {
         if (queue.isEmpty()) {
             Text("Nothing is waiting.", style = MaterialTheme.typography.bodyMedium)
@@ -98,7 +99,7 @@ internal fun ReviewPortraitsDialog(vm: LibraryViewModel, onPreviewVideo: (VideoE
                     items(queue, key = { it.key }) { entry ->
                         val source = sources[entry.key]
                         val label = source?.title?.takeIf { it.isNotBlank() } ?: labels[entry.key] ?: entry.key.substringAfterLast(':')
-                        ReviewCard {
+                        ReviewCard(if (LocalStudioMotion.current) Modifier.animateItem() else Modifier) {
                             ReviewEntry(
                                 vm, entry, label, source, wide, onPreviewVideo,
                                 onCustom = { custom = CoverTarget(entry.key, label, label.substringAfterLast('/'), null) },
@@ -150,10 +151,14 @@ private fun ReviewEntry(
             list.isEmpty() -> Text("No saved suggestions. Use Search to look it up yourself.", style = MaterialTheme.typography.bodySmall)
             else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(list, key = { it.providerId + ":" + it.performerId }) { candidate ->
+                    val theme = LocalLibraryTheme.current
+                    val feedback = if (theme.studio != null) rememberHaptics() else null
                     Column(
                         Modifier.width(96.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = !busy) {
+                            .liquidPress(!busy && LocalStudioMotion.current)
+                            .clip(if (theme.studio == null) RoundedCornerShape(10.dp) else MaterialTheme.shapes.small)
+                            .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {
+                                feedback?.confirm()
                                 busy = true
                                 error = null
                                 scope.launch {
@@ -164,7 +169,7 @@ private fun ReviewEntry(
                             .semantics { contentDescription = "Use ${candidate.name} from ${candidate.providerName}" },
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        RemoteThumb(vm, candidate.previewUrl, Modifier.size(width = 96.dp, height = 128.dp).clip(RoundedCornerShape(10.dp)))
+                        RemoteThumb(vm, candidate.previewUrl, Modifier.size(width = 96.dp, height = 128.dp).reviewPicture(10.dp))
                         Text(candidate.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             listOfNotNull(candidate.disambiguation, candidate.providerName).joinToString(" · "),

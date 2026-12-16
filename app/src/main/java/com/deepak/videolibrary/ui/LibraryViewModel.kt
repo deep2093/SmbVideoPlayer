@@ -2450,6 +2450,29 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     fun coverKey(name: String, count: Int, done: Int, modified: Long = 0) = artwork.key(name,count,done,modified)
     fun cachedCover(key: String): File? = artwork.cached(key)
+
+    /**
+     * Extra cover sleeves for a visible Sugar Pop collection. Respect folder overrides and use only
+     * existing, visible library entries. The limited query applies the same hidden-item filters as
+     * the normal grid. A virtual subgroup may already have the matching rows in memory.
+     */
+    internal suspend fun folderSleeves(
+        identity: String,
+        scope: LibraryScope? = null,
+        rows: List<VideoEntity> = emptyList(),
+    ): List<File> = withContext(Dispatchers.IO) {
+        val art = services.artwork
+        if (art.effectiveRow(identity)?.manual == true ||
+            art.decideFolder(identity).source != com.deepak.videolibrary.artwork.ArtworkSource.LEGACY ||
+            services.sceneMetadataPreferences.settings.value.folderChoice(identity) !=
+                com.deepak.videolibrary.metadata.FolderCoverChoice.ORIGINAL
+        ) return@withContext emptyList()
+        val videos = if (scope == null) rows.take(4) else stateDao.videoList(LibraryQueries.batch(scope, limit = 4))
+        videos.asSequence().mapNotNull { videoArtwork(it) }
+            .filter { it.isFile && !it.name.endsWith(".gif", ignoreCase = true) && !it.name.contains(".strip") }
+            .distinct().take(3).toList() // The pocket drops the main image before picking two.
+    }
+
     suspend fun coverFor(group: String, key: String): File? = artwork.cover("virtual:$group",key,LibraryScope(namespace.value,group=group))
     suspend fun originalCover(path: String, key: String): File? = artwork.cover("original:$path",key,LibraryScope(namespace.value,directory=path,subtree=true))
 

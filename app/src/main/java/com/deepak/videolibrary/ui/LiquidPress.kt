@@ -31,7 +31,7 @@ internal fun Modifier.liquidPress(enabled: Boolean = true): Modifier {
     val scope = rememberCoroutineScope()
     // Where the finger is, from the middle of the button: -1 to 1 each way.
     var lean by remember { mutableStateOf(Offset.Zero) }
-    if (!enabled) return this
+    if (!enabled || (LocalLibraryTheme.current.studio != null && !LocalStudioMotion.current)) return this
     return this
         .pointerInput(Unit) {
             fun leanAt(at: Offset) = Offset(

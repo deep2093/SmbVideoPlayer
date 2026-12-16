@@ -240,6 +240,8 @@ private fun OwnFolderCard(vm: LibraryViewModel, folder: OwnFolder, aspect: Float
     val parts = folder.folders.size + folder.files.size
     Box {
         FolderTile(
+            sleeveKey = key,
+            sideCovers = { vm.folderSleeves(vm.ownFolderKey(folder.id), vm.ownFolderScope(folder)) },
             title = folder.name,
             detail = if (parts == 0) "Empty · tap to choose" else "$count videos",
             cover = cover,
@@ -512,6 +514,8 @@ private fun FileGroupCard(
     val artworkOn = rememberArtworkEnabled(vm)
     Box {
         FolderTile(
+            sleeveKey = coverKey,
+            sideCovers = { vm.folderSleeves("virtual:$key", rows = videos) },
             title = groupTitle(key),
             detail = "${videos.size} ${if (videos.size == 1) "video" else "videos"}",
             cover = cover,
@@ -557,6 +561,10 @@ private fun DriveFolderCard(
     val title = vm.originalDisplayName(path)
     Box {
         FolderTile(
+            sleeveKey = key,
+            sideCovers = {
+                vm.folderSleeves("original:$path", com.deepak.videolibrary.data.LibraryScope(vm.namespace.value, directory = path, subtree = true))
+            },
             title = title,
             detail = "$count videos",
             cover = cover,
@@ -624,6 +632,15 @@ private fun MatchingFolderCard(
     }
     Box {
         FolderTile(
+            sleeveKey = key,
+            sideCovers = {
+                vm.folderSleeves(selectKey, com.deepak.videolibrary.data.LibraryScope(
+                    vm.namespace.value,
+                    match = folder.takeIf { it.sourcePath == null }?.term,
+                    sourcePath = folder.sourcePath,
+                    includeSubfolders = folder.includeSubfolders,
+                ))
+            },
             title = folder.name,
             detail = "${row.count} videos",
             cover = cover,

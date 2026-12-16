@@ -36,6 +36,9 @@ class UiSession {
     /** The portrait review, kept the same way: it hides while one of the folder's videos plays and comes back after. */
     var portraitReviewOpen by mutableStateOf(false)
 
+    /** Both device and attached poster queues return to their saved place after preview playback. */
+    var movieReviewOpen by mutableStateOf(false)
+
     /** The What's new notes, opened from Settings. */
     var whatsNewOpen by mutableStateOf(false)
 

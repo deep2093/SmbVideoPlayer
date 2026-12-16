@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,10 +81,14 @@ internal fun SettingsGroup(
 ) {
     Column(modifier.fillMaxWidth()) {
         if (title != null) {
-            Text(
-                title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 6.dp).semantics { heading() },
-            )
+            if (LocalLibraryTheme.current.studio == null) {
+                Text(
+                    title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 6.dp).semantics { heading() },
+                )
+            } else {
+                StudioSettingsGroupLabel(title, Modifier.padding(start = 5.dp, top = 10.dp, bottom = 8.dp))
+            }
         }
         SettingsPanel { if (divided) SettingsRows(content = content) else content() }
         if (footer != null) {
@@ -128,9 +135,17 @@ private fun SettingsRow(
     content: @Composable RowScope.() -> Unit,
 ) {
     val haptics = rememberHaptics()
+    val highlight = when {
+        !selected -> Modifier
+        LocalLibraryTheme.current.studio != null -> Modifier
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), MaterialTheme.shapes.small)
+            .semantics { this.selected = true }
+        else -> Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f))
+    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = ROW_MIN_HEIGHT)
-            .then(if (selected) Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)) else Modifier)
+            .then(highlight)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button) { haptics.tap(); onClick() } else Modifier)
             .alpha(if (enabled) 1f else ROW_DISABLED_ALPHA).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -163,8 +178,18 @@ internal fun RowGo(
 ) {
     SettingsRow(onClick, enabled, selected) {
         leading?.invoke()
-        RowWords(title, note)
-        if (!value.isNullOrEmpty()) {
+        // Let the current value use the full text column on a phone or in the narrow master pane.
+        val stacked = LocalLibraryTheme.current.studio != null && note == null && !value.isNullOrEmpty()
+        if (stacked) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    value.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else RowWords(title, note)
+        if (!stacked && !value.isNullOrEmpty()) {
             Text(
                 value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp),
@@ -235,15 +260,15 @@ internal fun RowAsk(
     if (asking) {
         AlertDialog(
             onDismissRequest = { asking = false },
-            title = { Text("$title?") },
+            title = { SettingsDialogTitle("$title?") },
             text = { Text(question) },
             confirmButton = {
                 TextButton(
-                    onClick = { asking = false; onConfirm() },
+                    onClick = settingsClick { asking = false; onConfirm() },
                     colors = if (danger) ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error) else ButtonDefaults.textButtonColors(),
                 ) { Text(confirm) }
             },
-            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = settingsClick { asking = false }) { Text("Cancel") } },
         )
     }
 }
@@ -278,12 +303,19 @@ internal fun RowState(
             false -> MaterialTheme.colorScheme.error
             null -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
         }
-        Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+        if (ok != null && LocalLibraryTheme.current.studio != null) {
+            // The icon shape conveys success or failure even when colours are indistinguishable.
+            Icon(
+                if (ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+                contentDescription = null, modifier = Modifier.size(19.dp),
+                tint = if (ok) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+            )
+        } else Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
         RowWords(title, detail, weight = FontWeight.Medium)
         if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         if (action != null) {
             Button(
-                onClick = { haptics.tap(); onAction() }, enabled = actionEnabled && !busy, shape = CircleShape,
+                onClick = { haptics.tap(); onAction() }, enabled = actionEnabled && !busy, shape = settingsActionShape(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 modifier = Modifier.heightIn(min = 40.dp),
             ) { Text(action, maxLines = 1) }
@@ -307,7 +339,8 @@ internal fun SettingsSheet(title: String, onDismiss: () -> Unit, note: String? =
                 .padding(horizontal = 20.dp).padding(bottom = 20.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            if (LocalLibraryTheme.current.studio != null) SettingsDialogTitle(title)
+            else Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             content()
         }

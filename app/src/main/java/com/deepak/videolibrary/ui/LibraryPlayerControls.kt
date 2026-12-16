@@ -1,6 +1,8 @@
 package com.deepak.videolibrary.ui
 
 import android.text.format.DateUtils
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -114,6 +116,15 @@ internal fun LibraryPlayerControls(
     val muted = Color.White.copy(alpha = 0.72f)
     val disabled = Color.White.copy(alpha = 0.35f)
     val accent = MaterialTheme.colorScheme.tertiary
+    val studio = LocalLibraryTheme.current.studio
+    val feedback = rememberStudioHaptics()
+    val glass = playerGlassOn()
+    val playInk = when {
+        !canPlay -> disabled
+        studio == null -> ink
+        glass -> accent
+        else -> studioInk(accent)
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 560.dp
@@ -129,37 +140,40 @@ internal fun LibraryPlayerControls(
 
         // Middle: everything for moving through the video, within reach of either thumb.
         Row(
-            Modifier.align(Alignment.Center),
+            Modifier.align(Alignment.Center).studioEnter(title),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (wide) 26.dp else 10.dp),
         ) {
             val queued = canPrevious || canNext
-            // Cinema Glass: each of these is a round glass button (nothing is added in the other themes). The glass has
-            // the button's own size and round clip, and a button that is switched off does not light up under the finger.
-            if (queued) IconButton(enabled = canPrevious, onClick = { onPrevious(); onInteraction() }, modifier = Modifier.size(48.dp).playerGlass(CircleShape, lit = canPrevious)) {
+            // The painted face never changes the size of the touch target.
+            if (queued) IconButton(enabled = canPrevious, onClick = { feedback?.tick(); onPrevious(); onInteraction() }, modifier = Modifier.size(48.dp).playerGlass(CircleShape, lit = canPrevious)) {
                 Icon(Icons.Filled.SkipPrevious, "Previous video", tint = if (canPrevious) ink else disabled, modifier = Modifier.size(30.dp))
             }
-            IconButton(enabled = duration > 0, onClick = { jump(-10_000L); onInteraction() }, modifier = Modifier.size(56.dp).playerGlass(CircleShape, lit = duration > 0)) {
+            IconButton(enabled = duration > 0, onClick = { feedback?.tick(); jump(-10_000L); onInteraction() }, modifier = Modifier.size(56.dp).playerGlass(CircleShape, lit = duration > 0)) {
                 Icon(Icons.Filled.Replay10, "Rewind 10 seconds", tint = if (duration > 0) ink else disabled, modifier = Modifier.size(36.dp))
             }
             IconButton(
                 enabled = canPlay,
-                onClick = { onTogglePlayback(); onInteraction() },
-                // Cinema Glass: a glass disc in place of the flat dark one.
+                onClick = { feedback?.toggle(!isPlaying); onTogglePlayback(); onInteraction() },
+                // A solid high-contrast play disc when glass is disabled.
                 modifier = Modifier.size(76.dp)
-                    .then(if (playerGlassOn()) Modifier.playerGlass(CircleShape, lit = canPlay) else Modifier.background(Color(0x73000000), CircleShape)),
+                    .then(when {
+                        glass -> Modifier.playerGlass(CircleShape, lit = canPlay)
+                        studio != null && canPlay -> Modifier.background(accent, CircleShape)
+                        else -> Modifier.background(Color(0x73000000), CircleShape)
+                    }),
             ) {
                 Icon(
                     if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     if (isPlaying) "Pause" else "Play",
-                    tint = if (canPlay) ink else disabled,
-                    modifier = Modifier.size(46.dp),
+                    tint = playInk,
+                    modifier = Modifier.size(46.dp).studioEnter(isPlaying),
                 )
             }
-            IconButton(enabled = duration > 0, onClick = { jump(10_000L); onInteraction() }, modifier = Modifier.size(56.dp).playerGlass(CircleShape, lit = duration > 0)) {
+            IconButton(enabled = duration > 0, onClick = { feedback?.tick(); jump(10_000L); onInteraction() }, modifier = Modifier.size(56.dp).playerGlass(CircleShape, lit = duration > 0)) {
                 Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = if (duration > 0) ink else disabled, modifier = Modifier.size(36.dp))
             }
-            if (queued) IconButton(enabled = canNext, onClick = { onNext(); onInteraction() }, modifier = Modifier.size(48.dp).playerGlass(CircleShape, lit = canNext)) {
+            if (queued) IconButton(enabled = canNext, onClick = { feedback?.tick(); onNext(); onInteraction() }, modifier = Modifier.size(48.dp).playerGlass(CircleShape, lit = canNext)) {
                 Icon(Icons.Filled.SkipNext, "Next video", tint = if (canNext) ink else disabled, modifier = Modifier.size(30.dp))
             }
         }
@@ -172,7 +186,7 @@ internal fun LibraryPlayerControls(
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Cinema Glass: round glass on each button's 40dp face (4dp inside its 48dp touch area), where the
                 // button's own clip and ripple are, so taps land as before.
-                IconButton(onClick = onBack, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.ArrowBack, "Back to library", tint = ink) }
+                IconButton(onClick = { feedback?.tap(); onBack() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.ArrowBack, "Back to library", tint = ink) }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     Text(
                         title,
@@ -183,8 +197,8 @@ internal fun LibraryPlayerControls(
                     )
                     queueLabel?.let { Text(it, color = muted, style = MaterialTheme.typography.labelSmall) }
                 }
-                IconButton(onClick = { onTracks(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.Subtitles, "Audio and subtitles", tint = ink) }
-                IconButton(onClick = { onOptions(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.MoreVert, "Playback options", tint = ink) }
+                IconButton(onClick = { feedback?.tap(); onTracks(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.Subtitles, "Audio and subtitles", tint = ink) }
+                IconButton(onClick = { feedback?.tap(); onOptions(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.MoreVert, "Playback options", tint = ink) }
             }
 
             // Bottom: time, slim seek bar, time; then the small buttons.
@@ -200,13 +214,20 @@ internal fun LibraryPlayerControls(
                         value = if (scrubbing) fraction else ((pendingJump ?: position).toDouble() / duration.coerceAtLeast(1)).coerceIn(0.0, 1.0).toFloat(),
                         onValueChange = { scrubbing = true; fraction = it; onInteraction() },
                         onValueChangeFinished = {
-                            if (duration > 0) onSeek((fraction.toDouble() * duration).toLong())
+                            if (duration > 0) {
+                                feedback?.tick()
+                                onSeek((fraction.toDouble() * duration).toLong())
+                            }
                             scrubbing = false
                             onInteraction()
                         },
                         enabled = duration > 0,
                         thumb = {
-                            Box(Modifier.size(if (scrubbing) 24.dp else 16.dp).background(accent, CircleShape))
+                            val target = if (scrubbing) 24.dp else 16.dp
+                            val diameter = if (studio != null && LocalStudioMotion.current) {
+                                animateDpAsState(target, spring(0.66f, 690f), label = "seek thumb").value
+                            } else target
+                            Box(Modifier.size(diameter).background(accent, CircleShape))
                         },
                         track = { state ->
                             // A slim line: played part in the accent colour, the rest translucent white.
@@ -231,7 +252,7 @@ internal fun LibraryPlayerControls(
                         color = ink,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                            .clickable(onClickLabel = "Switch between total time and time left") { showRemaining = !showRemaining; onInteraction() }
+                            .clickable(onClickLabel = "Switch between total time and time left") { showRemaining = !showRemaining; feedback?.toggle(showRemaining); onInteraction() }
                             .padding(vertical = 6.dp),
                     )
                 }
@@ -270,17 +291,18 @@ internal fun LibraryPlayerControls(
  */
 @Composable
 private fun ControlButton(description: String, icon: ImageVector? = null, text: String? = null, active: Boolean = false, onClick: () -> Unit) {
-    val tint = if (active) Color.Black else Color.White
+    val theme = LocalLibraryTheme.current
+    val fill = theme.playbackAccent
+    val tint = if (active) studioInk(fill) else Color.White
     Box(
         Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(50))
-            // Cinema Glass: a glass pill unless it is the white "on" disc (nothing is added in the other themes).
-            .then(if (active) Modifier.background(Color.White) else Modifier.playerGlass(RoundedCornerShape(50)))
+            .then(if (active) Modifier.background(fill) else Modifier.playerGlass(RoundedCornerShape(50)))
             .clickable(role = Role.Button, onClick = hapticClick(onClick))
             .semantics { contentDescription = description }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.studioEnter(active), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (text != null) 18.dp else 22.dp))
             if (text != null) Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }

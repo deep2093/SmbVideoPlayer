@@ -71,6 +71,7 @@ private const val PREVIEW_WIDTH = 960
  */
 @Composable
 internal fun ThumbnailPicker(vm: LibraryViewModel, video: VideoEntity, onDismiss: () -> Unit) {
+    val touch = rememberStudioHaptics()
     val scope = rememberCoroutineScope()
     // While attached, the frames come from SkyWing Server (Phase 3B, D-110).
     val grabber = remember(video.relativePath) { vm.frameSourceFor(video) }
@@ -131,14 +132,16 @@ internal fun ThumbnailPicker(vm: LibraryViewModel, video: VideoEntity, onDismiss
 
     val duration = info?.durationMs ?: 0L
     fun step(deltaMs: Long) {
-        position = (position + deltaMs).coerceIn(0L, duration.coerceAtLeast(0L))
+        val target = (position + deltaMs).coerceIn(0L, duration.coerceAtLeast(0L))
+        if (position != target) touch?.tick()
+        position = target
     }
 
     Dialog(onDismissRequest = { if (!saving) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = if (LocalLibraryTheme.current.studio != null) MaterialTheme.shapes.large else RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.padding(16.dp).widthIn(max = 720.dp).fillMaxWidth(),
+            modifier = Modifier.padding(16.dp).widthIn(max = 720.dp).fillMaxWidth().studioEnter(video.relativePath),
         ) {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
@@ -200,6 +203,7 @@ internal fun ThumbnailPicker(vm: LibraryViewModel, video: VideoEntity, onDismiss
                     TextButton(
                         onClick = {
                             vm.resetCustomThumbnail(video)
+                            touch?.confirm()
                             onDismiss()
                         },
                         enabled = hasCustom && !saving,
@@ -221,6 +225,7 @@ internal fun ThumbnailPicker(vm: LibraryViewModel, video: VideoEntity, onDismiss
                                         } finally {
                                             frame.recycle()
                                         }
+                                        touch?.confirm()
                                         onDismiss()
                                     }
                                 } catch (e: CancellationException) {

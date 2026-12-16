@@ -55,18 +55,20 @@ internal val SETTINGS_SEARCH: List<SettingsSearchEntry> =
     rows("Artwork/Portraits", "Performer portraits on folders") +
     rows("Matching", "Match online", "Try first", "StashDB key", "ThePornDB key", "StashDB address", "Wi-Fi only", "Allow metered connections",
         "File name only", "Video fingerprint", "Recheck unmatched videos", "Clear scene matches", "Clear downloaded posters", "Clear portraits") +
-    rows("Theme", "Appearance", "Glass effect", "Glass style", "Tint", "Clear", "Blur", "Bar position", "Shrink bar while scrolling") +
+    rows("Theme", "Appearance", "Haptic feedback", "Glass effect", "Glass style", "Tint", "Clear", "Blur", "Bar position", "Shrink bar while scrolling") +
     rows("Banner", "Show banner", "Title and details", "Bigger banner", "Turn by itself", "Folders", "Order") +
     rows("Layout", "Folder tabs", "Show folders as a list", "Show videos as a list", "Columns when held upright", "Columns when turned sideways") +
     rows("Backup", "Export library", "Restore from a backup") +
     rows("Diagnostics", "Record diagnostics", "Export report", "Clear recorded data") +
     rows("WhatsNew", "Changes in this version")
 
+private val studioSettingsSearch = SETTINGS_SEARCH + rows("Theme", "Theme animations")
+
 /** Pages whose name has [query] in it, then rows that do. Nothing typed, nothing shown. */
-internal fun searchSettings(query: String): List<SettingsSearchEntry> {
+internal fun searchSettings(query: String, studio: Boolean = false): List<SettingsSearchEntry> {
     val words = query.trim()
     if (words.isEmpty()) return emptyList()
     val pages = SETTINGS_PAGES.filter { it.title.contains(words, ignoreCase = true) }.map { SettingsSearchEntry(it.title, it.id) }
-    val rows = SETTINGS_SEARCH.filter { it.label.contains(words, ignoreCase = true) }
+    val rows = (if (studio) studioSettingsSearch else SETTINGS_SEARCH).filter { it.label.contains(words, ignoreCase = true) }
     return (pages + rows).distinct().take(12)
 }

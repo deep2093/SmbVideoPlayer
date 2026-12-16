@@ -162,16 +162,17 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
     val advanceQueue: () -> Unit = { vm.nextPlaybackBatch { next, queue -> playing = next; playQueue = queue } }
     if (playing != null) {
         // The player fades and scales in when it opens (not on every queue change).
-        val enter = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
-        LaunchedEffect(closing) {
+        val animatePlayer = LocalLibraryTheme.current.studio == null || LocalStudioMotion.current
+        val enter = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(if (animatePlayer) 0f else 1f) }
+        LaunchedEffect(closing, animatePlayer) {
             if (closing) {
-                enter.animateTo(0f, tween(240, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+                if (animatePlayer) enter.animateTo(0f, tween(240, easing = androidx.compose.animation.core.FastOutLinearInEasing))
                 playing = null
                 playQueue = emptyList()
                 vm.resetPlaybackQueue()
                 closing = false
             } else {
-                enter.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
+                if (animatePlayer) enter.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) else enter.snapTo(1f)
             }
         }
         val entering by androidx.compose.runtime.remember { androidx.compose.runtime.derivedStateOf { enter.value < 1f } }
@@ -242,6 +243,9 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
             vm.matchFolderFilter.value = null
         }
     }
+    val design = LocalLibraryTheme.current.studio
+    val motion = LocalStudioMotion.current
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val glassTheme = LocalLibraryTheme.current.glass
     val hazeState = androidx.compose.runtime.remember { dev.chrisbanes.haze.HazeState() }
     // Lens glass (Android 13+, Blur at 0): the dock bends the recorded content behind it.
@@ -374,15 +378,8 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                             modifier = Modifier.weight(1f).nestedScroll(barShrink.connection)
                                 .drawWithContent { clipRect(top = -overTopPx) { this@drawWithContent.drawContent() } },
                             transitionSpec = {
-                                val forward = targetState > initialState
-                                val enter = slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { width ->
-                                    if (forward) width / 5 else -width / 5
-                                } + fadeIn(tween(260, delayMillis = 40))
-                                val exit = slideOutHorizontally(tween(320, easing = FastOutSlowInEasing)) { width ->
-                                    if (forward) -width / 5 else width / 5
-                                } + fadeOut(tween(160))
-                                // No clip of its own while it turns: the one above keeps the sides and lets the top through.
-                                (enter togetherWith exit) using androidx.compose.animation.SizeTransform(clip = false)
+                                // Preserve the branch's overscroll into the floating top line.
+                                studioTransition(design, motion, rtl) using androidx.compose.animation.SizeTransform(clip = false)
                             },
                             label = "section_transition",
                         ) { currentTab ->
@@ -535,6 +532,15 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         shrunk = barShrink.shrunk && !topTabs,
                         onExpand = barShrink::expand,
                         atTop = topTabs,
+                        // Only the full Videos page may surface watch history.
+                        resume = if (LocalLibraryTheme.current.studio == StudioStyle.LAGOON_GLASS &&
+                            tab == VIDEOS_TAB && !topTabs && barShrink.shrunk && !folderDetails &&
+                            !vm.downloadsOpen && vm.selectedPaths.isEmpty()
+                        ) lagoonResume(vm) { video ->
+                            vm.resetPlaybackQueue()
+                            playQueue = listOf(video)
+                            playing = video
+                        } else null,
                         onSelect = onTabTapped,
                     )
                 }

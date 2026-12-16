@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.HorizontalDivider
@@ -40,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -95,7 +93,13 @@ internal fun ServerReviewDialog(
     }
     LaunchedEffect(source) { load(null) }
 
-    ReviewWindow(title, intro, onDismiss, maxWidth = 1200.dp) {
+    val category = when (source.group) {
+        "scene" -> ReviewCategory.SCENE
+        "portrait" -> ReviewCategory.PORTRAIT
+        "movie" -> ReviewCategory.MOVIE
+        else -> ReviewCategory.ALL
+    }
+    ReviewWindow(title, intro, onDismiss, maxWidth = 1200.dp, category = category) {
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         when {
             !loaded -> Text("Loading…", style = MaterialTheme.typography.bodySmall)
@@ -105,7 +109,9 @@ internal fun ServerReviewDialog(
                 val wide = maxWidth >= 720.dp
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(rows, key = { it.id }) { row ->
-                        ReviewCard { ServerReviewRow(vm, service, source, row, wide, onPreviewVideo, folderVideo, folderVideos, onDone = { rows.remove(row) }) }
+                        ReviewCard(if (LocalStudioMotion.current) Modifier.animateItem() else Modifier) {
+                            ServerReviewRow(vm, service, source, row, wide, onPreviewVideo, folderVideo, folderVideos, onDone = { rows.remove(row) })
+                        }
                     }
                     if (next != null) item {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { ReviewButton("Show more", { load(next) }) }
@@ -195,7 +201,7 @@ private fun ServerReviewRow(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             val shape = if (scenes) Modifier.size(width = 240.dp, height = 135.dp) else Modifier.size(width = 160.dp, height = 213.dp)
-                            RemoteThumb(vm, candidate.pictureUrl, shape.clip(RoundedCornerShape(10.dp)), maxWidth = 480)
+                            RemoteThumb(vm, candidate.pictureUrl, shape.reviewPicture(10.dp), maxWidth = 480)
                             Text(candidate.title, style = MaterialTheme.typography.titleSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
                                 reviewDetails(candidate).joinToString("\n"),

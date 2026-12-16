@@ -40,7 +40,7 @@ internal fun GpuLabDialog(onDismiss: () -> Unit) {
         onDismissRequest = { if (!running) onDismiss() },
         modifier = Modifier.playerDialogRim(),
         containerColor = playerDialogColor(),
-        title = { Text("GPU lab") },
+        title = { SettingsDialogTitle("GPU lab") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
@@ -67,7 +67,7 @@ internal fun GpuLabDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             if (!running && outcomes.isEmpty()) {
-                TextButton(onClick = {
+                TextButton(onClick = settingsClick {
                     running = true
                     scope.launch {
                         val result = GpuLabRunner.run(context) { status = it }
@@ -78,7 +78,7 @@ internal fun GpuLabDialog(onDismiss: () -> Unit) {
                     }
                 }) { Text("Start") }
             } else if (!running && saved != null) {
-                TextButton(onClick = {
+                TextButton(onClick = settingsClick {
                     val share = Intent(Intent.ACTION_SEND)
                         .setType("text/plain")
                         .putExtra(Intent.EXTRA_STREAM, saved)
@@ -88,7 +88,7 @@ internal fun GpuLabDialog(onDismiss: () -> Unit) {
             }
         },
         dismissButton = {
-            TextButton(enabled = !running, onClick = onDismiss) { Text("Close") }
+            TextButton(enabled = !running, onClick = settingsClick(onDismiss)) { Text("Close") }
         },
     )
 }

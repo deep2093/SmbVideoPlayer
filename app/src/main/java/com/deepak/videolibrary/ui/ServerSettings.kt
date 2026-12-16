@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -409,7 +408,7 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
         }
         AlertDialog(
             onDismissRequest = { close() },
-            title = { Text("Admin password") },
+            title = { SettingsDialogTitle("Admin password") },
             text = {
                 PillTextField(
                     value = password,
@@ -421,7 +420,7 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
                 )
             },
             confirmButton = {
-                TextButton(enabled = password.isNotEmpty() && !busy, onClick = {
+                TextButton(enabled = password.isNotEmpty() && !busy, onClick = settingsClick {
                     val chars = password.toCharArray()
                     close()
                     run {
@@ -439,7 +438,7 @@ private fun ServerAdminPage(server: ServerServices, onDetached: (String) -> Unit
                     }
                 }) { Text("Unlock") }
             },
-            dismissButton = { TextButton(onClick = { close() }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = settingsClick { close() }) { Text("Cancel") } },
         )
     }
 }
@@ -478,7 +477,7 @@ private fun FieldCaption(text: String) {
 /** The one filled button of a sheet with a form. */
 @Composable
 private fun SheetButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    Button(onClick = hapticClick(onClick), enabled = enabled, shape = CircleShape, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(text) }
+    Button(onClick = hapticClick(onClick), enabled = enabled, shape = settingsActionShape(), modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(text) }
 }
 
 /** Attaching (doc 06 sections 3.1 and 9): not connected, the folders to match, the first sync, done, or what stopped. */

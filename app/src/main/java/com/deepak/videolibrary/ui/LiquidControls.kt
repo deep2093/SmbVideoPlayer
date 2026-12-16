@@ -197,12 +197,16 @@ internal fun LiquidSwitch(
     val travel = with(LocalDensity.current) { (LIQUID_SWITCH_WIDTH - LIQUID_THUMB_WIDTH - LIQUID_THUMB_INSET * 2).toPx() }
     // Where the thumb is: 0 off, 1 on. A drag carries it in between (dragAt), read straight from the finger.
     val position = remember { Animatable(if (checked) 1f else 0f) }
-    val held = remember { Animatable(0f) }
+    val motion = theme.studio == null || LocalStudioMotion.current
+    val held = remember(motion) { Animatable(0f) }
     var dragging by remember { mutableStateOf(false) }
     var dragAt by remember { mutableFloatStateOf(0f) }
     // Counts drags let go, so the thumb springs to its side even when the drag did not change the switch.
     var settled by remember { mutableIntStateOf(0) }
-    LaunchedEffect(checked, settled) { position.animateTo(if (checked) 1f else 0f, LIQUID_SPRING) }
+    LaunchedEffect(checked, settled, motion) {
+        val target = if (checked) 1f else 0f
+        if (motion) position.animateTo(target, LIQUID_SPRING) else position.snapTo(target)
+    }
     val drag = rememberDraggableState { delta -> dragAt = (dragAt + delta / travel).coerceIn(0f, 1f) }
     val interaction = remember { MutableInteractionSource() }
     // The ring is for a keyboard or a D-pad: the focus can be left here after a finger is used again. Read while drawing.
@@ -210,7 +214,7 @@ internal fun LiquidSwitch(
     val inputs = LocalInputModeManager.current
     // Shown only, as Material's is, where nothing is to be done on a change.
     val touch = if (onCheckedChange == null) Modifier else Modifier
-        .liquidHold(enabled, held)
+        .liquidHold(enabled && motion, held)
         .toggleable(value = checked, interactionSource = interaction, indication = null, enabled = enabled, role = Role.Switch) { on ->
             haptics.toggle(on)
             change?.invoke(on)
@@ -282,7 +286,8 @@ internal fun LiquidSlider(
 ) {
     val theme = LocalLibraryTheme.current
     val glass = LocalGlassSettings.current.glassOn && !theme.reduceTransparency
-    val held = remember { Animatable(0f) }
+    val motion = theme.studio == null || LocalStudioMotion.current
+    val held = remember(motion) { Animatable(0f) }
     // Up to the knob in the theme's blue; the rest a faint shade of the page's words.
     val filled = theme.accent
     val rail = theme.ink.copy(alpha = 0.24f)
@@ -297,7 +302,7 @@ internal fun LiquidSlider(
     Slider(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.alpha(if (enabled) 1f else DISABLED_ALPHA).liquidHold(enabled, held),
+        modifier = modifier.alpha(if (enabled) 1f else DISABLED_ALPHA).liquidHold(enabled && motion, held),
         enabled = enabled,
         onValueChangeFinished = onValueChangeFinished,
         interactionSource = interaction,

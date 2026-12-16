@@ -5,6 +5,8 @@ import android.content.Intent
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -128,6 +130,7 @@ internal fun IconAction(
 @Composable
 internal fun DownloadsPage(vm: LibraryViewModel, onClose: () -> Unit) {
     val context = LocalContext.current
+    val studio = LocalLibraryTheme.current.studio != null
     val items by vm.downloads.collectAsStateWithLifecycle()
     BackHandler(onBack = onClose)
     // Speeds are measured on a steady tick, so a stalled file drops to zero instead of keeping its last figure.
@@ -151,8 +154,8 @@ internal fun DownloadsPage(vm: LibraryViewModel, onClose: () -> Unit) {
     val completed = items.count { it.status == DownloadItem.DONE }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back") }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp).studioEnter("downloads"), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = hapticClick(onClose)) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back") }
             Text("Downloads", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
             if (active.isNotEmpty()) {
                 IconAction(Icons.Filled.PlayArrow, "Resume downloads", onClick = vm::resumeDownloads)
@@ -163,7 +166,7 @@ internal fun DownloadsPage(vm: LibraryViewModel, onClose: () -> Unit) {
                 runCatching { context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             })
         }
-        ParallelDownloadsSetting(vm, Modifier.padding(vertical = 4.dp))
+        ParallelDownloadsSetting(vm, Modifier.padding(vertical = 4.dp).studioPanel(0).padding(horizontal = if (studio) 8.dp else 0.dp))
         val waiting = active.count { it.libraryId != vm.currentLibraryId }
         if (waiting > 0) {
             Text(
@@ -178,7 +181,7 @@ internal fun DownloadsPage(vm: LibraryViewModel, onClose: () -> Unit) {
                     "Files are saved to Download/${DownloadPaths.ROOT} on this device.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 16.dp),
+                modifier = Modifier.padding(top = 16.dp).studioPanel(2).padding(if (studio) 14.dp else 0.dp),
             )
         }
         LazyColumn(
@@ -187,7 +190,7 @@ internal fun DownloadsPage(vm: LibraryViewModel, onClose: () -> Unit) {
         ) {
             items(items, key = { it.id }) { item ->
                 DownloadRow(vm, item, if (item.status == DownloadItem.RUNNING && measuredAt > 0) speed.bytesPerSecond(item.id) else null)
-                HorizontalDivider()
+                if (!studio) HorizontalDivider()
             }
         }
     }
@@ -201,9 +204,10 @@ internal fun DownloadsPage(vm: LibraryViewModel, onClose: () -> Unit) {
 @Composable
 internal fun ParallelDownloadsSetting(vm: LibraryViewModel, modifier: Modifier = Modifier) {
     var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    Column(modifier.fillMaxWidth().animateContentSize()) {
+    val animate = LocalLibraryTheme.current.studio == null || LocalStudioMotion.current
+    Column(modifier.fillMaxWidth().then(if (animate) Modifier.animateContentSize() else Modifier)) {
         Row(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { open = !open }.padding(vertical = 8.dp, horizontal = 4.dp),
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(onClick = hapticClick { open = !open }).padding(vertical = 8.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Simultaneous downloads", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -227,8 +231,10 @@ internal fun ParallelDownloadsSetting(vm: LibraryViewModel, modifier: Modifier =
 /** A plain left-to-right progress bar: filled part, then the track, with no gap or end dot. */
 @Composable
 internal fun FillBar(progress: Float, modifier: Modifier = Modifier) {
+    val target = progress.coerceIn(0f, 1f)
+    val smooth = if (LocalStudioMotion.current) animateFloatAsState(target, tween(210), label = "Transfer progress") else null
     LinearProgressIndicator(
-        progress = { progress.coerceIn(0f, 1f) },
+        progress = { smooth?.value ?: target },
         modifier = modifier.height(4.dp),
         strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
         gapSize = 0.dp,
@@ -251,7 +257,12 @@ private fun DownloadRow(vm: LibraryViewModel, item: DownloadItem, bytesPerSecond
         DownloadItem.FAILED -> "Failed: ${item.error ?: "unknown problem"}"
         else -> "Cancelled"
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val studio = LocalLibraryTheme.current.studio != null
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = if (studio) 5.dp else 0.dp)
+            .studioPanel(item.id.hashCode()).padding(vertical = 8.dp, horizontal = if (studio) 12.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(item.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -383,7 +394,7 @@ internal fun ArtworkProgressStrip(vm: LibraryViewModel) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Background activity", modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall)
-                IconButton(onClick = { dismissedBatch = currentBatch }) {
+                IconButton(onClick = hapticClick { dismissedBatch = currentBatch }) {
                     Icon(Icons.Filled.Close, contentDescription = "Hide current progress")
                 }
             }

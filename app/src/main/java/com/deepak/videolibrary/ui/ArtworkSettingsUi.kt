@@ -2,7 +2,6 @@ package com.deepak.videolibrary.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -63,7 +62,10 @@ internal fun ArtworkSettingsSection(vm: LibraryViewModel, part: String = "artwor
         val note = remember(settings) { vm.artworkBackgroundNote() }
         SettingsGroup(footer = note) {
             // The window itself is shown by MatchReviewPrompt, so it survives playing a video from it.
-            RowGo("Folder portraits", value = if (waiting > 0) "$waiting waiting" else "None", enabled = waiting > 0) { vm.ui.portraitReviewOpen = true }
+            RowGo(
+                "Folder portraits", value = if (waiting > 0) "$waiting waiting" else "None", enabled = waiting > 0,
+                leading = if (LocalLibraryTheme.current.studio != null) ({ ReviewMark(ReviewCategory.PORTRAIT) }) else null,
+            ) { vm.ui.portraitReviewOpen = true }
         }
     }
 }
@@ -106,7 +108,7 @@ internal fun StashDbAddressSheet(vm: LibraryViewModel, onDismiss: () -> Unit) {
             )
         }
         Button(
-            onClick = {
+            onClick = settingsClick {
                 vm.updateArtwork { current ->
                     current.copy(
                         customEndpoints =
@@ -117,7 +119,7 @@ internal fun StashDbAddressSheet(vm: LibraryViewModel, onDismiss: () -> Unit) {
                 onDismiss()
             },
             enabled = endpointOk && endpoint.trim() != saved,
-            shape = CircleShape, modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = settingsActionShape(), modifier = Modifier.fillMaxWidth().height(48.dp),
         ) { Text(if (endpoint.isBlank()) "Use the default address" else "Save address") }
     }
 }

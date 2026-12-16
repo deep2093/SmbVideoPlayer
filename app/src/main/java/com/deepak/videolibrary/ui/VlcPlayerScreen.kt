@@ -61,6 +61,7 @@ internal fun VlcPlayerScreen(
     onQueueEnded: () -> Unit = {},
     onClose: () -> Unit,
 ) {
+    val studioTouch = rememberStudioHaptics()
     val context = LocalContext.current
     // While this screen streams, the WireGuard tunnel (if any) must not be taken down automatically.
     DisposableEffect(Unit) {
@@ -597,7 +598,7 @@ internal fun VlcPlayerScreen(
                     .background(MaterialTheme.colorScheme.errorContainer).padding(20.dp),
             ) {
                 Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
-                TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }
+                TextButton(onClick = { studioTouch?.tap(); attempt++ }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }
             }
         }
     }
@@ -612,30 +613,33 @@ internal fun VlcPlayerScreen(
             Column {
                 player.audioTracks?.forEach { track ->
                     TextButton(onClick = {
+                        studioTouch?.tap()
                         player.setAudioTrack(track.id)
                         tracks = false
                     }) { Text("Audio: ${track.name}") }
                 }
                 player.spuTracks?.forEach { track ->
                     TextButton(onClick = {
+                        studioTouch?.tap()
                         player.setSpuTrack(track.id)
                         tracks = false
                     }) { Text("Subtitle: ${track.name}") }
                 }
             }
-        }, confirmButton = { TextButton(onClick = { tracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) } })
+        }, confirmButton = { TextButton(onClick = { studioTouch?.tap(); tracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) } })
     }
     if (options) {
         // Cinema Glass: a dark glass panel here too (see the tracks dialog above).
         AlertDialog(onDismissRequest = { options = false }, modifier = Modifier.playerDialogRim(), containerColor = playerDialogColor(), title = { Text(stringResource(R.string.ui_playback_options_75eab23)) }, text = {
             Column {
-                TextButton(onClick = { zoom = 1f }) { Text(stringResource(R.string.ui_reset_zoom_e573797)) }
-                Row { listOf(0.75f, 1f, 1.5f, 2f).forEach { speed -> TextButton(onClick = { player.rate = speed }) { Text("$speed×") } } }
+                TextButton(onClick = { studioTouch?.tap(); zoom = 1f }) { Text(stringResource(R.string.ui_reset_zoom_e573797)) }
+                Row { listOf(0.75f, 1f, 1.5f, 2f).forEach { speed -> TextButton(onClick = { studioTouch?.tick(); player.rate = speed }) { Text("$speed×") } } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.ui_picture_in_picture_89f875f))
                     // Picture in picture now (design phase: no longer in the top bar).
                     if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) {
                         TextButton(onClick = {
+                            studioTouch?.tap()
                             options = false
                             runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
                         }) { Text("Start") }
@@ -673,6 +677,6 @@ internal fun VlcPlayerScreen(
                     }
                 }, valueRange = 0.02f..1f)
             }
-        }, confirmButton = { TextButton(onClick = { options = false }) { Text(stringResource(R.string.ui_close_bbfa773)) } })
+        }, confirmButton = { TextButton(onClick = { studioTouch?.tap(); options = false }) { Text(stringResource(R.string.ui_close_bbfa773)) } })
     }
 }

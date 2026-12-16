@@ -36,11 +36,11 @@ class SkyWingThemeCatalogTest {
         assertEquals(Color(0xFFF0F3FA), cinema.day.background)
         assertEquals(Color(0xFF12151D), cinema.day.ink)
         assertEquals(Color(0xFF0063C6), cinema.day.accent)
-        // Its bar bends what is behind it. Only it and Cinema Droplet (its twin with another bar) have the liquid bar:
+        // Its bar bends what is behind it. Lagoon joins Cinema Glass and Cinema Droplet on the liquid path.
         // the other themes stay as they were.
         assertTrue(cinema.day.lens && cinema.night.lens)
         assertEquals(
-            setOf("CINEMA_GLASS_DAY", "CINEMA_GLASS_NIGHT", "CINEMA_DROPLET_DAY", "CINEMA_DROPLET_NIGHT"),
+            setOf("CINEMA_GLASS_DAY", "CINEMA_GLASS_NIGHT", "CINEMA_DROPLET_DAY", "CINEMA_DROPLET_NIGHT", "LAGOON_GLASS_DAY", "LAGOON_GLASS_NIGHT"),
             libraryThemes.filter { it.liquid }.map { it.id }.toSet(),
         )
         // The six earlier themes keep the glass they had: the same tint over a lens bar, colours as they are.
@@ -54,9 +54,11 @@ class SkyWingThemeCatalogTest {
         assertNotNull(cinema.night.accentFill)
     }
 
-    @Test fun eightFamiliesEachWithADayAndANightLook() {
-        assertEquals(listOf("OCEAN", "PEARL", "GALLERY", "PRISM", "LIQUID_GLASS", "CLEAR_GLASS", "CINEMA_GLASS", "CINEMA_DROPLET"), themeFamilies.map { it.key })
-        assertEquals(listOf("Ocean", "Pearl", "Gallery", "Prism", "Liquid Glass", "Clear Glass", "Cinema Glass", "Cinema Droplet"), themeFamilies.map { it.label })
+    @Test fun thirteenFamiliesEachWithADayAndANightLook() {
+        assertEquals(listOf("OCEAN", "PEARL", "GALLERY", "PRISM", "LIQUID_GLASS", "CLEAR_GLASS", "CINEMA_GLASS", "CINEMA_DROPLET",
+            "LAGOON_GLASS", "REDLINE", "SUGAR_POP", "NIGHTWAVE", "FIESTA"), themeFamilies.map { it.key })
+        assertEquals(listOf("Ocean", "Pearl", "Gallery", "Prism", "Liquid Glass", "Clear Glass", "Cinema Glass", "Cinema Droplet",
+            "Lagoon Glass", "Redline", "Sugar Pop", "Nightwave", "Fiesta"), themeFamilies.map { it.label })
         assertEquals("LIQUID_GLASS", DEFAULT_FAMILY)
         themeFamilies.forEach { family ->
             assertTrue(family.key, family.day.light && !family.night.light)
@@ -65,7 +67,7 @@ class SkyWingThemeCatalogTest {
             assertTrue(family.key, family.day.glass && family.night.glass)
             assertTrue(family.key, family.description.isNotBlank())
         }
-        assertEquals(16, libraryThemes.size)
+        assertEquals(26, libraryThemes.size)
         assertTrue(themeFamilies.none { it.label == "Aurora" })
         // Gallery and Prism take their colours from the covers, by day and by night.
         listOf("GALLERY", "PRISM").forEach { key ->

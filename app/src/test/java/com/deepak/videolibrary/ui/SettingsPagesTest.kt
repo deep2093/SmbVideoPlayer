@@ -54,6 +54,14 @@ class SettingsPagesTest {
         assertEquals("Vpn", searchSettings("remote").first().page)
     }
 
+    @Test fun searchReflectsTheMotionAndTouchControlsForTheCurrentTheme() {
+        for (studio in listOf(false, true)) {
+            assertEquals(SettingsSearchEntry("Haptic feedback", "Theme"), searchSettings("haptic", studio).single())
+        }
+        assertTrue(searchSettings("theme animations", studio = false).isEmpty())
+        assertEquals(SettingsSearchEntry("Theme animations", "Theme"), searchSettings("animations", studio = true).single())
+    }
+
     @Test fun searchWithNothingTypedOrNoMatchShowsNothing() {
         assertTrue(searchSettings("").isEmpty())
         assertTrue(searchSettings("   ").isEmpty())

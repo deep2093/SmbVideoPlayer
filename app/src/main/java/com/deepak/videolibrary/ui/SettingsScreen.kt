@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -56,11 +55,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deepak.videolibrary.R
@@ -134,6 +135,9 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= SPLIT_WIDTH
+        val studio = LocalLibraryTheme.current.studio
+        val motion = LocalStudioMotion.current
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         // Back goes up one level. Beside the list there is nothing above a page, so Back leaves Settings as usual.
         BackHandler(enabled = if (wide) section?.let(::settingsParent) != null else section != null) {
             section = section?.let(::settingsParent)
@@ -147,7 +151,10 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                 AnimatedContent(
                     targetState = shown,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                    transitionSpec = {
+                        studio?.settingsTransition(motion, wide = true, opening = true, rtl = rtl)
+                            ?: (fadeIn(tween(180)) togetherWith fadeOut(tween(120)))
+                    },
                     label = "settings_page_fade",
                 ) { page ->
                     val parent = settingsParent(page)
@@ -163,7 +170,8 @@ fun SettingsScreen(vm: LibraryViewModel, onPreviewVideo: (com.deepak.videolibrar
                 transitionSpec = {
                     // Deeper page: slides in from the right; going back: from the left.
                     val opening = (targetState?.count { it == '/' }?.plus(1) ?: 0) > (initialState?.count { it == '/' }?.plus(1) ?: 0)
-                    slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { width -> if (opening) width else -width } togetherWith
+                    if (studio != null) studio.settingsTransition(motion, wide = false, opening = opening, rtl = rtl)
+                    else slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { width -> if (opening) width else -width } togetherWith
                         slideOutHorizontally(tween(320, easing = FastOutSlowInEasing)) { width -> if (opening) -width else width }
                 },
                 label = "settings_page_slide",
@@ -202,14 +210,18 @@ private fun SettingsPane(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) {
-                        IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back to Settings") }
+                        IconButton(onClick = settingsClick(onBack)) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back to Settings") }
                     }
-                    // Cinema Glass and Cinema Droplet: the page's own tile beside its name, as on the list.
-                    if (LocalLibraryTheme.current.liquid && SETTINGS_PAGES.any { it.title == title }) {
+                    // Reuse the page's tile from the settings list.
+                    if ((LocalLibraryTheme.current.liquid || LocalLibraryTheme.current.studio != null) && SETTINGS_PAGES.any { it.title == title }) {
                         SettingsIconTile(title, 30.dp)
                         androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
                     }
-                    Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+                    Text(
+                        title, modifier = Modifier.weight(1f).semantics { heading() },
+                        style = if (LocalLibraryTheme.current.studio != null) MaterialTheme.typography.headlineLarge
+                        else MaterialTheme.typography.titleLarge,
+                    )
                 }
             }
             Column(
@@ -228,6 +240,7 @@ private fun SettingsPane(
 @Composable
 private fun SettingsList(vm: LibraryViewModel, selected: String?, open: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    val studio = LocalLibraryTheme.current.studio != null
     PillTextField(
         value = query,
         onValueChange = { query = it },
@@ -235,11 +248,11 @@ private fun SettingsList(vm: LibraryViewModel, selected: String?, open: (String)
         modifier = Modifier.fillMaxWidth(),
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = if (query.isEmpty()) null else ({
-            IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, contentDescription = "Clear search") }
+            IconButton(onClick = settingsClick { query = "" }) { Icon(Icons.Filled.Close, contentDescription = "Clear search") }
         }),
     )
     if (query.isNotBlank()) {
-        val hits = remember(query) { searchSettings(query) }
+        val hits = remember(query, studio) { searchSettings(query, studio) }
         if (hits.isEmpty()) {
             Text(
                 "No settings match \"${query.trim()}\". Try a different word.",
@@ -252,15 +265,15 @@ private fun SettingsList(vm: LibraryViewModel, selected: String?, open: (String)
                     val page = settingsTitle(hit.page)
                     RowGo(
                         hit.label, value = page.takeIf { it != hit.label },
-                        leading = if (LocalLibraryTheme.current.liquid) ({ SettingsIconTile(page) }) else null,
+                        leading = if (studio || LocalLibraryTheme.current.liquid) ({ SettingsIconTile(page) }) else null,
                     ) { open(hit.page) }
                 }
             }
         }
         return
     }
-    SETTINGS_GROUPS.forEach { group ->
-        SettingsGroup(group) {
+    SETTINGS_GROUPS.forEachIndexed { index, group ->
+        SettingsGroup(group, modifier = Modifier.studioEnter(group, index * 28)) {
             SETTINGS_PAGES.filter { it.group == group }.forEach { page ->
                 RowGo(
                     page.title,
@@ -447,8 +460,8 @@ private fun DrivePage(vm: LibraryViewModel, form: DriveForm) {
         SwitchRow(stringResource(R.string.ui_require_smb_encryption_02c67d4), null, form.requireEncryption) { form.requireEncryption = it }
     }
     Button(
-        onClick = { vm.saveSettings(form.current()) },
-        shape = CircleShape,
+        onClick = settingsClick { vm.saveSettings(form.current()) },
+        shape = settingsActionShape(),
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(48.dp),
     ) { Text(stringResource(R.string.ui_save_efc007a)) }
 }

@@ -53,6 +53,7 @@ internal fun GoogleImagesTab(
     enabled: Boolean,
     onPicture: (String) -> Unit,
 ) {
+    val touch = rememberStudioHaptics()
     var loaded by remember { mutableStateOf<String?>(null) }
     var offered by remember { mutableStateOf<String?>(null) }
     var web by remember { mutableStateOf<WebView?>(null) }
@@ -82,7 +83,7 @@ internal fun GoogleImagesTab(
             singleLine = true,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { search(query) }),
-            shape = RoundedCornerShape(20.dp),
+            shape = if (LocalLibraryTheme.current.studio != null) MaterialTheme.shapes.medium else RoundedCornerShape(20.dp),
             trailingIcon = if (query.isNotEmpty()) {
                 { IconButton(onClick = { onQuery("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear") } }
             } else {
@@ -90,12 +91,12 @@ internal fun GoogleImagesTab(
             },
             modifier = Modifier.weight(1f),
         )
-        Button(onClick = { search(query) }, enabled = enabled && query.isNotBlank(), modifier = Modifier.height(56.dp)) { Text("Search") }
+        Button(onClick = { touch?.tap(); search(query) }, enabled = enabled && query.isNotBlank(), modifier = Modifier.height(56.dp)) { Text("Search") }
     }
     if (choices.size > 1) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { choice ->
-                SuggestionChip(onClick = { onQuery(choice); search(choice) }, label = { Text(choice, maxLines = 1) })
+                SuggestionChip(onClick = { touch?.tick(); onQuery(choice); search(choice) }, label = { Text(choice, maxLines = 1) })
             }
         }
     }
@@ -116,6 +117,7 @@ internal fun GoogleImagesTab(
             confirmButton = {
                 TextButton(onClick = {
                     offered = null
+                    touch?.tap()
                     onPicture(address)
                 }) { Text("Use picture") }
             },

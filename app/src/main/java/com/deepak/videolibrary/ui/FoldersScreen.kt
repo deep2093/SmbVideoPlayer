@@ -94,11 +94,12 @@ internal fun FoldersHub(
     val bars = rememberHubBars()
     var renaming by remember { mutableStateOf<Int?>(null) }
     // Tapping the open tab again scrolls its page to the top (the same as tapping Folders again).
+    val glide = LocalLibraryTheme.current.studio == null || LocalStudioMotion.current
     fun selectTab(index: Int) {
         if (pager.currentPage == index) {
             vm.ui.scrollTopRequest++
         } else {
-            scope.launch { pager.animateScrollToPage(index) }
+            scope.launch { if (glide) pager.animateScrollToPage(index) else pager.scrollToPage(index) }
         }
     }
     // The app-name line and the tabs slide away while a page scrolls down and come back on any scroll up.
@@ -112,11 +113,7 @@ internal fun FoldersHub(
         if (showBrand) {
             HubBarLine(bars, pager.currentPage, APP_NAME, Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp))
         }
-        androidx.compose.material3.TabRow(
-            selectedTabIndex = pager.currentPage.coerceIn(0, sections.lastIndex),
-            containerColor = MaterialTheme.colorScheme.background,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
+        FolderModeTabs(pager.currentPage.coerceIn(0, sections.lastIndex)) {
             sections.forEachIndexed { index, section ->
                 // Holding a tab: rename it, hide it (one tab always stays), or bring back a hidden one.
                 HubTab(vm.sectionName(section), pager.currentPage == index, onClick = { selectTab(index) }) { dismiss ->
@@ -402,6 +399,10 @@ private fun FolderCard(
     LaunchedEffect(key) { cover = vm.coverFor(row.groupKey, key) }
     Box(modifier) {
         FolderTile(
+            sleeveKey = key,
+            sideCovers = {
+                vm.folderSleeves("virtual:${row.groupKey}", com.deepak.videolibrary.data.LibraryScope(vm.namespace.value, group = row.groupKey))
+            },
             title = row.groupKey.replaceFirstChar { it.titlecase(Locale.ROOT) },
             detail = "${row.count} videos",
             cover = cover,

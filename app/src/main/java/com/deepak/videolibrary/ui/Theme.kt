@@ -116,6 +116,7 @@ data class LibraryTheme(
      * carries on its rim in place of them (see [clearGlass] and glassGloss). Only ever with [liquid].
      */
     val clear: Boolean = false,
+    val studio: StudioStyle? = null,
 )
 
 /** What a selected pill, button or tick is filled with: the frosted film where the theme has one, else the accent. */
@@ -234,7 +235,7 @@ private val CINEMA_DROPLET_DAY = CINEMA_GLASS_DAY.copy(id = "CINEMA_DROPLET_DAY"
  * a day and a night look, every one of them glass. Liquid Glass first, and for everyone who hasn't picked one.
  * Cinema Glass is the seventh and Cinema Droplet the eighth, added beside them: nothing about the six changed.
  */
-val themeFamilies: List<ThemeFamily> = listOf(
+val themeFamilies: List<ThemeFamily> = (listOf(
     ThemeFamily(
         "OCEAN", "Ocean", "Sky blue by day, a deep sea at night",
         day("OCEAN_DAY", "Ocean Day", listOf(0xFFD9ECFA, 0xFFE9F4FD, 0xFFCFE4F6),
@@ -321,7 +322,7 @@ val themeFamilies: List<ThemeFamily> = listOf(
         CINEMA_DROPLET_DAY,
         CINEMA_DROPLET_NIGHT,
     ),
-).map { family -> family.copy(day = family.day.copy(description = family.description), night = family.night.copy(description = family.description)) }
+) + studioFamilies()).map { family -> family.copy(day = family.day.copy(description = family.description), night = family.night.copy(description = family.description)) }
 
 /** Every look, day ones first. */
 val libraryThemes: List<LibraryTheme> = themeFamilies.map { it.day } + themeFamilies.map { it.night }
@@ -373,6 +374,7 @@ internal fun DrawScope.drawGlassWallpaper(theme: LibraryTheme) {
             ),
         )
     }
+    if (theme.studio != null) studioMotif(theme)
     // Pixallery's calm finish: no sheen, except Pearl's lustre, a faint band of colour across the page.
     theme.lustre?.let { band ->
         drawRect(
@@ -396,6 +398,14 @@ internal fun DrawScope.drawGlassWallpaper(theme: LibraryTheme) {
 @Composable
 fun Modifier.themedOutline(shape: Shape, emphasised: Boolean = false): Modifier {
     val theme = LocalLibraryTheme.current
+    if (theme.studio != null && !theme.liquid) {
+        val print = theme.studio == StudioStyle.REDLINE
+        return border(if (print || emphasised) 2.dp else 1.dp, when {
+            emphasised -> theme.accent
+            print -> theme.ink
+            else -> theme.ink.copy(alpha = 0.20f)
+        }, shape)
+    }
     return if (theme.glass) {
         this.glassRim(shape, strength = if (emphasised) 1.3f else 1f)
     } else {
@@ -844,9 +854,14 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
             }
         }
     }
+    val animate by rememberAppearanceFlag("studio_motion", default = true)
+    val feedback by rememberAppearanceFlag("haptic_feedback", default = true)
+    val systemMotion = rememberSystemMotion()
+    val design = theme.studio
+    val touch = androidx.compose.ui.platform.LocalHapticFeedback.current
     MaterialTheme(
-        colorScheme = colors,
-        typography = Typography(
+        colorScheme = theme.studioScheme(colors),
+        typography = remember(design) { design?.typography() } ?: Typography(
             headlineSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, lineHeight = 32.sp, letterSpacing = (-0.5).sp),
             titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.4).sp),
             titleMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 24.sp),
@@ -857,8 +872,7 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
             labelMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 18.sp, fontFeatureSettings = "tnum"),
             labelSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 18.sp, fontFeatureSettings = "tnum"),
         ),
-        // Every theme uses the same soft, concentric corners as Liquid Glass, so cards, menus and fields match.
-        shapes = Shapes(
+        shapes = design?.shapes() ?: Shapes(
             extraSmall = RoundedCornerShape(10.dp),
             small = RoundedCornerShape(12.dp),
             medium = RoundedCornerShape(18.dp),
@@ -866,7 +880,13 @@ fun VideoLibraryTheme(content: @Composable () -> Unit) {
             extraLarge = RoundedCornerShape(32.dp),
         ),
         content = {
-            CompositionLocalProvider(LocalLibraryTheme provides theme, LocalGlassSettings provides glassSettings) {
+            CompositionLocalProvider(
+                LocalLibraryTheme provides theme,
+                LocalGlassSettings provides glassSettings,
+                LocalStudioMotion provides (design != null && animate && systemMotion),
+                LocalAppHapticsEnabled provides feedback,
+                androidx.compose.ui.platform.LocalHapticFeedback provides (if (feedback) touch else SilentFeedback),
+            ) {
                 // One wrapper for every theme, only its painting changes. Separate wrappers per kind of theme made a
                 // switch between kinds (glass, cover colours, solid) rebuild the whole app and lose your place.
                 Box(
@@ -983,6 +1003,18 @@ internal fun ThemeSettings() {
                 }
             }
         }
+        val animate by rememberAppearanceFlag("studio_motion", default = true)
+        val feedback by rememberAppearanceFlag("haptic_feedback", default = true)
+        SettingsGroup("Motion and touch") {
+            if (current.day.studio != null) {
+                SwitchRow("Theme animations", "Page transitions and accent motion", animate) { enabled ->
+                    prefs.edit().putBoolean("studio_motion", enabled).apply()
+                }
+            }
+            SwitchRow("Haptic feedback", "Uses your phone’s touch feedback setting", feedback) { enabled ->
+                prefs.edit().putBoolean("haptic_feedback", enabled).apply()
+            }
+        }
         val barShrinks by rememberBarShrinkSetting()
         val barPosition by rememberBarPositionSetting()
         val window = androidx.compose.ui.platform.LocalConfiguration.current
@@ -1025,6 +1057,13 @@ private fun LookPreview(look: LibraryTheme, modifier: Modifier) {
             Box(Modifier.fillMaxWidth(0.85f).height(4.dp).clip(androidx.compose.foundation.shape.CircleShape).background(look.ink))
             Box(Modifier.fillMaxWidth(0.55f).height(4.dp).clip(androidx.compose.foundation.shape.CircleShape).background(look.inkSecondary))
         }
+        if (look.studio != null) {
+            Row(Modifier.align(androidx.compose.ui.Alignment.Center), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                repeat(3) { i ->
+                    Box(Modifier.size(8.dp).background(look.studioColor(i), RoundedCornerShape(if (look.studio == StudioStyle.REDLINE) 0.dp else 4.dp)))
+                }
+            }
+        }
         Box(
             Modifier.align(androidx.compose.ui.Alignment.BottomStart).size(width = 18.dp, height = 10.dp)
                 .clip(androidx.compose.foundation.shape.CircleShape).background(look.prominent ?: look.accentFill ?: look.accent),
@@ -1051,10 +1090,15 @@ private fun ThemeSwatchRow(families: List<ThemeFamily>, selected: String, onSele
     ) {
         families.forEach { family ->
             val active = family.key == selected
+            val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
             Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, modifier = Modifier.width(84.dp)) {
                 Box(
-                    Modifier.size(width = 84.dp, height = 100.dp).clip(tile)
-                        .selectable(selected = active, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = { onSelect(family.key) })
+                    Modifier.size(width = 84.dp, height = 100.dp).studioPress(interaction).studioPickBurst(active, family.day).clip(tile)
+                        .selectable(
+                            selected = active, role = androidx.compose.ui.semantics.Role.RadioButton,
+                            interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current,
+                            onClick = { if (!active) onSelect(family.key) },
+                        )
                         .semantics { contentDescription = family.label }
                         .border(if (active) 3.dp else 1.dp, if (active) ring else ring.copy(alpha = 0.2f), tile),
                 ) {
@@ -1068,7 +1112,7 @@ private fun ThemeSwatchRow(families: List<ThemeFamily>, selected: String, onSele
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(family.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(family.label, style = MaterialTheme.typography.labelSmall, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
     }

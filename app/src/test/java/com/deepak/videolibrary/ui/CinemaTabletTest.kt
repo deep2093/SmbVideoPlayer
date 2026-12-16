@@ -108,16 +108,16 @@ class CinemaTabletTest {
     }
 
     @Test fun `cinema droplet is a theme of its own beside cinema glass`() {
-        assertEquals(8, themeFamilies.size)
-        assertEquals(listOf("CINEMA_GLASS", "CINEMA_DROPLET"), themeFamilies.takeLast(2).map { it.key })
+        assertEquals(13, themeFamilies.size)
+        assertEquals(listOf("CINEMA_GLASS", "CINEMA_DROPLET"), themeFamilies.slice(6..7).map { it.key })
         val glass = themeFamilies.first { it.key == "CINEMA_GLASS" }
         val droplet = themeFamilies.first { it.key == "CINEMA_DROPLET" }
         listOf(droplet.day, droplet.night).forEach { look ->
             assertTrue(look.id, look.droplet && look.liquid && look.glass && look.lens)
         }
         listOf(glass.day, glass.night).forEach { look -> assertTrue(look.id, look.liquid && !look.droplet) }
-        // Only these two are liquid, and no other look is a droplet.
-        assertEquals(setOf("CINEMA_GLASS", "CINEMA_DROPLET"), themeFamilies.filter { it.day.liquid || it.night.liquid }.map { it.key }.toSet())
+        // Only Lagoon Glass joins the two liquid themes.
+        assertEquals(setOf("CINEMA_GLASS", "CINEMA_DROPLET", "LAGOON_GLASS"), themeFamilies.filter { it.day.liquid || it.night.liquid }.map { it.key }.toSet())
         assertEquals(libraryThemes.size, libraryThemes.map { it.id }.toSet().size)
         // The same colours: only the bar differs.
         assertEquals(glass.night.background, droplet.night.background)

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import com.deepak.videolibrary.thumbs.ThumbStore
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -49,6 +50,8 @@ import com.deepak.videolibrary.data.VideoEntity
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>) -> Unit) {
+    val theme = LocalLibraryTheme.current
+    val studio = theme.studio != null
     val transfers by vm.transfers.collectAsStateWithLifecycle()
     val completed = transfers.filter { it.state.isFinished }.map { it.id }
     var priorCompleted by remember { mutableStateOf<List<java.util.UUID>?>(null) }
@@ -175,7 +178,7 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
             modifier = Modifier.padding(vertical = 6.dp),
             trailing = {
                 IconButton(
-                    onClick = {
+                    onClick = hapticClick {
                         vm.browse()
                         vm.searchExplorer(vm.explorerQuery, vm.explorerPath)
                     },
@@ -184,7 +187,7 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
                 ) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh", modifier = Modifier.size(22.dp)) }
             },
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.studioEnter(vm.explorerPath), verticalAlignment = Alignment.CenterVertically) {
             Text("${playQueue.size} ${if (searching) "matching" else "playable"} videos", modifier = Modifier.weight(1f))
             IconAction(Icons.Filled.PlayArrow, if (vm.explorerSearching) "Play found so far" else "Play all", enabled = playQueue.isNotEmpty(), onClick = { playQueue.firstOrNull()?.let { onPlay(it, playQueue) } })
         }
@@ -196,7 +199,7 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
-                    TextButton(onClick = { vm.browse() }, enabled = !vm.explorerBusy) { Text(stringResource(R.string.ui_try_again_042c862)) }
+                    TextButton(onClick = hapticClick { vm.browse() }, enabled = !vm.explorerBusy) { Text(stringResource(R.string.ui_try_again_042c862)) }
                 }
             }
         }
@@ -246,9 +249,10 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
                 val entry = hit.entry
                 var menu by remember(entry.name) { mutableStateOf(false) }
                 val fullPath = hit.path
+                val fill = theme.studioColor(fullPath.hashCode())
                 Row(
                     Modifier
-                        .fillMaxWidth()
+                        .fillMaxWidth().studioPanel(fullPath.hashCode())
                         .then(
                             if (hit.path in vm.selectedPaths && selectingHere) {
                                 Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
@@ -275,8 +279,10 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
                             Icons.Filled.InsertDriveFile
                         },
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(12.dp).size(28.dp),
+                        tint = if (studio) studioInk(fill) else MaterialTheme.colorScheme.primary,
+                        modifier = if (studio) {
+                            Modifier.padding(8.dp).clip(MaterialTheme.shapes.small).background(fill).padding(8.dp).size(22.dp)
+                        } else Modifier.padding(12.dp).size(28.dp),
                     )
                     Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                         Text(entry.name, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
@@ -302,7 +308,7 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
                         )
                     }
                 }
-                HorizontalDivider()
+                if (!studio) HorizontalDivider()
             }
         }
         }
@@ -321,6 +327,7 @@ private fun ExplorerGridCard(
     aspect: Float,
     onOpen: () -> Unit,
 ) {
+    val studio = LocalLibraryTheme.current.studio != null
     val entry = hit.entry
     val playable = isPlayable(entry)
     var menu by remember(hit.path) { mutableStateOf(false) }
@@ -346,16 +353,23 @@ private fun ExplorerGridCard(
     Box {
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface,
+                containerColor = when {
+                    focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                    studio -> Color.Transparent
+                    else -> MaterialTheme.colorScheme.surface
+                },
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ),
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth().studioPanel(hit.path.hashCode())
                 .then(if (focused) Modifier.semantics { contentDescription = "Target file: ${entry.name}" } else Modifier)
                 .combinedClickable(onClick = hapticClick(onOpen), onLongClick = { menu = true }, onLongClickLabel = "Options for ${entry.name}"),
         ) {
             Column {
                 Box(
-                    Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)),
+                    Modifier.fillMaxWidth().aspectRatio(aspect).then(
+                        if (studio) Modifier else Modifier.clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)),
+                    ),
                     contentAlignment = Alignment.Center,
                 ) {
                     val shaped = remember(image, aspect) { com.deepak.videolibrary.artwork.ArtworkRepository.forShape(image, aspect < 1f) }

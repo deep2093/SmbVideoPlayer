@@ -183,16 +183,16 @@ fun VpnSettings() {
     if (askDisconnectAnyway) {
         AlertDialog(
             onDismissRequest = { askDisconnectAnyway = false },
-            title = { Text("Video is playing") },
+            title = { SettingsDialogTitle("Video is playing") },
             text = { Text("Disconnecting now may stop playback. Otherwise the VPN will disconnect when playback ends.") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(onClick = settingsClick {
                     askDisconnectAnyway = false
                     scope.launch { vpn.disconnect(force = true) }
                 }) { Text("Disconnect now") }
             },
             dismissButton = {
-                TextButton(onClick = { askDisconnectAnyway = false }) { Text("After playback") }
+                TextButton(onClick = settingsClick { askDisconnectAnyway = false }) { Text("After playback") }
             },
         )
     }
@@ -200,10 +200,10 @@ fun VpnSettings() {
     if (askRemove) {
         AlertDialog(
             onDismissRequest = { askRemove = false },
-            title = { Text("Remove WireGuard configuration?") },
+            title = { SettingsDialogTitle("Remove WireGuard configuration?") },
             text = { Text("This disconnects the VPN and deletes the stored configuration and its private key from this device. Your WireGuard server is not changed.") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(onClick = settingsClick {
                     askRemove = false
                     scope.launch {
                         if (vpn.removeConfig()) {
@@ -216,7 +216,7 @@ fun VpnSettings() {
                     }
                 }) { Text("Remove") }
             },
-            dismissButton = { TextButton(onClick = { askRemove = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = settingsClick { askRemove = false }) { Text("Cancel") } },
         )
     }
 }

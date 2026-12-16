@@ -466,9 +466,15 @@ internal fun PhoneVideosScreen(
                                     Text("No matching folders.", modifier = Modifier.padding(vertical = 24.dp))
                                 }
                                 gridItems(shownFolders, key = { it.key }) { folder ->
-                                    val cover = rememberPhoneThumb(remember(folder, prefsRevision) { folderPrefs.coverUri(folder) })
+                                    val mainUri = remember(folder, prefsRevision) { folderPrefs.coverUri(folder) }
+                                    val cover = rememberPhoneThumb(mainUri)
                                     val hidden = remember(folder, prefsRevision) { folderPrefs.hidden(folder) }
                                     FolderTile(
+                                        sleeveKey = folder,
+                                        sideCovers = if (hidden || folderPrefs.hasCustomCover(folder)) null else suspend {
+                                            folder.videos.asSequence().map { it.uri }.filter { it != mainUri }
+                                                .take(2).toList().mapNotNull { phoneThumbFile(context, it) }
+                                        },
                                         title = remember(folder, prefsRevision) { folderPrefs.name(folder) },
                                         detail = "${folder.videos.size} video${if (folder.videos.size == 1) "" else "s"}" + if (hidden) " · Hidden" else "",
                                         cover = cover,
@@ -492,6 +498,7 @@ internal fun PhoneVideosScreen(
                                     val selecting = PhoneUi.selected.isNotEmpty()
                                     fun toggle() { if (video.uri in PhoneUi.selected) PhoneUi.selected.remove(video.uri) else PhoneUi.selected.add(video.uri) }
                                     FolderTile(
+                                        isVideo = true,
                                         title = video.name,
                                         detail = formatDuration(video.durationMs) + " · " + formatSize(video.size),
                                         cover = cover,

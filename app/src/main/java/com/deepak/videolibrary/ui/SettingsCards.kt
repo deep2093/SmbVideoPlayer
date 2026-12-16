@@ -90,14 +90,17 @@ internal fun SettingsPanel(modifier: Modifier = Modifier, emphasised: Boolean = 
         )
         return
     }
-    if (theme.glass) {
-        // Pixallery glass: a see-through frosted film with depth and a fine rim (solid with the glass effect off).
-        val shape = RoundedCornerShape(15.dp)
+    if (theme.studio != null || theme.glass) {
+        val panel = if (theme.studio != null) {
+            modifier.fillMaxWidth().studioPanel(if (emphasised) 1 else 0)
+        } else {
+            val shape = RoundedCornerShape(15.dp)
+            modifier.fillMaxWidth().glassPanel(shape)
+                .then(if (emphasised) Modifier.glassRim(shape, strength = 1.6f) else Modifier)
+        }
         CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
             Column(
-                modifier.fillMaxWidth().glassPanel(shape)
-                    .then(if (emphasised) Modifier.glassRim(shape, strength = 1.6f) else Modifier)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                panel.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp), content = content,
             )
         }
@@ -236,7 +239,29 @@ private fun VividIconTile(glyph: SettingsGlyph, size: androidx.compose.ui.unit.D
 
 @Composable
 internal fun SettingsIconTile(title: String, size: androidx.compose.ui.unit.Dp = 32.dp) {
-    if (LocalLibraryTheme.current.liquid) {
+    val theme = LocalLibraryTheme.current
+    if (theme.studio != null) {
+        val index = SETTINGS_PAGES.indexOfFirst { it.title == title }.coerceAtLeast(0)
+        val colour = theme.studioColor(index)
+        val shape = when (theme.studio) {
+            StudioStyle.LAGOON_GLASS, StudioStyle.SUGAR_POP -> CircleShape
+            else -> MaterialTheme.shapes.small
+        }
+        val fill = when (theme.studio) {
+            StudioStyle.LAGOON_GLASS -> lerp(theme.menu, colour, 0.32f)
+            StudioStyle.NIGHTWAVE -> lerp(theme.menu, colour, 0.23f)
+            else -> colour
+        }
+        Box(
+            Modifier.size(size).background(fill, shape)
+                .then(if (theme.studio == StudioStyle.REDLINE) Modifier.border(2.dp, theme.ink, shape) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(settingsGlyph(title).icon, contentDescription = null, tint = studioInk(fill), modifier = Modifier.size(size * 0.6f))
+        }
+        return
+    }
+    if (theme.liquid) {
         VividIconTile(settingsGlyph(title), size)
         return
     }
@@ -295,12 +320,13 @@ internal fun SettingsAccordion(
     initialOpen: Boolean = false, enabled: Boolean = true, splitContent: Boolean = false, content: @Composable ColumnScope.() -> Unit,
 ) {
     val expanded = vm.ui.accordionOpen(page, id, initialOpen)
+    val toggle = settingsClick { vm.ui.setAccordionOpen(page, id, !expanded) }
     Column(Modifier.fillMaxWidth()) {
         SettingsPanel(Modifier.padding(vertical = 1.dp), emphasised = expanded) {
             SettingsHeader {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                    .clickable(enabled = enabled, role = Role.Button) { vm.ui.setAccordionOpen(page, id, !expanded) },
+                    .clickable(enabled = enabled, role = Role.Button, onClick = toggle),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(settingsIcon(title), contentDescription = null, tint = settingsIconTint(title), modifier = Modifier.size(20.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

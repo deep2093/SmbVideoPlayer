@@ -5,6 +5,7 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -90,8 +91,12 @@ internal fun rememberLiquidFilm(selected: Int, state: LiquidDockState): LiquidFi
     // Where it rests, and how much of the way from there to the finger it is drawn (0 at rest, 1 carried).
     val rest = remember { Animatable(selected.toFloat()) }
     val follow = remember { Animatable(0f) }
-    LaunchedEffect(selected, state.dragging) {
-        if (state.dragging) {
+    val motion = LocalLibraryTheme.current.studio == null || LocalStudioMotion.current
+    LaunchedEffect(selected, state.dragging, motion) {
+        if (!motion) {
+            rest.snapTo(selected.toFloat())
+            follow.snapTo(if (state.dragging) 1f else 0f)
+        } else if (state.dragging) {
             // Picked up: it flows to the finger in a moment (it may have been on another tab), then stays under it.
             follow.animateTo(1f, tween(110, easing = LinearOutSlowInEasing))
         } else {
@@ -103,11 +108,12 @@ internal fun rememberLiquidFilm(selected: Int, state: LiquidDockState): LiquidFi
     }
     val swell = animateFloatAsState(
         when {
+            !motion -> 0f
             state.dragging -> 1f
             state.pressed -> 0.45f
             else -> 0f
         },
-        spring(dampingRatio = 0.6f, stiffness = 420f),
+        if (motion) spring(dampingRatio = 0.6f, stiffness = 420f) else snap(),
         label = "film swell",
     )
     return remember(rest, follow, state, swell) { LiquidFilm(rest, follow, state, swell) }
@@ -233,6 +239,7 @@ internal fun Modifier.liquidDockDrag(
  */
 @Composable
 internal fun Modifier.touchLight(peakAlpha: Float = 0.38f): Modifier {
+    if (LocalLibraryTheme.current.studio != null && !LocalStudioMotion.current) return this
     val strength = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var at by remember { mutableStateOf(Offset.Zero) }

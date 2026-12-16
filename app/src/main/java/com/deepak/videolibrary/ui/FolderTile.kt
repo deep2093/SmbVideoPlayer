@@ -2,6 +2,9 @@ package com.deepak.videolibrary.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +20,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,7 +69,19 @@ internal fun FolderTile(
     listMode: Boolean = false,
     onRename: (() -> Unit)? = null,
     selected: Boolean? = null,
+    isVideo: Boolean = false,
+    sleeveKey: Any? = null,
+    sideCovers: (suspend () -> List<File>)? = null,
 ) {
+    val theme = LocalLibraryTheme.current
+    val studio = theme.studio
+    val pocket = studio == StudioStyle.SUGAR_POP && !listMode && !isVideo
+    val index = title.hashCode()
+    val fill = if (selected == true) MaterialTheme.colorScheme.primary else theme.studioColor(index)
+    val foreground = if (pocket) studioInk(fill) else Color.Unspecified
+    val interaction = remember { MutableInteractionSource() }
+    val motion = LocalStudioMotion.current
+    val pressed = if (motion && studio != null) interaction.collectIsPressedAsState().value else false
     val tall = aspect < 1f
     // Where the finger went down, and where the name sits, both in the card's own coordinates. One gesture
     // handler for the whole card decides on long-press whether the name was held (rename) or the rest (options).
@@ -93,16 +113,31 @@ internal fun FolderTile(
     val caption: @Composable () -> Unit = {
         Row(Modifier.padding(start = 8.dp, top = 5.dp, bottom = 6.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).onGloballyPositioned { name = it }) {
-                Text(title, style = CardTitleStyle(), maxLines = if (listMode) 2 else 1, overflow = TextOverflow.Ellipsis)
-                Text(detail, style = CardDetailStyle(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val type = if (pocket) MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 20.sp) else CardTitleStyle()
+                Text(title, style = type, color = foreground, maxLines = if (listMode) 2 else 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = CardDetailStyle(),
+                    color = if (pocket) foreground.copy(alpha = .82f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (selected != null) {
                 Icon(
                     if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
                     contentDescription = if (selected) "Selected" else "Not selected",
-                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = when {
+                        pocket -> foreground
+                        selected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier.padding(start = 6.dp).size(20.dp),
                 )
+            } else if (pocket) {
+                val emblem = when (Math.floorMod(index, 4)) {
+                    0 -> Icons.Filled.Favorite
+                    1 -> Icons.Filled.Star
+                    2 -> Icons.Filled.Bolt
+                    else -> Icons.Filled.PlayArrow
+                }
+                Icon(emblem, null, tint = Color.White, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = 12f })
             }
         }
     }
@@ -117,15 +152,26 @@ internal fun FolderTile(
     val currentCanDrag by androidx.compose.runtime.rememberUpdatedState(canDrag)
     val currentReorder by androidx.compose.runtime.rememberUpdatedState(reorder)
     val currentKey by androidx.compose.runtime.rememberUpdatedState(reorderKey)
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val haptics = appFeedback()
+    val tactile = rememberHaptics()
+    val skin = when {
+        pocket -> Modifier.clip(MaterialTheme.shapes.medium)
+        studio != null -> Modifier.studioPanel(index).then(
+            if (selected == true) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier,
+        )
+        else -> Modifier.clip(MaterialTheme.shapes.medium).background(
+            if (selected == true) MaterialTheme.colorScheme.primaryContainer
+            else if (theme.flat) Color.Transparent else MaterialTheme.colorScheme.surface,
+        )
+    }
+    val press = if (motion && studio != null && !pocket) {
+        val scale by androidx.compose.animation.core.animateFloatAsState(
+            if (pressed) .96f else 1f, label = "Library press",
+        )
+        Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+    } else Modifier
     Column(
-        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-            // Calm (flat) themes: the caption sits on the page itself, no card.
-            .background(
-                if (selected == true) MaterialTheme.colorScheme.primaryContainer
-                else if (LocalLibraryTheme.current.flat) androidx.compose.ui.graphics.Color.Transparent
-                else MaterialTheme.colorScheme.surface,
-            )
+        modifier.fillMaxWidth().then(press).then(skin)
             .onGloballyPositioned { card = it }
             .pointerInput(Unit) {
                 // Watches each press before the click handling below sees it: where it starts, and (once held) whether
@@ -176,14 +222,21 @@ internal fun FolderTile(
                 }
             }
             .combinedClickable(
-                onClick = hapticClick(onClick),
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = {
+                    if (selected != null && studio != null) tactile.toggle(!selected) else tactile.tap()
+                    onClick()
+                },
                 // While a finger is down on a movable card, the hold only arms the move; what happens is decided when it
                 // slides (move) or lifts (options). Accessibility long-clicks have no finger down and act at once.
                 onLongClick = { if (canDrag && gesture.down) gesture.held = true else longAction() },
                 onLongClickLabel = if (onRename != null) "Rename or options" else "Options",
             ),
     ) {
-        if (listMode) {
+        if (pocket) {
+            StudioFolderPocket(shown, aspect, pressed, fill, sleeveKey, sideCovers, caption)
+        } else if (listMode) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 artwork()
                 Box(Modifier.weight(1f)) { caption() }
@@ -216,7 +269,10 @@ internal fun RenameDialog(title: String, current: String, hint: String, onDismis
             }
         },
         confirmButton = {
+            val haptics = rememberHaptics()
+            val studio = LocalLibraryTheme.current.studio
             TextButton(enabled = name.isNotBlank() && '/' !in name && '\\' !in name, onClick = {
+                if (studio != null) haptics.confirm()
                 onRename(name.trim())
                 onDismiss()
             }) { Text("Rename") }
