@@ -82,6 +82,12 @@ class ServerServices(
     val session = DeviceSession(OkHttpClient(), deviceKey(libraryId), attachment.profiles, secrets(libraryId, filesDir), Clock.systemUTC())
     /** The admin unlock, one for every screen that needs it (Build 2). */
     val gate = AdminGate({ password -> session.admin.unlock(password) })
+
+    /** The admin password on this phone, for an owner who ticked "Use fingerprint or PIN next time" (Build 2). */
+    val savedPassword = SavedAdminPassword(
+        KeystoreUnlockKeys(app, libraryId),
+        FileByteStore(File(filesDir, "server-admin/$libraryId.bin")),
+    )
     val library = LibraryApi(session)
     val userData = UserDataApi(session)
     val streams = ItemStreams(session)
