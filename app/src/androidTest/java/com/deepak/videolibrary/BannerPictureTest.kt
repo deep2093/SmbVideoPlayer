@@ -79,6 +79,7 @@ class BannerPictureTest {
         waitFor("red")
         answer = broken
         rule.waitForIdle()
+        Thread.sleep(500) // time for the decoder to try it
         assertEquals("red", shown())
     }
 

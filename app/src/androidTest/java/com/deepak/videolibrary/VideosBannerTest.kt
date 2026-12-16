@@ -29,6 +29,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.ui.LibraryViewModel
+import com.deepak.videolibrary.ui.ScreenColors
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import com.deepak.videolibrary.ui.VideosBanner
 import kotlinx.coroutines.runBlocking
@@ -172,6 +173,19 @@ class VideosBannerTest {
             picture.compress(Bitmap.CompressFormat.JPEG, 92, it)
         }
         picture.recycle()
+    }
+
+    /** Prism and Gallery colour the page after the pictures on screen: a film still behind the next turn has no say. */
+    @Test fun atRestOnlyThePictureOnScreenLendsThePageItsColour() {
+        val videos = runBlocking { listOf(add("Films/One.mp4", 3), add("Films/Two.mp4", 2), add("Films/Three.mp4", 1)) }
+        val colours = listOf(0xFF1040C0.toInt(), 0xFFC01040.toInt(), 0xFF10C040.toInt())
+        videos.zip(colours).forEach { (video, colour) -> paint(video, colour, colour, colour) }
+        val before = ScreenColors.current().size
+        rule.setContent { InLook("PRISM") { VideosBanner(vm, videos, showText = true, turns = false, onPlay = {}) } }
+        rule.waitUntil(10_000) { ScreenColors.current().size > before }
+        Thread.sleep(700) // time for another picture to be read, were there one
+        rule.waitForIdle()
+        assertEquals(before + 1, ScreenColors.current().size)
     }
 
     /**

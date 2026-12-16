@@ -1,12 +1,12 @@
 package com.deepak.videolibrary.server
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import java.io.File
-import java.io.IOException
 
 /** The name of a server picture that can have a large version: a film's thumbnail or scene poster, whole ([fileNameFor]). */
 private val CAN_BE_LARGE = Regex("(item)-(itm_[A-Za-z0-9_-]+)-(thumb|poster)-(\\d+)\\.jpg")
@@ -16,8 +16,8 @@ internal fun largeUrl(small: HttpUrl): HttpUrl = small.newBuilder().addQueryPara
 
 /**
  * The large versions of the pictures the Videos banner shows (owner, 2026-12-16: "high quality banner"; server 0.5.3,
- * D-114): the same frame or scene poster, up to 2560 px. Each is asked for when the banner shows its small one, never
- * ahead, and kept in [dir] (`server-art/large/`) under the small one's name; the least recently shown go past [maxBytes].
+ * D-114): the same frame or scene poster, up to 2560 px. Each is asked for when the banner gets its small one ready, and
+ * kept in [dir] (`server-art/large/`) under the small one's name; the least recently shown go past [maxBytes].
  * [widthOf] reads a picture's width.
  */
 class ServerLargePictures(
@@ -34,25 +34,30 @@ class ServerLargePictures(
     private val askedInVain = HashMap<String, Long>()
 
     /**
-     * The large version of [shown], a picture file of the server's, fetched only when [mayFetch]. Null when there is
-     * none (a hand-chosen picture, no server in reach, none made yet) or the server is older and sends the small
-     * picture again: then the small one stays.
+     * The large version of [shown], a picture file of the server's: the kept one at once, else fetched, one at a time and
+     * only when [mayFetch], asked just before, says so. Null when there is none (a hand-chosen picture, no server in
+     * reach, none made yet), the server is older and sends the small picture again, or anything goes wrong: then the
+     * small one stays.
      */
-    suspend fun of(shown: File, mayFetch: Boolean): File? {
+    suspend fun of(shown: File, mayFetch: () -> Boolean): File? {
         val (ownerKind, ownerId, slot, version) = CAN_BE_LARGE.matchEntire(shown.name)?.destructured ?: return null
         val want = PictureWant(ownerKind, ownerId, slot, tall = false, version = version.toLongOrNull() ?: return null)
-        return lock.withLock { withContext(Dispatchers.IO) { keptOrFetched(shown, want, mayFetch) } }
+        val file = File(dir, shown.name)
+        return withContext(Dispatchers.IO) { kept(file) ?: lock.withLock { kept(file) ?: fetched(shown, want, file, mayFetch) } }
     }
 
-    private suspend fun keptOrFetched(shown: File, want: PictureWant, mayFetch: Boolean): File? {
-        val file = File(dir, shown.name)
-        if (file.isFile) {
-            file.setLastModified(now())
-            return file
-        }
+    /** [file] when it is there, marked as shown now; an empty one, left by a power cut, goes. */
+    private fun kept(file: File): File? {
+        if (file.length() > 0) return file.also { it.setLastModified(now()) }
+        file.delete()
+        return null
+    }
+
+    private suspend fun fetched(shown: File, want: PictureWant, file: File, mayFetch: () -> Boolean): File? {
         val askedAt = askedInVain[file.name]
-        if (!mayFetch || (askedAt != null && now() - askedAt < ASK_AGAIN_MS)) return null
+        if (askedAt != null && now() - askedAt < ASK_AGAIN_MS) return null
         val url = urlFor(want) ?: return null
+        if (!mayFetch()) return null
         dir.mkdirs()
         val part = File(dir, file.name + ".part")
         return try {
@@ -65,8 +70,10 @@ class ServerLargePictures(
                 askedInVain[file.name] = now()
                 null
             }
-        } catch (e: IOException) {
-            null // the connection broke off: the next turn of the banner asks again
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null // mostly a connection that broke off: the next time asks again
         } finally {
             part.delete()
         }

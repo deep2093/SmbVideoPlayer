@@ -1628,11 +1628,10 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     private val noServer = MutableStateFlow<com.skywing.client.connect.ConnectionState?>(null)
 
     /** The server's large version of [shown], a picture on the Videos banner; null: there is none, so it stays. */
-    internal suspend fun largePicture(shown: File): File? = services.server?.largePictures?.of(
-        shown,
+    internal suspend fun largePicture(shown: File): File? = services.server?.largePictures?.of(shown) {
         // The owner's two switches for artwork downloads: as they come, nothing over mobile data.
-        mayFetch = com.deepak.videolibrary.artwork.online.NetworkPolicy.allowed(getApplication(), artworkSettings.value),
-    )
+        com.deepak.videolibrary.artwork.online.NetworkPolicy.allowed(getApplication(), artworkSettings.value)
+    }
 
     fun updateArtwork(change: (com.deepak.videolibrary.artwork.ArtworkSettings) -> com.deepak.videolibrary.artwork.ArtworkSettings) {
         services.artwork.preferences.update(change)
