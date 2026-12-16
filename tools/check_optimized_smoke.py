@@ -20,6 +20,18 @@ def find(label):
 def click(label):
     n=find(label);x1,y1,x2,y2=map(int,re.findall(r'\d+',n.get('bounds')))
     adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2));time.sleep(1)
+def swipe(start,end):
+    width,height=map(int,re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1])
+    adb('shell','input','swipe',str(width//10),str(int(height*start)),str(width//10),str(int(height*end)),'350');time.sleep(1)
+def tab(name):
+    # The bar is the lowest thing on the screen; scrolled down it shows only the open section, and a swipe up makes it whole.
+    for _ in range(6):
+        seen=[n for n in tree().iter('node') if n.get('text')==name]
+        if seen:
+            x1,y1,x2,y2=max(([int(v) for v in re.findall(r'\d+',n.get('bounds'))] for n in seen),key=lambda b:b[1])
+            adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2));time.sleep(1);return
+        swipe(.4,.65)
+    raise AssertionError('Optimized UI has no section '+name)
 adb('shell','am','force-stop',APP)
 adb('install','-r','optimized/update.apk')
 adb('logcat','-c')
@@ -30,14 +42,14 @@ for _ in range(5):
     if got is not None and any(n.get('text')=="What's new" for n in nodes):
         x1,y1,x2,y2=map(int,re.findall(r'\d+',got.get('bounds')));adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2));time.sleep(1)
     else:break
-find('Virtual folders')
-click('Settings');click('Look & layout');click('Theme')
+find('Search')  # The app opens on Videos.
+tab('Settings');find('Network drive');swipe(.7,.45);click('Theme')
 # The theme chosen in check_library_ui (Pearl) is kept: its tile is the checked one.
 end=time.monotonic()+20
 while not any(n.get('content-desc')=='Pearl' and 'true' in (n.get('checked'),n.get('selected')) for n in tree().iter('node')):
     assert time.monotonic()<end,'Pearl theme not kept after the update'
     time.sleep(1)
-click('Files');click('Movies');find('Tom Cruise - Fixture.mp4')
+tab('Files');click('Movies');find('Tom Cruise - Fixture.mp4')
 Path('preview/device-optimized.png').write_bytes(adb('exec-out','screencap','-p'))
 log=adb('logcat','-d').decode(errors='replace')
 assert 'FATAL EXCEPTION' not in log,log[-6000:]
