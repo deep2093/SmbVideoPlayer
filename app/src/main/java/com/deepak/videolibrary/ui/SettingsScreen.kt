@@ -477,11 +477,22 @@ private fun BannerPage(vm: LibraryViewModel) {
     val library by vm.namespace.collectAsStateWithLifecycle()
     val banner by rememberBannerSettings(library)
     var picking by remember { mutableStateOf(false) }
-    SettingsGroup(footer = "An experiment. Videos looks as it does today while this is off.") {
+    // Both sizes are on every device; the row of the one that counts here says so.
+    val onTablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+    SettingsGroup(
+        footer = "An experiment. Videos looks as it does today while this is off. Each device keeps its own sizes, and a phone on " +
+            "its side shows the banner at its usual height.",
+    ) {
         SwitchRow("Show banner", null, banner.on) { prefs.setOn(it) }
         SwitchRow("Title and details", null, banner.text, enabled = banner.on) { prefs.setText(it) }
-        RowPick("Phone banner size", BannerSize.entries.map { it.label }, banner.phoneSize.ordinal, enabled = banner.on) { prefs.setPhoneSize(BannerSize.entries[it]) }
-        RowPick("Tablet banner size", BannerSize.entries.map { it.label }, banner.tabletSize.ordinal, enabled = banner.on) { prefs.setTabletSize(BannerSize.entries[it]) }
+        BannerSizeRow(
+            "Phone banner size", if (onTablet) "For phones" else "In use on this phone", phone = true, landscape = false,
+            selected = banner.phoneSize, enabled = banner.on, onSelect = prefs::setPhoneSize,
+        )
+        BannerSizeRow(
+            "Tablet banner size", if (onTablet) "In use on this tablet" else "For tablets", phone = false, landscape = onTablet && isLandscape(),
+            selected = banner.tabletSize, enabled = banner.on, onSelect = prefs::setTabletSize,
+        )
         SwitchRow("Turn by itself", "Moves on to the next video every few seconds", banner.turns, enabled = banner.on) { prefs.setTurns(it) }
         RowGo(
             "Folders", value = bannerSummary(banner.folders),

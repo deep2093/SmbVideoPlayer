@@ -65,7 +65,7 @@ import androidx.compose.ui.unit.dp
  */
 
 private val ROW_MIN_HEIGHT = 52.dp
-private const val ROW_DISABLED_ALPHA = 0.45f
+internal const val ROW_DISABLED_ALPHA = 0.45f
 
 /**
  * A group of rows in one panel, with an optional small heading over it and a line of help under it. [divided] false

@@ -64,6 +64,9 @@ class SettingsPagesTest {
 
     @Test fun searchWithNothingTypedOrNoMatchShowsNothing() {
         assertTrue(searchSettings("").isEmpty())
+        // The two sizes of the banner are found, and the switch they replaced is not.
+        assertEquals(listOf("Phone banner size", "Tablet banner size"), searchSettings("banner size").map { it.label })
+        assertTrue(searchSettings("bigger banner").isEmpty())
         assertTrue(searchSettings("   ").isEmpty())
         assertTrue(searchSettings("zzzz").isEmpty())
     }

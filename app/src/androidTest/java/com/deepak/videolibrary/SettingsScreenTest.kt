@@ -6,6 +6,9 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -109,33 +112,77 @@ class SettingsScreenTest {
     }
 
     /** The Videos banner page (owner, 2026-12-15): off until switched on, and its other rows wait for the switch. */
-    @Test fun theVideosBannerIsOffUntilYouSwitchItOn() {
+    @Test fun theVideosBannerIsOffUntilYouSwitchItOn() = withBannerChoices { prefs ->
+        withSettings { vm ->
+            // The Settings list says Off.
+            rule.onNodeWithText("Videos banner").performScrollTo().performClick()
+            rule.waitForIdle()
+            rule.runOnIdle { assertEquals("Banner", vm.ui.settingsSection) }
+            rule.onNodeWithText("Show banner").assertIsDisplayed()
+            rule.onNodeWithText("Folders").performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("None").assertIsDisplayed()
+            rule.onNodeWithText("Newest").performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("Shuffle").assertIsDisplayed()
+            rule.runOnIdle { assertEquals(false, prefs.getBoolean("on", false)) }
+
+            rule.onNodeWithText("Show banner").performScrollTo().performClick()
+            rule.waitForIdle()
+            rule.runOnIdle { assertEquals(true, prefs.getBoolean("on", false)) }
+            rule.onNodeWithText("Shuffle").performScrollTo().performClick()
+            rule.waitForIdle()
+            rule.runOnIdle { assertEquals("SHUFFLE", prefs.getString("order", null)) }
+        }
+    }
+
+    /**
+     * Two sizes, one for phones and one for tablets (owner, 2026-12-17), in place of the "Bigger banner" switch: both
+     * start where that was, and choosing one leaves the other alone.
+     */
+    @Test fun theBannerHasASizeForPhonesAndOneForTablets() = withBannerChoices { prefs ->
+        prefs.edit().putBoolean("on", true).putBoolean("large", true).commit()
+        withSettings {
+            rule.onNodeWithText("Videos banner").performScrollTo().performClick()
+            rule.waitForIdle()
+            rule.onAllNodesWithText("Bigger banner").assertCountEquals(0)
+            rule.onNodeWithContentDescription("Phone banner size, Bigger").assertIsSelected()
+            rule.onNodeWithContentDescription("Tablet banner size, Bigger").assertIsSelected()
+
+            rule.onNodeWithContentDescription("Phone banner size, XL").performScrollTo().performClick()
+            rule.waitForIdle()
+            rule.onNodeWithContentDescription("Phone banner size, XL").assertIsSelected()
+            rule.onNodeWithContentDescription("Phone banner size, Bigger").assertIsNotSelected()
+            rule.onNodeWithContentDescription("Tablet banner size, Bigger").assertIsSelected()
+            rule.runOnIdle {
+                assertEquals("XL", prefs.getString("size_phone", null))
+                assertNull(prefs.getString("size_tablet", null))
+            }
+        }
+    }
+
+    /** With the banner off its sizes show what they are, but take no tap. */
+    @Test fun theBannersSizesWaitForTheBanner() = withBannerChoices { prefs ->
+        withSettings {
+            rule.onNodeWithText("Videos banner").performScrollTo().performClick()
+            rule.waitForIdle()
+            rule.onNodeWithContentDescription("Tablet banner size, XL").performScrollTo().assertIsNotEnabled().performClick()
+            rule.waitForIdle()
+            rule.onNodeWithContentDescription("Tablet banner size, Standard").assertIsSelected()
+            rule.runOnIdle { assertNull(prefs.getString("size_tablet", null)) }
+        }
+    }
+
+    /**
+     * Runs [body] with no banner choice made. The device's own (its folders, its order) are set aside and put back
+     * whole: with folders chosen the page does not say "None", and a test used to drop a saved order (the owner's
+     * phone, 2026-12-16).
+     */
+    private fun withBannerChoices(body: (android.content.SharedPreferences) -> Unit) {
         val prefs = InstrumentationRegistry.getInstrumentation().targetContext
             .getSharedPreferences("videos_banner", android.content.Context.MODE_PRIVATE)
-        // The device's own banner choices (its folders, its order) are set aside and put back whole: with folders
-        // chosen the page does not say "None", and the test used to drop a saved order (the owner's phone, 2026-12-16).
         val before = HashMap(prefs.all)
         prefs.edit().clear().commit()
         try {
-            withSettings { vm ->
-                // The Settings list says Off.
-                rule.onNodeWithText("Videos banner").performScrollTo().performClick()
-                rule.waitForIdle()
-                rule.runOnIdle { assertEquals("Banner", vm.ui.settingsSection) }
-                rule.onNodeWithText("Show banner").assertIsDisplayed()
-                rule.onNodeWithText("Folders").assertIsDisplayed()
-                rule.onNodeWithText("None").assertIsDisplayed()
-                rule.onNodeWithText("Newest").assertIsDisplayed()
-                rule.onNodeWithText("Shuffle").assertIsDisplayed()
-                rule.runOnIdle { assertEquals(false, prefs.getBoolean("on", false)) }
-
-                rule.onNodeWithText("Show banner").performClick()
-                rule.waitForIdle()
-                rule.runOnIdle { assertEquals(true, prefs.getBoolean("on", false)) }
-                rule.onNodeWithText("Shuffle").performClick()
-                rule.waitForIdle()
-                rule.runOnIdle { assertEquals("SHUFFLE", prefs.getString("order", null)) }
-            }
+            body(prefs)
         } finally {
             prefs.edit().clear().apply {
                 for ((key, value) in before) when (value) {
