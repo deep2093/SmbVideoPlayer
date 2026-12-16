@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -95,6 +96,9 @@ internal fun BannerSizeRow(
     }
 }
 
+/** What the banner is drawn in on the small screens. */
+internal fun bannerTint(look: LibraryTheme): Color = look.accent
+
 /** A small screen: the banner at its head, fading at its foot as the real one does, and films under it. */
 @Composable
 private fun SmallScreen(choice: BannerSize, phone: Boolean, landscape: Boolean) {
@@ -102,7 +106,7 @@ private fun SmallScreen(choice: BannerSize, phone: Boolean, landscape: Boolean) 
     val upright = if (phone) PHONE_SCREEN else TABLET_SCREEN
     val screen = if (landscape) DpSize(upright.height, upright.width) else upright
     val share = bannerHeight(screen.width, screen.height, bleed = true, rise = if (phone) PHONE_BARS else 0.dp, size = choice) / screen.height
-    val banner = look.accentFill ?: look.accent
+    val banner = bannerTint(look)
     val ink = MaterialTheme.colorScheme.onSurface
     val corner = RoundedCornerShape(8.dp)
     Canvas(
@@ -110,7 +114,7 @@ private fun SmallScreen(choice: BannerSize, phone: Boolean, landscape: Boolean) 
             .clip(corner).background(look.background).border(1.dp, ink.copy(alpha = 0.34f), corner),
     ) {
         val foot = size.height * share
-        drawRect(Brush.verticalGradient(0f to banner, 0.58f to banner, 1f to banner.copy(alpha = 0f), endY = foot), size = Size(size.width, foot))
+        drawRect(Brush.verticalGradient(0f to banner, 0.78f to banner, 1f to banner.copy(alpha = 0f), endY = foot), size = Size(size.width, foot))
         val edge = 4.dp.toPx()
         val film = Size((size.width - edge * 2 - 3.dp.toPx()) / 2, 11.dp.toPx())
         for (row in 0..1) for (column in 0..1) {
