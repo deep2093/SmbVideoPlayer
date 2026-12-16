@@ -480,7 +480,8 @@ private fun BannerPage(vm: LibraryViewModel) {
     SettingsGroup(footer = "An experiment. Videos looks as it does today while this is off.") {
         SwitchRow("Show banner", null, banner.on) { prefs.setOn(it) }
         SwitchRow("Title and details", null, banner.text, enabled = banner.on) { prefs.setText(it) }
-        SwitchRow("Bigger banner", "A test: about a fifth taller", banner.large, enabled = banner.on) { prefs.setLarge(it) }
+        RowPick("Phone banner size", BannerSize.entries.map { it.label }, banner.phoneSize.ordinal, enabled = banner.on) { prefs.setPhoneSize(BannerSize.entries[it]) }
+        RowPick("Tablet banner size", BannerSize.entries.map { it.label }, banner.tabletSize.ordinal, enabled = banner.on) { prefs.setTabletSize(BannerSize.entries[it]) }
         SwitchRow("Turn by itself", "Moves on to the next video every few seconds", banner.turns, enabled = banner.on) { prefs.setTurns(it) }
         RowGo(
             "Folders", value = bannerSummary(banner.folders),

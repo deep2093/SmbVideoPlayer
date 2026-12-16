@@ -40,4 +40,9 @@ class StudioVideosTest {
         assertEquals(inset(riseDp = 0).value, inset(riseDp = 48).value, 0.01f)
         assertTrue(inset(size = BannerSize.BIGGER) < inset())
     }
+
+    @Test fun nightwavesPostersHaveTheirRoomAtXlToo() {
+        assertTrue(inset(size = BannerSize.XL) > 0.dp)
+        assertTrue("no smaller than at Bigger", inset(size = BannerSize.XL) <= inset(size = BannerSize.BIGGER))
+    }
 }

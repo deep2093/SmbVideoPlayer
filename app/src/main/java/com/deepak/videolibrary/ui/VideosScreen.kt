@@ -317,7 +317,8 @@ fun VideosScreen(
                 if (bannerVideos.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = BANNER_KEY, contentType = "banner") {
                         VideosBanner(
-                            vm, bannerVideos, showText = banner.text, bleed = true, large = banner.large, onRound = nextHandful,
+                            vm, bannerVideos, showText = banner.text, bleed = true, phoneSize = banner.phoneSize, tabletSize = banner.tabletSize,
+                            onRound = nextHandful,
                             // "Turn by itself" off in Settings: never; on: as the phone's own settings allow.
                             turns = if (banner.turns) null else false,
                             rise = with(androidx.compose.ui.platform.LocalDensity.current) { under.toDp() },

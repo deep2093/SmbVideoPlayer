@@ -126,4 +126,12 @@ class VideosBannerModelTest {
         assertEquals(1f, dropRimAlpha(1f), 0.0001f)
         assertEquals(1f, dropRimAlpha(1.05f), 0.0001f)
     }
+
+    @Test fun `each size is the one chosen, and until then what Bigger banner was set to`() {
+        assertEquals(BannerSize.BIGGER, bannerSizeOf(null, wasLarge = true))
+        assertEquals(BannerSize.STANDARD, bannerSizeOf(null, wasLarge = false))
+        assertEquals(BannerSize.XL, bannerSizeOf("XL", wasLarge = true))
+        assertEquals("what was chosen since counts", BannerSize.STANDARD, bannerSizeOf("STANDARD", wasLarge = true))
+        assertEquals("a size this version does not know", BannerSize.STANDARD, bannerSizeOf("HUGE", wasLarge = false))
+    }
 }

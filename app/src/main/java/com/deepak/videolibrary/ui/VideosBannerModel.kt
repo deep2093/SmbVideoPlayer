@@ -29,8 +29,9 @@ data class BannerSettings(
     val text: Boolean = true,
     val order: BannerOrder = BannerOrder.NEWEST,
     val folders: Set<String> = emptySet(),
-    /** A test (owner, 2026-12-16: "make banner bit bigger ... with toggle"): about a fifth taller. */
-    val large: Boolean = false,
+    /** How tall it is where it has a phone's layout, and where it has a tablet's (owner, 2026-12-17). */
+    val phoneSize: BannerSize = BannerSize.STANDARD,
+    val tabletSize: BannerSize = BannerSize.STANDARD,
     /** Off: it moves on only when you swipe it (it still stays put with animations off or a screen reader on). */
     val turns: Boolean = true,
 )
@@ -66,6 +67,10 @@ internal fun bannerPullOn(pulled: Float, draggedX: Float, leftoverX: Float, righ
 
 /** Settings > Videos banner > Phone banner size and Tablet banner size (owner, 2026-12-17). See [bannerHeight]. */
 enum class BannerSize(val label: String) { STANDARD("Standard"), BIGGER("Bigger"), XL("XL") }
+
+/** The size [saved] by its name. Until one is, what the "Bigger banner" switch both sizes replaced was set to. */
+internal fun bannerSizeOf(saved: String?, wasLarge: Boolean): BannerSize =
+    BannerSize.entries.firstOrNull { it.name == saved } ?: if (wasLarge) BannerSize.BIGGER else BannerSize.STANDARD
 
 /** How much taller than Standard the banner is at Bigger and at XL. */
 internal const val BANNER_LARGE = 1.18f
@@ -137,7 +142,8 @@ internal class BannerPrefs(context: Context) {
         text = prefs.getBoolean("text", true),
         order = if (prefs.getString("order", null) == BannerOrder.SHUFFLE.name) BannerOrder.SHUFFLE else BannerOrder.NEWEST,
         folders = prefs.getStringSet("folders:$library", null).orEmpty().toSet(),
-        large = prefs.getBoolean("large", false),
+        phoneSize = size("size_phone"),
+        tabletSize = size("size_tablet"),
         turns = prefs.getBoolean("turns", true),
     )
 
@@ -145,7 +151,12 @@ internal class BannerPrefs(context: Context) {
 
     fun setText(text: Boolean) = prefs.edit().putBoolean("text", text).apply()
 
-    fun setLarge(large: Boolean) = prefs.edit().putBoolean("large", large).apply()
+    /** "large" is the old switch. It is only read, so an older version of the app finds it as it was. */
+    private fun size(key: String) = bannerSizeOf(prefs.getString(key, null), prefs.getBoolean("large", false))
+
+    fun setPhoneSize(size: BannerSize) = prefs.edit().putString("size_phone", size.name).apply()
+
+    fun setTabletSize(size: BannerSize) = prefs.edit().putString("size_tablet", size.name).apply()
 
     fun setTurns(turns: Boolean) = prefs.edit().putBoolean("turns", turns).apply()
 

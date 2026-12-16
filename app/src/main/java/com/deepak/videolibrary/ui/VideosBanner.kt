@@ -134,8 +134,9 @@ internal fun VideosBanner(
     bleed: Boolean = false,
     /** With [bleed]: how far the banner runs up above the page's top, behind the status bar. */
     rise: Dp = 0.dp,
-    /** Settings > Videos banner > Bigger banner. */
-    large: Boolean = false,
+    /** Settings > Videos banner > Phone banner size and Tablet banner size: the banner's own layout says which counts. */
+    phoneSize: BannerSize = BannerSize.STANDARD,
+    tabletSize: BannerSize = BannerSize.STANDARD,
     /** Whether it turns to the next video by itself; null: as this phone is set (see [bannerTurnsByItself]). */
     turns: Boolean? = null,
     /** Shuffle: asked for the next handful of videos when the banner has shown the last of these. */
@@ -286,7 +287,7 @@ internal fun VideosBanner(
     ) {
         // A tall card on a phone, where the picture is the page; a wide one on a tablet, so the rows below stay in view.
         val wide = maxWidth >= 600.dp
-        val height = bannerHeight(maxWidth, LocalConfiguration.current.screenHeightDp.dp, bleed, rise, if (large) BannerSize.BIGGER else BannerSize.STANDARD)
+        val height = bannerHeight(maxWidth, LocalConfiguration.current.screenHeightDp.dp, bleed, rise, if (wide) tabletSize else phoneSize)
         // The picture runs from edge to edge on a tablet too (owner, 2026-12-16: "black border on left hand side
         // covering most of the banner"; it used to keep to the far four fifths and fade out towards the words).
         // Only where the title and details are shown does a soft shade lie under them, at their side.
