@@ -3,7 +3,6 @@ package com.deepak.videolibrary
 import android.app.Application
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -25,7 +24,7 @@ import java.util.UUID
  * behind the "What's new" window, gone after eight seconds: just what the first start after the update would do.
  */
 class HistoryNoticeTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
     private val services = ServiceLocator(app, "notice-${UUID.randomUUID()}", SettingsStore(app))
