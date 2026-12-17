@@ -98,6 +98,9 @@ class ServerServices(
     val userDataSync = UserDataSync(userData, RoomUserDataSink(db, scope, connectionKey), pending)
     val hideWriter = HideWriter(db, connectionKey, clock)
 
+    /** Watch progress: the same place and the same Continue watching on every device (Phase 4B). */
+    val progress = ServerProgress(ProgressWriter(db, connectionKey, clock), background)
+
     /** The kit's artwork calls (Phase 3B). */
     val artworkApi = ArtworkApi(session)
 

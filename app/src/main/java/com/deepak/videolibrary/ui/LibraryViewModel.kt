@@ -646,20 +646,35 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun saveProgress(path: String, position: Long, duration: Long) {
         if (path.startsWith(PHONE_URI_PREFIX)) return // Files on this phone are not part of the SMB library state.
         val key = namespace.value
+        val place = com.deepak.videolibrary.player.PlaybackPolicy.resumePosition(position, duration)
+        if (keepOnServer { writer -> writer.save(path, place, duration) } != null) return
         viewModelScope.launch(Dispatchers.IO) {
             storageReady.first { it }
-            stateDao.saveProgress(
-                key,
-                path,
-                com.deepak.videolibrary.player.PlaybackPolicy
-                    .resumePosition(position, duration),
-                duration,
-            )
+            stateDao.saveProgress(key, path, place, duration)
         }
     }
+
+    /**
+     * Attached: [write] in the server's own scope, as closing the app's window ends this one, and the last save with it
+     * (Phase 4B). Null when not attached: then everything is as before.
+     */
+    private fun keepOnServer(write: suspend (com.deepak.videolibrary.server.ProgressWriter) -> Unit): Job? {
+        val progress = services.server?.progress ?: return null
+        return progress.keep {
+            // A view model closed before its first start never says ready; a save must not wait for that for ever.
+            kotlinx.coroutines.withTimeoutOrNull(STORAGE_WAIT_MS) { storageReady.first { it } }
+            write(progress.writer)
+        }
+    }
+
     fun hideContinue(path: String, hidden: Boolean = true) {
         if (path.startsWith(PHONE_URI_PREFIX)) return
         val key = namespace.value
+        if (services.server != null) {
+            // Opening a film brings it back only with the first save that moved: else it would be back on this device only.
+            if (hidden) keepOnServer { writer -> writer.remove(path) }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             storageReady.first { it }
             stateDao.hideContinue(key, path, hidden)
@@ -667,7 +682,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     fun playFromStart(path: String, onPlay: () -> Unit) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val kept = keepOnServer { writer -> writer.startOver(path) }
+            if (kept != null) kept.join() else withContext(Dispatchers.IO) {
                 storageReady.first { it }
                 stateDao.saveProgress(
                     namespace.value,
@@ -680,6 +696,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
     fun clearResume(path: String) {
+        if (keepOnServer { writer -> writer.startOver(path) } != null) return
         viewModelScope.launch(Dispatchers.IO) {
             storageReady.first { it }
             stateDao.saveProgress(namespace.value, path, 0, stateDao.progress(namespace.value, path)?.durationMs ?: 0)
@@ -2995,6 +3012,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
 /** Limits for own folders, so the library query stays within SQLite's parameter limit. */
 private const val MAX_OWN_FOLDERS = VirtualSetStore.MAX_FOLDERS
+
+/** How long a save on the server's side waits for the one-time import of an old version's history. */
+private const val STORAGE_WAIT_MS = 10_000L
 private const val MAX_OWN_FILES = VirtualSetStore.MAX_FILES
 
 /** A cover is built from a few thumbnails, so a long subfolder is sampled to stay within SQLite's parameter limit. */
