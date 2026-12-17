@@ -37,7 +37,10 @@ Left for later, from the same review (none loses data or opens anything):
 Checks on the final code: 649 unit tests, 0 failed; lint 0 errors; the whole emulator suite (`skywing_test`, Android 16)
 342 tests, 0 failed, 17 skipped as before; the optimised build starts there and opens the new page.
 
-Open: the pull request, and the device checks of the design's section 7 (not run).
+GitHub's check (run 360, Android 10 and 15) passed. Device checks of the design's section 7, by the owner on the phone with
+version 1711 on 2026-12-17: 1 to 6 passed; 7: the phone offers no face, only fingerprint and PIN. Not run on the tablet.
+
+Open: the merge of pull request #29, by the owner.
 
 ## Global Constraints
 
@@ -368,5 +371,5 @@ Open: the pull request, and the device checks of the design's section 7 (not run
 - [x] **Step 1:** `.\gradlew.bat --init-script $INIT :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`. Expected: all unit tests pass (baseline + the new ones), lint 0 errors.
 - [x] **Step 2:** Full emulator suite `:app:connectedDebugAndroidTest`. Expected: all pass (baseline 304 + the new ones; 17 skipped as before).
 - [x] **Step 3:** One independent review agent (`ecc:kotlin-reviewer`) over the branch diff, with the spec's section 6 as the security brief. Fix critical and important findings test-first; log minors in the ledger.
-- [ ] **Step 4:** Push; ask the owner which branch the pull request goes into, then open it (never merge).
-- [ ] **Step 5:** Build the app file (optimised, as the banner's were, with the smoothing engine's files checked): a PC build goes on the tablet, the phone needs the GitHub build. The owner runs spec section 7's device checks 1-7 one at a time. Report compile, unit, emulator and device lines separately; update the hand-over note in the shared notes folder.
+- [x] **Step 4:** Push; ask the owner which branch the pull request goes into, then open it (never merge).
+- [x] **Step 5:** Build the app file (optimised, as the banner's were, with the smoothing engine's files checked): a PC build goes on the tablet, the phone needs the GitHub build. The owner runs spec section 7's device checks 1-7 one at a time. Report compile, unit, emulator and device lines separately; update the hand-over note in the shared notes folder.
