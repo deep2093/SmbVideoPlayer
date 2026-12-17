@@ -325,7 +325,14 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             stateDao.matchingFolders(it)
         }.state(emptyList())
 
-    private val folderCollections = FolderCollectionRepository(services.db) { settingsStore.toProfile(settings) }
+    /** The drive's folders: from the drive, or from the saved library while the drive can't be reached. */
+    private val drive = com.deepak.videolibrary.data.DriveListing({ settingsStore.toProfile(settings) }, ::driveReachable) {
+        com.deepak.videolibrary.data.SavedFolders(dao.allStamps(), services.db.serverArtDao().folderPaths().map { it.appPath })
+    }
+
+    /** For the "choose from the drive" windows: the list just read is the saved library's, with folders and videos only. */
+    val driveListSaved: StateFlow<Boolean> get() = drive.fromSaved
+    private val folderCollections = FolderCollectionRepository(services.db, drive) { settingsStore.toProfile(settings) }
     suspend fun folderChoices(path: String) = folderCollections.children(path)
     suspend fun descendantFolders(path: String) = folderCollections.descendants(path)
     fun addSourceFolders(paths: Set<String>, recursive: Boolean, onSaved: () -> Unit) {
@@ -870,6 +877,24 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             state = server.hub.state.value,
             tunnelUp = com.deepak.videolibrary.metadata.RemoteAccess.active(getApplication()),
         )
+    }
+
+    /**
+     * The same rule for listing the drive's folders. The first check is waited for, and like a play an old "on the
+     * server" is checked again, so a list asked for just after leaving home doesn't wait for a drive that can't answer.
+     */
+    private suspend fun driveReachable(): Boolean {
+        services.server?.hub?.beforeListing()
+        return fileActionsShown()
+    }
+
+    /**
+     * [hits] for the player. While the drive can't be reached they are the library's own rows, which the server knows
+     * and plays; else the files as listed, which play from the drive.
+     */
+    suspend fun explorerVideos(hits: List<ExplorerHit>): List<VideoEntity> {
+        val rows = if (driveReachable()) emptyMap() else indexedVideos(hits.map { it.path })
+        return hits.map { explorerVideo(it, rows) }.distinctBy { it.relativePath }
     }
 
     /** False, with a notice, when file actions cannot reach the drive now. */
@@ -2374,30 +2399,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         notice = "Preparing download of ${path.substringAfterLast('/')}…"
         viewModelScope.launch {
             try {
-                val files = withContext(Dispatchers.IO) {
-                    SmbConnection(settingsStore.toProfile(settings)).use { conn ->
-                        conn.open()
-                        val found = ArrayList<com.deepak.videolibrary.smb.SmbEntry>()
-                        val paths = ArrayList<String>()
-                        val pending = ArrayDeque<Pair<String, Int>>()
-                        pending.add(path.trim('/') to 0)
-                        while (pending.isNotEmpty() && paths.size < MAX_DOWNLOAD_FILES) {
-                            val (dir, depth) = pending.removeFirst()
-                            for (entry in conn.list(dir)) {
-                                if (entry.isReparsePoint || entry.name.startsWith('.')) continue
-                                val child = if (dir.isEmpty()) entry.name else "$dir/${entry.name}"
-                                if (entry.isDirectory) {
-                                    if (depth < 32) pending.add(child to depth + 1)
-                                } else {
-                                    found += entry
-                                    paths += child
-                                    if (paths.size >= MAX_DOWNLOAD_FILES) break
-                                }
-                            }
-                        }
-                        paths.mapIndexed { i, p -> p to found[i].size }
-                    }
-                }
+                val files = drive.filesBeneath(path, MAX_DOWNLOAD_FILES)
                 queueDownloads(
                     files.map { (file, size) -> downloadItem(file, com.deepak.videolibrary.downloads.DownloadPaths.folderTarget(path, file), size) },
                     path.substringAfterLast('/').ifEmpty { "this folder" },
@@ -2787,9 +2789,11 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
 
     // ---- Read/write SMB explorer (paths are relative to share root) ----
-    private val explorer = ExplorerController(viewModelScope) { settingsStore.toProfile(settings) }
+    private val explorer = ExplorerController(viewModelScope, drive)
     val explorerPath get() = explorer.explorerPath
     val explorerEntries get() = explorer.explorerEntries
+    /** The explorer shows the saved library's folders and videos, not the drive itself. */
+    val explorerSaved get() = explorer.explorerSaved
     val explorerBusy get() = explorer.explorerBusy
     var explorerMessage: String?
         get() = explorer.explorerMessage

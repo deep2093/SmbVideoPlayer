@@ -110,6 +110,29 @@ class ConnectionHubTest {
         }
     }
 
+    /** Opened away from home: without the first answer a list would go to a drive that can't answer. */
+    @Test fun aListingWaitsForTheFirstCheck() = hubTest { hub ->
+        next = ConnectionState.Offline
+        assertEquals(ConnectionState.Offline, hub.beforeListing())
+        assertEquals(1, checks)
+    }
+
+    /** Away a minute after "at home": checked again first. Off the server the drive is asked at once, as before. */
+    @Test fun aListingChecksAnOldServerStateAndOtherwiseGoesAhead() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        now = 10_000
+        assertEquals(home, hub.beforeListing())
+        assertEquals(1, checks)
+        now = 40_000
+        val away = ConnectionState.Server(Address.OUTSIDE, serverTooOld = false)
+        next = away
+        assertEquals(away, hub.beforeListing())
+        checkedAt(hub, ConnectionState.Fallback, at = 50_000)
+        now = 150_000
+        next = home
+        assertEquals(ConnectionState.Fallback, hub.beforeListing())
+    }
+
     @Test fun checkedStateChecksWhenOld() = hubTest { hub ->
         checkedAt(hub, ConnectionState.Fallback, at = 0)
         now = 10_000

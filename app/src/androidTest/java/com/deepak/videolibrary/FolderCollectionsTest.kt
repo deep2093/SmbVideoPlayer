@@ -36,7 +36,7 @@ class FolderCollectionsTest {
         val db = Room.inMemoryDatabaseBuilder(context,LibraryDatabase::class.java).build()
         try {
             val profile = com.deepak.videolibrary.smb.SmbProfile("10.0.2.2","fixtures","Destination","vlfixture","ci-fixture-only")
-            val collections = FolderCollectionRepository(db) { profile }
+            val collections = FolderCollectionRepository(db, DriveListing({ profile }, reachable = { true }, saved = { error("the drive is there") })) { profile }
             assertTrue(collections.children("").any { it.name == "Movies" })
             assertTrue(collections.descendants("Movies").containsAll(setOf("Movies/Nested","Movies/Nested/Deep")))
             collections.add(setOf("Movies"),true,"10.0.2.2/fixtures")
