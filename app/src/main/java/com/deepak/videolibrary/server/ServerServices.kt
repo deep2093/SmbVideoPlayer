@@ -109,6 +109,7 @@ class ServerServices(
         background,
         calls = ::progressCalls,
         server = { hub.state.value },
+        beforePlay = { withContext(Dispatchers.IO) { hub.beforePlay() } },
         firstCheck = { hub.checkedState() },
         closing = { closing },
         fallback = { ServerSyncWorker.enqueue(app, libraryId) },

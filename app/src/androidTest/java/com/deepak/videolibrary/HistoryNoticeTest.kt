@@ -30,6 +30,7 @@ class HistoryNoticeTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
     private val services = ServiceLocator(app, "notice-${UUID.randomUUID()}", SettingsStore(app))
     private val store = ViewModelStore()
+    private val vm = LibraryViewModel(app, services).also { store.put("vm", it) }
     private val notes = app.getSharedPreferences("whats_new", Context.MODE_PRIVATE)
     private val notesSeen = notes.getString("seen", null)
     private val line = "Your watch history is on the server: 214 films."
@@ -37,14 +38,12 @@ class HistoryNoticeTest {
     @After fun restore() {
         notes.edit().putString("seen", notesSeen).commit()
         services.serverAttachment.clear()
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { store.clear() }
-        services.db.close()
+        closeAfterUse(vm, store, services)
     }
 
     @Test fun theHistoryLineWaitsUntilWhatsNewIsClosed() {
         notes.edit().remove("seen").commit()
         services.serverAttachment.noteHistorySent(ImportSummary(214, 0, 0, emptyList()))
-        val vm = LibraryViewModel(app, services).also { store.put("vm", it) }
         rule.setContent { MaterialTheme { AppRoot(vm) } }
         rule.waitUntil(15_000) { rule.onAllNodesWithText("Got it").fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()

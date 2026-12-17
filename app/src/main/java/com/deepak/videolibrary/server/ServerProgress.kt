@@ -9,7 +9,14 @@ import com.skywing.client.skywing.ProgressSyncResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,8 +32,9 @@ interface ProgressCalls {
  * Watch progress of one attached library (Phase 4B): the way in for saves and removals ([writer], through [keep]), the
  * table they and the server's positions share ([rows]), when they go ([sender]), and the look before a film starts.
  *
- * [background] is the server's own scope. [calls] is null until the library is attached. [firstCheck] asks where the server
- * is, for an app that has just opened. [fallback] starts the sync job. [uptime] is a clock that never jumps.
+ * [background] is the server's own scope. [calls] is null until the library is attached. [beforePlay] says where the server
+ * is, as for the player itself: an old answer is checked again. [firstCheck] waits for the very first check of an app that has
+ * just opened. [fallback] starts the sync job. [uptime] is a clock that never jumps.
  */
 class ServerProgress(
     val writer: ProgressWriter,
@@ -34,6 +42,7 @@ class ServerProgress(
     private val background: CoroutineScope,
     private val calls: () -> ProgressCalls?,
     private val server: () -> ConnectionState?,
+    private val beforePlay: suspend () -> ConnectionState?,
     private val firstCheck: suspend () -> ConnectionState,
     private val closing: () -> Boolean,
     fallback: () -> Unit,
@@ -44,6 +53,9 @@ class ServerProgress(
     private val onHistorySent: (ImportSummary) -> Unit,
 ) {
     private val inOrder = Mutex()
+
+    /** Films about to start ([look]). */
+    private val looks = MutableStateFlow(0)
 
     val sender = ProgressSender(background, ready = { server().isUsableServer() }, send = ::send, fallback = fallback, now = uptime)
 
@@ -73,11 +85,22 @@ class ServerProgress(
         sender.atOnce()
     }
 
-    /** The queue out, then the other devices' positions in. A failure of the app's own table is a failed sync too. */
+    /**
+     * The queue out, then the other devices' positions in. A failure of the app's own table is a failed sync too.
+     *
+     * A film about to start goes first: the kit lets one call through at a time, and away from home a sync asks the home
+     * address before each of its calls, so the film's [look] would wait in vain. The sync stops and starts again after it;
+     * what it sent or fetched until then stays.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun sync(): ProgressSyncResult = try {
-        val result = calls()?.sync() ?: ProgressSyncResult.Failed(ApiResult.NotFound)
-        (result as? ProgressSyncResult.Synced)?.imported?.let(onHistorySent)
-        result
+        looks.map { it > 0 }.distinctUntilChanged().transformLatest { filmStarts ->
+            if (!filmStarts) {
+                val result = calls()?.sync() ?: ProgressSyncResult.Failed(ApiResult.NotFound)
+                (result as? ProgressSyncResult.Synced)?.imported?.let(onHistorySent)
+                emit(result)
+            }
+        }.first()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -101,12 +124,16 @@ class ServerProgress(
     /**
      * Before the film [itemId] plays: fetches a newer place from another device, for [LOOK_MS] at most, or [FIRST_LOOK_MS]
      * while the app does not know yet where the server is. Whatever happens, the film then starts at the place in [rows].
+     *
+     * The call runs in the server's scope and is only waited for: a reply that stalls half way is a blocking read, which
+     * cancelling does not end.
      */
     suspend fun look(itemId: String) {
-        val known = server()
+        val known = beforePlay()
         if (known != null && !known.isUsableServer()) return
         val began = uptime()
-        withTimeoutOrNull(if (known == null) FIRST_LOOK_MS else LOOK_MS) {
+        looks.update { it + 1 }
+        val call = background.launch {
             try {
                 val state = known ?: firstCheck()
                 if (state is ConnectionState.Server && state.isUsableServer()) calls()?.pull(itemId, state.address)
@@ -115,6 +142,12 @@ class ServerProgress(
             } catch (e: Exception) {
                 logged("No look before the film", e)
             }
+        }
+        try {
+            withTimeoutOrNull(if (known == null) FIRST_LOOK_MS else LOOK_MS) { call.join() }
+        } finally {
+            call.cancel()
+            looks.update { it - 1 }
         }
         lookTook(uptime() - began)
     }

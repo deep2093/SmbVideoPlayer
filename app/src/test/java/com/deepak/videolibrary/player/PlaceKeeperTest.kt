@@ -45,6 +45,12 @@ class PlaceKeeperTest {
         assertEquals(true, keeper.offer(film, 3_000_000))
     }
 
+    /** Looking for the spot where one fell asleep: two jumps back within the first seconds. */
+    @Test fun twoQuickJumpsBackCountOnceTheFilmHasPlayedTwentySeconds() {
+        keeper.open(film, 3_600_000)
+        assertEquals(listOf(false, false, false, true, true), offers(film, 3_002_000, 602_000, 607_000, 622_000, 627_000))
+    }
+
     @Test fun aNewFilmCountsAfterItsFirstSeconds() {
         keeper.open(film, 0)
         assertEquals(listOf(false, true), offers(film, 5_000, 10_000))

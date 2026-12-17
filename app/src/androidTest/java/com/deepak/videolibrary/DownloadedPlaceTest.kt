@@ -75,8 +75,7 @@ class DownloadedPlaceTest {
         app.contentResolver.delete(file, null, null)
         services.stopServer()
         services.serverAttachment.clear()
-        instrumentation.runOnMainSync { store.clear() }
-        services.db.close()
+        closeAfterUse(vm, store, services)
         app.deleteSharedPreferences("$id-smb_settings")
     }
 

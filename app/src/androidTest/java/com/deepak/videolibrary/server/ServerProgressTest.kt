@@ -21,7 +21,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,6 +45,7 @@ class ServerProgressTest {
 
     private var now = 1_000L
     private var state: ConnectionState? = home
+    private var beforePlay: suspend () -> ConnectionState? = { state }
     private var check: suspend () -> ConnectionState = { home }
     private var closing = false
     private val synced = ProgressSyncResult.Synced(sent = 0, changed = 0, imported = null)
@@ -65,6 +70,7 @@ class ServerProgressTest {
                 }
             },
             server = { state },
+            beforePlay = { beforePlay() },
             firstCheck = { check() },
             closing = { closing },
             fallback = { fallbacks++ },
@@ -177,6 +183,73 @@ class ServerProgressTest {
         val took = tookMs { progress.look("i1") }
         assertTrue("took $took ms", took in 1_400..2_000)
         assertEquals(1, lookTimes.size)
+    }
+
+    /** A connection that stalls in the middle of a reply: a blocking read does not end when it is cancelled. */
+    @Test fun aReplyThatStallsHoldsTheFilmUpAMomentOnly() {
+        pull = { withContext(Dispatchers.IO) { Thread.sleep(4_000) }; synced }
+        val took = tookMs { progress.look("i1") }
+        assertTrue("took $took ms", took in 1_400..2_000)
+    }
+
+    /**
+     * Away from home every sync asks the home address first, for 1.5 s a call, and the kit lets one call through at a time.
+     * The app opens, syncs, and the film is tapped: the other device's place must still be there when it starts.
+     */
+    @Test fun aSyncUnderWayMakesWayForTheLook() = runBlocking {
+        firstSyncDone()
+        db.libraryState().putProgress(PlaybackStateEntity(key, film, 90_000, 5_400_000, updatedAt = 5))
+        val kit = Mutex()
+        var wait = 10_000L
+        sync = { kit.withLock { delay(wait); synced } }
+        pull = {
+            kit.withLock {
+                progress.rows.applyPage(
+                    ProgressChanges(listOf(ProgressEntry("i1", "Films/one.mkv", 1_200_000, 5_400_000, 9, removed = false, changeSeq = 2)), "e:2", hasMore = false),
+                )
+                synced
+            }
+        }
+        var result: ProgressSyncResult? = null
+        val job = background.launch { result = progress.sync() }
+        until { syncs == 1 }
+        wait = 0
+        val took = tookMs { progress.look("i1") }
+        assertTrue("took $took ms", took < 1_000)
+        assertEquals(1_200_000L, row()!!.positionMs)
+        withTimeout(5_000) { job.join() }
+        assertEquals("the sync started again after the look", 2, syncs)
+        assertEquals(synced, result)
+    }
+
+    @Test fun noSyncStartsWhileAFilmIsAboutToStart() = runBlocking {
+        firstSyncDone()
+        pull = { delay(600); synced }
+        val look = background.launch { progress.look("i1") }
+        until { pulls.size == 1 }
+        progress.sender.atOnce()
+        delay(300)
+        assertEquals(0, syncs)
+        look.join()
+        until { syncs == 1 }
+        assertEquals(0, fallbacks)
+    }
+
+    /** The player is closed while it still asks. */
+    @Test fun aLookThatIsGivenUpLetsTheSyncGoOn() = runBlocking {
+        firstSyncDone()
+        pull = { awaitCancellation() }
+        val look = background.launch { progress.look("i1") }
+        until { pulls.size == 1 }
+        look.cancel()
+        assertEquals(synced, withTimeout(1_000) { progress.sync() })
+    }
+
+    /** Opened again hours later and away from home: the last state still says "home". */
+    @Test fun anOldStateIsCheckedBeforeTheLook() = runBlocking {
+        beforePlay = { ConnectionState.Server(Address.OUTSIDE, serverTooOld = false) }
+        progress.look("i1")
+        assertEquals(listOf("i1" to Address.OUTSIDE), pulls)
     }
 
     @Test fun theLookGoesToTheAddressInUse() = runBlocking {

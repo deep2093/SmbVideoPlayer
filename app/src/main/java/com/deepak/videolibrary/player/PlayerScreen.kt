@@ -355,6 +355,13 @@ fun PlayerScreen(
             playWhenReady = false
         }
     }
+    // Which of the player's reports is a new place of a film; one for this visit, so a new player carries on with it.
+    val keeper = remember { vm.newPlaceKeeper() }
+    val reports = remember(player) {
+        PlaceReports(player, pathAt = { index -> queue.getOrElse(index) { video }.relativePath }) { path, at, length, atOnce ->
+            vm.keepPlace(keeper, path, at, length, atOnce)
+        }
+    }
     // Picture in picture now: the Start button in the options (design phase: no longer in the top bar).
     val enterPip: (() -> Unit)? = if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) ({
         val size = player.videoSize
@@ -364,7 +371,8 @@ fun PlayerScreen(
     }) else null
     /** Recreates the player at the same video and moment; it gets smoothing only if smoothing is on at that point. */
     fun rebuildPlayer() {
-        restartAt = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0L)
+        // Not yet at its film's place (the server is asked for it): the new player starts as this one did.
+        reports.restartPoint()?.let { restartAt = it }
         playerGeneration++
     }
     LaunchedEffect(player, smooth60, nativeAvailable, nativeEffects) {
@@ -668,14 +676,6 @@ fun PlayerScreen(
         player.seekTo(target)
     }
 
-    // Which of the player's reports is a new place of a film; one for this visit, so a new player carries on with it.
-    val keeper = remember { vm.newPlaceKeeper() }
-    val reports = remember(player) {
-        PlaceReports(player, pathAt = { index -> queue.getOrElse(index) { video }.relativePath }) { path, at, length, atOnce ->
-            vm.keepPlace(keeper, path, at, length, atOnce)
-        }
-    }
-
     LaunchedEffect(player) {
         playSources = emptyList()
         if (server != null) {
@@ -717,6 +717,7 @@ fun PlayerScreen(
             keeper.open(video.relativePath, resume.coerceAtLeast(0))
             player.seekTo(initialIndex, resume.coerceAtLeast(0))
         }
+        reports.placed = true
         player.prepare()
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))player.play()
         var saves = 0

@@ -35,7 +35,8 @@ class PlaceKeeper(private val strict: Boolean) {
         if (!strict) return true
         val film = films[path] ?: return false
         if (!film.started) {
-            val first = film.first ?: positionMs.also { film.first = it }
+            // The lowest so far: after a second jump back by hand the twenty seconds count from there.
+            val first = minOf(film.first ?: positionMs, positionMs).also { film.first = it }
             if (positionMs < film.resume - NEAR_MS && positionMs - first < PLAYED_MS) return false
             film.started = true
             if (abs(positionMs - film.resume) <= NEAR_MS) {

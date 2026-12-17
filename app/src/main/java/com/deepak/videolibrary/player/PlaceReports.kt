@@ -28,6 +28,16 @@ class PlaceReports(
         keep(pathAt(player.currentMediaItemIndex.coerceAtLeast(0)), player.currentPosition, player.duration, true)
     }
 
+    /** The player has been told where its film starts. */
+    var placed = false
+
+    /**
+     * The film and the moment a new player carries on from; null while this one still waits for its film's place, as it
+     * stands at 0 then.
+     */
+    fun restartPoint(): Pair<Int, Long>? =
+        if (placed) player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0) else null
+
     /**
      * The player went from [old] to [new]; [oldDuration] is the length of the film it left. A player that has not started
      * says nothing: a new one, built in the middle of a list, jumps from the first film at 0 to the one that was playing.

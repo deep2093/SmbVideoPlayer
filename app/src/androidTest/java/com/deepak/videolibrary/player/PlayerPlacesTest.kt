@@ -108,6 +108,17 @@ class PlayerPlacesTest {
         assertEquals(emptyMap<String, Long>(), kept)
     }
 
+    /** "Smooth" tapped while the app still asks the server for the film's place: the new player must ask again, not start at 0. */
+    @Test fun aPlayerNotYetAtItsFilmsPlaceIsNoPlaceToCarryOnFrom() {
+        val visit = playerFor(PlaceKeeper(strict = true))
+        assertEquals(null, onMain { visit.reports.restartPoint() })
+        onMain {
+            visit.player.seekTo(1, 20_000)
+            visit.reports.placed = true
+        }
+        assertEquals(1 to 20_000L, onMain { visit.reports.restartPoint() })
+    }
+
     @Test fun aFilmThatStandsStillReportsOnce() {
         val visit = playerFor(PlaceKeeper(strict = false))
         onMain { visit.player.prepare() }
