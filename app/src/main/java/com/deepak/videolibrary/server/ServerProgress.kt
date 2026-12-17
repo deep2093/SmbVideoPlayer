@@ -4,6 +4,7 @@ import android.util.Log
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ApiResult
 import com.skywing.client.connect.ConnectionState
+import com.skywing.client.skywing.ImportSummary
 import com.skywing.client.skywing.ProgressSyncResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,8 @@ class ServerProgress(
     private val clock: () -> Long,
     private val uptime: () -> Long,
     private val lookTook: (ms: Long) -> Unit,
+    /** Every place of this device went to the server: the first sync, and after a restore there or here. */
+    private val onHistorySent: (ImportSummary) -> Unit,
 ) {
     private val inOrder = Mutex()
 
@@ -72,7 +75,9 @@ class ServerProgress(
 
     /** The queue out, then the other devices' positions in. A failure of the app's own table is a failed sync too. */
     suspend fun sync(): ProgressSyncResult = try {
-        calls()?.sync() ?: ProgressSyncResult.Failed(ApiResult.NotFound)
+        val result = calls()?.sync() ?: ProgressSyncResult.Failed(ApiResult.NotFound)
+        (result as? ProgressSyncResult.Synced)?.imported?.let(onHistorySent)
+        result
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

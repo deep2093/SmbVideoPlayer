@@ -14,6 +14,7 @@ import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.ui.LibraryViewModel
+import com.skywing.client.skywing.ImportSummary
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -127,6 +128,26 @@ class AttachedPlacesTest {
         assertFalse(removed.removalUnsent)
         onMain { vm.clearResume(film) }
         assertFalse(rowWhen { it?.positionMs == 0L }!!.saveUnsent)
+    }
+
+    @Test fun theFirstSyncsNoticeShowsOnce() = runBlocking {
+        services.serverAttachment.noteHistorySent(ImportSummary(214, 0, 0, emptyList()))
+        withTimeout(10_000) { while (vm.notice == null) delay(20) }
+        assertEquals("Your watch history is on the server: 214 films.", vm.notice)
+        assertEquals(null, services.serverAttachment.historyNotice.value)
+    }
+
+    /** Sent by the sync job while the app was closed. */
+    @Test fun aNoticeFromBeforeTheAppOpenedShows() = runBlocking {
+        onMain { owner.viewModelStore.clear() }
+        services.serverAttachment.noteHistorySent(ImportSummary(1, 0, 0, emptyList()))
+        lateinit var opened: LibraryViewModel
+        onMain {
+            opened = LibraryViewModel(app, services)
+            owner.viewModelStore.put("opened", opened)
+        }
+        withTimeout(10_000) { while (opened.notice == null) delay(20) }
+        assertEquals("Your watch history is on the server: 1 film.", opened.notice)
     }
 
     // What a player says (Task 6).

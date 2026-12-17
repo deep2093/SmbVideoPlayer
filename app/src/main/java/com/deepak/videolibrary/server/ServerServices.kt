@@ -115,6 +115,7 @@ class ServerServices(
         clock = clock,
         uptime = SystemClock::elapsedRealtime,
         lookTook = { ms -> AppDiagnostics.record(app, "progress", "lookMs=$ms") },
+        onHistorySent = attachment::noteHistorySent,
     )
     private var kitProgress: ProgressCalls? = null
 

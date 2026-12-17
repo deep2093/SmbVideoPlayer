@@ -12,6 +12,7 @@ import com.skywing.api.ProgressEntry
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ApiResult
 import com.skywing.client.connect.ConnectionState
+import com.skywing.client.skywing.ImportSummary
 import com.skywing.client.skywing.PathMapping
 import com.skywing.client.skywing.ProgressSyncResult
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +50,7 @@ class ServerProgressTest {
     @Volatile private var fallbacks = 0
     private val pulls = mutableListOf<Pair<String, Address>>()
     private val lookTimes = mutableListOf<Long>()
+    private val history = mutableListOf<ImportSummary>()
 
     @Before fun open() {
         db = Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, LibraryDatabase::class.java).build()
@@ -69,6 +71,7 @@ class ServerProgressTest {
             clock = { now },
             uptime = SystemClock::elapsedRealtime,
             lookTook = { lookTimes += it },
+            onHistorySent = { history += it },
         )
         runBlocking {
             db.dao().insertVideo(
@@ -149,6 +152,15 @@ class ServerProgressTest {
     @Test fun aSyncThatThrowsIsAFailedOne() = runBlocking {
         sync = { throw IllegalStateException("Films/one.mkv") }
         assertTrue(progress.sync() is ProgressSyncResult.Failed)
+    }
+
+    @Test fun theFirstSyncSaysWhatItSent() = runBlocking {
+        val sent = ImportSummary(applied = 214, skippedOlder = 0, unmatched = 0, unmatchedSample = emptyList())
+        sync = { ProgressSyncResult.Synced(sent = 0, changed = 214, imported = sent) }
+        progress.sync()
+        sync = { synced }
+        progress.sync()
+        assertEquals(listOf(sent), history)
     }
 
     // The look before a film starts.

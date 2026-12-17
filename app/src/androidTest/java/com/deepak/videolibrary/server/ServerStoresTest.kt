@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.platform.app.InstrumentationRegistry
 import com.skywing.client.connect.ServerProfile
 import com.skywing.client.skywing.PathMapping
+import com.skywing.client.skywing.ImportSummary
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,5 +115,31 @@ class ServerStoresTest {
         later.clear()
         assertEquals(null, later.artworkImportUnmatched())
     }
-}
 
+    /** Phase 4B: sent again after other folders, a restore or a film's new id; only the first time is news. */
+    @Test fun theWatchHistoryNoticeShowsOnce() {
+        val store = AttachmentStore(prefs)
+        assertEquals(null, store.historyNotice.value)
+        store.noteHistorySent(ImportSummary(214, 0, 0, emptyList()))
+        val line = "Your watch history is on the server: 214 films."
+        assertEquals(line, store.historyNotice.value)
+        assertEquals("until it was seen, also after a restart", line, AttachmentStore(prefs).historyNotice.value)
+        store.historyNoticeSeen()
+        assertEquals(null, store.historyNotice.value)
+        store.noteHistorySent(ImportSummary(215, 0, 0, emptyList()))
+        assertEquals(null, store.historyNotice.value)
+        assertEquals(null, AttachmentStore(prefs).historyNotice.value)
+        store.clear()
+        store.noteHistorySent(ImportSummary(2, 0, 0, emptyList()))
+        assertEquals("attached anew", "Your watch history is on the server: 2 films.", store.historyNotice.value)
+        store.clear()
+        assertEquals(null, store.historyNotice.value)
+    }
+
+    @Test fun aFirstTimeWithoutAnyHistoryIsNoNewsLaterEither() {
+        val store = AttachmentStore(prefs)
+        store.noteHistorySent(ImportSummary(0, 0, 0, emptyList()))
+        store.noteHistorySent(ImportSummary(1, 0, 0, emptyList()))
+        assertEquals(null, store.historyNotice.value)
+    }
+}

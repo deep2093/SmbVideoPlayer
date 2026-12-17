@@ -59,8 +59,14 @@ class LibraryBackup(private val db: LibraryDatabase, private val libraryId: Stri
                 val target = if(kind=="MATCH") mappings[row.getString("target")] else row.getString("target")
                 if(target != null) dao.hide(HiddenItem(key,kind,target,row.getString("label")))
             }
+            // Attached: a place the server has not taken yet is nowhere else, so it stays (Phase 4B).
             val progress = root.getJSONArray("progress")
-            for(i in 0 until progress.length()) { val row=progress.getJSONObject(i); dao.putProgress(PlaybackStateEntity(key,row.getString("path"),row.getLong("position").coerceAtLeast(0),row.getLong("duration").coerceAtLeast(0),row.getBoolean("hidden"),row.getLong("updated"))) }
+            for(i in 0 until progress.length()) { val row=progress.getJSONObject(i)
+                val here=dao.progress(key,row.getString("path"))
+                if(here == null || !(here.saveUnsent || here.removalUnsent)) dao.putProgress(PlaybackStateEntity(key,row.getString("path"),row.getLong("position").coerceAtLeast(0),row.getLong("duration").coerceAtLeast(0),row.getBoolean("hidden"),row.getLong("updated")))
+            }
+            // The next sync sends what this brought; the newest place wins there, so an old backup only fills gaps.
+            db.serverDao().forgetProgressCursor()
             skipped
         }
     }
