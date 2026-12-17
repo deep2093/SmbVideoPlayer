@@ -19,9 +19,11 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-17-artwork-setup"
+    const val RELEASE = "2026-12-18-watch-progress"
 
     val notes: List<Pair<String, String>> = listOf(
+        "Stop on one device, go on with the other" to "Stop on one device and go on at the same place on the other. It works while the library uses SkyWing Server; places kept while the server is away are sent later.",
+        "One Continue watching" to "Continue watching is the same on all your devices. A film you remove from it on one device goes from the others too. The first time, the places already on this device are shared, once.",
         "Set up artwork, step by step" to "Four short steps on the SkyWing Server page: permission to look online, the two keys, which service comes first, and where pictures go.",
         "Fingerprint or PIN for admin steps" to "Type the server's admin password once and tick \"Use fingerprint or PIN next time\". After that the phone asks for your fingerprint or PIN instead. It is off until you tick it, and you can forget the saved password at any time.",
         "Covers from SkyWing Server" to "While this library uses SkyWing Server, thumbnails, covers, posters and portraits come from the server, so every device shows the same ones. They are kept on this device, so they show when the server is away too.",

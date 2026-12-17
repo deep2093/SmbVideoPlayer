@@ -2773,17 +2773,13 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     var notice by mutableStateOf<String?>(null)
         private set
 
-    // After [notice]: one from before the app opened is shown while this is being built.
-    init {
-        viewModelScope.launch {
-            // Once: how much of this device's watch history the first sync with the server sent (Phase 4B).
-            services.serverAttachment.historyNotice.collect { line ->
-                if (line != null) {
-                    notice = line
-                    services.serverAttachment.historyNoticeSeen()
-                }
-            }
-        }
+    /** How much of this device's watch history the first sync with the server sent, until it was shown (Phase 4B). */
+    val historyNotice: StateFlow<String?> get() = services.serverAttachment.historyNotice
+
+    /** Shows it as a notice, once; the app's frame asks for that when nothing covers the notices. */
+    fun showHistoryNotice() {
+        historyNotice.value?.let { notice = it }
+        services.serverAttachment.historyNoticeSeen()
     }
 
     /** A saved password that this phone can no longer read (see [SettingsStore.savedPasswordUnreadable]). */
