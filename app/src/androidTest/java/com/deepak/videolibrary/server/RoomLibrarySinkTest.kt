@@ -379,4 +379,66 @@ class RoomLibrarySinkTest {
         assertTrue(hidden("USB/Films/New", "DIRECTORY"))
         assertFalse(hidden("USB/Films/Old", "DIRECTORY"))
     }
+
+    // Phase 4B: a film whose place is known here gets an id, so the next positions sync sends everything once more.
+
+    private suspend fun syncedPositions() = db.serverDao().putSyncState(
+        ServerSyncEntity(FEED_PROGRESS, "p:1", resyncing = false, keepLocalHides = false, generation = 4, scopeKey = scope.key),
+    )
+
+    private suspend fun positionsCursor() = db.serverDao().syncState(FEED_PROGRESS)!!.cursor
+
+    @Test fun anAdoptedFilmWithAPlaceSendsThePlacesAgain() = test {
+        syncedPositions()
+        scanned("USB/Films/a.mkv")
+        scanned("USB/Films/b.mkv")
+        firstSync(item("i1", "Films/a.mkv"))
+        assertEquals("no place, nothing to send", "p:1", positionsCursor())
+        position("USB/Films/b.mkv", 40_000)
+        change(page(listOf(item("i2", "Films/b.mkv")), cursor = "e:2"))
+        assertNull(positionsCursor())
+        assertEquals(5L, db.serverDao().syncState(FEED_PROGRESS)!!.generation)
+    }
+
+    @Test fun aNewFilmWithAPlaceSendsThePlacesAgain() = test {
+        syncedPositions()
+        position("USB/Films/a.mkv", 40_000)
+        firstSync(item("i1", "Films/a.mkv"))
+        assertNull(positionsCursor())
+    }
+
+    @Test fun aFilmTheServerScannedAsNewSendsThePlacesAgain() = test {
+        position("USB/Films/a.mkv", 40_000)
+        firstSync(item("i1", "Films/a.mkv"))
+        syncedPositions()
+        resync(item("i7", "Films/a.mkv"))
+        assertEquals("i7", row("USB/Films/a.mkv")!!.serverId)
+        assertNull(positionsCursor())
+        assertEquals(40_000L, progress("USB/Films/a.mkv"))
+    }
+
+    @Test fun aFilmThatKeepsItsIdLeavesTheCursorAlone() = test {
+        position("USB/Films/a.mkv", 40_000)
+        firstSync(item("i1", "Films/a.mkv"))
+        syncedPositions()
+        change(page(listOf(item("i1", "Films/a.mkv", size = 200)), cursor = "e:2"))
+        assertEquals("p:1", positionsCursor())
+    }
+
+    @Test fun aMovedFilmTakesItsQueueAlong() = test {
+        firstSync(item("i1", "Films/a.mkv"))
+        val old = PlaybackStateEntity(key, "USB/Films/a.mkv", 40_000, 90_000, hidden = true, updatedAt = 7, removedAt = 8, saveUnsent = true, removalUnsent = true)
+        db.libraryState().putProgress(old)
+        change(page(listOf(item("i1", "Films/New/a.mkv")), cursor = "e:2"))
+        assertEquals(old.copy(path = "USB/Films/New/a.mkv"), db.libraryState().progress(key, "USB/Films/New/a.mkv"))
+        assertNull(progress("USB/Films/a.mkv"))
+    }
+
+    @Test fun aFilmTakenOutAndBackKeepsItsPlace() = test {
+        firstSync(item("i1", "Films/a.mkv"))
+        position("USB/Films/a.mkv", 40_000)
+        change(page(removedItems = listOf("i1"), cursor = "e:2"))
+        change(page(listOf(item("i1", "Films/a.mkv")), cursor = "e:3"))
+        assertEquals(40_000L, progress("USB/Films/a.mkv"))
+    }
 }

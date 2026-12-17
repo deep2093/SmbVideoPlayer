@@ -21,7 +21,7 @@ data class ServerFolderEntity(
     @ColumnInfo(defaultValue = "0") val serverMark: Long = 0,
 )
 
-/** Where one server feed ([FEED_LIBRARY] or [FEED_USER_DATA]) stands for this library. */
+/** Where one server feed ([FEED_LIBRARY], [FEED_USER_DATA] or [FEED_PROGRESS]) stands for this library. */
 @Entity(tableName = "server_sync")
 data class ServerSyncEntity(
     @PrimaryKey val feed: String,
@@ -44,6 +44,23 @@ data class PendingHideEntity(
 
 const val FEED_LIBRARY = "library"
 const val FEED_USER_DATA = "userdata"
+
+/** The positions' feed (Phase 4B): it uses `cursor`, `generation` and `scopeKey`. */
+const val FEED_PROGRESS = "progress"
+
+/** A position or a removal of a film the server knows, with the marks of what it has not taken (D-124). */
+data class UnsentProgress(
+    val itemId: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val updatedAt: Long,
+    val removedAt: Long,
+    val saveUnsent: Boolean,
+    val removalUnsent: Boolean,
+)
+
+/** A position of a film in the library, with the film's size. */
+data class FilmProgress(val path: String, val size: Long, val positionMs: Long, val durationMs: Long, val hidden: Boolean, val updatedAt: Long)
 
 /** The library database's server tables (D-080). Each caller runs these inside its own transaction. */
 @Dao
@@ -92,6 +109,32 @@ abstract class ServerDao {
 
     @Query("DELETE FROM playback_state WHERE connectionKey = :key AND path = :path")
     abstract suspend fun deleteProgressAt(key: String, path: String)
+
+    // Positions (Phase 4B, D-124, D-129).
+
+    @Query(
+        "SELECT v.serverId AS itemId, p.positionMs, p.durationMs, p.updatedAt, p.removedAt, p.saveUnsent, p.removalUnsent " +
+            "FROM playback_state p JOIN videos v ON v.relativePath = p.path " +
+            "WHERE p.connectionKey = :key AND (p.saveUnsent = 1 OR p.removalUnsent = 1) AND v.serverId IS NOT NULL",
+    )
+    abstract suspend fun unsentProgress(key: String): List<UnsentProgress>
+
+    @Query(
+        "SELECT p.path, v.size, p.positionMs, p.durationMs, p.hidden, p.updatedAt " +
+            "FROM playback_state p JOIN videos v ON v.relativePath = p.path " +
+            "WHERE p.connectionKey = :key AND (p.positionMs > 0 OR p.updatedAt > 0 OR p.hidden = 1)",
+    )
+    abstract suspend fun filmProgress(key: String): List<FilmProgress>
+
+    /**
+     * The next positions sync sends every position of this device and takes everything. The new generation tells a sync
+     * that is on its way not to save its cursor, so it can't undo this.
+     */
+    @Query("UPDATE server_sync SET cursor = NULL, generation = generation + 1 WHERE feed = '$FEED_PROGRESS'")
+    abstract suspend fun forgetProgressCursor()
+
+    @Query("UPDATE playback_state SET saveUnsent = 0, removalUnsent = 0")
+    abstract suspend fun clearProgressMarks()
 
     // Hides (D-082).
 
@@ -152,7 +195,7 @@ abstract class ServerDao {
     @Query("DELETE FROM pending_hides")
     abstract suspend fun clearPendingHides()
 
-    /** In one transaction: the server's links, marks and tables go; rows, hides, progress and folders stay. */
+    /** In one transaction: the server's links, marks, queues and tables go; rows, hides, positions and folders stay. */
     @Transaction
     open suspend fun clearServerData() {
         unlinkVideos()
@@ -160,5 +203,6 @@ abstract class ServerDao {
         clearFolders()
         clearSyncStates()
         clearPendingHides()
+        clearProgressMarks()
     }
 }

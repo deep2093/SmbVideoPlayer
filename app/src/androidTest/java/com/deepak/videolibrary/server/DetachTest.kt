@@ -11,6 +11,7 @@ import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.scan.GroupingRule
 import com.skywing.api.ItemEntry
 import com.skywing.api.LibraryChanges
+import com.skywing.api.ProgressChanges
 import com.skywing.api.RemovedIds
 import com.skywing.client.connect.LeaveResult
 import com.skywing.client.skywing.PathMapping
@@ -129,5 +130,21 @@ class DetachTest {
         assertEquals("i1", after.serverId)
         assertEquals(30_000L, db.libraryState().progress(key, "USB/Films/a.mkv")?.positionMs)
         assertTrue(db.libraryState().savedHidden(key).any { it.target == "USB/Films/a.mkv" })
+    }
+
+    /** Rule 8 (Phase 4B): the positions stay; what waited for the server and the cursor go, for good. */
+    @Test fun thePositionsStayAndNothingWaitsAnyMore() = runBlocking {
+        attachedLibrary()
+        val film = "USB/Films/a.mkv"
+        val rows = RoomProgress(db, { scope }, key)
+        rows.cursor()
+        rows.applyPage(ProgressChanges(emptyList(), "p:1", hasMore = false))
+        db.libraryState().putProgress(PlaybackStateEntity(key, film, 30_000, 60_000, hidden = true, updatedAt = 7, removedAt = 8, saveUnsent = true, removalUnsent = true))
+        detach().run()
+        assertEquals(PlaybackStateEntity(key, film, 30_000, 60_000, hidden = true, updatedAt = 7, removedAt = 8), db.libraryState().progress(key, film))
+        assertNull(db.serverDao().syncState(FEED_PROGRESS))
+        // A page of a sync that was on its way.
+        rows.applyPage(ProgressChanges(emptyList(), "p:2", hasMore = false))
+        assertNull(db.serverDao().syncState(FEED_PROGRESS))
     }
 }
