@@ -95,10 +95,22 @@ def tab(name):
         bar=[n for n in named if box(n)[1]>=box(named[-1])[1]-20]
         if bar:
             tap(next((n for n in bar if n.get('text')==name),bar[-1]))
-            if any(n.get('text')==name for n in bar):
+            if any(n.get('text')==name for n in bar) and opened(name):
                 return
         time.sleep(.6)
     raise AssertionError('No section in the bar: '+name)
+
+def opened(name):
+    """Whether the bar marks [name] as the open section. A tap can get lost while the app is still starting on the slow
+    emulator (run 366: Folders tapped, Videos stayed), so [tab] then taps again, and says so."""
+    nodes=list(tree().iter('node'))
+    marked=[box(n) for n in nodes if n.get('selected')=='true']
+    names=[box(n) for n in nodes if n.get('text')==name]
+    # The mark lies on the item around the name.
+    if any(l<=x1 and t<=y1 and x2<=r and y2<=b for l,t,r,b in marked for x1,y1,x2,y2 in names):
+        return True
+    print('The tap on '+name+' did not open it: tapping again')
+    return False
 
 def page(title):
     """Open a Settings page from the list: beside it on a wide screen, in its place on a phone."""
