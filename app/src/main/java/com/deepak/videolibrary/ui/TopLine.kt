@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -88,8 +87,8 @@ internal fun onTopLine(hasStart: Boolean = true, start: @Composable () -> Unit, 
     val bar = remember(owner) {
         TopLineBar(
             owner,
-            start = { OnTheLine(ink.value) { startNow.value() } },
-            end = { OnTheLine(ink.value) { endNow.value() } },
+            start = { CompositionLocalProvider(LocalContentColor provides ink.value) { HandedOver(startNow.value) } },
+            end = { CompositionLocalProvider(LocalContentColor provides ink.value) { HandedOver(endNow.value) } },
             hasStart = hasStartNow,
         )
     }
@@ -100,19 +99,19 @@ internal fun onTopLine(hasStart: Boolean = true, start: @Composable () -> Unit, 
     return true
 }
 
-/** Whether the line has drawn a page's content before. All of the content is drawn again when this changes. */
+/** Whether something handed over has been drawn before. All of it is drawn again when this changes. */
 private val LocalDrawnBefore = staticCompositionLocalOf { false }
 
 /**
- * What a page puts on the line, in the page's [ink]. A page in a pager (Folders) is put together apart from the line: if
- * it changes in the very pass in which the line first shows this, Compose does not know the line as a place to redraw
- * yet, and never tells it again. So once it is there, all of it is drawn a second time.
+ * Draws [content], a page's title or buttons that the page hands over to be shown here. A page in a pager (Folders) is put
+ * together apart from this: if it changes in the very pass in which this first shows its content, Compose does not know
+ * this as a place to redraw yet, and never tells it again. So once it is there, all of it is drawn a second time.
  */
 @Composable
-private fun OnTheLine(ink: Color, content: @Composable () -> Unit) {
-    var drawnBefore by remember { mutableStateOf(false) }
+internal fun HandedOver(content: @Composable () -> Unit) {
+    var drawnBefore by remember(content) { mutableStateOf(false) }
     SideEffect { drawnBefore = true }
-    CompositionLocalProvider(LocalContentColor provides ink, LocalDrawnBefore provides drawnBefore, content = content)
+    CompositionLocalProvider(LocalDrawnBefore provides drawnBefore, content = content)
 }
 
 /**
