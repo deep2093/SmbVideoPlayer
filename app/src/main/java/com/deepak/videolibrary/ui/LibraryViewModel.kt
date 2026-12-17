@@ -641,13 +641,13 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun progressFlow(path: String) = stateDao.observeProgress(namespace.value, path)
     suspend fun resumeFor(path: String): PlaybackStateEntity? {
         storageReady.first { it }
-        return stateDao.progress(namespace.value, path)
+        return placePath(path)?.let { stateDao.progress(namespace.value, it) }
     }
     fun saveProgress(path: String, position: Long, duration: Long) {
-        if (path.startsWith(PHONE_URI_PREFIX)) return // Files on this phone are not part of the SMB library state.
         val key = namespace.value
         val place = com.deepak.videolibrary.player.PlaybackPolicy.resumePosition(position, duration)
-        if (keepOnServer { it.writer.save(path, place, duration) } != null) return
+        if (keepOnServer { progress -> placePath(path)?.let { progress.writer.save(it, place, duration) } } != null) return
+        if (path.startsWith(PHONE_URI_PREFIX)) return // Files on this phone are not part of the SMB library state.
         viewModelScope.launch(Dispatchers.IO) {
             storageReady.first { it }
             stateDao.saveProgress(key, path, place, duration)
@@ -657,10 +657,34 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     /** For one visit to a player: which of its reports is a new place (Phase 4B). Without a server every one is, as before. */
     fun newPlaceKeeper() = com.deepak.videolibrary.player.PlaceKeeper(strict = services.server != null)
 
+    /**
+     * The library's path that holds the place of [path]: itself, or for a file on this phone the film it was downloaded
+     * from, while attached, so a film watched on a plane goes on at home. Null: no place is kept, as for the phone's own files.
+     */
+    suspend fun placePath(path: String): String? {
+        if (!path.startsWith(PHONE_URI_PREFIX)) return path
+        if (services.server == null) return null
+        return withContext(Dispatchers.IO) {
+            val size = phoneFileSize(path) ?: return@withContext null
+            com.deepak.videolibrary.downloads.DownloadStore.dao(getApplication())
+                .sourceOf(services.libraryId, path.substringAfterLast('/'), size)
+                ?.takeIf { dao.findVideo(it) != null }
+        }
+    }
+
+    private fun phoneFileSize(path: String): Long? = try {
+        getApplication<Application>().contentResolver
+            .query(android.net.Uri.parse(path), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
+            ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+    } catch (e: RuntimeException) {
+        null // The file is gone, or Android no longer lets the app see it: then it has no place here.
+    }
+
     /** Where [video] starts: attached, after a look for a newer place from another device (for a moment at most). */
     suspend fun placeBeforePlay(video: VideoEntity): PlaybackStateEntity? {
-        services.server?.let { server -> dao.findVideo(video.relativePath)?.serverId?.let { server.progress.look(it) } }
-        return resumeFor(video.relativePath)
+        val path = placePath(video.relativePath) ?: return null
+        services.server?.let { server -> dao.findVideo(path)?.serverId?.let { server.progress.look(it) } }
+        return resumeFor(path)
     }
 
     /**
@@ -676,7 +700,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         val place = com.deepak.videolibrary.player.PlaybackPolicy.resumePosition(position, duration)
         if (!moved && !atOnce) return
         keepOnServer { progress ->
-            if (moved && !path.startsWith(PHONE_URI_PREFIX)) progress.writer.save(path, place, duration)
+            if (moved) placePath(path)?.let { progress.writer.save(it, place, duration) }
             if (atOnce) progress.sender.atOnce() else progress.sender.saved()
         }
     }
