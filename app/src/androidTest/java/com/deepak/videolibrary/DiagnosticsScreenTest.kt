@@ -1,7 +1,6 @@
 package com.deepak.videolibrary
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import com.deepak.videolibrary.ui.DiagnosticsSettings
 import org.junit.Rule
@@ -9,7 +8,7 @@ import org.junit.Test
 
 /** The owner's device check (2026-12-14): the Diagnostics page shows what helps, not memory and frame figures. */
 class DiagnosticsScreenTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = appComposeRule()
 
     @Test fun showsTheSwitchAndButtonsWithoutTechnicalFigures() {
         compose.setContent { MaterialTheme { DiagnosticsSettings() } }

@@ -12,7 +12,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -57,12 +56,7 @@ import java.util.UUID
  * folder, then a folder inside it. A selected folder counts too; before, it was left out without a word.
  */
 class MergeWindowTest {
-    /**
-     * Effects go on in the main thread, as they do in the app. With the rule's own setting the folder names looked up in the
-     * background are written from there, and a list being drawn at that moment breaks off (GitHub run 367, Android 10).
-     */
-    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    @get:Rule val rule = createComposeRule(kotlinx.coroutines.test.StandardTestDispatcher())
+    @get:Rule val rule = appComposeRule()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as Application

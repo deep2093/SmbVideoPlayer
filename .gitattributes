@@ -1,0 +1,3 @@
+# Raw numbers and pixels, never text.
+*.f32 binary
+*.rgb binary

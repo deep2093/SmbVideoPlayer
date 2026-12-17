@@ -122,6 +122,8 @@ fun VideosScreen(
     // Shuffle: a new order each time Videos opens (and for other folders or another library), gone through a
     // handful at a time. [0] is the order's seed, [1] the handful it has come to.
     val shuffle = remember(bannerSource) { longArrayOf(newBannerShuffle(), 0L) }
+    // The handful after the one that shows, read while that shows: its first picture is looked at before its turn.
+    var following by remember(bannerSource) { mutableStateOf<BannerHandful?>(null) }
     // One load at a time: a scan's reload and the banner's next handful must not cross.
     val bannerGate = remember { kotlinx.coroutines.sync.Mutex() }
     var bannerLoad by remember { mutableStateOf<Pair<Any?, List<VideoEntity>>>(null to emptyList()) }
@@ -140,21 +142,26 @@ fun VideosScreen(
             bannerLoad = bannerSource to found
         }
     }
+    suspend fun readFollowing(): BannerHandful {
+        val next = vm.bannerVideos(banner.folders, true, shuffle[0], skip = (shuffle[1].toInt() + 1) * BANNER_LIMIT)
+        if (next.isNotEmpty()) return BannerHandful(shuffle[0], shuffle[1] + 1, next)
+        // Every video has had its turn: a new order, from its start.
+        val seed = newBannerShuffle()
+        return BannerHandful(seed, 0L, vm.bannerVideos(banner.folders, true, seed))
+    }
+    androidx.compose.runtime.LaunchedEffect(bannerLoad, total) {
+        if (shuffled && bannerLoad.first == bannerSource) bannerGate.withLock { following = readFollowing() }
+    }
     val nextHandful: (suspend () -> Unit)? = if (!shuffled) null else ({
         val source = bannerSource
         bannerGate.withLock {
             if (source != bannerSourceNow) return@withLock
-            var next = vm.bannerVideos(banner.folders, true, shuffle[0], skip = (shuffle[1].toInt() + 1) * BANNER_LIMIT)
-            if (source != bannerSourceNow) return@withLock
-            if (next.isEmpty()) {
-                // Every video has had its turn: a new order, from its start.
-                shuffle[0] = newBannerShuffle()
-                shuffle[1] = 0L
-                next = vm.bannerVideos(banner.folders, true, shuffle[0])
-            } else {
-                shuffle[1]++
-            }
-            if (next.isNotEmpty() && source == bannerSourceNow) bannerLoad = source to next
+            val next = following ?: readFollowing()
+            if (next.videos.isEmpty() || source != bannerSourceNow) return@withLock
+            shuffle[0] = next.seed
+            shuffle[1] = next.number
+            following = null
+            bannerLoad = source to next.videos
         }
     })
     // Kept while you are in a folder or a search, so coming back does not push the page down a moment later.
@@ -319,7 +326,8 @@ fun VideosScreen(
                 if (bannerVideos.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = BANNER_KEY, contentType = "banner") {
                         VideosBanner(
-                            vm, bannerVideos, showText = banner.text, bleed = true, large = banner.large, onRound = nextHandful,
+                            vm, bannerVideos, showText = banner.text, bleed = true, large = banner.large,
+                            smartFraming = banner.smartFraming, onRound = nextHandful, next = following?.videos?.firstOrNull(),
                             // "Turn by itself" off in Settings: never; on: as the phone's own settings allow.
                             turns = if (banner.turns) null else false,
                             rise = with(androidx.compose.ui.platform.LocalDensity.current) { under.toDp() },

@@ -3,7 +3,6 @@ package com.deepak.videolibrary
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.ui.ThemeSettings
@@ -18,7 +17,7 @@ import org.junit.Test
  * page opens with the chosen theme's tile in view.
  */
 class CinemaGlassThemeTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private val prefs = InstrumentationRegistry.getInstrumentation().targetContext.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     private var before: String? = null

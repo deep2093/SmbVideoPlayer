@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -26,7 +25,7 @@ import org.junit.Test
 
 /** The one dialog that asks for the server's admin password (Build 2, design 5.2). */
 class AdminPasswordDialogTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
     private val unlocks = mutableListOf<Pair<String, Boolean>>()
     private var cancels = 0
 

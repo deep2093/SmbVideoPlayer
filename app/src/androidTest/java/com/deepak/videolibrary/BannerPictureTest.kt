@@ -19,9 +19,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.IntSize
+import com.deepak.videolibrary.ui.BannerFocus
+import com.deepak.videolibrary.ui.BannerGuides
+import com.deepak.videolibrary.ui.BannerFace
 import com.deepak.videolibrary.ui.BannerEditor
-import com.deepak.videolibrary.ui.BannerPosition
-import androidx.compose.ui.test.junit4.createComposeRule
+import com.deepak.videolibrary.ui.BannerPlacement
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -37,7 +39,7 @@ import java.io.File
 
 /** The Videos banner's picture (owner, 2026-12-16: "high quality banner"): the small one at once, then the sharp one. */
 class BannerPictureTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private lateinit var dir: File
 
@@ -180,12 +182,12 @@ class BannerPictureTest {
     @Test fun choosingAThumbnailKeepsTheTwoDraftsSeparateAndHonoursTheTitleSwitch() {
         val cover = bandedPicture("art.jpg", 160, android.graphics.Color.RED)
         val other = bandedPicture("thumbnail.jpg", 160, android.graphics.Color.BLUE)
-        var answer: Triple<Boolean, BannerPosition, Boolean>? = null
+        var answer: Triple<Boolean, BannerPlacement, Boolean>? = null
         rule.setContent {
             VideoLibraryTheme {
                 BannerEditor(
                     cover, other, IntSize(1600, 700), "Film", false, false,
-                    BannerPosition(y = 20), BannerPosition(y = 60), {},
+                    BannerPlacement(y = 20), BannerPlacement(y = 60), {},
                 ) { alternate, crop, text -> answer = Triple(alternate, crop, text) }
             }
         }
@@ -194,7 +196,7 @@ class BannerPictureTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("+60%").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Title and details").performScrollTo().performClick()
         rule.onNodeWithText("Save").performClick()
-        rule.runOnIdle { assertEquals(Triple(true, BannerPosition(y = 60), true), answer) }
+        rule.runOnIdle { assertEquals(Triple(true, BannerPlacement(y = 60), true), answer) }
     }
 
     @Test fun cannotSaveAnUnreadableAlternativePicture() {
@@ -204,7 +206,7 @@ class BannerPictureTest {
             VideoLibraryTheme {
                 BannerEditor(
                     cover, other, IntSize(1600, 700), "Film", true, false,
-                    BannerPosition(), BannerPosition(), {},
+                    BannerPlacement(), BannerPlacement(), {},
                 ) { _, _, _ -> error("Invalid image saved") }
             }
         }
@@ -213,5 +215,28 @@ class BannerPictureTest {
         rule.onNodeWithText("Save").assertIsNotEnabled()
         rule.onNodeWithText("Use thumbnail").performScrollTo().performClick()
         rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag("banner position")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun autoFramingCanBeCentredThenReturnedToAutomaticBeforeSaving() {
+        val image = picture("banner.jpg", android.graphics.Color.GREEN, 640)
+        val focus = BannerFocus(640, 360, listOf(BannerFace(0.37f, 0.168f, 0.55f, 0.468f)))
+        val guides = BannerGuides(1691f, 797f, 98f, 34f, true, true, false, true, 1f, null)
+        var answer: BannerPlacement? = null
+        rule.setContent {
+            VideoLibraryTheme {
+                BannerEditor(
+                    image, null, IntSize(2960, 1396), "Film", true, false,
+                    BannerPlacement(), BannerPlacement(), {}, guides, focus,
+                ) { _, crop, _ -> answer = crop }
+            }
+        }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Automatic · Faces").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Center picture").performScrollTo().performClick()
+        rule.onNodeWithText("Manual position").assertExists()
+        rule.onNodeWithText("Centered").assertExists()
+        rule.onNodeWithText("Reset to automatic").performScrollTo().performClick()
+        rule.onNodeWithText("Automatic · Faces").assertExists()
+        rule.onNodeWithText("Save").performClick()
+        rule.runOnIdle { assertEquals(BannerPlacement(), answer) }
     }
 }

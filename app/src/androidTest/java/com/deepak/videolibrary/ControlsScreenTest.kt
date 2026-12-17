@@ -18,7 +18,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -39,7 +38,7 @@ import org.junit.Test
  * control that stops using its checked colours fails here even if the colours themselves are still right.
  */
 class ControlsScreenTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun theChosenPartAndTheSwitchShowInEveryLookAsDrawn() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

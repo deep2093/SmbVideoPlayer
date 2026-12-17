@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -22,7 +21,7 @@ import org.junit.Test
 
 /** The drive login's password box: hidden at first, shown and hidden again with the eye button. */
 class PasswordFieldTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     /** The text as drawn on screen (after the dots, if any), not the text typed. */
     private fun shownText(): String {

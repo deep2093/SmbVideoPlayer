@@ -32,7 +32,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -60,7 +59,7 @@ import org.junit.Test
  * in for a bright video picture. The windows opened from the player (the queue, the GPU lab) are that glass too.
  */
 class PlayerGlassTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private val picture = Color.White
     private val solid = Color(0xFF1A1A1E)

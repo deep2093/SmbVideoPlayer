@@ -6,7 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.*
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.data.VideoEntity
@@ -20,7 +19,7 @@ import org.junit.Test
 import java.util.UUID
 
 class FolderNavigationTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     /** The app opens on Videos (owner, 2026-12-16: "make video section default page"); Folders is one tap away. */
     private fun openFolders() {

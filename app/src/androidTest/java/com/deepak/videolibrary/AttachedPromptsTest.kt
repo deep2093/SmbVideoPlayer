@@ -2,7 +2,6 @@ package com.deepak.videolibrary
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,7 +21,7 @@ import org.junit.Test
 
 /** A consent changed on an artwork page while attached (Phase 3B, D-107; Build 2): it waits for the admin unlock. */
 class AttachedPromptsTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
     private val device = ServiceLocator.get(InstrumentationRegistry.getInstrumentation().targetContext)
     private val why = "Changing what may be looked up online needs SkyWing Server's admin password."
     private val shown = mutableStateOf(true)

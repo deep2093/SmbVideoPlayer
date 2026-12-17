@@ -1,7 +1,6 @@
 package com.deepak.videolibrary
 
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
 import com.deepak.videolibrary.ui.LibraryPlayerControls
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import org.junit.Assert.assertEquals
@@ -9,7 +8,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class LibraryPlayerControlsTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun transportHasTapAlternativesAndSeekStaysInsideMedia() {
         var toggles = 0
