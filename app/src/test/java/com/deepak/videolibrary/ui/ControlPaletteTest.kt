@@ -68,13 +68,6 @@ class ControlPaletteTest {
         }
     }
 
-    /** Settings > Videos banner: in the small pictures of the sizes, how far down the banner goes is all there is to see. */
-    @Test fun theBannerShowsInTheSmallPicturesOfItsSizesInEveryLook() {
-        val pale = variants.map { (name, theme) -> name to contrast(bannerTint(theme).compositeOver(theme.background), theme.background) }
-            .filter { (_, against) -> against < 3f }
-        assertTrue("too pale to see: $pale", pale.isEmpty())
-    }
-
     /** The player's panels are dark in every look, so a day theme's controls must not turn dark there too. */
     @Test fun onThePlayersDarkPanelEveryLookUsesItsNightColours() {
         val panel = Color(0xEE202020).compositeOver(Color.Black)

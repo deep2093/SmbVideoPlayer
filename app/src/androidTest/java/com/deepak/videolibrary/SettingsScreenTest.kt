@@ -7,9 +7,12 @@ import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -135,39 +138,29 @@ class SettingsScreenTest {
     }
 
     /**
-     * Two sizes, one for phones and one for tablets (owner, 2026-12-17), in place of the "Bigger banner" switch: both
-     * start where that was, and choosing one leaves the other alone.
+     * One switch makes the banner bigger, on a phone as on a tablet (owner, 2026-12-17: "default is standard and bigger
+     * as an option toggle"): off at first, and it waits for the banner itself, as the other rows do.
      */
-    @Test fun theBannerHasASizeForPhonesAndOneForTablets() = withBannerChoices { prefs ->
-        prefs.edit().putBoolean("on", true).putBoolean("large", true).commit()
+    @Test fun oneSwitchMakesTheBannerBigger() = withBannerChoices { prefs ->
         withSettings {
             rule.onNodeWithText("Videos banner").performScrollTo().performClick()
             rule.waitForIdle()
-            rule.onAllNodesWithText("Bigger banner").assertCountEquals(0)
-            rule.onNodeWithContentDescription("Phone banner size, Bigger").assertIsSelected()
-            rule.onNodeWithContentDescription("Tablet banner size, Bigger").assertIsSelected()
+            val row = rule.onNodeWithText("Bigger banner")
+            // On or off is said by the switch at the row's end.
+            val switch = rule.onNode(isToggleable() and hasAnyAncestor(hasText("Bigger banner")))
+            row.performScrollTo().assertIsNotEnabled()
+            switch.assertIsOff()
 
-            rule.onNodeWithContentDescription("Phone banner size, XL").performScrollTo().performClick()
+            rule.onNodeWithText("Show banner").performScrollTo().performClick()
             rule.waitForIdle()
-            rule.onNodeWithContentDescription("Phone banner size, XL").assertIsSelected()
-            rule.onNodeWithContentDescription("Phone banner size, Bigger").assertIsNotSelected()
-            rule.onNodeWithContentDescription("Tablet banner size, Bigger").assertIsSelected()
-            rule.runOnIdle {
-                assertEquals("XL", prefs.getString("size_phone", null))
-                assertNull(prefs.getString("size_tablet", null))
-            }
-        }
-    }
-
-    /** With the banner off its sizes show what they are, but take no tap. */
-    @Test fun theBannersSizesWaitForTheBanner() = withBannerChoices { prefs ->
-        withSettings {
-            rule.onNodeWithText("Videos banner").performScrollTo().performClick()
+            row.performScrollTo().performClick()
             rule.waitForIdle()
-            rule.onNodeWithContentDescription("Tablet banner size, XL").performScrollTo().assertIsNotEnabled().performClick()
+            switch.assertIsOn()
+            rule.runOnIdle { assertEquals(true, prefs.getBoolean("large", false)) }
+            row.performClick()
             rule.waitForIdle()
-            rule.onNodeWithContentDescription("Tablet banner size, Standard").assertIsSelected()
-            rule.runOnIdle { assertNull(prefs.getString("size_tablet", null)) }
+            switch.assertIsOff()
+            rule.runOnIdle { assertEquals(false, prefs.getBoolean("large", true)) }
         }
     }
 

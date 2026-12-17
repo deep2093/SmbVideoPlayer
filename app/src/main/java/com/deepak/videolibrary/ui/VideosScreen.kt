@@ -116,7 +116,7 @@ fun VideosScreen(
     val banner by rememberBannerSettings(library)
     val bannerShown = banner.on && group == null && matchFolder == null && query.isEmpty() && !searchExpanded
     // What the loaded videos were asked for: another library, folders or order must never show the last one's videos.
-    // How the banner looks is no part of it: at another size it keeps its videos, and never goes away for a moment.
+    // How the banner looks is no part of it: made bigger it keeps its videos, and never goes away for a moment.
     val bannerSource = Triple(library, banner.folders, banner.order)
     val shuffled = banner.order == BannerOrder.SHUFFLE
     // Shuffle: a new order each time Videos opens (and for other folders or another library), gone through a
@@ -319,8 +319,7 @@ fun VideosScreen(
                 if (bannerVideos.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = BANNER_KEY, contentType = "banner") {
                         VideosBanner(
-                            vm, bannerVideos, showText = banner.text, bleed = true, phoneSize = banner.phoneSize, tabletSize = banner.tabletSize,
-                            onRound = nextHandful,
+                            vm, bannerVideos, showText = banner.text, bleed = true, large = banner.large, onRound = nextHandful,
                             // "Turn by itself" off in Settings: never; on: as the phone's own settings allow.
                             turns = if (banner.turns) null else false,
                             rise = with(androidx.compose.ui.platform.LocalDensity.current) { under.toDp() },
