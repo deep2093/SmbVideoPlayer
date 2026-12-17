@@ -167,6 +167,40 @@ class VideosBannerTest {
         rule.onNodeWithText("SOME GREAT FILM", ignoreCase = true).assertIsDisplayed()
     }
 
+    /** Details, Rename and Delete are about the video that is showing: the banner stays on it until they are closed. */
+    @Test fun theBannerStaysWhileAWindowOfItsMenuIsOpen() {
+        val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3), add("Films/A/Another One.mp4", 2)) }
+        val look = androidx.compose.runtime.mutableStateOf("OCEAN")
+        rule.setContent { InLook(look.value) { VideosBanner(vm, videos, showText = true, turns = true, onPlay = {}) } }
+        fun onTheFirst() = rule.onAllNodesWithText("SOME GREAT FILM", ignoreCase = true).fetchSemanticsNodes().isNotEmpty()
+        rule.waitUntil(10_000) { onTheFirst() }
+        fun staysFor(window: String, close: String) {
+            rule.onNodeWithText(window, substring = true).assertIsDisplayed()
+            rule.mainClock.autoAdvance = false
+            rule.mainClock.advanceTimeBy(com.deepak.videolibrary.ui.BANNER_TURN_MS * 2)
+            rule.mainClock.autoAdvance = true
+            rule.onNodeWithText(window, substring = true).assertIsDisplayed()
+            rule.onNodeWithText(close).performClick()
+            assertTrue("still on the video the window was about", onTheFirst())
+        }
+        // The usual menu, as every theme has it.
+        for ((choice, window, close) in listOf(Triple("Rename", "on your network drive", "Cancel"), Triple("Details", "Films/B/", "Close"), Triple("Delete…", "cannot be undone", "Cancel"))) {
+            rule.onNodeWithContentDescription("More options for Some Great Film").performClick()
+            if (rule.onAllNodesWithText(choice).fetchSemanticsNodes().isEmpty()) rule.onNodeWithText("More…").performClick()
+            rule.onNodeWithText(choice).performClick()
+            staysFor(window, close)
+        }
+        // Cinema Glass: the drop for Details opens a window of the banner's own.
+        rule.runOnIdle { look.value = "CINEMA_GLASS" }
+        rule.onNodeWithContentDescription("More options for Some Great Film").performClick()
+        rule.onNodeWithContentDescription("Details").performClick()
+        staysFor("Films/B/", "Close")
+        // With nothing open it goes on.
+        rule.mainClock.autoAdvance = false
+        rule.mainClock.advanceTimeBy(com.deepak.videolibrary.ui.BANNER_TURN_MS + com.deepak.videolibrary.ui.BANNER_SLIDE_MS + 1_500L)
+        assertEquals(false, onTheFirst())
+    }
+
     @Test fun whereItMayNotTurnByItselfTheBannerStaysOnItsVideo() {
         val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3), add("Films/A/Another One.mp4", 2)) }
         rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = true, turns = false, onPlay = {}) } }

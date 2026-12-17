@@ -46,6 +46,8 @@ internal fun FileActionsMenu(
     onAdjustBanner: (() -> Unit)? = null,
     /** For a folder you added to Original folders: Delete only takes it out of that list; the drive is not touched. */
     onRemoveFromList: (() -> Unit)? = null,
+    /** Told when Rename, Delete, Details or Merge opens its window, and when that closes. */
+    onWindow: (Boolean) -> Unit = {},
 ) {
     var rename by remember(path) { mutableStateOf(false) }
     var delete by remember(path) { mutableStateOf(false) }
@@ -101,6 +103,7 @@ internal fun FileActionsMenu(
         else add(MenuAction("Hide") { if (virtual) vm.hideGroup(path) else vm.hidePath(path, directory) })
     }
     CompactMenu(expanded, dismiss, actions)
+    OpenWindow(rename || delete || info || merge, onWindow)
     if (merge) {
         AlertDialog(
             onDismissRequest = { merge = false },
@@ -178,6 +181,16 @@ internal fun FileActionsMenu(
                     false
             }) { Text(stringResource(R.string.ui_close_bbfa773)) }
         })
+    }
+}
+
+/** Tells [onWindow] while a window is [open]; also that it has closed when the window's page goes away under it. */
+@Composable
+internal fun OpenWindow(open: Boolean, onWindow: (Boolean) -> Unit) {
+    val tell by rememberUpdatedState(onWindow)
+    if (open) DisposableEffect(Unit) {
+        tell(true)
+        onDispose { tell(false) }
     }
 }
 

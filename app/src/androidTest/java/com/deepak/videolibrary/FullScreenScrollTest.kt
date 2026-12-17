@@ -210,6 +210,40 @@ class FullScreenScrollTest {
         assertEquals("nothing again", false, line.bar(2)!!.hasStart)
     }
 
+    /**
+     * In Folders the page sits in a pager and is put together apart from the line. What changes on it in the very moment
+     * the line first shows it has to reach the line too, and everything after that: its title, its search, its buttons.
+     */
+    @Test fun aPageThatChangesAsTheLineFirstShowsItIsFollowedFromThenOn() = followed(title = { if (it) "Films" else "Original folders" })
+
+    /** The same when only a button the page hands on depends on it. */
+    @Test fun soIsAButtonThatChangesAsTheLineFirstShowsIt() = followed(title = { "Films" })
+
+    private fun followed(title: (Boolean) -> String) {
+        val line = com.deepak.videolibrary.ui.TopLine()
+        var searching by mutableStateOf(false)
+        rule.setContent {
+            Column(Modifier.fillMaxSize()) {
+                androidx.compose.foundation.pager.HorizontalPager(androidx.compose.foundation.pager.rememberPagerState { 1 }, Modifier.weight(1f)) {
+                    var loaded by androidx.compose.runtime.remember { mutableStateOf(false) }
+                    androidx.compose.runtime.SideEffect { loaded = true }
+                    val words = if (loaded) "Play all" else "Add folders"
+                    androidx.compose.runtime.CompositionLocalProvider(com.deepak.videolibrary.ui.LocalTopLine provides androidx.compose.runtime.remember { com.deepak.videolibrary.ui.TopLineSeat(line, 2) }) {
+                        com.deepak.videolibrary.ui.SearchableTopBar(title(loaded), searching, { searching = it }, "", {}, "Search") { Text(words) }
+                    }
+                }
+                // As the app draws it: after the page.
+                Box(Modifier.fillMaxWidth().height(56.dp)) { line.bar(2)?.start?.invoke() }
+                Box(Modifier.fillMaxWidth().height(56.dp)) { line.bar(2)?.end?.invoke() }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Films").assertIsDisplayed()
+        rule.onNodeWithText("Play all").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Search").performClick()
+        rule.onNodeWithContentDescription("Close search").assertIsDisplayed()
+    }
+
     /** A page that has a title keeps its place on the line, searching or not. */
     @Test fun aPageWithATitleAlwaysHasSomethingBeforeTheTabs() {
         val line = com.deepak.videolibrary.ui.TopLine()

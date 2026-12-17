@@ -4,13 +4,18 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -83,8 +88,8 @@ internal fun onTopLine(hasStart: Boolean = true, start: @Composable () -> Unit, 
     val bar = remember(owner) {
         TopLineBar(
             owner,
-            start = { CompositionLocalProvider(LocalContentColor provides ink.value) { startNow.value() } },
-            end = { CompositionLocalProvider(LocalContentColor provides ink.value) { endNow.value() } },
+            start = { OnTheLine(ink.value) { startNow.value() } },
+            end = { OnTheLine(ink.value) { endNow.value() } },
             hasStart = hasStartNow,
         )
     }
@@ -93,6 +98,21 @@ internal fun onTopLine(hasStart: Boolean = true, start: @Composable () -> Unit, 
         onDispose { seat.line.drop(seat.tab, owner) }
     }
     return true
+}
+
+/** Whether the line has drawn a page's content before. All of the content is drawn again when this changes. */
+private val LocalDrawnBefore = staticCompositionLocalOf { false }
+
+/**
+ * What a page puts on the line, in the page's [ink]. A page in a pager (Folders) is put together apart from the line: if
+ * it changes in the very pass in which the line first shows this, Compose does not know the line as a place to redraw
+ * yet, and never tells it again. So once it is there, all of it is drawn a second time.
+ */
+@Composable
+private fun OnTheLine(ink: Color, content: @Composable () -> Unit) {
+    var drawnBefore by remember { mutableStateOf(false) }
+    SideEffect { drawnBefore = true }
+    CompositionLocalProvider(LocalContentColor provides ink, LocalDrawnBefore provides drawnBefore, content = content)
 }
 
 /**

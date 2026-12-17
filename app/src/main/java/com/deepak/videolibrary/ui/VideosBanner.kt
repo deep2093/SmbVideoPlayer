@@ -186,8 +186,10 @@ internal fun VideosBanner(
     // hand-off from the Cinema Glass drops to All options.
     var menuFor by remember(vm) { mutableStateOf<String?>(null) }
     var editingFor by remember(vm) { mutableStateOf<String?>(null) }
+    // Details, Rename and Delete are about the video that is showing, and would go away with it.
+    var windowOpen by remember(vm) { mutableStateOf(false) }
     val turnsNow = motion && videos.size > 1 && dropsOpenFor == null &&
-        menuFor == null && editingFor == null && LocalLibraryInView.current
+        menuFor == null && editingFor == null && !windowOpen && LocalLibraryInView.current
     // A finger resting on the banner, not only one that drags it.
     var held by remember { mutableStateOf(false) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -417,6 +419,7 @@ internal fun VideosBanner(
                         vm, video, showText, wide, onLight,
                         menuOpen = menuFor == video.relativePath,
                         onMenu = { menuFor = if (it) video.relativePath else null },
+                        onWindow = { windowOpen = it },
                         onAdjust = if (editable) ({ editingFor = video.relativePath }) else null,
                         dropsOpen = dropsOpenFor == video.relativePath,
                         onDropsOpen = { open -> dropsOpenFor = if (open) video.relativePath else null },
@@ -496,6 +499,7 @@ private fun BannerCopy(
     onLight: Boolean,
     menuOpen: Boolean,
     onMenu: (Boolean) -> Unit,
+    onWindow: (Boolean) -> Unit,
     onAdjust: (() -> Unit)?,
     dropsOpen: Boolean,
     onDropsOpen: (Boolean) -> Unit,
@@ -599,11 +603,12 @@ private fun BannerCopy(
                 }
                 FileActionsMenu(
                     menuOpen, { onMenu(false) }, vm, video.relativePath,
-                    onPlayFromStart = playFromStart, details = details, onAdjustBanner = onAdjust,
+                    onPlayFromStart = playFromStart, details = details, onAdjustBanner = onAdjust, onWindow = onWindow,
                 )
             }
         }
     }
+    OpenWindow(detailsOpen, onWindow)
     if (detailsOpen) {
         AlertDialog(
             onDismissRequest = { detailsOpen = false },
