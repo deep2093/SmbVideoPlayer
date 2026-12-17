@@ -28,6 +28,7 @@ import com.deepak.videolibrary.ui.AppRoot
 import com.deepak.videolibrary.ui.BannerFace
 import com.deepak.videolibrary.ui.BannerFaces
 import com.deepak.videolibrary.ui.BannerFocus
+import com.deepak.videolibrary.ui.BannerFocusCache
 import com.deepak.videolibrary.ui.BannerFound
 import com.deepak.videolibrary.ui.BannerGuides
 import com.deepak.videolibrary.ui.BannerPlacement
@@ -39,7 +40,9 @@ import com.deepak.videolibrary.ui.LocalLibraryTheme
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import com.deepak.videolibrary.ui.VideosBanner
 import com.deepak.videolibrary.ui.bannerPictureId
+import com.deepak.videolibrary.ui.rememberBannerFound
 import com.deepak.videolibrary.ui.rememberBannerPlace
+import com.deepak.videolibrary.ui.smartBannerPosition
 import com.deepak.videolibrary.ui.themeFamilies
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -50,6 +53,7 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.util.UUID
+import kotlin.math.abs
 
 /**
  * Smart framing (owner, 2026-12-18): the banner's pictures lie so that faces are seen. "Precalculate the next banner's
@@ -105,13 +109,13 @@ class SmartFramingTest {
     // ---- It never jumps ----
 
     private val high = BannerFocus(1920, 1080, listOf(BannerFace(0.12f, 0.2f, 0.30f, 0.55f)))
-    private val phone = BannerGuides(411f, 586f, 88f, 32f, topTabs = false, floatingLine = true, rtl = false, dots = true, fontScale = 1f, studio = null)
+    private var guides by mutableStateOf(BannerGuides(411f, 586f, 88f, 32f, topTabs = false, floatingLine = true, rtl = false, dots = true, fontScale = 1f, studio = null))
     private var bounds by mutableStateOf(IntSize(1080, 1540))
     private val places = ArrayList<Alignment>()
 
     /** Every place the picture has been drawn at, each once, in order. */
     private fun show(found: BannerFound, placement: BannerPlacement = BannerPlacement(), motion: Boolean = true) = rule.setContent {
-        val place = rememberBannerPlace(placement, found, bounds, phone, true, motion)
+        val place = rememberBannerPlace(placement, found, bounds, guides, true, motion)
         if (places.lastOrNull() != place) places += place
     }
 
@@ -126,11 +130,11 @@ class SmartFramingTest {
     }
 
     @Test fun onesFoundWhileItShowsItMovesThereOnceAndSoftly() {
-        val found = BannerFound(null)
+        val found = BannerFound(null).apply { asked = true }
         show(found)
         rule.waitForIdle()
         assertEquals(listOf(Alignment.Center), places)
-        rule.runOnIdle { found.late = true; found.focus = high }
+        rule.runOnIdle { found.focus = high }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         val steps = places.map(::across)
@@ -147,16 +151,66 @@ class SmartFramingTest {
         val found = BannerFound(null)
         show(found)
         rule.waitForIdle()
-        rule.runOnIdle { found.focus = high }
+        rule.runOnIdle { found.focus = high; found.asked = true }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals("$places", 2, places.size)
     }
 
+    /** A notice above the page makes the banner taller for a while: the picture follows softly. Turned, it is there at once. */
+    @Test fun aNoticeMovesItSoftlyAndTurningAtOnce() {
+        val before = guides
+        val notice = guides.copy(height = 662f, rise = 164f)
+        fun standing(top: Float) = BannerFocus(1080, 1920, listOf(BannerFace(0.3f, top, 0.7f, top + 0.2f)))
+        fun down(top: Float, height: Int, over: BannerGuides) = smartBannerPosition(1080, 1920, 1080, height, standing(top).faces, over.regions(true)).y
+        // A face that the taller banner really shows best in another place.
+        val top = (0..75).map { it / 100f }.first { abs(down(it, 1540, before) - down(it, 1740, notice)) >= 20 }
+        show(BannerFound(standing(top)))
+        rule.waitForIdle()
+        assertEquals(1, places.size)
+        rule.runOnIdle { bounds = IntSize(1080, 1740); guides = notice }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertTrue("in steps: $places", places.size > 5)
+        val steps = places.size
+        rule.runOnIdle { bounds = IntSize(2340, 900); guides = guides.copy(width = 891f, height = 343f, rise = 88f) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertTrue("$places", places.size <= steps + 1)
+    }
+
+    /** The app opened on another day: the picture waits for its known place, and is never drawn out of it first. */
+    @Test fun aPictureSeenOnAnEarlierDayIsNeverShownOutOfItsPlace() {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        runBlocking { BannerFocusCache(File(app.cacheDir, "banner-faces-v1")).get(id) { high } }
+        val seen = ArrayList<Pair<Boolean, Boolean>>()
+        var last: BannerFound? = null
+        rule.setContent {
+            val found = rememberBannerFound(id, painting())
+            seen += found.asked to (found.focus != null)
+            last = found
+        }
+        rule.waitUntil(5_000) { seen.last() == (true to true) }
+        assertTrue("$seen", (true to false) !in seen)
+        assertEquals(high, last!!.focus)
+    }
+
+    /** One never looked at is shown at once, in the middle, while its faces are looked for. */
+    @Test fun aNewPictureIsShownWhileItsFacesAreLookedFor() {
+        val seen = ArrayList<Pair<Boolean, Boolean>>()
+        val file = painting()
+        rule.setContent {
+            val found = rememberBannerFound(UUID.randomUUID().toString().replace("-", "").let { new -> androidx.compose.runtime.remember { new } }, file)
+            seen += found.asked to (found.focus != null)
+        }
+        rule.waitUntil(5_000) { seen.last() == (true to true) }
+        assertTrue("$seen", (true to false) in seen)
+    }
+
     @Test fun turnedOrWithAnimationsOffItHasItsNewPlaceAtOnce() {
         val found = BannerFound(null)
         show(found, motion = false)
-        rule.runOnIdle { found.late = true; found.focus = high }
+        rule.runOnIdle { found.asked = true; found.focus = high }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals("$places", 2, places.size)
@@ -169,7 +223,7 @@ class SmartFramingTest {
     @Test fun aPlaceSetByHandStaysWhateverIsFound() {
         val found = BannerFound(null)
         show(found, BannerPlacement(x = 0))
-        rule.runOnIdle { found.late = true; found.focus = high }
+        rule.runOnIdle { found.asked = true; found.focus = high }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         assertEquals(listOf(Alignment.Center), places)

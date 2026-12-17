@@ -111,9 +111,8 @@ internal object BannerFaces {
             val found = finder ?: FaceFinder(context.assets.open("yunet_2023mar.f32").use { it.readBytes() }).also { finder = it }
             BannerFocus(info.outWidth, height, found.find(pixels, picture.width, picture.height).take(BannerFocusCache.MOST))
         }
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
+    } catch (_: Exception) {
+        // Whatever a damaged picture brings up: it stays in the middle, and the banner goes on.
         null
     } catch (_: OutOfMemoryError) {
         // A phone with little memory to give: the picture stays in the middle.
@@ -140,10 +139,12 @@ internal object BannerFaces {
     }
 }
 
-/** What is known of one picture. [late]: its faces were found only now, while it may already be showing. */
+/** What is known of one picture. */
 internal class BannerFound(known: BannerFocus?) {
     var focus by mutableStateOf(known)
-    var late = false
+
+    /** Whether it has been asked what is known. Until then, a frame or two, the picture is not drawn. */
+    var asked by mutableStateOf(known != null)
 }
 
 /** The faces in [file]: at once when they are known, else as soon as they are found. */
@@ -154,9 +155,10 @@ internal fun rememberBannerFound(id: String, file: File): BannerFound {
     LaunchedEffect(found, file) {
         if (found.focus != null) return@LaunchedEffect
         val cache = BannerFaces.cache(context)
-        val saved = cache.saved(id)
-        found.late = saved == null
-        found.focus = saved ?: cache.get(id) { BannerFaces.look(context, file) }
+        found.focus = cache.saved(id)
+        found.asked = true
+        if (found.focus != null) return@LaunchedEffect
+        found.focus = cache.get(id) { BannerFaces.look(context, file) }
     }
     return found
 }

@@ -13,7 +13,9 @@ from the start; Settings > Videos banner > Smart framing turns it off. Without a
 4. `smartBannerPosition` compares the 201 places "Adjust banner" offers and takes the best. The largest faces count most,
    eyes and mouth are kept clear first, half a face costs more than none, and small moves are preferred.
 5. `BannerGuides` says what lies over the picture. It follows from the layout alone and nothing is measured on screen, so a
-   picture has one place and is in it before it slides in. If its faces are found while it shows, it moves once, softly.
+   picture has one place and is in it before it slides in. A picture known from an earlier day is not drawn until its
+   place has been read (a frame or two). If its faces are found while it shows, it moves once, softly; so it does when a
+   notice above the page changes the banner's height.
 
 A place set by hand in "Adjust banner" wins, the middle too ("Center picture"); "Reset to automatic" gives it back.
 
@@ -36,6 +38,8 @@ on a phone.
 
 - It moves the picture only where there is some to spare; it cannot bring back what is not in it.
 - Between one face at the edge and a group it takes the group. "Adjust banner" is there for that.
+- App files before 1716 kept no note of a picture put back in the middle by hand, so those are placed automatically now.
+  "Center picture" pins the middle for good.
 - Faces turned far away or very small are missed. Cards, folders and Nightwave's posters on a phone are as before.
 
 `tools/yunet/export_weights.py` makes `yunet_2023mar.f32` again from OpenCV Zoo's file.

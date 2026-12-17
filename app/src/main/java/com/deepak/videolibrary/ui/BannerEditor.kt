@@ -124,7 +124,7 @@ internal fun BannerArtwork(
         val bounds = IntSize(constraints.maxWidth, constraints.maxHeight)
         val motion = theme.studio == null || LocalStudioMotion.current
         val place = key(pictures.id, revision) { rememberBannerPlace(placement, found, bounds, guides, showText, motion) }
-        BannerPicture(vm, pictures.file, Modifier.fillMaxSize(), alignment = place)
+        if (found == null || found.asked) BannerPicture(vm, pictures.file, Modifier.fillMaxSize(), alignment = place)
 
         if (editing && bounds.width > 0 && bounds.height > 0) {
             key(pictures.mainId, pictures.otherId) {
@@ -159,8 +159,10 @@ internal fun rememberBannerPlace(
     placement: BannerPlacement, found: BannerFound?, bounds: IntSize, guides: BannerGuides?, text: Boolean, motion: Boolean,
 ): Alignment {
     val position = framedPosition(placement, found?.focus, bounds, guides, text)
-    return key(bounds, guides, text) {
-        val move = if (motion && found?.late == true) tween<Float>(260) else snap()
+    // It moves softly when faces are found while it shows, or a notice above the page changes the banner's height.
+    // Before it is drawn, and in another layout, it is in its place at once.
+    return key(found?.asked, bounds.width, guides?.copy(height = 0f, rise = 0f), text) {
+        val move = if (motion) tween<Float>(260) else snap()
         val x by animateFloatAsState(position.x.toFloat(), move, label = "banner place across")
         val y by animateFloatAsState(position.y.toFloat(), move, label = "banner place down")
         bannerAlignment(x, y)
