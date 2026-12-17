@@ -532,6 +532,7 @@ internal fun rememberVideoCover(
     video: VideoEntity,
     tall: Boolean,
     insideVirtualGeneratedFolder: Boolean = false,
+    thumbnailOnly: Boolean = false,
 ): File? {
     // Custom thumbnail first, then the automatic one; refreshed as soon as a custom thumbnail changes.
     val customRevision by com.deepak.videolibrary.thumbs.CustomThumbs.revision.collectAsStateWithLifecycle()
@@ -542,9 +543,10 @@ internal fun rememberVideoCover(
     val library by vm.namespace.collectAsStateWithLifecycle()
     return remember(
         library, video.id, video.relativePath, video.thumbStatus, video.customGroup, video.groupKey,
-        customRevision, artRevision, artworkOn, metadataRevision, metadataSettings, tall, insideVirtualGeneratedFolder,
+        customRevision, artRevision, artworkOn, metadataRevision, metadataSettings, tall, insideVirtualGeneratedFolder, thumbnailOnly,
     ) {
-        com.deepak.videolibrary.artwork.ArtworkRepository.forShape(vm.videoArtwork(video, insideVirtualGeneratedFolder), tall)
+        if (thumbnailOnly) vm.bannerThumbnail(video)
+        else com.deepak.videolibrary.artwork.ArtworkRepository.forShape(vm.videoArtwork(video, insideVirtualGeneratedFolder), tall)
     }
 }
 

@@ -1610,6 +1610,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     /** Goes up each time a video's online match is saved or changed (the Videos banner reads its titles again). */
     val metadataRevision: StateFlow<Int> get() = services.sceneMetadataStore.revision
 
+    /** The approved thumbnail before automatic scene posters. Manual artwork and None still win. */
+    internal fun bannerThumbnail(video: VideoEntity): File? = services.artwork.videoFile(video)
+
     fun videoArtwork(video: VideoEntity, insideVirtualGeneratedFolder: Boolean = false): File? {
         val existing = services.artwork.videoFile(video)
         val options = services.sceneMetadataPreferences.settings.value

@@ -23,10 +23,17 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import com.deepak.videolibrary.ui.BannerFramingPrefs
+import com.deepak.videolibrary.ui.BannerPosition
+import com.deepak.videolibrary.ui.bannerPictureId
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -495,5 +502,92 @@ class VideosBannerTest {
                 ) { content() }
             }
         }
+    }
+
+    @Test fun anEditFromAllOptionsIsLocalToTheBannerAndCanBeCancelledOrReset() {
+        val video = runBlocking { add("Films/Some.Great_Film.mp4", 3) }
+        paint(video, 0xFF06202B.toInt(), 0xFF0F5E63.toInt(), 0xAA7FE3D8.toInt())
+        val picture = checkNotNull(vm.videoArtwork(video))
+        val id = bannerPictureId(vm.currentLibraryId, vm.namespace.value, video.relativePath, picture)
+        fun saved() = BannerFramingPrefs(app).position(id)
+        rule.setContent {
+            InLook("CINEMA_GLASS") {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(1100.dp, 640.dp))) {
+                    VideosBanner(vm, listOf(video), showText = true, bleed = true, large = true, onPlay = {})
+                }
+            }
+        }
+        fun edit() {
+            rule.onNodeWithContentDescription("More options for Some Great Film").performClick()
+            rule.onNodeWithContentDescription("All options").performClick()
+            rule.waitUntil(5_000) { rule.onAllNodesWithText("Adjust banner").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Adjust banner").performClick()
+            rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag("banner position")).fetchSemanticsNodes().isNotEmpty() }
+        }
+        fun lower() {
+            rule.onNodeWithTag("banner position").performSemanticsAction(SemanticsActions.SetProgress) { it(60f) }
+        }
+        edit()
+        lower()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.runOnIdle { assertEquals(BannerPosition(), saved()) }
+        edit()
+        lower()
+        rule.onNodeWithText("Save").performClick()
+        rule.runOnIdle { assertEquals(BannerPosition(y = 60), saved()) }
+        assertEquals(picture, vm.videoArtwork(video))
+        edit()
+        rule.onNodeWithText("+60%").assertExists()
+        rule.onNodeWithText("Reset position").performScrollTo().performClick()
+        rule.onNodeWithText("Save").performClick()
+        rule.runOnIdle { assertEquals(BannerPosition(), saved()) }
+    }
+
+    /** Placing a picture takes longer than a turn: the banner waits for its menu and for the editor, then goes on. */
+    @Test fun theBannerWaitsWhileItsMenuOrTheEditorIsOpenAndThenTurnsAgain() {
+        val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3), add("Films/A/Another One.mp4", 2)) }
+        videos.forEach { paint(it, 0xFF06202B.toInt(), 0xFF0F5E63.toInt(), 0xAA7FE3D8.toInt()) }
+        rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = true, bleed = true, turns = true, onPlay = {}) } }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("SOME GREAT FILM").fetchSemanticsNodes().isNotEmpty() }
+        fun threeTurnsLaterItIsStillThere(open: String) {
+            rule.mainClock.advanceTimeBy(com.deepak.videolibrary.ui.BANNER_TURN_MS * 3)
+            rule.waitForIdle()
+            assertEquals("$open: the same video", 1, rule.onAllNodesWithContentDescription("Play Some Great Film").fetchSemanticsNodes().size)
+        }
+
+        rule.onNodeWithContentDescription("More options for Some Great Film").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Adjust banner").fetchSemanticsNodes().isNotEmpty() }
+        threeTurnsLaterItIsStillThere("menu")
+        rule.onNodeWithText("Adjust banner").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag("banner position")).fetchSemanticsNodes().isNotEmpty() }
+        threeTurnsLaterItIsStillThere("editor")
+        rule.onNodeWithTag("banner position").assertExists()
+
+        rule.onNodeWithText("Cancel").performClick()
+        rule.mainClock.advanceTimeBy(com.deepak.videolibrary.ui.BANNER_TURN_MS + com.deepak.videolibrary.ui.BANNER_SLIDE_MS + 1_500L)
+        rule.waitForIdle()
+        assertEquals("closed: on to the next", 1, rule.onAllNodesWithContentDescription("Play Another One").fetchSemanticsNodes().size)
+    }
+
+    @Test fun alternateAndMainPicturesRememberIndependentPositions() {
+        val key = UUID.randomUUID().toString()
+        val other = UUID.randomUUID().toString()
+        val store = BannerFramingPrefs(app)
+        store.save(key, key, BannerPosition(y = 25))
+        store.save(key, other, BannerPosition(x = -60))
+        val reloaded = BannerFramingPrefs(app)
+        assertEquals(other, reloaded.alternativeFor(key))
+        assertEquals(BannerPosition(x = -60), reloaded.position(other))
+        assertEquals(BannerPosition(y = 25), reloaded.position(key))
+        store.save(key, key, BannerPosition())
+        store.save(other, other, BannerPosition())
+        assertEquals(null, reloaded.alternativeFor(key))
+        assertEquals(BannerPosition(), reloaded.position(key))
+    }
+
+    @Test fun useKnownServerDurationWhenThereIsNoPlaybackHistory() {
+        val video = runBlocking { add("Films/Some.Great_Film.mp4", 3) }.copy(serverDurationMs = 6_720_000L)
+        rule.setContent { InLook("OCEAN") { VideosBanner(vm, listOf(video), showText = true, bleed = true, onPlay = {}) } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("1h 52m").fetchSemanticsNodes().isNotEmpty() }
     }
 }

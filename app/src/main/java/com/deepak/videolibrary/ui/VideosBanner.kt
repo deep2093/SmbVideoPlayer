@@ -176,7 +176,12 @@ internal fun VideosBanner(
     // waits while a finger is on it, while a video's actions are out, while the player covers it and while the app
     // is in the background; turning it by hand starts the wait again.
     val context = androidx.compose.ui.platform.LocalContext.current
-    val turnsNow = motion && videos.size > 1 && dropsOpenFor == null && LocalLibraryInView.current
+    // Keep the selected video still while its menu or framing dialog is open, including the
+    // hand-off from the Cinema Glass drops to All options.
+    var menuFor by remember(vm) { mutableStateOf<String?>(null) }
+    var editingFor by remember(vm) { mutableStateOf<String?>(null) }
+    val turnsNow = motion && videos.size > 1 && dropsOpenFor == null &&
+        menuFor == null && editingFor == null && LocalLibraryInView.current
     // A finger resting on the banner, not only one that drags it.
     var held by remember { mutableStateOf(false) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -293,6 +298,12 @@ internal fun VideosBanner(
         val wordsShade = wide && bleed && showText
         val posterInset = studioPosterInset(studio, maxWidth, height, rise, showText, LocalDensity.current.fontScale)
         val poster = posterInset > 0.dp
+        val editable = bleed && !poster
+        val current = videos[pager.currentPage.coerceIn(videos.indices)]
+        androidx.compose.runtime.LaunchedEffect(current.relativePath, editable) {
+            if (menuFor != current.relativePath) menuFor = null
+            if (!editable || editingFor != current.relativePath) editingFor = null
+        }
         Box(
             Modifier.fillMaxWidth().height(height)
                 .then(if (bleed) Modifier else Modifier.clip(MaterialTheme.shapes.large).background(base))
@@ -318,10 +329,15 @@ internal fun VideosBanner(
                     pageSpacing = if (poster) 12.dp else 0.dp,
                     key = { videos[it].relativePath },
                 ) { page ->
+                    val video = videos[page]
+                    val editing = editable && editingFor == video.relativePath
+                    val artwork: @Composable () -> Unit = {
+                        BannerArtwork(vm, video, poster, editable, editing, showText) { editingFor = null }
+                    }
                     if (studio == null) {
-                        rememberVideoCover(vm, videos[page], tall = false)?.let { BannerPicture(vm, it, Modifier.fillMaxSize()) }
+                        artwork()
                     } else {
-                        StudioBannerArt(vm, videos[page], studio, poster, rise, showText) {
+                        StudioBannerArt(studio, poster, rise, showText, artwork) {
                             val distance = (page - pager.currentPage) - pager.currentPageOffsetFraction
                             if (rightToLeft) -distance else distance
                         }
@@ -364,7 +380,6 @@ internal fun VideosBanner(
                     }
                 }
             }
-            val current = videos[pager.currentPage.coerceIn(videos.indices)]
             if (dropsOpenFor != null) {
                 Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { dropsOpenFor = null } })
             }
@@ -387,6 +402,9 @@ internal fun VideosBanner(
                 ) { video ->
                     BannerCopy(
                         vm, video, showText, wide, onLight,
+                        menuOpen = menuFor == video.relativePath,
+                        onMenu = { menuFor = if (it) video.relativePath else null },
+                        onAdjust = if (editable) ({ editingFor = video.relativePath }) else null,
                         dropsOpen = dropsOpenFor == video.relativePath,
                         onDropsOpen = { open -> dropsOpenFor = if (open) video.relativePath else null },
                         onPlay = onPlay,
@@ -463,6 +481,9 @@ private fun BannerCopy(
     wide: Boolean,
     /** On a light banner: dark words, a dark Play button. */
     onLight: Boolean,
+    menuOpen: Boolean,
+    onMenu: (Boolean) -> Unit,
+    onAdjust: (() -> Unit)?,
     dropsOpen: Boolean,
     onDropsOpen: (Boolean) -> Unit,
     onPlay: (VideoEntity) -> Unit,
@@ -478,14 +499,14 @@ private fun BannerCopy(
     val matches by vm.metadataRevision.collectAsStateWithLifecycle()
     val info by produceState(BannerInfo(bannerTitleOf(video.name)), video.relativePath, matches) { value = vm.bannerInfo(video) }
     val progress by remember(video.relativePath) { vm.progressFlow(video.relativePath) }.collectAsStateWithLifecycle(initialValue = null)
-    // The length from watch history, else from what thumbnail making saved: the drive is never opened for it.
-    val length by produceState(0L, video.relativePath, progress?.durationMs) {
+    // Watch history, server metadata, then the thumbnail cache. Never open the drive for a duration.
+    val length by produceState(0L, video.relativePath, progress?.durationMs, video.serverDurationMs) {
         value = progress?.durationMs?.takeIf { it > 0L }
+            ?: video.serverDurationMs?.takeIf { it > 0L }
             ?: withContext(Dispatchers.IO) { com.deepak.videolibrary.thumbs.VideoDurations.get(context, video) } ?: 0L
     }
     val resume = (progress?.positionMs ?: 0L) > 15_000L
     val verb = if (resume) "Resume" else "Play"
-    var menuOpen by remember(video.relativePath) { mutableStateOf(false) }
     var detailsOpen by remember(video.relativePath) { mutableStateOf(false) }
     val details = "${video.name}\n${android.text.format.Formatter.formatFileSize(context, video.size)}\n${vm.originalVideoLocation(video.relativePath)}"
     val playFromStart = { vm.playFromStart(video.relativePath) { onPlay(video) } }
@@ -547,7 +568,7 @@ private fun BannerCopy(
                         actions = listOf(
                             DropAction(Icons.Filled.Replay, stringResource(R.string.ui_play_from_start_c052f7a)) { playFromStart() },
                             DropAction(Icons.Outlined.Info, stringResource(R.string.ui_details_dc3decb)) { detailsOpen = true },
-                            DropAction(Icons.Filled.MoreHoriz, "All options") { menuOpen = true },
+                            DropAction(Icons.Filled.MoreHoriz, "All options") { onMenu(true) },
                         ),
                         label = "More options for ${info.title}",
                         towardEnd = wide,
@@ -558,12 +579,15 @@ private fun BannerCopy(
                         Modifier.size(52.dp).clip(playShape)
                             .background(if (studio != null) theme.ink else if (onLight) DropBodyOnLight else Color(0x5966646F))
                             .border(1.dp, Color.White.copy(alpha = 0.28f), playShape)
-                            .clickable(role = Role.Button) { haptics.tap(); menuOpen = true }
+                            .clickable(role = Role.Button) { haptics.tap(); onMenu(true) }
                             .semantics { contentDescription = "More options for ${info.title}" },
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.MoreVert, contentDescription = null, tint = if (studio != null) theme.card else Color.White) }
                 }
-                FileActionsMenu(menuOpen, { menuOpen = false }, vm, video.relativePath, onPlayFromStart = playFromStart, details = details)
+                FileActionsMenu(
+                    menuOpen, { onMenu(false) }, vm, video.relativePath,
+                    onPlayFromStart = playFromStart, details = details, onAdjustBanner = onAdjust,
+                )
             }
         }
     }
