@@ -56,7 +56,7 @@ internal data class BannerGuides(
                 wide -> 20f + (width - 40f) * 0.6f
                 else -> width - 12f
             }
-            val line = if (text) 1.12f * (if (wide) 44f else 34f) * fontScale else 0f
+            val line = if (text) 1.12f * bannerTitleSize(wide, studio) * fontScale else 0f
             val ticket = if (studio == StudioStyle.FIESTA) 36f else 0f
             val words = bottom - 58f - ticket - if (text) 20f + line + 20f * fontScale else 0f
             area(12f, words, end, bottom - 52f)

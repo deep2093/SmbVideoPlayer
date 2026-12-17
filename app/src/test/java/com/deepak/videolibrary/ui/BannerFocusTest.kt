@@ -87,13 +87,19 @@ class BannerFocusTest {
     /** One line of the title for sure, and a second lightly: never measured, so no title moves the picture. */
     @Test fun theTitleHasRoomForItsLines() {
         for (guides in listOf(tablet, tablet.copy(fontScale = 1.6f), tablet.copy(width = 411f, height = 586f, topTabs = false))) {
-            val line = 1.12f * (if (guides.width >= 600f) 44f else 34f) * guides.fontScale
+            val line = 1.12f * (if (guides.width >= 600f) 36f else 28f) * guides.fontScale
             val second = guides.regions(true).single { it.weight == 0.2f }
             val first = guides.regions(true).single { it.weight == 1f && it.left == second.left }
             assertEquals(second.bottom, first.top, 0.0001f)
             assertEquals(line, (second.bottom - second.top) * guides.height, 0.1f)
             assertTrue((first.bottom - first.top) * guides.height >= line + 20f)
         }
+    }
+
+    /** The owner's title font is set a bit smaller (2026-12-18); the themes with a font of their own keep their size. */
+    @Test fun theTitleIsSmallerWhereItsFontChanged() {
+        assertEquals(listOf(36, 28), listOf(true, false).map { bannerTitleSize(it, null) })
+        for (studio in StudioStyle.entries) assertEquals(listOf(44, 34), listOf(true, false).map { bannerTitleSize(it, studio) })
     }
 
     @Test fun itIsOnFromTheStartAndFoundInSettings() {

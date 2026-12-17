@@ -265,7 +265,7 @@ class SmartFramingTest {
             rule.setContent {
                 if (shown) VideoLibraryTheme { VideosBanner(library.vm, videos, showText = true, bleed = true, smartFraming = smart, turns = false, onPlay = {}) }
             }
-            rule.waitUntil(10_000) { rule.onAllNodesWithText("FIRST").fetchSemanticsNodes().isNotEmpty() }
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("First").fetchSemanticsNodes().isNotEmpty() }
             check(library, videos)
         } finally {
             rule.runOnIdle { shown = false }
@@ -277,7 +277,7 @@ class SmartFramingTest {
     @Test fun theWholeRoundIsLookedAtWhileTheFirstIsShowing() = theRound(smart = true) { library, videos ->
         val cache = BannerFaces.cache(app)
         rule.waitUntil(10_000) { videos.all { cache.peek(library.pictureId(it)) != null } }
-        rule.onNodeWithText("FIRST").assertIsDisplayed()
+        rule.onNodeWithText("First").assertIsDisplayed()
         for (video in videos) assertEquals(1, cache.peek(library.pictureId(video))!!.faces.size)
     }
 

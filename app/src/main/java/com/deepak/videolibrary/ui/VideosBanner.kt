@@ -531,8 +531,8 @@ private fun BannerCopy(
     ) {
         if (showText) {
             val title = when (studio) {
-                StudioStyle.SUGAR_POP, StudioStyle.FIESTA, StudioStyle.LAGOON_GLASS -> info.title
-                else -> info.title.uppercase()
+                StudioStyle.REDLINE, StudioStyle.NIGHTWAVE -> info.title.uppercase()
+                else -> info.title
             }
             BannerTitle(title, wide, Modifier.fillMaxWidth(if (wide && studio != StudioStyle.FIESTA) 0.6f else 1f), onLight)
             val details = bannerDetails(info.year, info.studio, length)
@@ -613,8 +613,8 @@ private fun BannerCopy(
 }
 
 /**
- * Cinema lettering: the phone's own serif, capitals set wide apart, at the largest size that keeps the title to two
- * lines. Sized by measuring, once for a title and a width, so a long file name gets smaller letters and not a cut end.
+ * At the largest size that keeps the title to two lines. Sized by measuring, once for a title and a width, so a long
+ * file name gets smaller letters and not a cut end.
  */
 @Composable
 private fun BannerTitle(title: String, wide: Boolean, modifier: Modifier = Modifier, onLight: Boolean = false) {
@@ -623,8 +623,12 @@ private fun BannerTitle(title: String, wide: Boolean, modifier: Modifier = Modif
     val style = TextStyle(
         color = if (onLight) PlayInk else Color.White,
         fontFamily = if (studio == null) BannerLettering else MaterialTheme.typography.headlineLarge.fontFamily,
-        fontWeight = if (studio == StudioStyle.REDLINE) FontWeight.Normal else FontWeight.Bold,
-        letterSpacing = if (studio == null) 0.15.em else 0.em,
+        fontWeight = when (studio) {
+            null -> FontWeight.ExtraBold
+            StudioStyle.REDLINE -> FontWeight.Normal
+            else -> FontWeight.Bold
+        },
+        letterSpacing = if (studio == null) (-0.01).em else 0.em,
         lineHeight = 1.12.em, textAlign = if (wide) TextAlign.Start else TextAlign.Center,
         // A soft dark under white letters, a soft light under dark ones: either way they stand off the picture.
         shadow = Shadow(if (onLight) Color(0xB3FFFFFF) else Color(0x73000000), Offset(0f, 2f), blurRadius = 16f),
@@ -632,9 +636,8 @@ private fun BannerTitle(title: String, wide: Boolean, modifier: Modifier = Modif
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth
         val density = LocalDensity.current
-        val size = remember(title, width, wide, density, style) {
-            val largest = if (wide) 44 else 34
-            (largest downTo BANNER_TITLE_SMALLEST + 1).firstOrNull { sp ->
+        val size = remember(title, width, wide, studio, density, style) {
+            (bannerTitleSize(wide, studio) downTo BANNER_TITLE_SMALLEST + 1).firstOrNull { sp ->
                 measurer.measure(title, style.copy(fontSize = sp.sp), constraints = Constraints(maxWidth = width), density = density).lineCount <= 2
             } ?: BANNER_TITLE_SMALLEST
         }
@@ -645,17 +648,20 @@ private fun BannerTitle(title: String, wide: Boolean, modifier: Modifier = Modif
     }
 }
 
-/**
- * The title's lettering: Bodoni Moda, the approved mockup's cinema serif (SIL Open Font License, bundled with its
- * licence text in assets/licenses), set bold and cut for display sizes.
- */
+/** The title's lettering, the owner's choice (2026-12-18): Inter, extra bold. The Studio themes bring their own. */
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 internal val BannerLettering = FontFamily(
     Font(
-        R.font.bodoni_moda, weight = FontWeight.Bold,
-        variationSettings = FontVariation.Settings(FontVariation.weight(700), FontVariation.Setting("opsz", 28f)),
+        R.font.sky_inter, weight = FontWeight.ExtraBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(800)),
     ),
 )
+
+/** The largest the banner's title is set, in sp. */
+internal fun bannerTitleSize(wide: Boolean, studio: StudioStyle?): Int = when {
+    studio == null -> if (wide) 36 else 28
+    else -> if (wide) 44 else 34
+}
 
 /** The smallest the banner's title is set; a title too long even for this ends in an ellipsis. */
 private const val BANNER_TITLE_SMALLEST = 17

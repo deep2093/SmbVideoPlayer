@@ -310,12 +310,12 @@ class VideosBannerTest {
     @Test fun aMatchSavedWhileTheBannerShowsChangesItsTitle() {
         val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3)) }
         rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = true, onPlay = {}) } }
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("SOME GREAT FILM").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Some Great Film").fetchSemanticsNodes().isNotEmpty() }
         services.sceneMetadataStore.save(
             videos[0], "CONFIRMED",
             """{"provider":"TPDB","method":"name","scene":{"id":"1","title":"The Real Title","date":"2021-05-04","studio":{"name":"Sample Studio"}}}""",
         )
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("THE REAL TITLE").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("The Real Title").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("2021", substring = true).assertIsDisplayed()
     }
 
@@ -546,7 +546,7 @@ class VideosBannerTest {
         val videos = runBlocking { listOf(add("Films/B/Some.Great_Film.mp4", 3), add("Films/A/Another One.mp4", 2)) }
         videos.forEach { paint(it, 0xFF06202B.toInt(), 0xFF0F5E63.toInt(), 0xAA7FE3D8.toInt()) }
         rule.setContent { InLook("OCEAN") { VideosBanner(vm, videos, showText = true, bleed = true, turns = true, onPlay = {}) } }
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("SOME GREAT FILM").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Some Great Film").fetchSemanticsNodes().isNotEmpty() }
         fun threeTurnsLaterItIsStillThere(open: String) {
             rule.mainClock.advanceTimeBy(com.deepak.videolibrary.ui.BANNER_TURN_MS * 3)
             rule.waitForIdle()

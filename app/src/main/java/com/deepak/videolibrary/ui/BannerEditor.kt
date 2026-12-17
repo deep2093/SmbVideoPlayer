@@ -236,7 +236,7 @@ internal fun BannerEditor(
                         0.55f to Color.Transparent, 1f to fade.copy(alpha = 0.92f),
                     )))
                     if (text) Text(
-                        title.uppercase(), Modifier.align(Alignment.BottomStart).padding(12.dp),
+                        title, Modifier.align(Alignment.BottomStart).padding(12.dp),
                         maxLines = 2, overflow = TextOverflow.Ellipsis, fontFamily = BannerLettering,
                         fontSize = 17.sp, color = if (light) Color.Black else Color.White,
                     )
