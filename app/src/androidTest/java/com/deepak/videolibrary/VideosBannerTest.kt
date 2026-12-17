@@ -511,10 +511,8 @@ class VideosBannerTest {
         val id = bannerPictureId(vm.currentLibraryId, vm.namespace.value, video.relativePath, picture)
         fun saved() = BannerFramingPrefs(app).position(id)
         rule.setContent {
-            InLook("CINEMA_GLASS") {
-                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(1100.dp, 640.dp))) {
-                    VideosBanner(vm, listOf(video), showText = true, bleed = true, large = true, onPlay = {})
-                }
+            OnScreen(DpSize(1100.dp, 640.dp)) {
+                InLook("CINEMA_GLASS") { VideosBanner(vm, listOf(video), showText = true, bleed = true, large = true, onPlay = {}) }
             }
         }
         fun edit() {
