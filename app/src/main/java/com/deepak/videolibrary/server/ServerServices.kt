@@ -1,8 +1,10 @@
 package com.deepak.videolibrary.server
 
 import android.content.Context
+import android.os.SystemClock
 import com.deepak.videolibrary.data.KeptAssignments
 import com.deepak.videolibrary.data.LibraryDatabase
+import com.deepak.videolibrary.ui.AppDiagnostics
 import com.deepak.videolibrary.vpn.SmbReachability
 import com.skywing.client.android.KeystoreDeviceKey
 import com.skywing.client.android.KeystoreSecretStore
@@ -18,6 +20,8 @@ import com.skywing.client.skywing.ItemStreams
 import com.skywing.client.skywing.LibraryApi
 import com.skywing.client.skywing.LibrarySync
 import com.skywing.client.skywing.LocalHide
+import com.skywing.client.skywing.ProgressApi
+import com.skywing.client.skywing.ProgressSync
 import com.skywing.client.skywing.UserDataApi
 import com.skywing.client.skywing.UserDataSync
 import kotlinx.coroutines.CoroutineScope
@@ -99,7 +103,29 @@ class ServerServices(
     val hideWriter = HideWriter(db, connectionKey, clock)
 
     /** Watch progress: the same place and the same Continue watching on every device (Phase 4B). */
-    val progress = ServerProgress(ProgressWriter(db, connectionKey, clock), background)
+    val progress: ServerProgress = ServerProgress(
+        ProgressWriter(db, connectionKey, clock),
+        RoomProgress(db, scope, connectionKey),
+        background,
+        calls = ::progressCalls,
+        server = { hub.state.value },
+        firstCheck = { hub.checkedState() },
+        closing = { closing },
+        fallback = { ServerSyncWorker.enqueue(app, libraryId) },
+        clock = clock,
+        uptime = SystemClock::elapsedRealtime,
+        lookTook = { ms -> AppDiagnostics.record(app, "progress", "lookMs=$ms") },
+    )
+    private var kitProgress: ProgressCalls? = null
+
+    /** The kit's positions sync, one for the library, made on first use: the path mapping exists once attached. */
+    @Synchronized private fun progressCalls(): ProgressCalls? = kitProgress ?: attachment.read()?.let { attached ->
+        val sync = ProgressSync(ProgressApi(session), progress.rows, progress.rows, attached.mapping)
+        object : ProgressCalls {
+            override suspend fun sync() = sync.sync()
+            override suspend fun pull(itemId: String, via: com.skywing.client.connect.Address) = sync.pull(itemId, via)
+        }.also { kitProgress = it }
+    }
 
     /** The kit's artwork calls (Phase 3B). */
     val artworkApi = ArtworkApi(session)
@@ -236,11 +262,15 @@ class ServerServices(
     /** The SMB address answers (a TCP connect only, never a session or the drive). */
     val smbAnswers = FallbackProbe { SmbReachability(app).isDirectlyReachable(smbHosts(), SMB_PROBE_MS) }
 
-    val hub = ConnectionHub(
+    val hub: ConnectionHub = ConnectionHub(
         ConnectionWatch(session, AppIdentity("android", appVersion(app)), smbAnswers),
         background,
         clock,
-    ) { ServerSyncWorker.enqueue(app, libraryId) }
+    ) {
+        // The positions by themselves too: a job that waits to try again, or copies pictures, holds up the next one.
+        progress.sender.atOnce()
+        ServerSyncWorker.enqueue(app, libraryId)
+    }
 
     /** Every sync, import and resync of this library, the attach screen's too. */
     val syncLock = Mutex()
@@ -279,11 +309,14 @@ class ServerServices(
             pictures = { pictures.fillBatch() },
             cleanUp = { pictures.deleteUnused() },
         ),
+        progress = { progress.sync() },
+        progressLeft = { before -> progress.rows.waiting(before) },
+        clock = clock,
     )
 
     /**
-     * Under [syncLock]: the library sync, then (until it is done) the hide import, then the user-data sync and the names
-     * report; then the artwork steps (Phase 3B, see [ArtworkSteps]).
+     * Under [syncLock]: the library sync, then (until it is done) the hide import, then the user-data sync, the positions
+     * (Phase 4B) and the names report; then the artwork steps (Phase 3B, see [ArtworkSteps]).
      */
     suspend fun syncAll(withArtwork: Boolean = true): SyncRun = steps.run(withArtwork)
 
@@ -300,18 +333,22 @@ class ServerServices(
         onServerSettings()
     }
 
-    /** No hide and no hand choice waits to be sent: a failed sync is then not tried again at once (Phase 3B). */
-    suspend fun nothingWaiting(): Boolean = pending.count() == 0 && pendingChoices.count() == 0
+    /**
+     * No hide, no hand choice (Phase 3B) and no position made before [before] (Phase 4B) waits to be sent: a failed sync is
+     * then not tried again at once. After a run [before] is its start, as a film being watched always has a newer save.
+     */
+    suspend fun nothingWaiting(before: Long = Long.MAX_VALUE): Boolean =
+        pending.count() == 0 && pendingChoices.count() == 0 && progress.rows.waiting(before) == 0
 
     /** The server's artwork settings and saved keys as last read; null before the first read. */
     fun savedServerSettings(): ArtworkSettingsReply? = attachment.serverArtSettings()?.let { text ->
         runCatching { SETTINGS_JSON.decodeFromString(ArtworkSettingsReply.serializer(), text) }.getOrNull()
     }
 
-    /** Before leaving: the waiting taps, then the waiting hand choices, each sent once (Phase 3B). */
+    /** Before leaving: the waiting taps, the positions (Phase 4B), then the waiting hand choices, each sent once (Phase 3B). */
     suspend fun flushBeforeLeaving() {
         closing = true
-        syncLock.withLock { flushEach({ userDataSync.flush() }, { choices.flush() }) }
+        syncLock.withLock { flushEach({ userDataSync.flush() }, { progress.flush() }, { choices.flush() }) }
     }
 
     fun record(status: SyncStatus) {

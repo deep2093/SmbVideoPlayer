@@ -647,7 +647,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         if (path.startsWith(PHONE_URI_PREFIX)) return // Files on this phone are not part of the SMB library state.
         val key = namespace.value
         val place = com.deepak.videolibrary.player.PlaybackPolicy.resumePosition(position, duration)
-        if (keepOnServer { writer -> writer.save(path, place, duration) } != null) return
+        if (keepOnServer { it.writer.save(path, place, duration) } != null) return
         viewModelScope.launch(Dispatchers.IO) {
             storageReady.first { it }
             stateDao.saveProgress(key, path, place, duration)
@@ -658,12 +658,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
      * Attached: [write] in the server's own scope, as closing the app's window ends this one, and the last save with it
      * (Phase 4B). Null when not attached: then everything is as before.
      */
-    private fun keepOnServer(write: suspend (com.deepak.videolibrary.server.ProgressWriter) -> Unit): Job? {
+    private fun keepOnServer(write: suspend (com.deepak.videolibrary.server.ServerProgress) -> Unit): Job? {
         val progress = services.server?.progress ?: return null
         return progress.keep {
             // A view model closed before its first start never says ready; a save must not wait for that for ever.
             kotlinx.coroutines.withTimeoutOrNull(STORAGE_WAIT_MS) { storageReady.first { it } }
-            write(progress.writer)
+            write(progress)
         }
     }
 
@@ -672,7 +672,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         val key = namespace.value
         if (services.server != null) {
             // Opening a film brings it back only with the first save that moved: else it would be back on this device only.
-            if (hidden) keepOnServer { writer -> writer.remove(path) }
+            if (hidden) keepOnServer { it.remove(path) }
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -682,7 +682,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     fun playFromStart(path: String, onPlay: () -> Unit) {
         viewModelScope.launch {
-            val kept = keepOnServer { writer -> writer.startOver(path) }
+            val kept = keepOnServer { it.startOver(path) }
             if (kept != null) kept.join() else withContext(Dispatchers.IO) {
                 storageReady.first { it }
                 stateDao.saveProgress(
@@ -696,7 +696,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
     fun clearResume(path: String) {
-        if (keepOnServer { writer -> writer.startOver(path) } != null) return
+        if (keepOnServer { it.startOver(path) } != null) return
         viewModelScope.launch(Dispatchers.IO) {
             storageReady.first { it }
             stateDao.saveProgress(namespace.value, path, 0, stateDao.progress(namespace.value, path)?.durationMs ?: 0)

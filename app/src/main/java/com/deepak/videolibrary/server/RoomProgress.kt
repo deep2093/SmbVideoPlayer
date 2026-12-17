@@ -67,6 +67,9 @@ class RoomProgress(
         }
     }
 
+    /** The first sync has been: a look only, as [cursor] is for the sync that goes on from it. */
+    suspend fun synced(): Boolean = server.syncState(FEED_PROGRESS)?.cursor != null
+
     /** The running sync itself starts over, so it may save the cursor it ends with. */
     override suspend fun forgetCursor() {
         db.withTransaction {

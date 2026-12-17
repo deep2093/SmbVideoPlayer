@@ -2,6 +2,7 @@ package com.deepak.videolibrary.server
 
 import com.skywing.client.connect.ApiResult
 import com.skywing.client.skywing.ImportSummary
+import com.skywing.client.skywing.ProgressSyncResult
 import com.skywing.client.skywing.SyncResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -18,6 +19,10 @@ data class SyncRun(
     val stopped: String? = null,
     /** The artwork step that failed (Phase 3B): `names`, `import`, `choices`, `feed`, or an exception's class; null when none. */
     val artworkStopped: String? = null,
+    /** The positions (Phase 4B); null when they had to wait for the library. */
+    val progress: ProgressSyncResult? = null,
+    /** Positions and removals that waited before this run and wait still: the server could not take them. */
+    val progressLeft: Int = 0,
 )
 
 /** What the sync job does after a run. */
@@ -30,15 +35,17 @@ data class SyncStatus(val at: Long?, val action: SyncAction?, val removed: Boole
 const val SYNC_ATTEMPTS = 5
 
 /**
- * Both synced → done (a failed import only waits for the next run). A removed or signed-out device → removed. Any
- * other failure → try again while hides wait to be sent, up to [SYNC_ATTEMPTS] tries; else done until the next trigger.
+ * Everything synced → done (a failed import only waits for the next run). A removed or signed-out device → removed. Any
+ * other failure → try again while hides or positions wait to be sent, up to [SYNC_ATTEMPTS] tries; else done until the
+ * next trigger. A position the server could not take counts as a failure, though the sync went on (Phase 4B, rule 13).
  */
 fun syncOutcome(run: SyncRun, queueEmpty: Boolean, attempt: Int): SyncAction {
     if (run.stopped != null) return SyncAction.SUCCESS
     val results = listOfNotNull(run.library, run.userData)
-    if (results.any { it.isRemoved() }) return SyncAction.REMOVED
+    if (results.any { it.isRemoved() } || run.progress.isRemoved()) return SyncAction.REMOVED
     // A failed artwork step is tried again while hides or hand choices wait to be sent (Phase 3B).
-    if (run.library is SyncResult.Synced && run.userData is SyncResult.Synced && run.artworkStopped == null) return SyncAction.SUCCESS
+    val positionsGone = run.progress !is ProgressSyncResult.Failed && run.progressLeft == 0
+    if (run.library is SyncResult.Synced && run.userData is SyncResult.Synced && run.artworkStopped == null && positionsGone) return SyncAction.SUCCESS
     return if (!queueEmpty && attempt < SYNC_ATTEMPTS) SyncAction.RETRY else SyncAction.SUCCESS
 }
 
@@ -71,13 +78,16 @@ class ArtworkSteps(
 fun awayOutcome(queueEmpty: Boolean, attempt: Int): SyncAction =
     if (!queueEmpty && attempt < SYNC_ATTEMPTS) SyncAction.RETRY else SyncAction.SUCCESS
 
-internal fun SyncResult.isRemoved(): Boolean =
-    this is SyncResult.Failed && (result is ApiResult.DeviceRemoved || result is ApiResult.Unauthenticated)
+internal fun SyncResult.isRemoved(): Boolean = this is SyncResult.Failed && result.isRemoved()
+
+internal fun ProgressSyncResult?.isRemoved(): Boolean = this is ProgressSyncResult.Failed && result.isRemoved()
+
+private fun ApiResult<*>.isRemoved(): Boolean = this is ApiResult.DeviceRemoved || this is ApiResult.Unauthenticated
 
 /**
  * The steps of ServerServices.syncAll under its lock: the library sync; while the old hides have not gone up, the
  * one-time import (after a library sync that worked, so the server knows the files); then the user-data sync, unless
- * the device was removed. On attach this order keeps every local hide (D-082).
+ * the device was removed; then the positions (Phase 4B). On attach this order keeps every local hide (D-082).
  */
 class SyncAll(
     private val lock: Mutex,
@@ -87,6 +97,11 @@ class SyncAll(
     private val userData: suspend () -> SyncResult,
     /** Phase 3B: the artwork steps, after the library's (null: none). They never hold the library's steps up. */
     private val artwork: ArtworkSteps? = null,
+    /** Phase 4B: the positions, after the hides, once the library synced: the server must know the films first. */
+    private val progress: suspend () -> ProgressSyncResult? = { null },
+    /** How many positions and removals made before that time still wait. */
+    private val progressLeft: suspend (before: Long) -> Int = { 0 },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** [withArtwork] false: the library and user-data steps only (the attach screen's first sync, final review I1). */
     /** Held while a run imports or copies pictures, outside [lock]: a second run leaves that to the first (final review I2). */
@@ -94,13 +109,19 @@ class SyncAll(
 
     suspend fun run(withArtwork: Boolean = true): SyncRun {
         val artwork = artwork.takeIf { withArtwork }
+        val started = clock()
         val first = lock.withLock {
             try {
                 val libraryResult = library()
                 val imported = if (libraryResult is SyncResult.Synced && importNeeded()) import() else null
                 val userDataResult = if (libraryResult.isRemoved()) null else userData()
+                val progressResult = if (libraryResult is SyncResult.Synced) progress() else null
+                val left = if (progressResult != null) progressLeft(started) else 0
                 val names = if (artwork != null && libraryResult is SyncResult.Synced) artwork.names() else null
-                SyncRun(libraryResult, imported, userDataResult, artworkStopped = if (names == null || names is ApiResult.Ok) null else "names")
+                SyncRun(
+                    libraryResult, imported, userDataResult, artworkStopped = if (names == null || names is ApiResult.Ok) null else "names",
+                    progress = progressResult, progressLeft = left,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
