@@ -32,6 +32,8 @@ data class BannerSettings(
     val large: Boolean = false,
     /** Off: it moves on only when you swipe it (it still stays put with animations off or a screen reader on). */
     val turns: Boolean = true,
+    /** Each picture is placed so its faces are seen, unless it was placed by hand. */
+    val smartFraming: Boolean = true,
 )
 
 /** How many videos the banner turns through. */
@@ -89,6 +91,9 @@ internal fun bannerTitleOf(fileName: String): String {
  */
 internal fun newBannerShuffle(): Long = kotlin.random.Random.nextLong(1, 1_000_000)
 
+/** One handful of a Shuffle order: the [number]th, from 0, of the order that [seed] makes. */
+internal data class BannerHandful(val seed: Long, val number: Long, val videos: List<com.deepak.videolibrary.data.VideoEntity>)
+
 /** The line under the title: year, studio and length, each only when known. */
 internal fun bannerDetails(year: String?, studio: String?, durationMs: Long): List<String> = listOfNotNull(
     year?.trim()?.takeIf { it.isNotEmpty() },
@@ -127,6 +132,7 @@ internal class BannerPrefs(context: Context) {
         folders = prefs.getStringSet("folders:$library", null).orEmpty().toSet(),
         large = prefs.getBoolean("large", false),
         turns = prefs.getBoolean("turns", true),
+        smartFraming = prefs.getBoolean("smartFraming", true),
     )
 
     fun setOn(on: Boolean) = prefs.edit().putBoolean("on", on).apply()
@@ -134,6 +140,8 @@ internal class BannerPrefs(context: Context) {
     fun setText(text: Boolean) = prefs.edit().putBoolean("text", text).apply()
 
     fun setLarge(large: Boolean) = prefs.edit().putBoolean("large", large).apply()
+
+    fun setSmartFraming(on: Boolean) = prefs.edit().putBoolean("smartFraming", on).apply()
 
     fun setTurns(turns: Boolean) = prefs.edit().putBoolean("turns", turns).apply()
 

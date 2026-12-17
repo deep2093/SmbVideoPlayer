@@ -4,13 +4,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.test.platform.app.InstrumentationRegistry
+import com.deepak.videolibrary.appComposeRule
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertTrue
@@ -20,7 +20,7 @@ import org.junit.Test
 
 /** Plays an explicitly prepared local comparison. No interpolation is performed by this test. */
 class NativeReferencePlaybackTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun playPreparedNativeComparison() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("nativeReferencePlayback") == "true")

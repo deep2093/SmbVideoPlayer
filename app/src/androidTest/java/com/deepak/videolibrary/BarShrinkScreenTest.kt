@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +40,7 @@ import org.junit.Test
 
 /** The shrinking bottom bar (owner, 2026-12-15): a page scrolled down shrinks it to one pill; a tap brings it back. */
 class BarShrinkScreenTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private val labels = listOf("Phone", "Folders", "Videos")
     private val icons = listOf(Icons.Outlined.PhoneAndroid, Icons.Outlined.Folder, Icons.Outlined.VideoLibrary)

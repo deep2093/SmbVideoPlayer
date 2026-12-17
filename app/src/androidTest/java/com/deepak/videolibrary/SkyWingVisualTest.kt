@@ -13,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.*
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.data.VideoEntity
@@ -31,7 +30,7 @@ import java.util.UUID
  * The player image is explicitly a chrome preview, not evidence of video decoding or HDR performance.
  */
 class SkyWingVisualTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun captureThemesAcrossRealSurfaces() = runBlocking {
         val args = InstrumentationRegistry.getArguments()

@@ -1,7 +1,6 @@
 package com.deepak.videolibrary
 
 import android.app.Application
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModel
@@ -19,7 +18,7 @@ import java.util.UUID
 
 /** The owner's design request (2026-12-14): long-press menus show at most five lines, the rest behind "More…". */
 class CompactMenuScreenTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
     private val services = ServiceLocator(app, "compact-menu-${UUID.randomUUID()}", SettingsStore(app))
     private val vm = ViewModelProvider(object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }, object : ViewModelProvider.Factory {

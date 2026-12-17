@@ -6,7 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.*
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.settings.SettingsStore
@@ -19,7 +18,7 @@ import java.util.UUID
 
 /** No side swipe between sections or Folders tabs (owner, 2026-12-15): only the tabs and the bottom bar change page. */
 class SideSwipeTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun swipingSidewaysLeavesThePageAsItWas() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
