@@ -58,6 +58,12 @@ sealed interface TestState {
     data class Failure(val message: String) : TestState
 }
 
+/**
+ * Library pages hold a place for every video (owner, 2026-12-14): fast scroll spans the whole list and can jump far,
+ * instead of ending at the last video loaded so far.
+ */
+internal val LIBRARY_PAGING = PagingConfig(pageSize = 60, initialLoadSize = 90, enablePlaceholders = true, jumpThreshold = 180)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryViewModel @JvmOverloads constructor(app: Application, private val services: ServiceLocator = ServiceLocator.get(app)) : AndroidViewModel(app) {
     val artworkContext get() = services.artworkContext
@@ -300,7 +306,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     private fun pages(scopes: Flow<LibraryScope>) = scopes
         .flatMapLatest { scope ->
-            Pager(PagingConfig(pageSize = 60, initialLoadSize = 90, enablePlaceholders = false), pagingSourceFactory = {
+            Pager(LIBRARY_PAGING, pagingSourceFactory = {
                 stateDao.pages(LibraryQueries.videos(scope))
             }).flow
         }.cachedIn(viewModelScope)
@@ -391,7 +397,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun originalPagesFor(path: String, text: String, roots: List<String>): Flow<androidx.paging.PagingData<VideoEntity>> {
         val page = OriginalPage(path, text, path == settings.rootPath.trim('/'), roots, namespace.value, videoSort.name, sortDescending)
         val scope = originalVideoScope(page)
-        return Pager(PagingConfig(pageSize=60,initialLoadSize=90,enablePlaceholders=true,jumpThreshold=180),pagingSourceFactory={stateDao.pages(LibraryQueries.videos(scope))}).flow
+        return Pager(LIBRARY_PAGING,pagingSourceFactory={stateDao.pages(LibraryQueries.videos(scope))}).flow
     }
 
     /** Whether [path] can be shown in Original folders: the top, or a folder inside one you added. */
@@ -441,6 +447,36 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
+    /**
+     * The Videos banner's videos (owner, 2026-12-15): from the ticked drive [folders], each with every folder beneath
+     * it ("it should able to work with all subfolders"), the newest first, or a mix that holds for the day.
+     */
+    internal suspend fun bannerVideos(folders: Set<String>, shuffle: Boolean, seed: Long, skip: Int = 0): List<VideoEntity> = withContext(Dispatchers.IO) {
+        if (folders.isEmpty()) return@withContext emptyList()
+        val scope = com.deepak.videolibrary.data.LibraryScope(
+            namespace.value,
+            members = com.deepak.videolibrary.data.FolderMembers(folders.map { it.trim('/') }, emptyList()),
+        )
+        services.db.libraryState().videoList(com.deepak.videolibrary.data.LibraryQueries.featured(scope, seed.takeIf { shuffle }, BANNER_LIMIT, skip))
+    }
+
+    /** What the banner says about [video]: its matched scene's title, year and studio, else its file name as a title. */
+    internal suspend fun bannerInfo(video: VideoEntity): BannerInfo = withContext(Dispatchers.IO) {
+        // A match that cannot be read (a damaged entry) is no match: the file's own name is the title then.
+        val scene = try {
+            services.sceneMetadataStore.get(video.relativePath)?.takeIf { it.status == "CONFIRMED" }?.result
+                ?.let { org.json.JSONObject(it).optJSONObject("scene") }
+        } catch (_: org.json.JSONException) {
+            null
+        }
+        fun known(text: String?) = text?.takeIf { it.isNotBlank() && it != "null" }
+        BannerInfo(
+            title = known(scene?.optString("title")) ?: bannerTitleOf(video.name),
+            year = known(scene?.optString("date"))?.takeIf { it.length >= 4 }?.take(4),
+            studio = known(scene?.optJSONObject("studio")?.optString("name")),
+        )
+    }
+
     /** A video from an Original folder (or below it), to play from the review list. */
     suspend fun firstVideoIn(path: String): VideoEntity? = withContext(Dispatchers.IO) {
         val state = services.db.libraryState()
@@ -469,8 +505,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             val name = path.substringAfterLast('/')
             notice = when {
                 !options.enabled || !options.allowedOnlineLookup ->
-                    "Online lookups are off. Turn them on in Settings > Artwork & scene metadata first."
-                !hasKey -> "Add your ThePornDB key in Settings > Artwork & scene metadata first."
+                    "Online lookups are off. Turn them on in Settings > Online matching first."
+                !hasKey -> "Add your ThePornDB key in Settings > Online matching first."
                 else -> {
                     val context = getApplication<android.app.Application>()
                     com.deepak.videolibrary.artwork.MoviePosterWorker.enqueue(
@@ -490,9 +526,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         val name = path.substringAfterLast('/')
         return when {
             saved != null && !saved.settings.matchOnline ->
-                "Online lookups are off. Turn them on in Settings > Artwork & scene metadata first."
+                "Online lookups are off. Turn them on in Settings > Online matching first."
             saved != null && !com.deepak.videolibrary.server.serverHasLookupKey(saved.keys) ->
-                "Add your ThePornDB key in Settings > Artwork & scene metadata first."
+                "Add your ThePornDB key in Settings > Online matching first."
             else -> {
                 val folderId = services.db.serverArtDao().folderIdOf(path)
                     ?: return "SkyWing Server does not have this folder yet. Try again after the next sync."
@@ -1571,6 +1607,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     val metadataPosterRevision: StateFlow<Int> get() = services.scenePosters.revision
 
+    /** Goes up each time a video's online match is saved or changed (the Videos banner reads its titles again). */
+    val metadataRevision: StateFlow<Int> get() = services.sceneMetadataStore.revision
+
     fun videoArtwork(video: VideoEntity, insideVirtualGeneratedFolder: Boolean = false): File? {
         val existing = services.artwork.videoFile(video)
         val options = services.sceneMetadataPreferences.settings.value
@@ -1581,6 +1620,17 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             services.artwork.row(com.deepak.videolibrary.artwork.ArtworkKeys.video(video.id))?.manual == true
         ) return existing
         return services.scenePosters.fileFor(video) ?: existing
+    }
+
+    /** How the server answers, for what asks it again once it does; always null for a library without one. */
+    internal val serverConnection: StateFlow<com.skywing.client.connect.ConnectionState?>
+        get() = services.server?.hub?.state ?: noServer
+    private val noServer = MutableStateFlow<com.skywing.client.connect.ConnectionState?>(null)
+
+    /** The server's large version of [shown], a picture on the Videos banner; null: there is none, so it stays. */
+    internal suspend fun largePicture(shown: File): File? = services.server?.largePictures?.of(shown) {
+        // The owner's two switches for artwork downloads: as they come, nothing over mobile data.
+        com.deepak.videolibrary.artwork.online.NetworkPolicy.allowed(getApplication(), artworkSettings.value)
     }
 
     fun updateArtwork(change: (com.deepak.videolibrary.artwork.ArtworkSettings) -> com.deepak.videolibrary.artwork.ArtworkSettings) {
@@ -1776,12 +1826,10 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
-    /** While attached and the server has stills for [video]: the still at a moment, for the seek bar (Phase 3B, D-108). */
+    /** While attached: the still at a moment, for the seek bar, once the server has stills for [video] (Phase 3B, D-108). */
     fun stillsFor(video: VideoEntity): (suspend (Long) -> android.graphics.Bitmap?)? {
         val server = services.server ?: return null
-        val itemId = video.serverId ?: return null
-        val version = server.artwork.stillsVersion(video.id) ?: return null
-        return { positionMs -> server.stills.stillAt(itemId, version, positionMs) }
+        return com.deepak.videolibrary.server.stillsSource(video.serverId, { server.artwork.stillsVersion(video.id) }, server.stills::stillAt)
     }
 
     /** A video's frames: from SkyWing Server while attached and it has the film, else from the drive (Phase 3B, D-110). */
@@ -2087,6 +2135,19 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                 else -> com.deepak.videolibrary.artwork.ArtworkKeys.labelOf(key)
             }
         }
+    }
+
+    /**
+     * A video to play before answering a review row from SkyWing Server (owner, 2026-12-15: "so i can be sure is it
+     * this person"): the row's own film, or the first video of the folder the row is about. Null when this device has
+     * none for it.
+     */
+    internal suspend fun reviewFolderVideo(row: ReviewRow): VideoEntity? {
+        row.video?.let { return it }
+        val keys = services.server?.artwork?.appKeysOf(com.deepak.videolibrary.server.ServerOwner(row.ownerKind, row.ownerId)).orEmpty()
+        // One folder at a time, and no further than the first that has a video.
+        for (key in keys) portraitSources(listOf(key))[key]?.files?.firstOrNull()?.let { return it }
+        return null
     }
 
     /** Where a folder's suggestions come from: a name for it and some of its files (full name and path). */
@@ -2400,6 +2461,29 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     fun coverKey(name: String, count: Int, done: Int, modified: Long = 0) = artwork.key(name,count,done,modified)
     fun cachedCover(key: String): File? = artwork.cached(key)
+
+    /**
+     * Extra cover sleeves for a visible Sugar Pop collection. Respect folder overrides and use only
+     * existing, visible library entries. The limited query applies the same hidden-item filters as
+     * the normal grid. A virtual subgroup may already have the matching rows in memory.
+     */
+    internal suspend fun folderSleeves(
+        identity: String,
+        scope: LibraryScope? = null,
+        rows: List<VideoEntity> = emptyList(),
+    ): List<File> = withContext(Dispatchers.IO) {
+        val art = services.artwork
+        if (art.effectiveRow(identity)?.manual == true ||
+            art.decideFolder(identity).source != com.deepak.videolibrary.artwork.ArtworkSource.LEGACY ||
+            services.sceneMetadataPreferences.settings.value.folderChoice(identity) !=
+                com.deepak.videolibrary.metadata.FolderCoverChoice.ORIGINAL
+        ) return@withContext emptyList()
+        val videos = if (scope == null) rows.take(4) else stateDao.videoList(LibraryQueries.batch(scope, limit = 4))
+        videos.asSequence().mapNotNull { videoArtwork(it) }
+            .filter { it.isFile && !it.name.endsWith(".gif", ignoreCase = true) && !it.name.contains(".strip") }
+            .distinct().take(3).toList() // The pocket drops the main image before picking two.
+    }
+
     suspend fun coverFor(group: String, key: String): File? = artwork.cover("virtual:$group",key,LibraryScope(namespace.value,group=group))
     suspend fun originalCover(path: String, key: String): File? = artwork.cover("original:$path",key,LibraryScope(namespace.value,directory=path,subtree=true))
 
@@ -2430,7 +2514,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             try {
             ThumbnailWorker.cancel(getApplication())
             artwork.clear()
-            notice = "Artwork cache cleared. Generate thumbnails when ready."
+            notice = "Artwork cache cleared. Make missing thumbnails when ready."
             } catch(e: CancellationException) { throw e } catch(_: Exception) { notice = "Could not clear artwork. Check free space and try again." }
             finally { artworkMaintenance = false }
         }
@@ -2529,7 +2613,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     init {
         if (settingsStore.savedPasswordUnreadable) {
-            notice = "Your saved password couldn't be read on this phone (this can happen after a restore or a lock screen change). Enter it again in Settings > Connection."
+            notice = "Your saved password couldn't be read on this phone (this can happen after a restore or a lock screen change). Enter it again in Settings > Network drive."
         }
     }
 
@@ -2578,25 +2662,6 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
-    /** Pull down: look for missing scenes, posters and portraits again, without scanning the drive. */
-    fun lookUpMissing() {
-        services.server?.let { server ->
-            // While attached, the server looks again (Phase 3B, D-110).
-            viewModelScope.launch {
-                val result = withContext(Dispatchers.IO) { server.admin.recheck() }
-                notice = com.deepak.videolibrary.server.adminProblem(result) ?: "Looking for missing scenes and posters…"
-            }
-            return
-        }
-        viewModelScope.launch {
-            val started = withContext(Dispatchers.IO) {
-                com.deepak.videolibrary.metadata.MissingArtworkLookup.start(getApplication(), services, recheck = true, manual = true)
-            }
-            notice = if (started) "Looking for missing scenes and posters…"
-            else "Turn on scene matching or performer portraits in Settings to look up posters."
-        }
-    }
-
     /** Raised each time a server scan is asked for, so the Sync screen follows it again. */
     var serverScanRequests by mutableIntStateOf(0)
         private set
@@ -2620,7 +2685,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         viewModelScope.launch {
             val reason = withContext(Dispatchers.IO) {
                 when {
-                    mode == ScanMode.RESUME && (dao.latestResumableSession() == null || dao.pendingCountNow() == 0) -> "There is no interrupted scan to resume. Use Refresh instead."
+                    mode == ScanMode.RESUME && (dao.latestResumableSession() == null || dao.pendingCountNow() == 0) -> "There is no interrupted scan to resume. Use Scan now instead."
                     mode == ScanMode.RETRY &&
                         (
                             dao.latestSession()?.let {

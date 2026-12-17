@@ -32,9 +32,12 @@ class CustomThumbnailTest {
             override fun getFilesDir(): File = root
         }
         CustomThumbs.dropIndexForTest()
+        // On a device whose own library is attached to SkyWing Server, that server would answer for these video ids.
+        com.deepak.videolibrary.server.ServerArtwork.testDetached = true
     }
 
     @After fun tearDown() {
+        com.deepak.videolibrary.server.ServerArtwork.testDetached = false
         CustomThumbs.dropIndexForTest()
         root.deleteRecursively()
     }

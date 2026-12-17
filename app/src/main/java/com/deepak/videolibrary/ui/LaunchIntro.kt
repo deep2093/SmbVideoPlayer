@@ -38,8 +38,9 @@ import kotlinx.coroutines.flow.first
 
 /** Colours of the launcher icon, so the system splash, this intro and the icon read as one piece. */
 internal val LaunchBackground = Color(0xFF11192A)
-private val IntroBlue = Color(0xFF3184F7)
-private val IntroPurple = Color(0xFFAE50F9)
+private val IconSkyLight = Color(0xFF93A0FF)
+private val IconSky = Color(0xFF474BF6)
+private val IconSkyDeep = Color(0xFF2320C4)
 
 /** The intro plays once per app start, not when the screen rotates or the theme changes. */
 internal object LaunchIntroState {
@@ -69,11 +70,22 @@ internal object LaunchIntroState {
  */
 @Composable
 internal fun LaunchIntro(content: @Composable (reveal: () -> Float) -> Unit) {
+    val look = LocalLibraryTheme.current
+    val design = look.studio
+    val start = if (design == null) IconSky else look.accent
+    val end = if (design == null) IconSkyLight else look.studioColor(1)
+    val reduced = design != null && !LocalStudioMotion.current
     var showing by remember { mutableStateOf(!LaunchIntroState.played) }
     val play = remember { Animatable(if (showing) 0f else 1f) }
     val bar = remember { Animatable(if (showing) 0f else 1f) }
     val reveal = remember { Animatable(if (showing) 0f else 1f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reduced) {
+        if (reduced) {
+            LaunchIntroState.played = true
+            reveal.snapTo(1f)
+            showing = false
+            return@LaunchedEffect
+        }
         if (!showing) return@LaunchedEffect
         LaunchIntroState.played = true
         // Start once the splash icon has gone (or after a moment if Android skipped its exit animation).
@@ -91,11 +103,12 @@ internal fun LaunchIntro(content: @Composable (reveal: () -> Float) -> Unit) {
             Box(
                 Modifier.fillMaxSize()
                     .graphicsLayer { alpha = 1f - reveal.value }
-                    .background(LaunchBackground),
+                    .background(if (design == null) LaunchBackground else look.background),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     AppIconMark(80.dp, Modifier.graphicsLayer {
+                        if (design == StudioStyle.FIESTA) rotationZ = -22f * (1f - play.value)
                         alpha = play.value
                         scaleX = 0.7f + 0.3f * play.value
                         scaleY = scaleX
@@ -103,11 +116,11 @@ internal fun LaunchIntro(content: @Composable (reveal: () -> Float) -> Unit) {
                     Spacer(Modifier.height(22.dp))
                     Canvas(Modifier.width(132.dp).height(4.dp).graphicsLayer { alpha = play.value }) {
                         val r = CornerRadius(size.height / 2, size.height / 2)
-                        drawRoundRect(Color.White.copy(alpha = 0.18f), cornerRadius = r)
+                        drawRoundRect((if (design == null) Color.White else look.ink).copy(alpha = 0.18f), cornerRadius = r)
                         val filled = size.width * bar.value
                         if (filled > 0f) {
                             drawRoundRect(
-                                Brush.horizontalGradient(listOf(IntroBlue, IntroPurple), 0f, size.width),
+                                Brush.horizontalGradient(listOf(start, end), 0f, size.width),
                                 size = Size(filled, size.height),
                                 cornerRadius = r,
                             )
@@ -125,12 +138,20 @@ internal const val APP_NAME = "SkyWing"
 /** The launcher icon, drawn small inside the app (headers, sidebar): its background and foreground layers, round. */
 @Composable
 internal fun AppIconMark(size: androidx.compose.ui.unit.Dp = 30.dp, modifier: Modifier = Modifier) {
-    Box(modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape)) {
-        val dark = androidx.compose.foundation.isSystemInDarkTheme()
-        Box(Modifier.fillMaxSize().background(Brush.linearGradient(
-            if (dark) listOf(Color(0xFF12356A), Color(0xFF08132F), Color(0xFF25134F))
-            else listOf(Color(0xFFF8FBFF), Color(0xFFD9F3FF), Color(0xFFEAE4FF)),
-        )))
+    val look = LocalLibraryTheme.current
+    val style = look.studio
+    val mark = if (style == StudioStyle.REDLINE) androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
+        else androidx.compose.foundation.shape.CircleShape
+    Box(modifier.size(size).clip(mark)) {
+        // The icon's blue, lit from the upper right: the part of the background layer a launcher shows.
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.radialGradient(
+                0f to if (style == null) IconSkyLight else look.studioColor(0),
+                0.4f to if (style == null) IconSky else look.accent,
+                1f to if (style == null) IconSkyDeep else androidx.compose.ui.graphics.lerp(look.accent, Color.Black, 0.34f),
+                center = Offset(this.size.width * 0.83f, 0f), radius = this.size.width * 1.67f,
+            ))
+        }
         // The foreground layer keeps its art inside the middle two-thirds; enlarge it to fill the round mark.
         androidx.compose.foundation.Image(
             androidx.compose.ui.res.painterResource(com.deepak.videolibrary.R.drawable.ic_launcher_foreground),

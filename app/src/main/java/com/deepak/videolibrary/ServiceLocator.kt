@@ -108,8 +108,11 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         return com.deepak.videolibrary.server.Detach(
             flush = { running.flushBeforeLeaving() },
             leave = { running.session.leave() },
-            // A Keystore that refuses only leaves an unused key behind.
-            forgetKey = { runCatching { com.deepak.videolibrary.server.ServerServices.deviceKey(libraryId).forget() } },
+            // A Keystore that refuses only leaves an unused key behind. The admin password saved here goes too.
+            forgetKey = {
+                runCatching { com.deepak.videolibrary.server.ServerServices.deviceKey(libraryId).forget() }
+                running.savedPassword.forget()
+            },
             clearSecrets = { com.deepak.videolibrary.server.ServerServices.secrets(libraryId, artworkContext.filesDir).clear() },
             clearAttachment = { serverAttachment.clear() },
             clearServerData = {
@@ -164,8 +167,8 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
                 kept = { built.savedServerSettings() },
                 save = { row -> built.admin.saveSettings(row).also { if (it is com.skywing.client.connect.ApiResult.Ok) built.keepServerSettings(it.value) } },
                 keep = {},
+                gate = built.gate,
             ),
-            unlock = { password -> built.session.admin.unlock(password) },
             scope = settingsScope,
             onChanged = { artwork.settingsChanged() },
         ).also { it.refresh() }

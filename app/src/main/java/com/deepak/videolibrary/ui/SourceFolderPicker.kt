@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -68,6 +67,9 @@ internal fun DrivePicker(
     onDismiss: () -> Unit,
     onConfirm: (folders: Set<String>, files: Set<String>) -> Unit,
 ) {
+    val studio = LocalLibraryTheme.current.studio != null
+    val animate = !studio || LocalStudioMotion.current
+    val haptics = rememberHaptics()
     val root = vm.settings.rootPath.trim('/')
     var path by remember { mutableStateOf(root) }
     var folders by remember { mutableStateOf(initialFolders.map { it.trim('/') }.toSet()) }
@@ -124,7 +126,7 @@ internal fun DrivePicker(
         Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.padding(16.dp).widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(0.88f),
+            modifier = Modifier.padding(16.dp).widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(0.88f).studioEnter(title),
         ) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge)
@@ -139,12 +141,14 @@ internal fun DrivePicker(
                 if (entries.isNotEmpty() && !insideTicked) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("${entries.size} here", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        TextButton(onClick = ::tickAllHere, enabled = !busy && !loading) {
+                        TextButton(onClick = { haptics.toggle(!allTicked); tickAllHere() }, enabled = !busy && !loading) {
                             // One button for both jobs; it flips with a short scale-and-fade when its job changes.
                             androidx.compose.animation.AnimatedContent(
                                 targetState = allTicked,
                                 transitionSpec = {
-                                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                                    if (!animate) {
+                                        androidx.compose.animation.EnterTransition.None.togetherWith(androidx.compose.animation.ExitTransition.None)
+                                    } else (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
                                         androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220), initialScale = 0.7f))
                                         .togetherWith(androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)))
                                 },
@@ -162,7 +166,7 @@ internal fun DrivePicker(
                 if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { attempt++ }) { Text("Try again") }
+                    TextButton(onClick = hapticClick { attempt++ }) { Text("Try again") }
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     items(entries, key = { (if (it.isDirectory) "d:" else "f:") + it.name }) { entry ->
@@ -171,11 +175,21 @@ internal fun DrivePicker(
                         val checked = inherited || (if (entry.isDirectory) item in folders else item in files)
                         val label = if (entry.isDirectory) "Choose folder ${entry.name}" else "Choose file ${entry.name}"
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                .clickable(enabled = !busy) { if (entry.isDirectory) path = item else if (!inherited) toggleFile(item) },
+                            Modifier.fillMaxWidth().padding(vertical = if (studio) 4.dp else 0.dp)
+                                .studioPanel(item.hashCode()).heightIn(min = 52.dp)
+                                // A file its folder already includes stays a row you can land on; tapping it does nothing.
+                                .clickable(enabled = !busy) {
+                                    if (entry.isDirectory) {
+                                        haptics.tap()
+                                        path = item
+                                    } else if (!inherited) {
+                                        haptics.toggle(!checked)
+                                        toggleFile(item)
+                                    }
+                                },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Checkbox(
+                            SkyCheckbox(
                                 checked = checked,
                                 onCheckedChange = { if (entry.isDirectory) toggleFolder(item) else toggleFile(item) },
                                 enabled = !busy && !inherited,
@@ -198,7 +212,7 @@ internal fun DrivePicker(
                                 note?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
                             }
                             if (entry.isDirectory) {
-                                IconButton(onClick = { path = item }, enabled = !busy) { Icon(Icons.Filled.ChevronRight, contentDescription = "Open ${entry.name}") }
+                                IconButton(onClick = hapticClick { path = item }, enabled = !busy) { Icon(Icons.Filled.ChevronRight, contentDescription = "Open ${entry.name}") }
                             }
                         }
                     }
@@ -216,9 +230,9 @@ internal fun DrivePicker(
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+                    TextButton(onClick = hapticClick(onDismiss), enabled = !busy) { Text("Cancel") }
                     Spacer(Modifier.size(8.dp))
-                    Button(onClick = { onConfirm(folders, files) }, enabled = !busy) { Text(confirmLabel) }
+                    Button(onClick = { haptics.confirm(); onConfirm(folders, files) }, enabled = !busy) { Text(confirmLabel) }
                 }
             }
         }

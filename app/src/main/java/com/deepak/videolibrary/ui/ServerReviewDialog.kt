@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,8 +20,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Button
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,6 +63,8 @@ internal fun ServerReviewDialog(
     intro: String,
     onPreviewVideo: (com.deepak.videolibrary.data.VideoEntity) -> Unit,
     onDismiss: () -> Unit,
+    // A video to play for a row that is about a folder (a portrait, a movie poster), not about one film.
+    folderVideo: suspend (ReviewRow) -> com.deepak.videolibrary.data.VideoEntity? = { vm.reviewFolderVideo(it) },
 ) {
     val scope = rememberCoroutineScope()
     val service = vm.serviceLocator
@@ -72,6 +74,8 @@ internal fun ServerReviewDialog(
     DisposableEffect(listState, source.group) {
         onDispose { vm.ui.serverReviewPlace[source.group] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
     }
+    // Looked up once per row: a row that scrolls away and comes back does not read its folder again.
+    val folderVideos = remember(source) { HashMap<String, com.deepak.videolibrary.data.VideoEntity?>() }
     val rows = remember(source) { mutableStateListOf<ReviewRow>() }
     var next by remember(source) { mutableStateOf<String?>(null) }
     var loaded by remember(source) { mutableStateOf(false) }
@@ -89,35 +93,29 @@ internal fun ServerReviewDialog(
     }
     LaunchedEffect(source) { load(null) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.padding(16.dp).widthIn(max = 1200.dp).fillMaxWidth()
-                .heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.9f).dp),
-        ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge)
-                Text(intro, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                when {
-                    !loaded -> Text("Loading…", style = MaterialTheme.typography.bodySmall)
-                    rows.isEmpty() && problem == null -> Text("Nothing is waiting.", style = MaterialTheme.typography.bodyMedium)
-                    else -> BoxWithConstraints(Modifier.weight(1f, fill = false)) {
-                        // A wide window (a tablet) puts your file beside the suggestions; a narrow one (a phone) above them.
-                        val wide = maxWidth >= 720.dp
-                        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(rows, key = { it.id }) { row ->
-                                ServerReviewRow(vm, service, source, row, wide, onPreviewVideo, onDone = { rows.remove(row) })
-                                HorizontalDivider()
-                            }
-                            if (next != null) item { TextButton(onClick = { load(next) }) { Text("Show more") } }
+    val category = when (source.group) {
+        "scene" -> ReviewCategory.SCENE
+        "portrait" -> ReviewCategory.PORTRAIT
+        "movie" -> ReviewCategory.MOVIE
+        else -> ReviewCategory.ALL
+    }
+    ReviewWindow(title, intro, onDismiss, maxWidth = 1200.dp, category = category) {
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        when {
+            !loaded -> Text("Loading…", style = MaterialTheme.typography.bodySmall)
+            rows.isEmpty() && problem == null -> Text("Nothing is waiting.", style = MaterialTheme.typography.bodyMedium)
+            else -> BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                // A wide window (a tablet) puts your file beside the suggestions; a narrow one (a phone) above them.
+                val wide = maxWidth >= 720.dp
+                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(rows, key = { it.id }) { row ->
+                        ReviewCard(if (LocalStudioMotion.current) Modifier.animateItem() else Modifier) {
+                            ServerReviewRow(vm, service, source, row, wide, onPreviewVideo, folderVideo, folderVideos, onDone = { rows.remove(row) })
                         }
                     }
-                }
-                Row(Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("Close") }
+                    if (next != null) item {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { ReviewButton("Show more", { load(next) }) }
+                    }
                 }
             }
         }
@@ -132,6 +130,8 @@ private fun ServerReviewRow(
     row: ReviewRow,
     wide: Boolean,
     onPreviewVideo: (com.deepak.videolibrary.data.VideoEntity) -> Unit,
+    folderVideo: suspend (ReviewRow) -> com.deepak.videolibrary.data.VideoEntity?,
+    folderVideos: MutableMap<String, com.deepak.videolibrary.data.VideoEntity?>,
     onDone: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -163,7 +163,7 @@ private fun ServerReviewRow(
         }
     }
 
-    // "Choose cover image from my phone" (scenes): the picture becomes the film's frame, and the suggestions go.
+    // "Photo from phone" (scenes): the picture becomes the film's frame, and the suggestions go.
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         act(removeRow = true) {
@@ -185,14 +185,12 @@ private fun ServerReviewRow(
         }
     }
 
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(row.label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        row.video?.let { video ->
-            Text(video.relativePath, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // The file's name, with "Reject all" as a clear button at the end of its line (the owner missed it at the bottom, 2026-12-14).
+        ReviewCardHeader(row.label, row.video?.relativePath, enabled = !busy) { act(removeRow = true) { source.rejectAll(row) } }
         val suggestions: @Composable () -> Unit = {
             if (candidates.isEmpty()) {
-                Text("No suggestions available.", style = MaterialTheme.typography.bodySmall)
+                Text("No suggestions.", style = MaterialTheme.typography.bodySmall)
             } else {
                 // Every card has the same text height, so the buttons line up at the bottom.
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -203,84 +201,79 @@ private fun ServerReviewRow(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             val shape = if (scenes) Modifier.size(width = 240.dp, height = 135.dp) else Modifier.size(width = 160.dp, height = 213.dp)
-                            RemoteThumb(vm, candidate.pictureUrl, shape.clip(RoundedCornerShape(10.dp)), maxWidth = 480)
+                            RemoteThumb(vm, candidate.pictureUrl, shape.reviewPicture(10.dp), maxWidth = 480)
                             Text(candidate.title, style = MaterialTheme.typography.titleSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
                                 reviewDetails(candidate).joinToString("\n"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                minLines = 6,
-                                maxLines = 6,
+                                minLines = 5,
+                                maxLines = 5,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            FilledTonalButton(
+                            // "Use this" filled in the theme's colour, "Not this one" plain under it at the same width.
+                            ReviewAnswers(
                                 enabled = !busy,
-                                onClick = { act(removeRow = true) { source.accept(row, candidate) } },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Use this") }
-                            OutlinedButton(
-                                enabled = !busy,
-                                onClick = { act(removeRow = false, removed = candidate) { source.reject(row, candidate) } },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Not this one") }
+                                onUse = { act(removeRow = true) { source.accept(row, candidate) } },
+                                onNot = { act(removeRow = false, removed = candidate) { source.reject(row, candidate) } },
+                            )
                         }
                     }
                 }
             }
         }
-        val video = row.video
+        // A row about one film shows that film. A row about a folder (a portrait, a movie poster) shows one of the
+        // folder's own videos, so you can check who is in it before you confirm (owner, 2026-12-15).
+        val found by androidx.compose.runtime.produceState(row.video ?: folderVideos[row.id], row.id) {
+            if (value == null && row.id !in folderVideos) {
+                value = folderVideo(row)
+                folderVideos[row.id] = value
+            }
+        }
+        val video = found
+        val fileLabel = if (row.video != null) "Your file" else "A video from this folder"
         when {
             // Your own file beside the suggestions: its picture plays it, to compare with what is suggested.
             video != null && wide -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.width(280.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Your file", style = MaterialTheme.typography.labelLarge)
+                    ReviewLabel(fileLabel)
                     LocalSceneThumbnail(service, vm, video.relativePath, onPreviewVideo)
+                    if (row.video == null) Text(video.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(android.text.format.Formatter.formatShortFileSize(LocalContext.current, video.size), style = MaterialTheme.typography.labelSmall)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Suggestions", style = MaterialTheme.typography.labelLarge)
+                    ReviewLabel("Suggestions")
                     suggestions()
                 }
             }
             video != null -> {
-                Text("Your file", style = MaterialTheme.typography.labelLarge)
-                Column(Modifier.widthIn(max = 360.dp)) { LocalSceneThumbnail(service, vm, video.relativePath, onPreviewVideo) }
-                Text("Suggestions", style = MaterialTheme.typography.labelLarge)
+                ReviewLabel(fileLabel)
+                // Smaller on a phone, so the suggestions and their buttons stay in view.
+                Column(Modifier.widthIn(max = 220.dp)) { LocalSceneThumbnail(service, vm, video.relativePath, onPreviewVideo) }
+                if (row.video == null) Text(video.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                ReviewLabel("Suggestions")
                 suggestions()
             }
             else -> suggestions()
         }
+        // Something else to try, side by side at the foot of the card: another title, or a picture of your own.
         if (scenes) {
-            OutlinedButton(enabled = !busy && row.video?.serverId != null, onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
-                Text("Choose cover image from my phone")
-            }
-            Text(
-                "Search ThePornDB with another title. The name is tidied and shortened for you if the first try finds nothing.",
-                style = MaterialTheme.typography.bodySmall,
+            ReviewSearch(
+                text = searchText, onText = { searchText = it }, wide = wide, enabled = !busy,
+                onSearch = {
+                    busy = true
+                    scope.launch {
+                        val found = source.searchAgain(row, searchText.trim())
+                        searchNote = found.message
+                        if (found.candidates.isNotEmpty()) candidates = found.candidates
+                        busy = false
+                    }
+                },
+                photoEnabled = !busy && row.video?.serverId != null,
+                onPhoto = { picker.launch("image/*") },
             )
-            OutlinedTextField(
-                value = searchText,
-                onValueChange = { searchText = it },
-                label = { Text("Search another title") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedButton(enabled = !busy && searchText.isNotBlank(), modifier = Modifier.fillMaxWidth(), onClick = {
-                busy = true
-                scope.launch {
-                    val found = source.searchAgain(row, searchText.trim())
-                    searchNote = found.message
-                    if (found.candidates.isNotEmpty()) candidates = found.candidates
-                    busy = false
-                }
-            }) { Text("Search ThePornDB") }
-            searchNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         }
-        if (busy) Text("Saving…", style = MaterialTheme.typography.bodySmall)
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        TextButton(enabled = !busy, onClick = { act(removeRow = true) { source.rejectAll(row) } }) {
-            Text(if (scenes) "Reject all suggestions for this file" else "Reject all")
-        }
+        ReviewStatus(busy, error, searchNote)
     }
 }
 

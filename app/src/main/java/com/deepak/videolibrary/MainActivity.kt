@@ -148,6 +148,10 @@ class MainActivity : ComponentActivity() {
             val icon = runCatching { provider.iconView }.getOrNull()
             val finish = {
                 provider.remove()
+                // The opening screen puts the bars back as it found them: the look's own icons again (dark on a light look).
+                com.deepak.videolibrary.ui.darkStatusBarIcons?.let { dark ->
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = dark
+                }
                 com.deepak.videolibrary.ui.LaunchIntroState.splashGone = true
             }
             if (icon == null) {

@@ -59,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -330,9 +331,14 @@ internal fun PhoneVideosScreen(
         onPlay(queue.first(), queue)
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = PAGE_MARGIN)) {
-        HubTopBar {
+    // Where pages reach the top of the window (Cinema Glass, Cinema Droplet) the top bar slides away while scrolling
+    // down, as on the other sections, and the list has the whole screen. Elsewhere it stays put, as it always did.
+    val header = rememberCollapsingHeader()
+    val slides = LocalPageTop.current != null
+    Column(Modifier.fillMaxSize().padding(horizontal = PAGE_MARGIN).then(if (slides) Modifier.nestedScroll(header.connection) else Modifier)) {
+        val topBar: @Composable () -> Unit = { HubTopBar {
             if (open != null && PhoneUi.selected.isNotEmpty()) {
+                PinHeader()
                 val picked = shownVideos.filter { it.uri in PhoneUi.selected }
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { PhoneUi.selected.clear() }) { Icon(Icons.Filled.Close, "Done") }
@@ -413,7 +419,8 @@ internal fun PhoneVideosScreen(
                     }
                 }
             }
-        }
+        } }
+        if (slides) CollapsingHeader(header, resetKey = open) { topBar() } else topBar()
         Spacer(Modifier.height(12.dp))
         val bottomPadding = if (floatingPadding(vm)) 112.dp else 24.dp
         when {
@@ -459,9 +466,15 @@ internal fun PhoneVideosScreen(
                                     Text("No matching folders.", modifier = Modifier.padding(vertical = 24.dp))
                                 }
                                 gridItems(shownFolders, key = { it.key }) { folder ->
-                                    val cover = rememberPhoneThumb(remember(folder, prefsRevision) { folderPrefs.coverUri(folder) })
+                                    val mainUri = remember(folder, prefsRevision) { folderPrefs.coverUri(folder) }
+                                    val cover = rememberPhoneThumb(mainUri)
                                     val hidden = remember(folder, prefsRevision) { folderPrefs.hidden(folder) }
                                     FolderTile(
+                                        sleeveKey = folder,
+                                        sideCovers = if (hidden || folderPrefs.hasCustomCover(folder)) null else suspend {
+                                            folder.videos.asSequence().map { it.uri }.filter { it != mainUri }
+                                                .take(2).toList().mapNotNull { phoneThumbFile(context, it) }
+                                        },
                                         title = remember(folder, prefsRevision) { folderPrefs.name(folder) },
                                         detail = "${folder.videos.size} video${if (folder.videos.size == 1) "" else "s"}" + if (hidden) " · Hidden" else "",
                                         cover = cover,
@@ -485,6 +498,7 @@ internal fun PhoneVideosScreen(
                                     val selecting = PhoneUi.selected.isNotEmpty()
                                     fun toggle() { if (video.uri in PhoneUi.selected) PhoneUi.selected.remove(video.uri) else PhoneUi.selected.add(video.uri) }
                                     FolderTile(
+                                        isVideo = true,
                                         title = video.name,
                                         detail = formatDuration(video.durationMs) + " · " + formatSize(video.size),
                                         cover = cover,

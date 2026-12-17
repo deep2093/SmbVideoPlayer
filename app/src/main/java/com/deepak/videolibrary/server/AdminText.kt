@@ -24,6 +24,16 @@ fun adminProblem(result: ApiResult<*>): String? = when (result) {
 /** A one-time pairing code and until when it works. */
 fun pairCodeLine(code: String, expiresAt: Long, time: (Long) -> String): String = "Pairing code: $code (works until ${time(expiresAt)})"
 
+// Fingerprint or PIN in place of the typed admin password (Build 2, design 5.2).
+
+const val REMEMBER_TICK = "Use fingerprint or PIN next time"
+const val SCREEN_LOCK_LINE = "To unlock with fingerprint or PIN, set a screen lock on this phone."
+const val SAVED_NO_LONGER_WORKS = "The saved password no longer works. Type it once again."
+const val KEYS_CHANGED_NOTE =
+    "Fingerprint or PIN unlock was turned off because this phone's fingerprints or screen lock changed. Type the password once again."
+const val NOT_SAVED_NOTE = "Not saved. Tick the box next time to try again."
+const val UNLOCK_OFF_AFTER_CHANGE = "Fingerprint or PIN unlock is off. Tick the box next time you type the password."
+
 // The admin page's artwork part and the shared settings while attached (Phase 3B, D-107, D-110).
 
 const val NEEDS_SERVER = "This needs SkyWing Server. Try again when it answers."
@@ -54,6 +64,7 @@ private val JOB_KINDS = linkedMapOf(
     "portrait" to "Portraits",
     "download" to "Picture downloads",
     "folder_scene" to "Folder scene pictures",
+    "large" to "Large pictures",
 )
 
 private val JOB_STATES = linkedMapOf("pending" to "waiting", "running" to "running", "failed" to "failed", "done" to "done")

@@ -2,6 +2,7 @@ package com.deepak.videolibrary.ui
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,7 +25,11 @@ fun StillBubble(still: Bitmap?, fraction: Float) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = 160.dp
         val left = (maxWidth * fraction.coerceIn(0f, 1f) - width / 2).coerceIn(0.dp, (maxWidth - width).coerceAtLeast(0.dp))
-        Box(Modifier.offset(x = left).size(width = width, height = 90.dp).clip(RoundedCornerShape(8.dp))) {
+        val theme = LocalLibraryTheme.current
+        val shape = RoundedCornerShape(if (theme.studio == StudioStyle.REDLINE) 2.dp else 8.dp)
+        // Enter once per scrub gesture. A new thumbnail must not restart the animation.
+        Box(Modifier.offset(x = left).size(width = width, height = 90.dp).studioEnter(Unit).clip(shape)
+            .then(if (theme.studio != null) Modifier.border(2.dp, theme.playbackAccent, shape) else Modifier)) {
             Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(width = width, height = 90.dp))
         }
     }

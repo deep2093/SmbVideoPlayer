@@ -31,7 +31,7 @@ internal fun FirstRunGpuCheck() {
     if (!needed) return
     AlertDialog(
         onDismissRequest = { if (!running) needed = false },
-        title = { Text("Set up smooth motion") },
+        title = { SettingsDialogTitle("Set up smooth motion") },
         text = {
             Column {
                 when {
@@ -49,9 +49,9 @@ internal fun FirstRunGpuCheck() {
         },
         confirmButton = {
             when {
-                result != null -> TextButton(onClick = { needed = false }) { Text("OK") }
+                result != null -> TextButton(onClick = settingsClick { needed = false }) { Text("OK") }
                 running -> {}
-                else -> TextButton(onClick = {
+                else -> TextButton(onClick = settingsClick {
                     running = true
                     scope.launch {
                         val text = GpuLabRunner.runLevels(context) { status = it }
@@ -64,7 +64,7 @@ internal fun FirstRunGpuCheck() {
             }
         },
         dismissButton = {
-            if (!running && result == null) TextButton(onClick = { needed = false }) { Text("Later") }
+            if (!running && result == null) TextButton(onClick = settingsClick { needed = false }) { Text("Later") }
         },
     )
 }

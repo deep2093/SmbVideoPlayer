@@ -73,6 +73,7 @@ internal fun LookupConditionPrompt(canShow: Boolean) {
     var answered by rememberSaveable { mutableStateOf(false) }
     val reason = if (canShow && active && !answered) LookupConditions.current(context) else null
     if (reason != null) {
+        val touch = rememberStudioHaptics()
         AlertDialog(
             onDismissRequest = { answered = true },
             title = { Text("Lookups are starting") },
@@ -82,9 +83,10 @@ internal fun LookupConditionPrompt(canShow: Boolean) {
                         "They use little data, but you can cancel them now. Nothing is lost: they start again at the next refresh or when you fetch from a folder.",
                 )
             },
-            confirmButton = { TextButton(onClick = { answered = true }) { Text("Continue") } },
+            confirmButton = { TextButton(onClick = { touch?.tap(); answered = true }) { Text("Continue") } },
             dismissButton = {
                 TextButton(onClick = {
+                    touch?.tap()
                     names.forEach { manager.cancelUniqueWork(it) }
                     answered = true
                 }) { Text("Cancel lookups") }

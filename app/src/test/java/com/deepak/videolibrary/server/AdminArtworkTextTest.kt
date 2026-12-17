@@ -38,12 +38,16 @@ class AdminArtworkTextTest {
 
     @Test fun jobLinesByKind() {
         val status = AdminArtworkStatus(
-            jobs = listOf(JobCount("thumb", "pending", 3), JobCount("thumb", "running", 1), JobCount("portrait", "failed", 2)),
+            jobs = listOf(
+                JobCount("thumb", "pending", 3), JobCount("thumb", "running", 1), JobCount("portrait", "failed", 2),
+                JobCount("large", "pending", 40),
+            ),
             lastNote = "Portraits: 4 found.",
             paused = "disk",
         )
         assertEquals(
             listOf(
+                "Large pictures: 40 waiting",
                 "Portraits: 2 failed",
                 "Thumbnails: 3 waiting, 1 running",
                 "New pictures wait: the data disk is short of room.",

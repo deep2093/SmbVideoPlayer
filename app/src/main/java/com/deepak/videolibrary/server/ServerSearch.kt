@@ -164,7 +164,7 @@ class ServerSearch(
     }
 
     private fun textOf(result: ApiResult<*>): String = when {
-        result is ApiResult.Refused && result.code == NO_KEY -> "Add your ThePornDB key in Settings > Artwork & scene metadata first."
+        result is ApiResult.Refused && result.code == NO_KEY -> "Add the ThePornDB key in Settings > SkyWing Server first."
         result is ApiResult.Refused && result.code == CONSENT ->
             "Online look-ups are off on SkyWing Server. Tick \"Allow this one search\" to search just this once."
         else -> adminProblem(result) ?: "The server had a problem. Try again."

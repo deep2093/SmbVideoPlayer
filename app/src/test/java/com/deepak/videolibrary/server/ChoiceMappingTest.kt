@@ -22,6 +22,17 @@ class ChoiceMappingTest {
         for (mode in ArtworkMode.entries) assertTrue(wireMode(mode, false).isNotEmpty())
     }
 
+    /** The portrait review plays a video from the folder it asks about (owner, 2026-12-15), so a server row must lead back to it. */
+    @Test fun aServerFolderOrNameLeadsBackToTheAppsFolders() {
+        val folders = mapOf("Films/Alpha" to "fld_1", "Films/Beta" to "fld_2")
+        val names = mapOf("virtual:alpha" to "nam_1", "match:7" to "nam_1", "vset:3:beta" to "nam_2")
+        assertEquals(listOf("original:Films/Alpha"), appKeysOf(ServerOwner("folder", "fld_1"), folders, names))
+        assertEquals(listOf("virtual:alpha", "match:7"), appKeysOf(ServerOwner("name", "nam_1"), folders, names))
+        assertEquals(emptyList<String>(), appKeysOf(ServerOwner("name", "nam_9"), folders, names))
+        // A film is its own video: no folder to look in.
+        assertEquals(emptyList<String>(), appKeysOf(ServerOwner("item", "itm_1"), folders, names))
+    }
+
     @Test fun aFilmsProviderPictureIsCustom() {
         assertEquals("custom", coverModeFor(ServerOwner("item", "itm_1"), "portrait"))
         assertEquals("portrait", coverModeFor(ServerOwner("folder", "fld_1"), "portrait"))

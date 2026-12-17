@@ -28,10 +28,19 @@ class UiSession {
     /** Selected Settings page, or null for the Settings index. */
     var settingsSection by mutableStateOf<String?>(null)
 
+    /** The guided artwork setup under way (Build 2). */
+    internal val artworkSetup = ArtworkSetupState()
+
     /** Settings scroll position in pixels. */
     var settingsScroll = 0
     /** Preserve metadata review across the normal full-screen player replacing Settings composition. */
     var metadataReviewOpen by mutableStateOf(false)
+
+    /** The portrait review, kept the same way: it hides while one of the folder's videos plays and comes back after. */
+    var portraitReviewOpen by mutableStateOf(false)
+
+    /** Both device and attached poster queues return to their saved place after preview playback. */
+    var movieReviewOpen by mutableStateOf(false)
 
     /** The What's new notes, opened from Settings. */
     var whatsNewOpen by mutableStateOf(false)
@@ -72,3 +81,13 @@ class UiSession {
  * their own title row call this last so the download button is always in the corner.
  */
 val LocalTopBarEnd = compositionLocalOf<@Composable () -> Unit> { {} }
+
+/**
+ * Cinema Glass on a tablet (owner's design, 2026-12-16: "Wide layouts put the tabs at the top"): how tall the strip
+ * at the top of the window is that the tabs float in, in pixels; 0 when the tabs are at the bottom. Pages start under
+ * it, and the Videos banner runs up behind it.
+ */
+val LocalTopTabsStrip = compositionLocalOf { 0 }
+
+/** False while the player covers the library: what moves by itself there (the Videos banner) then waits. */
+val LocalLibraryInView = compositionLocalOf { true }

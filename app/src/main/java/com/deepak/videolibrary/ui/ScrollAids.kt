@@ -75,12 +75,14 @@ fun FastScrollBox(
     modifier: Modifier = Modifier,
     labelFor: ((Int) -> String?)? = null,
     bottomInset: Dp = 16.dp,
+    /** How far down the box the scroll thumb's track starts, where the box's top lies behind something. */
+    topInset: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val edgePx = with(density) { 36.dp.toPx() }
-    val trackTopPx = with(density) { 8.dp.toPx() }
+    val trackTopPx = with(density) { (topInset + 8.dp).toPx() }
     val trackBottomPx = with(density) { (bottomInset + 8.dp).toPx() }
     val thumbHeightPx = with(density) { 48.dp.toPx() }
     val label by rememberUpdatedState(labelFor)
@@ -102,8 +104,15 @@ fun FastScrollBox(
     }
 
     // Drive the list from the drag position; the latest target wins.
+    val pageTop = LocalPageTop.current
     LaunchedEffect(state) {
-        snapshotFlow { target }.collectLatest { index -> if (index >= 0) state.scrollToItem(index) }
+        snapshotFlow { target }.collectLatest { index ->
+            if (index >= 0) {
+                state.scrollToItem(index)
+                // Dragged to the very top: the page's header opens with it (a jump tells the header nothing by itself).
+                if (index == 0) pageTop?.let { it.opens++ }
+            }
+        }
     }
 
     // The thumb shows while the list moves or is being dragged, then fades away.
@@ -173,6 +182,9 @@ fun FastScrollBox(
 
         // Letter bubble beside the thumb while dragging a list sorted by name.
         val letter = if (dragging && target >= 0) label?.invoke(target) else null
+        // A light tick each time the letter changes.
+        val haptics = rememberHaptics()
+        androidx.compose.runtime.LaunchedEffect(letter) { if (letter != null) haptics.tick() }
         if (letter != null) {
             Box(
                 Modifier

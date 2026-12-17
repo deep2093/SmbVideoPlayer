@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launch_background">#11192A</color>
+    <!-- The icon's blue, behind the wing on the system splash (Android 12+). -->
+    <color name="launch_icon_background">#474BF6</color>
 
     <style name="Theme.VideoLibrary" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
@@ -9,8 +11,9 @@
     </style>
 
     <!-- Shown while the app starts: the icon on the launch colour, then the opening animation takes over. -->
-    <style name="Theme.VideoLibrary.Starting" parent="Theme.SplashScreen">
+    <style name="Theme.VideoLibrary.Starting" parent="Theme.SplashScreen.IconBackground">
         <item name="windowSplashScreenBackground">@color/launch_background</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/launch_icon_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="postSplashScreenTheme">@style/Theme.VideoLibrary</item>
     </style>

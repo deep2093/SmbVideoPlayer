@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -35,6 +36,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -112,6 +115,7 @@ fun PlayerScreen(
     onQueueEnded: () -> Unit = {},
     onClose: () -> Unit,
 ) {
+    val studioTouch = rememberStudioHaptics()
     val context = LocalContext.current
     // While this screen streams, the WireGuard tunnel (if any) must not be taken down automatically.
     DisposableEffect(Unit) {
@@ -350,6 +354,13 @@ fun PlayerScreen(
             playWhenReady = false
         }
     }
+    // Picture in picture now: the Start button in the options (design phase: no longer in the top bar).
+    val enterPip: (() -> Unit)? = if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) ({
+        val size = player.videoSize
+        val ratio = if (size.height > 0) size.width.toFloat() * size.pixelWidthHeightRatio / size.height else 16f / 9f
+        runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.39f) * 1000).roundToInt(), 1000)).build()) }
+    }) else null
     /** Recreates the player at the same video and moment; it gets smoothing only if smoothing is on at that point. */
     fun rebuildPlayer() {
         restartAt = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0L)
@@ -1314,10 +1325,14 @@ fun PlayerScreen(
             Text(
                 "Release to seek: ${formatPlaybackTime(seekingTarget)}",
                 color = Color.White,
-                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).background(Color(0xCC101010), RoundedCornerShape(12.dp)).padding(12.dp),
+                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).playerReadout(Color(0xCC101010), 12.dp).padding(12.dp),
             )
         }
-        if (boost) Text("$holdSpeed×", color = Color.White, modifier = Modifier.align(Alignment.TopCenter).padding(16.dp))
+        if (boost) {
+            val label = Modifier.align(Alignment.TopCenter).padding(16.dp)
+            Text("$holdSpeed×", color = Color.White, modifier = if (LocalLibraryTheme.current.studio == null) label
+                else label.studioEnter(Unit).playerReadout(Color.Transparent, 16.dp).padding(horizontal = 14.dp, vertical = 6.dp))
+        }
         LaunchedEffect(gestureMessage) {
             if (gestureMessage.isNotEmpty()) {
                 delay(1_100)
@@ -1328,7 +1343,7 @@ fun PlayerScreen(
             Text(
                 gestureMessage,
                 color = Color.White,
-                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).background(Color(0xA6000000), RoundedCornerShape(14.dp)).padding(12.dp),
+                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).playerReadout(Color(0xA6000000), 14.dp).padding(12.dp),
             )
         }
         androidx.compose.animation.AnimatedVisibility(
@@ -1366,12 +1381,6 @@ fun PlayerScreen(
                     revealControls()
                 },
                 onAspect = { aspectIndex = (aspectIndex + 1) % aspectModes.size; zoom = 1f; revealControls() },
-                onPip = if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) ({
-                    val size = player.videoSize
-                    val ratio = if (size.height > 0) size.width.toFloat() * size.pixelWidthHeightRatio / size.height else 16f / 9f
-                    runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.39f) * 1000).roundToInt(), 1000)).build()) }
-                }) else null,
                 onQueue = { showQueue = true; revealControls() },
                 speedLabel = speedText(speed),
                 onSpeed = {
@@ -1414,7 +1423,7 @@ fun PlayerScreen(
             } else null
             Column(
                 Modifier.align(Alignment.TopStart).padding(top = 56.dp, start = 12.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+                    .playerReadout(Color(0x99000000), 8.dp).padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 Text(line1, color = Color.White, style = MaterialTheme.typography.labelSmall)
                 if (line2 != null) Text(line2, color = Color(0xFFB0BEC5), style = MaterialTheme.typography.labelSmall)
@@ -1434,7 +1443,8 @@ fun PlayerScreen(
                     .padding(top = 56.dp, end = 12.dp)
                     .widthIn(max = 320.dp)
                     .heightIn(max = 340.dp)
-                    .background(Color(0xF21A1A1E), RoundedCornerShape(16.dp))
+                    // Cinema Glass: a dark glass panel; every other theme keeps this solid colour.
+                    .playerGlassPanel(RoundedCornerShape(16.dp), solid = Color(0xF21A1A1E))
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -1448,6 +1458,7 @@ fun PlayerScreen(
                     )
                     if (trackType == C.TRACK_TYPE_TEXT) {
                         TextButton(onClick = {
+                            studioTouch?.tap()
                             player.trackSelectionParameters = player.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1464,6 +1475,7 @@ fun PlayerScreen(
                             val format = group.getTrackFormat(index)
                             val label = trackLabel(format, index)
                             TextButton(enabled = supported, onClick = {
+                                studioTouch?.tap()
                                 player.trackSelectionParameters = player.trackSelectionParameters
                                     .buildUpon()
                                     .setTrackTypeDisabled(trackType, false)
@@ -1488,64 +1500,71 @@ fun PlayerScreen(
                         }
                     }
                 }
-                TextButton(onClick = { showTracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) }
+                TextButton(onClick = { studioTouch?.tap(); showTracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) }
             }
         }
         if (showSettings && controlsVisible) {
             var showAdvanced by remember { mutableStateOf(false) }
+            // Opening Advanced scrolls the panel so its row is at the top and what it holds shows below (owner,
+            // 2026-12-14: it opened below the panel's edge, so nothing seemed to happen).
+            val panelScroll = androidx.compose.foundation.rememberScrollState()
+            var advancedTop by remember { mutableIntStateOf(0) }
+            LaunchedEffect(showAdvanced) {
+                if (showAdvanced) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    panelScroll.animateScrollTo(advancedTop)
+                }
+            }
             // Opens just under the top-right three-dot button.
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Column(
                 Modifier
                     .align(Alignment.TopEnd)
                     .padding(end = 8.dp, top = 56.dp)
-                    .widthIn(max = 320.dp)
+                    .widthIn(max = 280.dp)
                     .fillMaxWidth(0.9f)
                     .heightIn(max = (maxHeight - 64.dp).coerceIn(160.dp, 380.dp))
-                    .background(Color(0xEE202020), RoundedCornerShape(12.dp))
-                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    // Cinema Glass: a dark glass panel; every other theme keeps this solid colour.
+                    .playerGlassPanel(RoundedCornerShape(12.dp), solid = Color(0xEE202020))
+                    .verticalScroll(panelScroll)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                // Compact (design phase, owner 2026-12-14): short names, no explanations, the rarely used parts under Advanced.
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Settings", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { showSettings = false }) { Text(stringResource(R.string.ui_close_bbfa773), color = Color.White) }
+                    Text("Playback", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { studioTouch?.tap(); showSettings = false }) { Icon(Icons.Filled.Close, stringResource(R.string.ui_close_bbfa773), tint = Color.White) }
                 }
-                Text(stringResource(R.string.ui_hold_to_fast_forward_5f7f116), color = Color.White, style = MaterialTheme.typography.bodySmall)
+                Text("Hold to speed up", color = Color.White, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(1.5f, 1.75f, 2f).forEach { speed ->
-                        FilterChip(selected = holdSpeed == speed, onClick = {
+                        SkyChip("$speed×", selected = holdSpeed == speed, onDark = true) {
                             holdSpeed = speed
                             prefs.edit().putFloat("hold_speed", speed).apply()
                             revealControls()
-                        }, label = { Text("$speed×") })
+                        }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.ui_picture_in_picture_7a61e37), color = Color.White, modifier = Modifier.weight(1f))
-                    Switch(checked = pipEnabled, onCheckedChange = {
+                    enterPip?.let { start -> TextButton(onClick = { studioTouch?.tap(); showSettings = false; start() }) { Text("Start", color = Color.White) } }
+                    SkySwitch(checked = pipEnabled, onDark = true, onCheckedChange = {
                         pipEnabled = it
                         prefs.edit().putBoolean("pip_enabled", it).apply()
                         revealControls()
                     })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Keep playing during calls", color = Color.White)
-                        Text("Off: the video pauses when a call starts.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Switch(checked = playDuringCalls, onCheckedChange = {
+                    Text("Keep playing in calls", color = Color.White, modifier = Modifier.weight(1f))
+                    SkySwitch(checked = playDuringCalls, onDark = true, onCheckedChange = {
                         playDuringCalls = it
                         prefs.edit().putBoolean("play_during_calls", it).apply()
                         revealControls()
                     })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Smooth HDR videos (test)", color = Color.White)
-                        Text("HDR10, HLG and Dolby Vision. May show slight banding.", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Switch(checked = hdrSmoothPref, onCheckedChange = {
+                    Text("Smooth HDR (test)", color = Color.White, modifier = Modifier.weight(1f))
+                    SkySwitch(checked = hdrSmoothPref, onDark = true, onCheckedChange = {
                         hdrSmoothPref = it
                         prefs.edit().putBoolean("experimental_hdr_smoothing", it).apply()
                         // A video that failed in the other mode gets another go.
@@ -1553,71 +1572,69 @@ fun PlayerScreen(
                         revealControls()
                     })
                 }
-                if (smooth60 && nativeAvailable) {
-                    Text("Smoothing quality: ${NativeSvpTuning.LEVEL_NAMES[quality.coerceAtMost(maxStop)]}${if (quality == 3 && gpuAllowed < 3) " (sharp)" else ""}", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                    var sliderPos by remember(quality, maxStop) { mutableFloatStateOf(quality.coerceAtMost(maxStop).toFloat()) }
-                    Slider(
-                        value = sliderPos,
-                        onValueChange = { sliderPos = it.coerceAtMost(maxStop.toFloat()) },
-                        onValueChangeFinished = {
-                            val level = sliderPos.toInt().coerceIn(0, maxStop)
-                            sliderPos = level.toFloat()
-                            quality = level
-                            sessionCap = 3
-                            prefs.edit().putInt("native_quality", level).apply()
-                            revealControls()
-                        },
-                        valueRange = 0f..3f,
-                        steps = 2,
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        NativeSvpTuning.LEVEL_NAMES.forEachIndexed { index, name ->
-                            Text(name, color = if (index <= maxStop) Color.White else Color.Gray, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
-                        listOf("Battery", "Balanced", "Quality").forEachIndexed { index, label ->
-                            FilterChip(
-                                selected = powerMode == index,
-                                onClick = {
-                                    powerMode = index
-                                    prefs.edit().putInt("native_power_mode", index).apply()
-                                    revealControls()
-                                },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                    val qualityNote = buildString {
-                        append("Now: ${NativeSvpTuning.LEVEL_NAMES[gpuLevel]}")
-                        if (sharp) append(" smoothed, sharpened to the screen")
-                        if (heatCap < 3) append(" · lowered by heat")
-                        else if (modeCap < 3 && quality > modeCap) append(" · limited by the power mode")
-                        else if (sessionCap < minOf(quality, gpuAllowed)) append(" (lowered for this session)")
-                        if (gpuAllowed < 2) append(" · higher levels are too heavy for this device")
-                    }
-                    Text(qualityNote, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Show frame rate", color = Color.White, modifier = Modifier.weight(1f))
-                    Switch(checked = showFps, onCheckedChange = { value ->
+                    SkySwitch(checked = showFps, onDark = true, onCheckedChange = { value ->
                         showFps = value
                         prefs.edit().putBoolean("show_fps_indicator", value).apply()
                         revealControls()
                     })
                 }
-                Row {
+                Row(Modifier.onGloballyPositioned { advancedTop = it.positionInParent().y.toInt() }) {
                     TextButton(onClick = {
+                        studioTouch?.tap()
                         zoom = 1f
                         aspectIndex = 0
                         revealControls()
                     }) { Text(stringResource(R.string.ui_reset_zoom_e573797), color = Color.White) }
-                    TextButton(onClick = { showAdvanced = !showAdvanced }) {
-                        Text(if (showAdvanced) "Hide tests" else "Tests & report", color = Color.White)
+                    TextButton(onClick = { studioTouch?.tap(); showAdvanced = !showAdvanced; revealControls() }) {
+                        Text(if (showAdvanced) "Advanced ▾" else "Advanced ▸", color = Color.White)
                     }
                 }
                 if (showAdvanced) {
+                    if (smooth60 && nativeAvailable) {
+                        Text("Smoothing quality: ${NativeSvpTuning.LEVEL_NAMES[quality.coerceAtMost(maxStop)]}${if (quality == 3 && gpuAllowed < 3) " (sharp)" else ""}", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        var sliderPos by remember(quality, maxStop) { mutableFloatStateOf(quality.coerceAtMost(maxStop).toFloat()) }
+                        Slider(
+                            value = sliderPos,
+                            onValueChange = { sliderPos = it.coerceAtMost(maxStop.toFloat()) },
+                            onValueChangeFinished = {
+                                val level = sliderPos.toInt().coerceIn(0, maxStop)
+                                sliderPos = level.toFloat()
+                                quality = level
+                                sessionCap = 3
+                                prefs.edit().putInt("native_quality", level).apply()
+                                revealControls()
+                            },
+                            valueRange = 0f..3f,
+                            steps = 2,
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            NativeSvpTuning.LEVEL_NAMES.forEachIndexed { index, name ->
+                                Text(name, color = if (index <= maxStop) Color.White else Color.Gray, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+                            listOf("Battery", "Balanced", "Quality").forEachIndexed { index, label ->
+                                SkyChip(label, selected = powerMode == index, onDark = true) {
+                                    powerMode = index
+                                    prefs.edit().putInt("native_power_mode", index).apply()
+                                    revealControls()
+                                }
+                            }
+                        }
+                        val qualityNote = buildString {
+                            append("Now: ${NativeSvpTuning.LEVEL_NAMES[gpuLevel]}")
+                            if (sharp) append(" smoothed, sharpened to the screen")
+                            if (heatCap < 3) append(" · lowered by heat")
+                            else if (modeCap < 3 && quality > modeCap) append(" · limited by the power mode")
+                            else if (sessionCap < minOf(quality, gpuAllowed)) append(" (lowered for this session)")
+                            if (gpuAllowed < 2) append(" · higher levels are too heavy for this device")
+                        }
+                        Text(qualityNote, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                    }
                     if (nativeAvailable) TextButton(enabled = !gpuChecking, onClick = {
+                        studioTouch?.tap()
                         player.pause()
                         gpuChecking = true
                         gpuCheckStatus = "Starting the GPU quality check (about 1 minute, video paused)…"
@@ -1635,10 +1652,12 @@ fun PlayerScreen(
                     }) { Text("Re-run GPU quality check", color = Color.White) }
                     if (gpuChecking) Text(gpuCheckStatus, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     if (nativeAvailable) TextButton(enabled = !gpuChecking, onClick = {
+                        studioTouch?.tap()
                         player.pause()
                         showGpuLab = true
                     }) { Text("GPU lab (diagnostics)", color = Color.White) }
                     TextButton(onClick = {
+                        studioTouch?.tap()
                         gestureScope.launch {
                             val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GpuPlaybackReport.save(context) }
                             if (uri == null) {
@@ -1658,11 +1677,12 @@ fun PlayerScreen(
         }
         message?.let { warning ->
             Row(
-                Modifier.align(Alignment.BottomCenter).background(Color(0xDD202020)).padding(8.dp),
+                Modifier.align(Alignment.BottomCenter).playerReadout(Color(0xDD202020), 0.dp).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(warning, color = Color.White, modifier = Modifier.weight(1f))
                 TextButton(onClick = {
+                    studioTouch?.tap()
                     retry = 0
                     retryPending = true
                 }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }

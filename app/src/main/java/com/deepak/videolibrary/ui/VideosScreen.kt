@@ -1,5 +1,7 @@
 package com.deepak.videolibrary.ui
 
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.res.stringResource
 import com.deepak.videolibrary.R
 
@@ -25,6 +27,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,8 +50,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,7 +77,12 @@ import androidx.paging.compose.itemKey
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.thumbs.ThumbStore
 import java.io.File
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun VideosScreen(
     vm: LibraryViewModel,
@@ -82,6 +91,7 @@ fun VideosScreen(
     onBackToFolders: (() -> Unit)? = null,
 ) {
     val videos = vm.videoPages.collectAsLazyPagingItems()
+    val studio = LocalLibraryTheme.current.studio
     val query by vm.query.collectAsStateWithLifecycle()
     val group by vm.groupFilter.collectAsStateWithLifecycle()
     val matchFolder by vm.matchFolderFilter.collectAsStateWithLifecycle()
@@ -100,13 +110,118 @@ fun VideosScreen(
     val continueWatching by vm.continuing.collectAsStateWithLifecycle()
     var addDialog by remember { mutableStateOf(false) }
     var videoSearch by remember { mutableStateOf("") }
+    // The Videos banner (Settings > Videos banner): only on Videos itself, never inside a folder or a search, and only
+    // once it is switched on and has folders ticked. Read again when the library changes (a scan found new videos).
+    val library by vm.namespace.collectAsStateWithLifecycle()
+    val banner by rememberBannerSettings(library)
+    val bannerShown = banner.on && group == null && matchFolder == null && query.isEmpty() && !searchExpanded
+    // What the loaded videos were asked for: another library, folders or order must never show the last one's videos.
+    // How the banner looks is no part of it: made bigger it keeps its videos, and never goes away for a moment.
+    val bannerSource = Triple(library, banner.folders, banner.order)
+    val shuffled = banner.order == BannerOrder.SHUFFLE
+    // Shuffle: a new order each time Videos opens (and for other folders or another library), gone through a
+    // handful at a time. [0] is the order's seed, [1] the handful it has come to.
+    val shuffle = remember(bannerSource) { longArrayOf(newBannerShuffle(), 0L) }
+    // One load at a time: a scan's reload and the banner's next handful must not cross.
+    val bannerGate = remember { kotlinx.coroutines.sync.Mutex() }
+    var bannerLoad by remember { mutableStateOf<Pair<Any?, List<VideoEntity>>>(null to emptyList()) }
+    val bannerSourceNow by androidx.compose.runtime.rememberUpdatedState(bannerSource)
+    androidx.compose.runtime.LaunchedEffect(bannerSource, bannerShown, total) {
+        if (!bannerShown) return@LaunchedEffect
+        // The same banner asked again because a scan counted more videos in: wait until the count settles.
+        if (bannerLoad.first == bannerSource) kotlinx.coroutines.delay(600)
+        bannerGate.withLock {
+            var found = vm.bannerVideos(banner.folders, shuffled, shuffle[0], skip = shuffle[1].toInt() * BANNER_LIMIT)
+            if (found.isEmpty() && shuffle[1] > 0L) {
+                // Fewer videos than there were (a scan, a folder taken away): from the start of the order.
+                shuffle[1] = 0L
+                found = vm.bannerVideos(banner.folders, shuffled, shuffle[0])
+            }
+            bannerLoad = bannerSource to found
+        }
+    }
+    val nextHandful: (suspend () -> Unit)? = if (!shuffled) null else ({
+        val source = bannerSource
+        bannerGate.withLock {
+            if (source != bannerSourceNow) return@withLock
+            var next = vm.bannerVideos(banner.folders, true, shuffle[0], skip = (shuffle[1].toInt() + 1) * BANNER_LIMIT)
+            if (source != bannerSourceNow) return@withLock
+            if (next.isEmpty()) {
+                // Every video has had its turn: a new order, from its start.
+                shuffle[0] = newBannerShuffle()
+                shuffle[1] = 0L
+                next = vm.bannerVideos(banner.folders, true, shuffle[0])
+            } else {
+                shuffle[1]++
+            }
+            if (next.isNotEmpty() && source == bannerSourceNow) bannerLoad = source to next
+        }
+    })
+    // Kept while you are in a folder or a search, so coming back does not push the page down a moment later.
+    val bannerVideos = if (bannerShown && bannerLoad.first == bannerSource) bannerLoad.second else emptyList()
     // Scroll to top only when the filter changes while visible; returning from the player or
     // another tab keeps the previous position.
     ScrollToTopOnChange(Triple(query, group, matchFolder?.id), gridState)
     // The whole top area slides away while scrolling down and comes back on any scroll up.
     val header = rememberCollapsingHeader()
-    Column(Modifier.fillMaxSize().padding(horizontal = PAGE_MARGIN).nestedScroll(header.connection)) {
+    // With the banner the page is laid out differently: the list starts at the very top and runs from edge to edge,
+    // and the top bar lies over the banner's picture. Without it nothing here changes anything.
+    val bleed = bannerVideos.isNotEmpty()
+    val bleedNow by androidx.compose.runtime.rememberUpdatedState(bleed)
+    val bannerFadePx = with(androidx.compose.ui.platform.LocalDensity.current) { BANNER_FADE.toPx() }
+    // With the banner the list also runs up behind the status bar, when the page starts right under it (nothing such
+    // as a notice lies between them). Zero otherwise, and always without the banner.
+    val statusBar = androidx.compose.foundation.layout.WindowInsets.systemBarsIgnoringVisibility.getTop(androidx.compose.ui.platform.LocalDensity.current)
+    val riseLimit by androidx.compose.runtime.rememberUpdatedState(statusBar + LocalTopTabsStrip.current)
+    // Cinema Glass and Cinema Droplet: the page itself reaches the top of the window (see PageTop.kt), so nothing is
+    // lifted; the room the bars need is part of the top bar here.
+    val top = LocalPageTop.current
+    val reachesTop by androidx.compose.runtime.rememberUpdatedState(top != null)
+    // Taken to start right under them until it is placed, as it nearly always does: so the banner does not jump up a
+    // moment after the page appears. Read only through `rise`, so a page moving (a notice sliding in) composes
+    // nothing again unless the answer changes.
+    val pageTop = remember { androidx.compose.runtime.mutableIntStateOf(riseLimit) }
+    val rise by remember { androidx.compose.runtime.derivedStateOf { if (reachesTop) 0 else bannerRise(bleedNow, pageTop.intValue, riseLimit) } }
+    val riseNow by androidx.compose.runtime.rememberUpdatedState(rise)
+    // How much of the banner's top lies behind the bars: what the list was lifted by, or the room the page keeps.
+    val under = if (bleed && top != null) top.inset else rise
+    StayAtTopWhenARowArrives(gridState, bleed, BANNER_KEY)
+    // How much of the banner is still below the top bar, 1 to 0 over its last stretch. Read while drawing.
+    val bannerPresence: () -> Float = {
+        val first = gridState.layoutInfo.visibleItemsInfo.firstOrNull()
+        if (!bleedNow || first == null || first.key != BANNER_KEY) 0f
+        else bannerPresenceAt(first.offset.y + first.size.height, header.height + header.offset + riseNow, bannerFadePx)
+    }
+    // Over the picture the top bar's words and buttons are white, in every theme; off it they are the page's own.
+    val overBanner by remember { androidx.compose.runtime.derivedStateOf { bannerPresence() > 0.5f } }
+    val pageInk = androidx.compose.material3.LocalContentColor.current
+    // (A light look's banner is light at its top, and keeps the page's dark ink.)
+    val lightBanner = LocalLibraryTheme.current.light
+    val ink = if (overBanner && !lightBanner) Color.White else pageInk
+    val headerInk = if (studio != null && !LocalStudioMotion.current) ink else
+        androidx.compose.animation.animateColorAsState(ink, label = "top bar ink").value
+    // The banner's picture is its own shade under the status bar.
+    // Asked through the newest of it: the same page shows another list when a folder is opened or left.
+    val presenceNow by androidx.compose.runtime.rememberUpdatedState(bannerPresence)
+    // With the banner the bar lies over the list and takes no room from it, so no scrolling is used up on it.
+    header.overlaid = bleed
+    // The section's button tapped again: the list goes to its top (AppRoot), and the header opens with it.
+    OnScrollTopRequest(vm) {}
+    if (top != null) androidx.compose.runtime.DisposableEffect(top) {
+        top.shade = { 1f - presenceNow() }
+        onDispose { top.shade = { 1f } }
+    }
+    VideosPage(
+        bleed,
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { pageTop.intValue = it.positionInWindow().y.roundToInt() }
+            .nestedScroll(header.connection),
+        rise = rise,
+    ) {
         CollapsingHeader(header, resetKey = page) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides headerInk,
+        ) {
         if (vm.selectedPaths.isNotEmpty() && vm.selectionScope == "videos") {
             VideoSelectionHeader(vm, Modifier.padding(top = 8.dp))
         } else if (vm.selectedPaths.isNotEmpty() && vm.selectionScope == CONTINUE_SCOPE) {
@@ -119,6 +234,9 @@ fun VideosScreen(
             onQueryChange = { vm.query.value = it },
             placeholder = stringResource(R.string.ui_search_videos_by_filename_1c7bc42),
             modifier = Modifier.padding(top = 8.dp),
+            // The whole list has no title, its tab says where you are (owner, 2026-12-16: "remove skywing logo in
+            // videos section on top left corner"); a folder's page keeps the folder's name.
+            titled = selectedGroup != null,
             navigation = if (selectedGroup != null) {
                 {
                     IconButton(onClick = {
@@ -136,27 +254,45 @@ fun VideosScreen(
             },
         ) {
             if (selectedGroup != null && matchFolder == null) {
-                IconAction(Icons.Filled.Add, "Add videos to this folder", primary = true, onClick = {
+                IconAction(Icons.Filled.Add, "Add videos to this folder", onClick = {
                     videoSearch = ""
                     vm.findVideosToAdd(selectedGroup, "")
                     addDialog = true
                 })
             }
             RefreshLibraryAction(vm)
-            IconAction(Icons.Filled.PlayArrow, stringResource(R.string.ui_play_all_ebb2ffd), enabled = count > 0, primary = true, onClick = { vm.playLibrary("videos", onPlay = onPlay) })
+            // One main action: Play all inside a folder; on the whole list it waits in ⋮.
+            IconAction(Icons.Filled.PlayArrow, stringResource(R.string.ui_play_all_ebb2ffd), enabled = count > 0, primary = selectedGroup != null, onClick = { vm.playLibrary("videos", onPlay = onPlay) })
             CardShapeButton(vm, page)
             LibraryDisplayMenu(vm)
         }
         }
+        }
         val columns = libraryColumns(vm, folders = false)
-        // Grid rows before the first video, so the fast scroller can map a position to a filename.
-        val headerRows = (if (group == null && matchFolder == null && query.isEmpty() && continueWatching.isNotEmpty()) 1 else 0) +
+        val unfiltered = group == null && matchFolder == null && query.isEmpty()
+        val showContinue = unfiltered && continueWatching.isNotEmpty()
+        val showGridTitle = studio != null && unfiltered && !searchExpanded && vm.selectedPaths.isEmpty() && videos.itemCount > 0
+        // Keep the full-span rows in sync with the grid, including the Studio sort and layout controls.
+        val headerRows = (if (bannerVideos.isNotEmpty()) 1 else 0) +
+            (if (showContinue) 1 else 0) +
+            (if (showGridTitle) 1 else 0) +
             (if (videos.loadState.refresh is androidx.paging.LoadState.Loading) 1 else 0) +
             (if (videos.loadState.refresh is androidx.paging.LoadState.Error) 1 else 0) +
             (if (count == 0 && videos.loadState.refresh is androidx.paging.LoadState.NotLoading) 1 else 0)
         FastScrollBox(
             state = gridState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            // Once the banner has gone up past the top bar, the list is cut off under the bar, as it is without a banner.
+            modifier = Modifier.fillMaxSize().then(
+                // (Where pages reach the top of the window the list keeps the whole screen: nothing is cut off.)
+                if (bleed && top == null) {
+                    Modifier.drawWithContent {
+                        val top = pageClipTop(bannerPresence(), header.height + header.offset + riseNow)
+                        if (top <= 0f) drawContent() else clipRect(top = top) { this@drawWithContent.drawContent() }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
             labelFor = if (vm.videoSort == VideoSort.NAME) {
                 { index ->
                     val at = index - headerRows
@@ -166,21 +302,39 @@ fun VideosScreen(
                 null
             },
             bottomInset = if (floatingPadding(vm)) 100.dp else 16.dp,
+            // With the banner the list starts above the page: the scroll thumb still starts at the page's top.
+            topInset = with(androidx.compose.ui.platform.LocalDensity.current) { under.toDp() },
         ) {
-            LibraryPullRefresh(vm, Modifier.fillMaxSize()) { LazyVerticalGrid(
+            Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(if (vm.videoListMode) 1 else columns),
                 horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
                 verticalArrangement = Arrangement.spacedBy(GRID_ROW_GAP),
-                contentPadding = PaddingValues(bottom = if (floatingPadding(vm))112.dp else 24.dp),
+                contentPadding = PaddingValues(
+                    start = if (bleed) PAGE_MARGIN else 0.dp, end = if (bleed) PAGE_MARGIN else 0.dp,
+                    bottom = if (floatingPadding(vm))112.dp else 24.dp,
+                ),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                if (group == null && matchFolder == null && query.isEmpty() && continueWatching.isNotEmpty()) {
+                if (bannerVideos.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = BANNER_KEY, contentType = "banner") {
+                        VideosBanner(
+                            vm, bannerVideos, showText = banner.text, bleed = true, large = banner.large, onRound = nextHandful,
+                            // "Turn by itself" off in Settings: never; on: as the phone's own settings allow.
+                            turns = if (banner.turns) null else false,
+                            rise = with(androidx.compose.ui.platform.LocalDensity.current) { under.toDp() },
+                            // Out to the screen's edges, and fading as its last stretch goes under the top bar.
+                            modifier = Modifier.bleedOut(PAGE_MARGIN).graphicsLayer { alpha = bannerPresence() },
+                            onPlay = { video -> onPlay(video, listOf(video)) },
+                        )
+                    }
+                }
+                if (showContinue) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "continue") {
                         Column {
                             Text(stringResource(R.string.ui_continue_watching_8fca30f),
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(vertical = 12.dp),
+                                style = if (studio == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                                modifier = Modifier.padding(vertical = if (studio == null) 12.dp else 8.dp),
                             )
                             androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(continueWatching, key = { it.id }) { video ->
@@ -188,7 +342,7 @@ fun VideosScreen(
                                         video,
                                         onClick = { onPlay(video, listOf(video)) },
                                         vm = vm,
-                                        modifier = Modifier.width(280.dp),
+                                        modifier = Modifier.width(if (studio == null) 280.dp else 168.dp),
                                         onRemoveFromContinue = {
                                             vm.hideContinue(video.relativePath)
                                         },
@@ -197,6 +351,11 @@ fun VideosScreen(
                                 }
                             }
                         }
+                    }
+                }
+                if (showGridTitle) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "studio-title") {
+                        if (studio == StudioStyle.REDLINE) RedlineBrowser(vm) else StudioVideoGridTitle(vm)
                     }
                 }
                 if (videos.loadState.refresh is androidx.paging.LoadState.Loading) {
@@ -228,7 +387,9 @@ fun VideosScreen(
                     }
                 }
                 items(count = videos.itemCount, key = videos.itemKey { it.relativePath }, contentType = { "video" }) { index ->
-                    videos[index]?.let { video ->
+                    val video = videos[index]
+                    if (video == null) VideoCardPlaceholder(vm.videoListMode, aspect)
+                    else run {
                         VideoCard(video, onClick = {
                             if (group != null ||
                                 matchFolder != null ||
@@ -279,6 +440,114 @@ fun VideosScreen(
     }
 }
 
+/** The banner's place in the Videos list. */
+private const val BANNER_KEY = "banner"
+
+/** The banner's last stretch above the top bar's lower edge, over which it fades out. */
+private val BANNER_FADE = 96.dp
+
+/**
+ * How much of the banner is still showing below the top bar: 1 while its lower edge ([bannerBottom]) is well below
+ * the bar's ([barBottom]), 0 once it has reached it, and in between over the last [fade].
+ */
+internal fun bannerPresenceAt(bannerBottom: Int, barBottom: Float, fade: Float): Float =
+    if (fade <= 0f) (if (bannerBottom > barBottom) 1f else 0f) else ((bannerBottom - barBottom) / fade).coerceIn(0f, 1f)
+
+/** Where the list is cut off at the top: nowhere while the banner lies under the top bar, else at the bar's lower edge. */
+internal fun pageClipTop(bannerPresence: Float, barBottom: Float): Float = if (bannerPresence > 0f) 0f else barBottom.coerceAtLeast(0f)
+
+/**
+ * How far the list runs up above the page's top with the banner: the whole way to the top of the window when the page
+ * starts no lower than the status bar's foot ([pageTop], [statusBar], in pixels from the window's top), else not at all.
+ */
+internal fun bannerRise(bleed: Boolean, pageTop: Int, statusBar: Int): Int = if (bleed && pageTop in 1..statusBar) pageTop else 0
+
+/**
+ * The banner arrives a moment after the list (its videos are looked up), and a list goes on showing the row it was
+ * showing: one standing at its top would be left at Continue watching, with the banner out of sight above it (owner,
+ * 2026-12-16: "its doesnt open from top where banner starts"). So a list at its very top stays at its top when a first
+ * row has [arrived]; one that was scrolled anywhere else is left where it is.
+ *
+ * Nor does leaving Videos part of the way down its banner (for Settings, to choose another size) lose that place: the
+ * list goes back to it when the row, known by its [key], is there again. Not if it was moved by hand in the meantime.
+ */
+@Composable
+internal fun StayAtTopWhenARowArrives(state: LazyGridState, arrived: Boolean, key: Any) {
+    val was = remember { booleanArrayOf(false) }
+    // How far down that row the page was left, or 0. The list still knows, until it is laid out without the row.
+    val leftAt = remember {
+        val offset = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+            if (state.layoutInfo.visibleItemsInfo.firstOrNull()?.key == key) state.firstVisibleItemScrollOffset else 0
+        }
+        intArrayOf(offset)
+    }
+    androidx.compose.runtime.LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }.first { it }
+        leftAt[0] = 0
+    }
+    // After composing and before the list is laid out with the new row, so it still says where it stood without it.
+    androidx.compose.runtime.SideEffect {
+        if (arrived && !was[0]) {
+            val atTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
+            if (atTop || leftAt[0] > 0) state.requestScrollToItem(0, leftAt[0])
+            leftAt[0] = 0
+        }
+        was[0] = arrived
+    }
+}
+
+/** Lets a full-width row of a list run out over the list's side margins ([margin] each side) to the screen's edges. */
+internal fun Modifier.bleedOut(margin: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
+    val px = margin.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minWidth = constraints.minWidth + 2 * px, maxWidth = constraints.maxWidth + 2 * px))
+    layout((placeable.width - 2 * px).coerceAtLeast(0), placeable.height) { placeable.place(-px, 0) }
+}
+
+/**
+ * The Videos page: its top bar, then its list (exactly these two, in this order). Usually the list starts under the
+ * bar and both keep the page's side margins. With the banner ([bleed]) the list takes the whole page from the very
+ * top and from edge to edge, and the bar lies over it; the list then also starts [rise] pixels above the page.
+ */
+@Composable
+internal fun VideosPage(bleed: Boolean, modifier: Modifier = Modifier, rise: Int = 0, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
+        val margin = PAGE_MARGIN.roundToPx()
+        val inner = (constraints.maxWidth - 2 * margin).coerceAtLeast(0)
+        val bar = measurables[0].measure(androidx.compose.ui.unit.Constraints(minWidth = inner, maxWidth = inner, maxHeight = constraints.maxHeight))
+        val listWidth = if (bleed) constraints.maxWidth else inner
+        val up = if (bleed) rise.coerceAtLeast(0) else 0
+        val listHeight = if (bleed) constraints.maxHeight + up else (constraints.maxHeight - bar.height).coerceAtLeast(0)
+        val list = measurables[1].measure(androidx.compose.ui.unit.Constraints.fixed(listWidth, listHeight))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            list.place(if (bleed) 0 else margin, if (bleed) -up else bar.height)
+            bar.place(margin, 0, zIndex = 1f)
+        }
+    }
+}
+
+/** The same artwork overrides, crops and invalidation keys serve the feature and the grid. */
+@Composable
+internal fun rememberVideoCover(
+    vm: LibraryViewModel,
+    video: VideoEntity,
+    tall: Boolean,
+    insideVirtualGeneratedFolder: Boolean = false,
+): File? {
+    // Custom thumbnail first, then the automatic one; refreshed as soon as a custom thumbnail changes.
+    val customRevision by com.deepak.videolibrary.thumbs.CustomThumbs.revision.collectAsStateWithLifecycle()
+    val artRevision by vm.artworkRevision.collectAsStateWithLifecycle()
+    val metadataRevision by vm.metadataPosterRevision.collectAsStateWithLifecycle()
+    val metadataSettings by vm.metadataSettings.collectAsStateWithLifecycle()
+    val artworkOn = rememberArtworkEnabled(vm)
+    val library by vm.namespace.collectAsStateWithLifecycle()
+    return remember(
+        library, video.id, video.relativePath, video.thumbStatus, video.customGroup, video.groupKey,
+        customRevision, artRevision, artworkOn, metadataRevision, metadataSettings, tall, insideVirtualGeneratedFolder,
+    ) {
+        com.deepak.videolibrary.artwork.ArtworkRepository.forShape(vm.videoArtwork(video, insideVirtualGeneratedFolder), tall)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun VideoCard(
@@ -298,16 +567,10 @@ internal fun VideoCard(
     // list is being selected.
     val selectingHere = vm.selectedPaths.isNotEmpty() && vm.selectionScope == selectionScope
     val context = LocalContext.current
-    // Custom thumbnail first, then the automatic one; refreshed as soon as a custom thumbnail changes.
-    val customRevision by com.deepak.videolibrary.thumbs.CustomThumbs.revision.collectAsStateWithLifecycle()
-    val artRevision by vm.artworkRevision.collectAsStateWithLifecycle()
-    val metadataRevision by vm.metadataPosterRevision.collectAsStateWithLifecycle()
-    val metadataSettings by vm.metadataSettings.collectAsStateWithLifecycle()
-    val artworkOn = rememberArtworkEnabled(vm)
+    val studio = LocalLibraryTheme.current.studio
+    val print = studio == StudioStyle.REDLINE
     val tall = aspect < 1f
-    val thumb: File? = remember(video.id, video.thumbStatus, video.customGroup, video.groupKey, customRevision, artRevision, metadataRevision, metadataSettings, tall, insideVirtualGeneratedFolder) {
-        com.deepak.videolibrary.artwork.ArtworkRepository.forShape(vm.videoArtwork(video, insideVirtualGeneratedFolder), tall)
-    }
+    val thumb = rememberVideoCover(vm, video, tall, insideVirtualGeneratedFolder)
     var pickThumbnail by remember(video.relativePath) { mutableStateOf(false) }
     var changeCover by remember(video.relativePath) { mutableStateOf(false) }
     val namespace by vm.namespace.collectAsStateWithLifecycle()
@@ -322,18 +585,24 @@ internal fun VideoCard(
             ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.thumbs.VideoDurations.get(context, video) }
     }
     val totalMs = progress?.durationMs?.takeIf { it > 0L } ?: probedDuration ?: 0L
+    val haptics = rememberHaptics()
+    val compactResume = studio != null && onRemoveFromContinue != null
+    val resumeLabel = if (compactResume && totalMs > watchedMs && watchedMs > 0L) {
+        DateUtils.formatElapsedTime((totalMs - watchedMs) / 1_000) + " left"
+    } else null
     val artwork: @Composable () -> Unit = {
         Box(
             if (listMode) {
-                Modifier.width(128.dp).height(if (tall) 170.dp else 80.dp)
+                if (print) Modifier.width(if (tall) 88.dp else 110.dp).aspectRatio(aspect)
+                else Modifier.width(128.dp).height(if (tall) 170.dp else 80.dp)
             } else {
                 Modifier.fillMaxWidth().aspectRatio(aspect)
             },
         ) {
-            FileImage(thumb, Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)))
+            FileImage(thumb, Modifier.fillMaxSize().clip(RoundedCornerShape(if (print) 0.dp else 14.dp)))
             if (totalMs > 0L) {
                 Text(
-                    DateUtils.formatElapsedTime(totalMs / 1_000),
+                    resumeLabel ?: DateUtils.formatElapsedTime(totalMs / 1_000),
                     color = androidx.compose.ui.graphics.Color.White,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier
@@ -347,10 +616,13 @@ internal fun VideoCard(
                 )
             }
             if (onRemoveFromContinue != null && !selectingHere) {
+                val button = if (compactResume) LocalLibraryTheme.current.studioColor(if (studio == StudioStyle.SUGAR_POP) 4 else 0) else Color.White
                 androidx.compose.material3.FilledIconButton(
-                    onClick = onClick,
+                    onClick = { if (compactResume) haptics.tap(); onClick() },
                     modifier = Modifier.align(androidx.compose.ui.Alignment.Center).width(48.dp).height(48.dp),
-                    colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black),
+                    colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                        containerColor = button, contentColor = if (compactResume) studioInk(button) else Color.Black,
+                    ),
                 ) { Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, "Resume ${video.name}") }
             }
             if (totalMs > 0L && watchedMs > 0L) {
@@ -367,7 +639,7 @@ internal fun VideoCard(
     val caption: @Composable () -> Unit = {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             if (selectingHere) {
-                Checkbox(checked = video.relativePath in vm.selectedPaths, onCheckedChange = {
+                SkyCheckbox(checked = video.relativePath in vm.selectedPaths, onCheckedChange = {
                     vm.toggleSelected(video.relativePath, selectionScope)
                 })
             }
@@ -389,21 +661,28 @@ internal fun VideoCard(
             }
         }
     }
+    val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(modifier) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = {
-                if (selectingHere) vm.toggleSelected(video.relativePath, selectionScope) else onClick()
-            }, onLongClick = {
-                // Holding a video opens its menu, the same as folders (Select is in the menu). While selecting,
-                // holding ticks it like a tap.
-                if (selectingHere) {
-                    vm.toggleSelected(video.relativePath, selectionScope)
-                } else {
-                    menuOpen = true
-                }
-            }, onLongClickLabel = "Options for ${video.name}"),
+            Modifier.fillMaxWidth()
+                .then(if (studio != null) Modifier.studioPress(touch) else Modifier)
+                .then(if (studio == null) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier.studioPanel(video.id.hashCode().and(3)))
+                .combinedClickable(
+                    interactionSource = touch,
+                    indication = androidx.compose.foundation.LocalIndication.current,
+                    onClick = {
+                        haptics.tap()
+                        if (selectingHere) vm.toggleSelected(video.relativePath, selectionScope) else onClick()
+                    },
+                    onLongClick = {
+                        if (selectingHere) vm.toggleSelected(video.relativePath, selectionScope) else menuOpen = true
+                    },
+                    onLongClickLabel = "Options for ${video.name}",
+                ),
         ) {
-            if (listMode) {
+            if (print && listMode && !selectingHere) {
+                RedlineListing(video, totalMs, watchedMs, artwork)
+            } else if (listMode) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     artwork()
                     Box(Modifier.weight(1f)) { caption() }
@@ -418,7 +697,6 @@ internal fun VideoCard(
             { menuOpen = false },
             vm,
             video.relativePath,
-            onPlay = onClick,
             selectionScope = selectionScope,
             onPlayFromStart = { vm.playFromStart(video.relativePath, onClick) },
             onRemoveContinue = onRemoveFromContinue,
@@ -463,6 +741,7 @@ internal fun LibraryDisplayMenu(vm: LibraryViewModel) {
  */
 @Composable
 private fun VideoSelectionHeader(vm: LibraryViewModel, modifier: Modifier = Modifier) {
+    PinHeader()
     var confirmDelete by remember { mutableStateOf(false) }
     var bulk by remember { mutableStateOf<String?>(null) }
     val artworkOn = rememberArtworkEnabled(vm)
@@ -487,7 +766,7 @@ private fun VideoSelectionHeader(vm: LibraryViewModel, modifier: Modifier = Modi
         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, contentDescription = "Delete selected") }
         Box {
             IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More selection actions") }
-            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+            SkyDropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.ui_cut_38d13bd)) }, onClick = {
                     more = false
                     vm.stageSelected(true)
@@ -581,6 +860,7 @@ internal const val CONTINUE_SCOPE = "continue"
 /** While Continue watching items are selected: Select all (that row only) and Remove from Continue watching. */
 @Composable
 private fun ContinueSelectionHeader(vm: LibraryViewModel, total: Int, modifier: Modifier = Modifier) {
+    PinHeader()
     val count = vm.selectedPaths.size
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         IconButton(onClick = vm::clearSelection) { Icon(Icons.Filled.Close, contentDescription = "Done") }

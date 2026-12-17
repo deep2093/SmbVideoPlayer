@@ -5,10 +5,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.VpnLock
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -21,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -77,14 +90,17 @@ internal fun SettingsPanel(modifier: Modifier = Modifier, emphasised: Boolean = 
         )
         return
     }
-    if (theme.glass) {
-        // Pixallery glass: a see-through frosted film with depth and a fine rim (solid with the glass effect off).
-        val shape = RoundedCornerShape(15.dp)
+    if (theme.studio != null || theme.glass) {
+        val panel = if (theme.studio != null) {
+            modifier.fillMaxWidth().studioPanel(if (emphasised) 1 else 0)
+        } else {
+            val shape = RoundedCornerShape(15.dp)
+            modifier.fillMaxWidth().glassPanel(shape)
+                .then(if (emphasised) Modifier.glassRim(shape, strength = 1.6f) else Modifier)
+        }
         CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
             Column(
-                modifier.fillMaxWidth().glassPanel(shape)
-                    .then(if (emphasised) Modifier.glassRim(shape, strength = 1.6f) else Modifier)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                panel.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp), content = content,
             )
         }
@@ -102,6 +118,9 @@ internal fun SettingsPanel(modifier: Modifier = Modifier, emphasised: Boolean = 
 
 /** One UI style icon colours, by the same kinds as [settingsIcon]. */
 internal fun settingsIconColor(title: String): Color = when {
+    title.contains("drive", true) -> Color(0xFF2F7CF6)
+    title.contains("banner", true) -> Color(0xFF6366F1)
+    title.contains("layout", true) -> Color(0xFF0EA5E9)
     title.contains("key", true) || title.contains("Server", true) -> Color(0xFF3E8BFF)
     title.contains("remote", true) || title.contains("VPN", true) -> Color(0xFF14B8A6)
     title.contains("Connection", true) || title.contains("online", true) -> Color(0xFF2F7CF6)
@@ -122,6 +141,9 @@ internal fun settingsIconColor(title: String): Color = when {
 }
 
 internal fun settingsIcon(title: String): ImageVector = when {
+    title.contains("drive", true) -> Icons.Outlined.Storage
+    title.contains("banner", true) -> Icons.Outlined.VideoLibrary
+    title.contains("layout", true) -> Icons.Outlined.GridView
     title.contains("Server", true) -> Icons.Outlined.Dns
     title.contains("key", true) -> Icons.Outlined.Key
     title.contains("remote", true) || title.contains("VPN", true) -> Icons.Outlined.VpnKey
@@ -164,8 +186,85 @@ internal fun settingsIconTint(title: String): Color {
     }
 }
 
+/** A setting's symbol and colour on the vivid tiles of Cinema Glass and Cinema Droplet. */
+internal class SettingsGlyph(val icon: ImageVector, val color: Color)
+
+/**
+ * Cinema Glass and Cinema Droplet (owner, 2026-12-16: "more colorfull modern looking icons"): each page has a rounded
+ * symbol and a strong colour of its own, no two alike within a group. A title not listed here keeps the symbol and the
+ * colour the other themes give it.
+ */
+internal fun settingsGlyph(title: String): SettingsGlyph = when (title) {
+    "Network drive" -> SettingsGlyph(Icons.Rounded.Storage, Color(0xFF0A84FF))
+    "SkyWing Server" -> SettingsGlyph(Icons.Rounded.Dns, Color(0xFF5E5CE6))
+    "Remote access" -> SettingsGlyph(Icons.Rounded.VpnLock, Color(0xFF14B8A6))
+    "Scan" -> SettingsGlyph(Icons.Rounded.Radar, Color(0xFF2FB24C))
+    "Hidden items" -> SettingsGlyph(Icons.Rounded.VisibilityOff, Color(0xFF6E6E73))
+    "Artwork" -> SettingsGlyph(Icons.Rounded.Image, Color(0xFFFF9500))
+    "Online matching" -> SettingsGlyph(Icons.Rounded.TravelExplore, Color(0xFF32ADE6))
+    "Theme" -> SettingsGlyph(Icons.Rounded.Palette, Color(0xFFFF2D55))
+    "Videos banner" -> SettingsGlyph(Icons.Rounded.ViewCarousel, Color(0xFFBF5AF2))
+    "Layout" -> SettingsGlyph(Icons.Rounded.GridView, Color(0xFFFF6B4A))
+    "Backup" -> SettingsGlyph(Icons.Rounded.SettingsBackupRestore, Color(0xFF5856D6))
+    "Diagnostics" -> SettingsGlyph(Icons.Rounded.MonitorHeart, Color(0xFFFF453A))
+    "What's new" -> SettingsGlyph(Icons.Rounded.AutoAwesome, Color(0xFFFFB000))
+    "Review matches" -> SettingsGlyph(Icons.Rounded.FactCheck, Color(0xFFFF9500))
+    "Movie posters" -> SettingsGlyph(Icons.Rounded.Movie, Color(0xFFFF375F))
+    "Performer portraits" -> SettingsGlyph(Icons.Rounded.Face, Color(0xFFBF5AF2))
+    else -> SettingsGlyph(settingsIcon(title), settingsIconColor(title))
+}
+
+/**
+ * The vivid tile: a rounded square filled with the setting's colour, lighter at its head than at its foot, a soft
+ * gloss over its upper half and a bright rim along its top like the glass around it, and the symbol in white.
+ */
 @Composable
-internal fun SettingsIconTile(title: String) {
+private fun VividIconTile(glyph: SettingsGlyph, size: androidx.compose.ui.unit.Dp) {
+    val shape = RoundedCornerShape(size * 0.3f)
+    Box(
+        Modifier.size(size).clip(shape)
+            .background(Brush.verticalGradient(listOf(lerp(glyph.color, Color.White, 0.26f), glyph.color, lerp(glyph.color, Color.Black, 0.16f))))
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.Transparent), endY = this.size.height * 0.55f),
+                    size = androidx.compose.ui.geometry.Size(this.size.width, this.size.height * 0.55f),
+                )
+            }
+            .border(BorderStroke(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), Color.White.copy(alpha = 0.06f)))), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(glyph.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.6f))
+    }
+}
+
+@Composable
+internal fun SettingsIconTile(title: String, size: androidx.compose.ui.unit.Dp = 32.dp) {
+    val theme = LocalLibraryTheme.current
+    if (theme.studio != null) {
+        val index = SETTINGS_PAGES.indexOfFirst { it.title == title }.coerceAtLeast(0)
+        val colour = theme.studioColor(index)
+        val shape = when (theme.studio) {
+            StudioStyle.LAGOON_GLASS, StudioStyle.SUGAR_POP -> CircleShape
+            else -> MaterialTheme.shapes.small
+        }
+        val fill = when (theme.studio) {
+            StudioStyle.LAGOON_GLASS -> lerp(theme.menu, colour, 0.32f)
+            StudioStyle.NIGHTWAVE -> lerp(theme.menu, colour, 0.23f)
+            else -> colour
+        }
+        Box(
+            Modifier.size(size).background(fill, shape)
+                .then(if (theme.studio == StudioStyle.REDLINE) Modifier.border(2.dp, theme.ink, shape) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(settingsGlyph(title).icon, contentDescription = null, tint = studioInk(fill), modifier = Modifier.size(size * 0.6f))
+        }
+        return
+    }
+    if (theme.liquid) {
+        VividIconTile(settingsGlyph(title), size)
+        return
+    }
     if (LocalLibraryTheme.current.grouped) {
         // One UI style: a colourful circle with a white symbol, a colour per kind of setting.
         Box(Modifier.size(36.dp).clip(CircleShape).background(settingsIconColor(title)), contentAlignment = Alignment.Center) {
@@ -221,12 +320,13 @@ internal fun SettingsAccordion(
     initialOpen: Boolean = false, enabled: Boolean = true, splitContent: Boolean = false, content: @Composable ColumnScope.() -> Unit,
 ) {
     val expanded = vm.ui.accordionOpen(page, id, initialOpen)
+    val toggle = settingsClick { vm.ui.setAccordionOpen(page, id, !expanded) }
     Column(Modifier.fillMaxWidth()) {
         SettingsPanel(Modifier.padding(vertical = 1.dp), emphasised = expanded) {
             SettingsHeader {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                    .clickable(enabled = enabled, role = Role.Button) { vm.ui.setAccordionOpen(page, id, !expanded) },
+                    .clickable(enabled = enabled, role = Role.Button, onClick = toggle),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(settingsIcon(title), contentDescription = null, tint = settingsIconTint(title), modifier = Modifier.size(20.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -246,26 +346,3 @@ internal fun SettingsAccordion(
     }
 }
 
-/** Wrapping labels and 48dp targets keep segmented choices usable with large text. */
-@Composable
-internal fun SettingsChoice(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(24.dp), color = colors.surfaceContainer, border = settingsCardBorder()) {
-        Row(Modifier.fillMaxWidth().selectableGroup().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            options.forEachIndexed { index, label ->
-                val active = selected == index
-                Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp),
-                    color = if (active) colors.tertiary else Color.Transparent,
-                    border = if (active) settingsCardBorder(true) else null) {
-                    Box(Modifier.selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(index) })
-                        .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (active) {
-                                if (colors.tertiary.luminance() > 0.179f) Color.Black else Color.White
-                            } else colors.onSurface,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    }
-                }
-            }
-        }
-    }
-}

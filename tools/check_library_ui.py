@@ -58,16 +58,18 @@ def find(label,timeout=20):
         time.sleep(.5)
     raise AssertionError('UI label not found: '+label)
 
-def scroll_to(label, attempts=14, up=False):
+def screen():
+    return tuple(map(int,re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1]))
+
+def scroll_to(label, attempts=14, up=False, side=.75):
+    """Scrolls the page at the right; with side=.1 the list of Settings pages, which stays at the left on a wide screen."""
     for _ in range(attempts):
         try:
             return find(label, timeout=1)
         except AssertionError:
-            # Swipe the content panel, not the fixed navigation rail.
-            size=adb('shell','wm','size').decode()
-            width,height=map(int,re.findall(r'(\d+)x(\d+)',size)[-1])
-            start,end=(.3,.8) if up else (.8,.3)
-            adb('shell','input','swipe',int(width*.75),int(height*start),int(width*.75),int(height*end),350)
+            width,height=screen()
+            start,end=(.3,.75) if up else (.75,.3)
+            adb('shell','input','swipe',int(width*side),int(height*start),int(width*side),int(height*end),350)
     raise AssertionError('Could not scroll to '+label)
 
 def gone(label, wait=3):
@@ -75,32 +77,62 @@ def gone(label, wait=3):
     time.sleep(wait)
     return not any(n.get('content-desc')==label or label in n.get('text','').splitlines() for n in tree().iter('node'))
 
-def open_section(name, probe):
-    """Open a Settings page (or a sub-page: 'Artwork>Thumbnails'), going back to the index first if needed."""
-    try:
-        find(probe, timeout=2)
-        return
-    except AssertionError:
-        pass
-    settings_index()
-    for step in name.split('>'):
-        try:
-            find(step, timeout=1)
-        except AssertionError:
-            scroll_to(step, up=True)
-        click(step)
-    scroll_to(probe)
+def box(node):
+    return tuple(map(int,re.findall(r'\d+',node.attrib['bounds'])))
 
-def click_clear_of_toolbar(label):
-    """Tap a control, first scrolling it out from under the floating toolbar at the bottom of the screen."""
-    width,height=map(int,re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1])
-    for _ in range(4):
-        node=find(label)
-        y1,y2=map(int,re.findall(r'\d+',node.attrib['bounds'])[1::2])
-        if (y1+y2)//2 < height*0.7: break
-        adb('shell','input','swipe',int(width*.5),int(height*.7),int(width*.5),int(height*.4),400)
+def tap(node):
+    x1,y1,x2,y2=box(node)
+    adb('shell','input','tap',(x1+x2)//2,(y1+y2)//2)
+    time.sleep(.6)
+
+SECTIONS=['Phone','Folders','Videos','Files','Settings']
+
+def tab(name):
+    """Open one of the app's sections from the bar, the lowest thing on the screen. On a page scrolled down the bar is a
+    small pill with the open section's name: a tap on the pill brings the whole bar back."""
+    for _ in range(6):
+        named=sorted((n for n in tree().iter('node') if n.get('text') in SECTIONS),key=lambda n:box(n)[1])
+        bar=[n for n in named if box(n)[1]>=box(named[-1])[1]-20]
+        if bar:
+            tap(next((n for n in bar if n.get('text')==name),bar[-1]))
+            if any(n.get('text')==name for n in bar):
+                return
         time.sleep(.6)
-    click(label)
+    raise AssertionError('No section in the bar: '+name)
+
+def page(title):
+    """Open a Settings page from the list: beside it on a wide screen, in its place on a phone."""
+    settings_index()
+    try:
+        scroll_to(title,attempts=3,up=True,side=.1)
+    except AssertionError:
+        scroll_to(title,side=.1)
+    click(title)
+
+THEMES=['Ocean','Pearl','Gallery','Prism','Liquid Glass','Clear Glass','Cinema Glass','Cinema Droplet','Lagoon Glass','Redline','Sugar Pop','Nightwave','Fiesta']
+
+def pick_theme(theme):
+    """The themes stand in one row that scrolls sideways: bring the tile wholly into the row, tap it, and look again
+    whether it was taken. UiAutomator also lists a tile that has been scrolled out of the row."""
+    for _ in range(16):
+        nodes=list(tree().iter('node'))
+        tiles={n.get('content-desc'):n for n in nodes if n.get('content-desc') in THEMES}
+        if not tiles:
+            time.sleep(.5)
+            continue
+        if theme in tiles and 'true' in (tiles[theme].get('checked'),tiles[theme].get('selected')):
+            return
+        _,top,_,bottom=box(next(iter(tiles.values())))
+        left,_,right,_=next(box(n) for n in nodes if n.get('class')=='android.widget.HorizontalScrollView' and box(n)[1]<=top and bottom<=box(n)[3])
+        inside=[t for t in THEMES if t in tiles and left<=box(tiles[t])[0] and box(tiles[t])[2]<=right]
+        if theme in inside:
+            tap(tiles[theme])
+            continue
+        start,end=(.75,.35) if THEMES.index(theme)>THEMES.index(inside[0]) else (.35,.75)
+        y=(top+bottom)//2
+        adb('shell','input','swipe',int(left+(right-left)*start),y,int(left+(right-left)*end),y,400)
+        time.sleep(.6)
+    raise AssertionError('Theme tile not taken: '+theme)
 
 def settings_index():
     # Sub-pages are two levels deep: Back until the index shows.
@@ -124,6 +156,24 @@ def click(label,long=False,last=False):
     else:
         adb('shell','input','tap',x,y)
     time.sleep(.6)
+
+def menu_click(label):
+    """Choose a line in a long-press menu: menus show five lines, the rest behind More… (design phase 2026-12)."""
+    try:
+        find(label, timeout=2)
+    except AssertionError:
+        click('More…')
+    click(label)
+
+def theme_chosen(theme):
+    """The theme tile is the chosen one: its node is checked or selected (a radio-button tile)."""
+    end=time.monotonic()+10
+    while time.monotonic()<end:
+        node=next((n for n in tree().iter('node') if n.get('content-desc')==theme),None)
+        if node is not None and 'true' in (node.get('checked'),node.get('selected')):
+            return
+        time.sleep(.5)
+    raise AssertionError('Theme tile not chosen: '+theme)
 
 def screenshot(name):
     Path('preview/device-'+name+'.png').write_bytes(adb('exec-out','screencap','-p'))
@@ -155,7 +205,7 @@ try:
             x1,y1,x2,y2=map(int,re.findall(r'\d+',got.attrib['bounds']))
             adb('shell','input','tap',(x1+x2)//2,(y1+y2)//2)
             time.sleep(1)
-        elif any('Virtual folders' in n.get('text','').splitlines() for n in nodes):
+        elif any(n.get('text')=='Folders' for n in nodes):
             break
         else:
             time.sleep(1)
@@ -171,7 +221,8 @@ try:
         else:
             adb('shell','input','keyevent','4')  # Back closes the notes like Got it.
         time.sleep(1)
-    find('Virtual folders');find('Original folders')
+    # The app opens on Videos (2026-12-16).
+    find('Search');tab('Folders');find('Virtual folders');find('Original folders')
     click('Virtual folders');find('New virtual folder')
     labels=[n.get('text','') for n in tree().iter('node')]
     assert not any('Choose source folders' in label for label in labels)
@@ -192,35 +243,31 @@ try:
     adb('shell','input','keyevent','4')  # Back from the virtual folder to the list.
     find('Hollywood')
     print('PASS: a virtual folder reads its chosen drive folder and shows the subfolder of the video filed there')
-    click('Settings')
-    find('Connection');scroll_to('Artwork');scroll_to('Scanning and hidden items',up=True)
-    # Diagnostics is the last page; it may sit below the fold on a phone.
-    scroll_to('Backup & diagnostics');scroll_to('Connection',up=True)
+    tab('Settings')
+    # One list of pages in four groups (2026-12-15). On this wide screen it stays at the left, the page opens beside it.
+    find('Connection');find('Network drive');scroll_to('Diagnostics',side=.1);scroll_to('Network drive',up=True,side=.1)
     screenshot('settings-categories')
-    click('Connection');click('Server & account');find('Server address');find('Share name');click('Advanced connection options');find('Domain (optional)');find('Require SMB encryption')
-    settings_index()
+    page('Network drive');find('Server address');find('Share name');scroll_to('Domain (optional)');scroll_to('Require SMB encryption')
     # Playback settings were intentionally removed. Gestures stay enabled in the player.
-    # Every section opens its own page; Artwork has its own list of sub-pages.
-    scroll_to('Artwork');click('Artwork');click('Online matching');find('Match online')
-    settings_index()
-    scroll_to('Look & layout',up=True);click('Look & layout');click('Theme')
-    # Pixallery themes: round swatches (content description = theme name); the heading shows the chosen one.
-    for theme in ['Photo Night','Vivid Night','Calm Dark','Onyx','Onyx Vivid','Luminous Light','Liquid Day']:
-        # The heading may have scrolled off the top while reaching a lower row of swatches.
-        click_clear_of_toolbar(theme);scroll_to('Theme: '+theme,up=True)
-    screenshot('liquid-day-theme')
+    page('Online matching');find('Match online')
+    page('Theme')
+    # The first six, then one of the Cinema looks and one of the Studio ones; content description = theme name, and the
+    # chosen tile is checked.
+    for theme in ['Ocean','Gallery','Prism','Clear Glass','Liquid Glass','Cinema Glass','Sugar Pop','Pearl']:
+        pick_theme(theme);theme_chosen(theme)
+    screenshot('pearl-theme')
     adb('shell','am','force-stop',APP)
     adb('shell','am','start','-n',APP+'/com.deepak.videolibrary.MainActivity')
-    find('Virtual folders')  # Wait for the fresh home frame after restart.
-    click('Settings');settings_index();click('Look & layout');click('Theme');find('Theme: Liquid Day')
+    find('Search')  # Wait for the fresh first page after the restart.
+    tab('Settings');page('Theme');theme_chosen('Pearl')
     print('PASS: theme choices apply live and persist across restart')
-    click('Folders')
+    tab('Folders')
     click('Original folders')
     # Original folders lists only the folders you add: add the fixture's Movies folder first.
     click('Add folders');click('Choose folder Movies');click('Done')
     find('Movies');screenshot('originals')
     # Holding a video opens its menu (the same as folders); Select starts selecting.
-    click('Videos');click(NAME,long=True,last=True);click('Select')
+    tab('Videos');click(NAME,long=True,last=True);menu_click('Select')
     # Holding a video selects it; the header shows one Select all / Unselect all button and Delete.
     find('Delete selected')
     # With every video already ticked the same button reads Unselect all.
@@ -241,7 +288,7 @@ try:
         raise AssertionError('Select all did not produce a nonzero selection count')
     screenshot('selection')
     click('More selection actions');click('Copy')
-    click('Folders');click('Original folders');click('Paste…')
+    tab('Folders');click('Original folders');click('Paste…')
     click('Destination');click('Paste here')
     target=Path('/tmp/videolibrary-fixtures/Destination')/NAME
     for _ in range(60):
@@ -249,7 +296,7 @@ try:
         time.sleep(1)
     assert target.read_bytes()==(Path('/tmp/videolibrary-fixtures/Movies')/NAME).read_bytes()
     print('PASS: Select all in Videos -> shared Copy -> Paste from Original folders')
-    click('Videos');click(NAME,long=True);click('Remove / Hide')
+    tab('Videos');click(NAME,long=True);menu_click('Hide')
     # Videos now lists two copies of NAME (Movies and the one pasted into Destination), and the long press can land on
     # either, so the hidden one must be missing from one of the two folders. Hiding is saved in the background, so
     # each folder gets up to 10 s.
@@ -259,7 +306,7 @@ try:
             if gone(NAME, wait=1):
                 return True
         return False
-    click('Files');click('Movies')
+    tab('Files');click('Movies')
     hidden = hidden_here()
     if not hidden:
         adb('shell','input','keyevent','4')  # Back to the share's top folder.
@@ -267,34 +314,33 @@ try:
         hidden = hidden_here()
     screenshot('hidden-in-explorer')
     assert hidden, 'A hidden video must not be listed in Files'
-    click('Settings');open_section('Library>Hidden items','Unhide files and folders');click('Unhide files and folders');find('Hidden files and folders');click('Unhide all (1)')
+    tab('Settings');page('Hidden items');find('Hidden files and folders');click('Unhide all (1)')
     find('No hidden items.');screenshot('unhide')
-    adb('shell','input','keyevent','4')  # Back from Hidden items to the Library page.
+    adb('shell','input','keyevent','4')  # Back from Hidden items to Settings.
     print('PASS: hidden video is left out of Files and can be restored in Settings')
-    click('Folders');click('Custom folders');click('Add custom folder');click('Create filename collection')
+    tab('Folders');click('Custom folders');click('Add custom folder');click('Create filename collection')
     enter_text('Cruise');click('Create');find('Cruise')
     click('Cruise');click(NAME,long=True);click('Select');click('Select all');find('2 selected');click('Done')
     print('PASS: automatic custom folder matches filenames and supports Select all')
-    click('Folders');click('Custom folders');click('Add custom folder');click('Add drive folders')
+    tab('Folders');click('Custom folders');click('Add custom folder');click('Add drive folders')
     click('Choose folder Movies');click('Done');find('Movies')
     print('PASS: live folders can be added to Custom folders')
     # Put many live, unindexed files before the failed video in the real listing.
     for i in range(80):
         (target.parent/f'A{i:03}.txt').write_text('fixture')
-    click('Settings');open_section('Artwork>Thumbnails','View failed thumbnails')
-    scroll_to('View failed thumbnails');click('View failed thumbnails');scroll_to(NAME);click(NAME);click('Open folder in File Explorer')
+    tab('Settings');page('Artwork');scroll_to('Failed thumbnails');click('Failed thumbnails');find(NAME);click(NAME);click('Open folder in File Explorer')
     find('Target file: '+NAME);screenshot('exact-file-jump')
     labels=[n.get('text','') for n in tree().iter('node')]
     assert 'A000.txt' not in labels, 'Shortcut must scroll beyond the first page'
     print('PASS: failed-thumbnail shortcut scrolls to the exact file and highlights it')
     # The floating toolbar is the only navigation now.
-    click('Folders');find('Custom folders');screenshot('floating-navigation')
+    tab('Folders');find('Custom folders');screenshot('floating-navigation')
     # Publish codec fixtures only now so background refresh cannot change the
     # earlier one-video selection scenario. Exercise generated WMV8 and real WMV9.
     for source,name in [('/tmp/videolibrary-sample.wmv','Sample.wmv'),('/tmp/videolibrary-wmv9.wmv','WMV9.wmv')]:
         shutil.copyfile(source,'/tmp/videolibrary-fixtures/Movies/'+name)
         if name=='Sample.wmv':
-            click('Files');click('Go to Share root');click('Movies')
+            tab('Files');click('Go to Share root');click('Movies')
         else:
             click('Refresh')
         adb('logcat','-c');click(name)
@@ -330,11 +376,11 @@ try:
         adb('shell','wm','density',str(density))
         adb('shell','am','force-stop',APP)
         adb('shell','am','start','-n',APP+'/com.deepak.videolibrary.MainActivity')
-        find('Custom folders')
+        find('Search');tab('Folders');find('Custom folders')
         screenshot('redesign-'+label+'-folders')
-        click('Videos');find('Search')
+        tab('Videos');find('Search')
         screenshot('redesign-'+label+'-videos')
-        click('Settings');settings_index();find('Connection')
+        tab('Settings');settings_index();find('Connection')
         screenshot('redesign-'+label+'-settings')
         print('PASS: native redesign renders at '+label)
     adb('shell','wm','size','2560x1600')

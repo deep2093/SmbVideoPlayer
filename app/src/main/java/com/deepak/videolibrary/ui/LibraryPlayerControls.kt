@@ -1,6 +1,8 @@
 package com.deepak.videolibrary.ui
 
 import android.text.format.DateUtils
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,10 +33,11 @@ import kotlinx.coroutines.launch
 /**
  * Player overlay (redesigned 14 Nov 2026). Soft dark gradients at the top and bottom instead of solid bars.
  *
- * - Top: back, the title, then the things you set once per video (audio and subtitles, picture in picture, options).
- * - Middle: one row for moving through the video: previous, back 10 s, play/pause, forward 10 s, next.
- * - Bottom: elapsed time, a slim seek bar, total (tap it for time left); under it a row of small buttons for the
- *   rest (60 fps, speed, rotate, zoom, queue, lock).
+ * - Top: back, the title, then audio and subtitles and the options (picture in picture is in the options).
+ * - Middle: one row for moving through the video: back 10 s, play/pause, forward 10 s, with previous and next when the
+ *   queue has more than one video.
+ * - Bottom: elapsed time, a slim seek bar, total (tap it for time left); under it one row of small buttons (60 fps,
+ *   speed, zoom, rotate, queue, lock): icons, or a short word for speed and zoom (design phase, owner 2026-12-14).
  *
  * Shared presentation only: ExoPlayer and VLC retain their own playback and lifecycle logic.
  */
@@ -59,7 +62,6 @@ internal fun LibraryPlayerControls(
     onOptions: () -> Unit,
     onAspect: () -> Unit = {},
     onRotate: (() -> Unit)? = null,
-    onPip: (() -> Unit)? = null,
     onQueue: (() -> Unit)? = null,
     smoothOn: Boolean = false,
     onSmooth: (() -> Unit)? = null,
@@ -114,6 +116,15 @@ internal fun LibraryPlayerControls(
     val muted = Color.White.copy(alpha = 0.72f)
     val disabled = Color.White.copy(alpha = 0.35f)
     val accent = MaterialTheme.colorScheme.tertiary
+    val studio = LocalLibraryTheme.current.studio
+    val feedback = rememberStudioHaptics()
+    val glass = playerGlassOn()
+    val playInk = when {
+        !canPlay -> disabled
+        studio == null -> ink
+        glass -> accent
+        else -> studioInk(accent)
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 560.dp
@@ -129,32 +140,40 @@ internal fun LibraryPlayerControls(
 
         // Middle: everything for moving through the video, within reach of either thumb.
         Row(
-            Modifier.align(Alignment.Center),
+            Modifier.align(Alignment.Center).studioEnter(title),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (wide) 26.dp else 10.dp),
         ) {
-            IconButton(enabled = canPrevious, onClick = { onPrevious(); onInteraction() }, modifier = Modifier.size(48.dp)) {
+            val queued = canPrevious || canNext
+            // The painted face never changes the size of the touch target.
+            if (queued) IconButton(enabled = canPrevious, onClick = { feedback?.tick(); onPrevious(); onInteraction() }, modifier = Modifier.size(48.dp).playerGlass(CircleShape, lit = canPrevious)) {
                 Icon(Icons.Filled.SkipPrevious, "Previous video", tint = if (canPrevious) ink else disabled, modifier = Modifier.size(30.dp))
             }
-            IconButton(enabled = duration > 0, onClick = { jump(-10_000L); onInteraction() }, modifier = Modifier.size(56.dp)) {
+            IconButton(enabled = duration > 0, onClick = { feedback?.tick(); jump(-10_000L); onInteraction() }, modifier = Modifier.size(56.dp).playerGlass(CircleShape, lit = duration > 0)) {
                 Icon(Icons.Filled.Replay10, "Rewind 10 seconds", tint = if (duration > 0) ink else disabled, modifier = Modifier.size(36.dp))
             }
             IconButton(
                 enabled = canPlay,
-                onClick = { onTogglePlayback(); onInteraction() },
-                modifier = Modifier.size(76.dp).background(Color(0x73000000), CircleShape),
+                onClick = { feedback?.toggle(!isPlaying); onTogglePlayback(); onInteraction() },
+                // A solid high-contrast play disc when glass is disabled.
+                modifier = Modifier.size(76.dp)
+                    .then(when {
+                        glass -> Modifier.playerGlass(CircleShape, lit = canPlay)
+                        studio != null && canPlay -> Modifier.background(accent, CircleShape)
+                        else -> Modifier.background(Color(0x73000000), CircleShape)
+                    }),
             ) {
                 Icon(
                     if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     if (isPlaying) "Pause" else "Play",
-                    tint = if (canPlay) ink else disabled,
-                    modifier = Modifier.size(46.dp),
+                    tint = playInk,
+                    modifier = Modifier.size(46.dp).studioEnter(isPlaying),
                 )
             }
-            IconButton(enabled = duration > 0, onClick = { jump(10_000L); onInteraction() }, modifier = Modifier.size(56.dp)) {
+            IconButton(enabled = duration > 0, onClick = { feedback?.tick(); jump(10_000L); onInteraction() }, modifier = Modifier.size(56.dp).playerGlass(CircleShape, lit = duration > 0)) {
                 Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = if (duration > 0) ink else disabled, modifier = Modifier.size(36.dp))
             }
-            IconButton(enabled = canNext, onClick = { onNext(); onInteraction() }, modifier = Modifier.size(48.dp)) {
+            if (queued) IconButton(enabled = canNext, onClick = { feedback?.tick(); onNext(); onInteraction() }, modifier = Modifier.size(48.dp).playerGlass(CircleShape, lit = canNext)) {
                 Icon(Icons.Filled.SkipNext, "Next video", tint = if (canNext) ink else disabled, modifier = Modifier.size(30.dp))
             }
         }
@@ -163,9 +182,11 @@ internal fun LibraryPlayerControls(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top: back, title, then audio/subtitles, picture in picture and options.
+            // Top: back, title, then audio/subtitles and options.
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back to library", tint = ink) }
+                // Cinema Glass: round glass on each button's 40dp face (4dp inside its 48dp touch area), where the
+                // button's own clip and ripple are, so taps land as before.
+                IconButton(onClick = { feedback?.tap(); onBack() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.ArrowBack, "Back to library", tint = ink) }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     Text(
                         title,
@@ -176,11 +197,8 @@ internal fun LibraryPlayerControls(
                     )
                     queueLabel?.let { Text(it, color = muted, style = MaterialTheme.typography.labelSmall) }
                 }
-                IconButton(onClick = { onTracks(); onInteraction() }) { Icon(Icons.Filled.Subtitles, "Audio and subtitles", tint = ink) }
-                onPip?.let { callback ->
-                    IconButton(onClick = { callback(); onInteraction() }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = ink) }
-                }
-                IconButton(onClick = { onOptions(); onInteraction() }) { Icon(Icons.Filled.MoreVert, "Playback options", tint = ink) }
+                IconButton(onClick = { feedback?.tap(); onTracks(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.Subtitles, "Audio and subtitles", tint = ink) }
+                IconButton(onClick = { feedback?.tap(); onOptions(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.MoreVert, "Playback options", tint = ink) }
             }
 
             // Bottom: time, slim seek bar, time; then the small buttons.
@@ -196,13 +214,20 @@ internal fun LibraryPlayerControls(
                         value = if (scrubbing) fraction else ((pendingJump ?: position).toDouble() / duration.coerceAtLeast(1)).coerceIn(0.0, 1.0).toFloat(),
                         onValueChange = { scrubbing = true; fraction = it; onInteraction() },
                         onValueChangeFinished = {
-                            if (duration > 0) onSeek((fraction.toDouble() * duration).toLong())
+                            if (duration > 0) {
+                                feedback?.tick()
+                                onSeek((fraction.toDouble() * duration).toLong())
+                            }
                             scrubbing = false
                             onInteraction()
                         },
                         enabled = duration > 0,
                         thumb = {
-                            Box(Modifier.size(if (scrubbing) 24.dp else 16.dp).background(accent, CircleShape))
+                            val target = if (scrubbing) 24.dp else 16.dp
+                            val diameter = if (studio != null && LocalStudioMotion.current) {
+                                animateDpAsState(target, spring(0.66f, 690f), label = "seek thumb").value
+                            } else target
+                            Box(Modifier.size(diameter).background(accent, CircleShape))
                         },
                         track = { state ->
                             // A slim line: played part in the accent colour, the rest translucent white.
@@ -227,32 +252,32 @@ internal fun LibraryPlayerControls(
                         color = ink,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                            .clickable(onClickLabel = "Switch between total time and time left") { showRemaining = !showRemaining; onInteraction() }
+                            .clickable(onClickLabel = "Switch between total time and time left") { showRemaining = !showRemaining; feedback?.toggle(showRemaining); onInteraction() }
                             .padding(vertical = 6.dp),
                     )
                 }
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     onSmooth?.let { callback ->
-                        ControlChip("60 fps", Icons.Filled.Animation, if (smoothOn) "60 fps smoothing is on" else "Turn on 60 fps smoothing", active = smoothOn) { callback(); onInteraction() }
+                        ControlButton(if (smoothOn) "60 fps smoothing is on" else "Turn on 60 fps smoothing", icon = Icons.Filled.Animation, text = "60", active = smoothOn) { callback(); onInteraction() }
                     }
                     if (onSpeed != null && speedLabel != null) {
-                        ControlChip(speedLabel, Icons.Filled.Speed, "Playback speed: $speedLabel") { onSpeed(); onInteraction() }
-                    }
-                    if (onRotate != null) {
-                        ControlChip("Rotate", Icons.Filled.ScreenRotation, "Rotate screen") { onRotate(); onInteraction() }
+                        ControlButton("Playback speed: $speedLabel", text = speedLabel) { onSpeed(); onInteraction() }
                     }
                     if (aspectLabel != null) {
-                        ControlChip(aspectLabel, Icons.Filled.AspectRatio, "Zoom and aspect ratio: $aspectLabel") { onAspect(); onInteraction() }
+                        ControlButton("Zoom and aspect ratio: $aspectLabel", text = aspectLabel) { onAspect(); onInteraction() }
+                    }
+                    if (onRotate != null) {
+                        ControlButton("Rotate screen", icon = Icons.Filled.ScreenRotation) { onRotate(); onInteraction() }
                     }
                     onQueue?.let { callback ->
-                        ControlChip("Queue", Icons.Filled.QueuePlayNext, "Playback queue") { callback(); onInteraction() }
+                        ControlButton("Playback queue", icon = Icons.Filled.QueuePlayNext) { callback(); onInteraction() }
                     }
                     onLock?.let { callback ->
-                        ControlChip("Lock", Icons.Filled.Lock, "Lock the screen against touches") { callback() }
+                        ControlButton("Lock the screen against touches", icon = Icons.Filled.Lock) { callback() }
                     }
                 }
             }
@@ -260,21 +285,27 @@ internal fun LibraryPlayerControls(
     }
 }
 
-/** A small rounded button for the row under the seek bar: white when [active], see-through otherwise. */
+/**
+ * A small button under the seek bar: an icon, a short word for a setting with a value (speed, zoom), or both (60 fps);
+ * no pill, a white disc only when [active]. 44 dp, so it stays easy to tap.
+ */
 @Composable
-private fun ControlChip(label: String, icon: ImageVector, description: String, active: Boolean = false, onClick: () -> Unit) {
-    val tint = if (active) Color.Black else Color.White
-    Row(
-        Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(50))
-            .background(if (active) Color.White else Color.White.copy(alpha = 0.14f))
-            .clickable(role = Role.Button, onClick = onClick)
+private fun ControlButton(description: String, icon: ImageVector? = null, text: String? = null, active: Boolean = false, onClick: () -> Unit) {
+    val theme = LocalLibraryTheme.current
+    val fill = theme.playbackAccent
+    val tint = if (active) studioInk(fill) else Color.White
+    Box(
+        Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(50))
+            .then(if (active) Modifier.background(fill) else Modifier.playerGlass(RoundedCornerShape(50)))
+            .clickable(role = Role.Button, onClick = hapticClick(onClick))
             .semantics { contentDescription = description }
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-        Text(label, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Row(Modifier.studioEnter(active), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (text != null) 18.dp else 22.dp))
+            if (text != null) Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
     }
 }
 

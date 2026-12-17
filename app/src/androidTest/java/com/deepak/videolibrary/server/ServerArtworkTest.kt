@@ -60,6 +60,7 @@ class ServerArtworkTest {
 
     @After fun close() {
         ServerArtwork.testActive = null
+        ServerArtwork.testDetached = false
         CustomThumbs.dropIndexForTest()
         db.close()
         artDb.close()
@@ -182,6 +183,17 @@ class ServerArtworkTest {
         assertNull(repo.imageFile("srv:../outside.jpg"))
     }
 
+    /** The review plays a video from the folder a server row is about: the row's owner leads back to the app's folders. */
+    @Test fun anOwnerLeadsBackToItsAppFolders() = test {
+        db.serverDao().putFolder(ServerFolderEntity("fld_1", "Films/Set"))
+        db.serverArtDao().putName(ServerNameEntity("virtual:Sample group", "nam_1", "virtual"))
+        db.serverArtDao().putName(ServerNameEntity("vset:set1:Sample group", "nam_1", "virtual"))
+        art.reload()
+        assertEquals(listOf("original:Films/Set"), art.appKeysOf(ServerOwner("folder", "fld_1")))
+        assertEquals(setOf("virtual:Sample group", "vset:set1:Sample group"), art.appKeysOf(ServerOwner("name", "nam_1")).toSet())
+        assertEquals(emptyList<String>(), art.appKeysOf(ServerOwner("folder", "fld_9")))
+    }
+
     @Test fun aModeWithoutPictureIsTheFolderCoverMode() = test {
         db.serverDao().putFolder(ServerFolderEntity("fld_1", "Films/Set"))
         feed(ArtworkEntry("folder", "fld_1", mode = "collage", coverUpdatedAt = 1, changeSeq = 2))
@@ -208,6 +220,19 @@ class ServerArtworkTest {
 
     @Test fun notAttachedNeverAsks() = test {
         ServerArtwork.testActive = null
+        // A device whose own library is attached must not answer for this one (it did on the owner's phone).
+        val device = com.deepak.videolibrary.ServiceLocator.get(target)
+        val startedHere = device.server == null
+        if (startedHere) device.startServer()
+        try {
+            ServerArtwork.testDetached = true
+            notAttached()
+        } finally {
+            if (startedHere) device.stopServer()
+        }
+    }
+
+    private suspend fun notAttached() {
         val videoId = video("itm_1")
         val own = CustomThumbs.save(files, videoId, bitmap())
         feed(ArtworkEntry("item", "itm_1", thumb = picture(2), changeSeq = 2))

@@ -4,6 +4,8 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -85,21 +87,22 @@ fun VpnStatusBanner(modifier: Modifier = Modifier) {
         last.error = problem && current is VpnState.Error
     }
 
+    val studio = LocalLibraryTheme.current.studio != null
+    val animate = !studio || LocalStudioMotion.current
     AnimatedVisibility(
         visible = message != null,
         modifier = modifier,
-        enter = expandVertically(tween(220)) + fadeIn(tween(220)),
-        exit = shrinkVertically(tween(180)) + fadeOut(tween(150)),
+        enter = if (animate) expandVertically(tween(220)) + fadeIn(tween(220)) else EnterTransition.None,
+        exit = if (animate) shrinkVertically(tween(180)) + fadeOut(tween(150)) else ExitTransition.None,
     ) {
         val colors = MaterialTheme.colorScheme
         val shape = RoundedCornerShape(16.dp)
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
             Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(colors.surface)
-                    .themedOutline(shape),
+                Modifier.fillMaxWidth().then(
+                    if (studio) Modifier.studioPanel(2)
+                    else Modifier.clip(shape).background(colors.surface).themedOutline(shape),
+                ),
             ) {
                 Row(
                     Modifier.padding(start = 16.dp, end = 4.dp).heightIn(min = 44.dp),
@@ -114,12 +117,12 @@ fun VpnStatusBanner(modifier: Modifier = Modifier) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (!last.busy) {
-                        TextButton(onClick = {
+                        TextButton(onClick = settingsClick {
                             vpn.cancelPendingDisconnect()
                             val intent = vpn.consentIntent()
                             if (intent != null) consent.launch(intent) else scope.launch { vpn.connect() }
                         }) { Text("Retry") }
-                        IconButton(onClick = { dismissedFor = state }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = settingsClick { dismissedFor = state }, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Filled.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
                         }
                     }

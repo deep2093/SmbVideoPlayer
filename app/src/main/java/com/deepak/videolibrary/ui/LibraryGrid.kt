@@ -13,7 +13,9 @@ internal fun isLandscape(): Boolean {
 /** Columns for folder pages ([folders]) or video pages, from Settings > App layout for the current orientation. */
 @Composable
 internal fun libraryColumns(vm: LibraryViewModel, folders: Boolean): Int =
-    libraryColumns(vm.gridPreset(folders, isLandscape()), floatingPadding(vm))
+    // Always true, as floatingPadding was here until it came to depend on where the tab bar is: this is about the
+    // sidebar's width, not the room under a list, and the columns stay as they were.
+    libraryColumns(vm.gridPreset(folders, isLandscape()), floating = true)
 
 /** Keep the saved density as a ceiling; a phone never gets five unreadable thumbnails. */
 @Composable

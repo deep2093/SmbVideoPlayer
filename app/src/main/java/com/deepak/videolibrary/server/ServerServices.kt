@@ -80,6 +80,14 @@ class ServerServices(
     private val background = CoroutineScope(job + Dispatchers.IO)
 
     val session = DeviceSession(OkHttpClient(), deviceKey(libraryId), attachment.profiles, secrets(libraryId, filesDir), Clock.systemUTC())
+    /** The admin unlock, one for every screen that needs it (Build 2). */
+    val gate = AdminGate({ password -> session.admin.unlock(password) })
+
+    /** The admin password on this phone, for an owner who ticked "Use fingerprint or PIN next time" (Build 2). */
+    val savedPassword = SavedAdminPassword(
+        KeystoreUnlockKeys(app, libraryId),
+        FileByteStore(File(filesDir, "server-admin/$libraryId.bin")),
+    )
     val library = LibraryApi(session)
     val userData = UserDataApi(session)
     val streams = ItemStreams(session)
@@ -135,6 +143,21 @@ class ServerServices(
         },
         fetch = ::download,
         onChanged = ::artworkChanged,
+    )
+
+    /** The Videos banner's large pictures, fetched when the banner shows them (server 0.5.3, D-114). */
+    val largePictures = ServerLargePictures(
+        File(filesDir, "server-art/large"),
+        urlFor = { want ->
+            address()?.takeUnless { closing }
+                ?.let { via -> artworkApi.pictureUrl(want.ownerKind, want.ownerId, want.slot, want.version, via) }
+                ?.let(::largeUrl)
+        },
+        fetch = ::download,
+        widthOf = { file ->
+            android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                .also { android.graphics.BitmapFactory.decodeFile(file.path, it) }.outWidth
+        },
     )
 
     /** Writes [url]'s picture to [into], at most [PICTURE_BYTES]; false for a refusal or a picture too large. */
@@ -263,12 +286,10 @@ class ServerServices(
 
     /** The server's shared artwork settings and which keys it holds, kept for Settings (Phase 3B); a refusal keeps the last. */
     /** Reads the server's artwork settings again (after a key changed on the admin page). */
-    suspend fun refreshServerSettings() = saveServerSettings()
+    suspend fun refreshServerSettings(): ApiResult<ArtworkSettingsReply> = saveServerSettings()
 
-    private suspend fun saveServerSettings() {
-        val reply = admin.settings()
-        if (reply is ApiResult.Ok) keepServerSettings(reply.value)
-    }
+    private suspend fun saveServerSettings(): ApiResult<ArtworkSettingsReply> =
+        admin.settings().also { if (it is ApiResult.Ok) keepServerSettings(it.value) }
 
     /** Keeps the server's settings reply (read or just saved) and tells the settings screens. */
     fun keepServerSettings(reply: ArtworkSettingsReply) {
@@ -322,6 +343,7 @@ class ServerServices(
 
     fun close() {
         closing = true
+        gate.close()
         hub.onBackground()
         background.cancel()
     }

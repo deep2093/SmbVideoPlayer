@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.*
@@ -45,9 +44,10 @@ class SkyWingVisualTest {
             override fun <T : ViewModel> create(modelClass: Class<T>): T = LibraryViewModel(app, services) as T
         })[LibraryViewModel::class.java]
         val prefs = app.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE)
-        val prior = prefs.getString("theme", DEFAULT_THEME)
+        val prior = prefs.getString("theme", DEFAULT_FAMILY)
+        val priorMode = prefs.getString("theme_mode", null)
         val priorReduction = prefs.getBoolean("reduce_transparency", false)
-        val theme = mutableStateOf(DEFAULT_THEME)
+        val theme = mutableStateOf(DEFAULT_FAMILY)
         val player = mutableStateOf(false)
         val showing = mutableStateOf(true)
         val output = File(app.getExternalFilesDir(null), "skywing-visual").apply { mkdirs() }
@@ -74,6 +74,8 @@ class SkyWingVisualTest {
             val set = vm.createVirtualSet("Demo library")!!
             vm.setVirtualSetMembers(set, listOf("Demo"), emptyList())
             vm.openVirtualSetId = set
+            // The release notes would sit on top of every screen.
+            com.deepak.videolibrary.ui.WhatsNew.markSeen(app)
             rule.setContent {
                 if (showing.value) key(theme.value, player.value) {
                     VideoLibraryTheme {
@@ -81,45 +83,83 @@ class SkyWingVisualTest {
                             LibraryPlayerControls(title = "SkyWing controls preview", position = 85_000, duration = 360_000,
                                 isPlaying = true, canNext = true, queueLabel = "1 / 12", aspectLabel = "Fit",
                                 onBack = {}, onTogglePlayback = {}, onSeek = {}, onTracks = {}, onOptions = {},
-                                onRotate = {}, onPip = {}, onQueue = {})
+                                onRotate = {}, onQueue = {})
                         } else AppRoot(vm)
                     }
                 }
             }
+            fun back() {
+                InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                rule.waitForIdle()
+            }
             fun capture(name: String) {
                 rule.waitForIdle()
-                rule.onRoot().captureToImage().asAndroidBitmap().let { bitmap ->
+                Thread.sleep(700) // let the screen finish drawing (and the status bar change colour)
+                // The whole screen as the phone shows it (open menus and windows too); the node copy fails on
+                // software-drawn emulators.
+                InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { bitmap ->
                     File(output, "$device-${theme.value}-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            libraryThemes.forEach { palette ->
+            // Every theme once, by day and by night in turn: both looks of all of them take longer than GitHub's check may.
+            themeFamilies.mapIndexed { i, family -> if (i % 2 == 0) family.day else family.night }.forEach { palette ->
                 rule.runOnIdle {
-                    prefs.edit().putString("theme", palette.id).putBoolean("reduce_transparency", false).commit()
+                    val family = themeFamilies.first { palette == it.day || palette == it.night }
+                    prefs.edit().putString("theme", family.key).putString("theme_mode", if (palette.light) "DAY" else "NIGHT")
+                        .putBoolean("reduce_transparency", false).commit()
                     theme.value = palette.id
                     player.value = false
                 }
                 rule.waitForIdle()
-                capture("folders")
-                listOf("Videos", "Files", "Settings").forEach { label ->
+                // Settings begins at the top of its list again, not where the theme before left it.
+                rule.runOnIdle { vm.ui.settingsScroll = 0 }
+                listOf("Folders", "Videos", "Files", "Settings").forEach { label ->
                     rule.onAllNodesWithText(label).onLast().performClick()
                     capture(label.lowercase())
+                    if (label == "Videos") {
+                        // The long-press menu, its More… page, and the top bar's ⋮ menu (design phase checks).
+                        rule.onAllNodesWithText("Mountain - 1.mp4").onFirst().performTouchInput { longClick() }
+                        capture("videos-menu")
+                        rule.onNodeWithText("More…").performClick()
+                        capture("videos-menu-more")
+                        back()
+                        rule.onNodeWithContentDescription("More options").performClick()
+                        capture("videos-overflow")
+                        back()
+                        // Scrolled down: the bottom bar shrinks to the page you're on; a tap on it brings it back.
+                        rule.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }
+                        capture("videos-shrunk")
+                        rule.onAllNodesWithText("Videos").onLast().performClick()
+                        rule.waitForIdle()
+                    }
                 }
-                rule.onNodeWithText("Connection").performClick()
-                rule.onNodeWithText("Server & account").performClick()
+                capture("settings-list")
+                // On a phone a page takes the list's place; on a tablet it opens beside it, with nothing to go back to.
+                fun backToTheList() {
+                    if (device == "phone") rule.onNodeWithContentDescription("Back to Settings").performClick()
+                    // Its last row in sight: the rows further up are clear of the bar that floats over the list's foot.
+                    rule.onNodeWithText("What's new").performScrollTo()
+                }
+                rule.onNodeWithText("Network drive").performClick()
                 rule.onNodeWithText("Other addresses (optional)").assertExists()
                 capture("settings-connection")
-                rule.onNodeWithContentDescription("Back to Settings").performClick()
-                rule.onNodeWithContentDescription("Back to Settings").performClick()
-                rule.onNodeWithText("Look & layout").performClick()
+                backToTheList()
+                rule.onNodeWithText("Layout").performClick()
+                rule.onNodeWithText("Show folders as a list").assertExists()
                 capture("settings-appearance")
-                rule.onNodeWithContentDescription("Back to Settings").performClick()
+                backToTheList()
+                // The Theme page: the day-and-night tiles, Day/Night, Glass effect and Clear/Tinted.
+                rule.onNodeWithText("Theme").performClick()
+                rule.onNodeWithText("Haptic feedback").assertExists()
+                capture("settings-theme")
+                backToTheList()
                 rule.runOnIdle { player.value = true }
                 capture("player-chrome-preview")
             }
         } finally {
             rule.runOnIdle { showing.value = false }
             rule.waitForIdle()
-            prefs.edit().putString("theme", prior).putBoolean("reduce_transparency", priorReduction).commit()
+            prefs.edit().putString("theme", prior).putString("theme_mode", priorMode).putBoolean("reduce_transparency", priorReduction).commit()
             owner.viewModelStore.clear()
             services.db.close()
         }

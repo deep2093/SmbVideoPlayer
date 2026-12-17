@@ -4,6 +4,7 @@ import com.deepak.videolibrary.artwork.ArtworkPreferences
 import com.deepak.videolibrary.artwork.ArtworkSettings
 import com.deepak.videolibrary.metadata.SceneMetadataPreferences
 import com.deepak.videolibrary.metadata.SceneMetadataSettings
+import com.skywing.api.ArtworkSettingsReply
 import com.skywing.client.connect.ApiResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +25,6 @@ class AttachedSettings(
     private val art: ArtworkPreferences,
     private val scenes: SceneMetadataPreferences,
     val shared: SharedSettings,
-    private val unlock: suspend (CharArray) -> ApiResult<*>,
     private val scope: CoroutineScope,
     private val onChanged: () -> Unit,
 ) {
@@ -66,24 +66,24 @@ class AttachedSettings(
         _notice.value = null
     }
 
-    /** The admin password for the waiting change; null when it was sent, else the text to show. */
-    suspend fun unlockAndSend(password: CharArray): String? {
-        val result = try {
-            unlock(password)
-        } finally {
-            password.fill('\u0000')
-        }
-        if (result !is ApiResult.Ok) return adminProblem(result) ?: NEEDS_SERVER
-        shared.unlocked()
+    /** Shows [text] as a notice: what came of asking for the unlock. */
+    fun say(text: String) {
+        _notice.value = text
+    }
+
+    /** One screen at a time asks for the unlock a change waits for: the Artwork page holds the prompts twice. */
+    val asking = Mutex()
+
+    /** The admin unlock is open, however it was opened: the change that waited for it goes now. */
+    fun sendWaiting() {
         _passwordNeeded.value = false
-        val change = waiting ?: return null
+        val change = waiting ?: return
         waiting = null
         wanted.set(change)
         send()
-        return null
     }
 
-    /** The password was not given: the change is dropped and the server's row shows again. */
+    /** The unlock was not given: the change is dropped and the server's row shows again. */
     fun cancelPassword() {
         waiting = null
         _passwordNeeded.value = false
@@ -93,6 +93,34 @@ class AttachedSettings(
     /** "Use this device's artwork settings" (the admin page). */
     suspend fun copyDevice(): SettingsWrite =
         shared.copyDevice(art.deviceSettings.value, scenes.deviceSettings.value).also { if (it == SettingsWrite.Saved) refresh() }
+
+    /** What the guided artwork setup starts from (Build 2); null while the server's row is not known. */
+    fun setupStart(): SetupStart? = shared.setupStart(art.deviceSettings.value, scenes.deviceSettings.value)
+
+    /**
+     * The guided setup's [change], both halves in one send. The server's row is read again first ([reread]), and the
+     * change is made to that: another device may have changed what the steps do not show (final review 2). Nothing goes
+     * when the server has it already; what is this device's own stays here, once it is saved. The setup asks for the
+     * unlock itself on [SettingsWrite.NeedsPassword].
+     */
+    suspend fun applySetup(
+        reread: suspend () -> ApiResult<ArtworkSettingsReply>,
+        change: (SetupStart) -> Pair<ArtworkSettings, SceneMetadataSettings>,
+    ): SettingsWrite = sending.withLock {
+        val row = reread()
+        if (row !is ApiResult.Ok) {
+            return@withLock SettingsWrite.Failed(if (row == ApiResult.Unreachable) NEEDS_SERVER else adminProblem(row) ?: NEEDS_SERVER)
+        }
+        val start = setupStart() ?: return@withLock SettingsWrite.Failed(NEEDS_SERVER)
+        val (nextArt, nextScenes) = change(start)
+        val result = if (shared.alreadyHas(nextArt, nextScenes)) SettingsWrite.Saved else shared.write(nextArt, nextScenes)
+        if (result == SettingsWrite.Saved) {
+            art.updateDevice { own -> deviceOnly(own, nextArt) }
+            scenes.updateDevice { own -> deviceOnly(own, nextScenes) }
+            refresh()
+        }
+        result
+    }
 
     private fun requestArt(next: ArtworkSettings) {
         art.updateDevice { own -> deviceOnly(own, next) }

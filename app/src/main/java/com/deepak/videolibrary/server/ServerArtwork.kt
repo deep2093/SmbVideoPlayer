@@ -109,6 +109,9 @@ class ServerArtwork(
     /** The server owner of a folder key, or of [videoId] when given. */
     fun ownerOf(appKey: String, videoId: Long?): ServerOwner? = if (videoId != null) itemOf(videoId) else ownerOfKey(appKey)
 
+    /** The app's folders a server folder or name stands for: the review plays a video from them. */
+    fun appKeysOf(owner: ServerOwner): List<String> = snapshot.let { appKeysOf(owner, it.folderOfPath, it.nameOfKey) }
+
     /**
      * The app's stored-artwork row for [key] as the server answers it (D-106), or [local] (the app's own row) when the
      * app's stores answer: a hand cover first, else an automatic portrait. Pictures are named `srv:<file>`, which
@@ -212,7 +215,13 @@ class ServerArtwork(
         /** Set by tests only: the instance the read functions use in place of the attached library's. */
         @Volatile var testActive: ServerArtwork? = null
 
+        /**
+         * Set by tests only: no library counts as attached, whatever the device's own library is. A test that checks
+         * the app's own stores must not be answered by the server a real device happens to be attached to.
+         */
+        @Volatile var testDetached: Boolean = false
+
         /** The attached library's server artwork, or null when the library is not attached (never builds services). */
-        fun active(): ServerArtwork? = testActive ?: ServiceLocator.peek()?.server?.artwork
+        fun active(): ServerArtwork? = if (testDetached) null else testActive ?: ServiceLocator.peek()?.server?.artwork
     }
 }

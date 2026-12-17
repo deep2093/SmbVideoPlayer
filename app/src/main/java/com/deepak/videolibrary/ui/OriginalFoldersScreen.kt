@@ -122,14 +122,15 @@ fun OriginalFoldersScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<Video
             placeholder = stringResource(R.string.ui_search_folder_and_video_names_b2eeabc),
         ) {
             if (!inside) IconAction(Icons.Filled.CreateNewFolder, "Add folders", primary = true, onClick = { adding = true })
-            IconAction(Icons.Filled.PlayArrow, stringResource(R.string.ui_play_all_ebb2ffd), primary = true, enabled = count > 0 || listing.totalCount > 0, onClick = { vm.playLibrary("originals", onPlay = onPlay) })
+            // One main action: Add folders on the list, Play all inside a folder.
+            IconAction(Icons.Filled.PlayArrow, stringResource(R.string.ui_play_all_ebb2ffd), primary = inside, enabled = count > 0 || listing.totalCount > 0, onClick = { vm.playLibrary("originals", onPlay = onPlay) })
             CardShapeButton(vm, Pages.original(path))
             RefreshLibraryAction(vm)
         }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = PAGE_MARGIN).then(if (inside) Modifier.nestedScroll(header.connection) else Modifier)) {
         if (inside) {
-            CollapsingHeader(header, resetKey = path) { bar() }
+            CollapsingHeader(header, resetKey = path, inside = true) { bar() }
         } else {
             HubTopBar(bar)
         }
@@ -158,7 +159,7 @@ fun OriginalFoldersScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<Video
             }
         } else if(!ready || videos.itemCount != listing.videoCount || videos.loadState.refresh is androidx.paging.LoadState.Loading) {
             Box(Modifier.fillMaxSize(), contentAlignment=Alignment.Center) { CircularProgressIndicator() }
-        } else LibraryPullRefresh(vm, Modifier.fillMaxSize()) { LazyVerticalGrid(
+        } else Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(if (vm.folderListMode)1 else libraryColumns(vm, folders = true)),
             horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
@@ -178,7 +179,7 @@ fun OriginalFoldersScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<Video
                             Button(onClick = { adding = true }) { Text("Add folders") }
                         }
                     } else Text(
-                        if (query.isBlank())"No visible indexed videos here. Pull down to refresh the library, or check Hidden items in Settings." else "No matching visible folders or videos.",
+                        if (query.isBlank())"No visible indexed videos here. Tap Refresh in ⋮ to scan the drive, or check Hidden items in Settings." else "No matching visible folders or videos.",
                     )
                 }
             }
@@ -201,8 +202,7 @@ fun OriginalFoldersScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<Video
                         vm.playLibrary("originals", video, onPlay)
                     }, vm = vm, listMode = vm.folderListMode, selectionScope = "originals", aspect = aspect)
                 } else {
-                    if(vm.folderListMode) Box(Modifier.fillMaxWidth().height(68.dp))
-                    else Column { Box(Modifier.fillMaxWidth().aspectRatio(aspect)); Text("", maxLines=1, style=CardTitleStyle()); Text("",style=CardDetailStyle()) }
+                    VideoCardPlaceholder(vm.folderListMode, aspect)
                 }
             }
             // The totals sit at the end of the list.
@@ -248,6 +248,10 @@ private fun OriginalFolderCard(vm: LibraryViewModel, folder: DirectorySummary, a
     val title = vm.originalDisplayName(folder.path)
     Box {
         FolderTile(
+            sleeveKey = key,
+            sideCovers = {
+                vm.folderSleeves("original:${folder.path}", com.deepak.videolibrary.data.LibraryScope(vm.namespace.value, directory = folder.path, subtree = true))
+            },
             title = title,
             detail = "${folder.count} items",
             cover = cover,
@@ -276,4 +280,11 @@ private fun OriginalFolderCard(vm: LibraryViewModel, folder: DirectorySummary, a
             vm.renameOriginalDisplay(folder.path, it)
         }
     }
+}
+
+/** The space of a video card not loaded yet, so the grid keeps its shape while a far jump loads. */
+@Composable
+internal fun VideoCardPlaceholder(listMode: Boolean, aspect: Float) {
+    if (listMode) Box(Modifier.fillMaxWidth().height(68.dp))
+    else Column { Box(Modifier.fillMaxWidth().aspectRatio(aspect)); Text("", maxLines = 1, style = CardTitleStyle()); Text("", style = CardDetailStyle()) }
 }

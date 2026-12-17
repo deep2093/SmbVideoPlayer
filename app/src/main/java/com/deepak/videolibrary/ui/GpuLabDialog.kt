@@ -34,9 +34,13 @@ internal fun GpuLabDialog(onDismiss: () -> Unit) {
     var status by remember { mutableStateOf("") }
     var outcomes by remember { mutableStateOf<List<GpuLabRunner.Outcome>>(emptyList()) }
     var saved by remember { mutableStateOf<Uri?>(null) }
+    // Cinema Glass: the same dark glass panel as the player's menus; every other theme keeps Material's own. It is only
+    // opened from the player's Advanced settings, so its words already have the player's light colours.
     AlertDialog(
         onDismissRequest = { if (!running) onDismiss() },
-        title = { Text("GPU lab") },
+        modifier = Modifier.playerDialogRim(),
+        containerColor = playerDialogColor(),
+        title = { SettingsDialogTitle("GPU lab") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
@@ -63,7 +67,7 @@ internal fun GpuLabDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             if (!running && outcomes.isEmpty()) {
-                TextButton(onClick = {
+                TextButton(onClick = settingsClick {
                     running = true
                     scope.launch {
                         val result = GpuLabRunner.run(context) { status = it }
@@ -74,7 +78,7 @@ internal fun GpuLabDialog(onDismiss: () -> Unit) {
                     }
                 }) { Text("Start") }
             } else if (!running && saved != null) {
-                TextButton(onClick = {
+                TextButton(onClick = settingsClick {
                     val share = Intent(Intent.ACTION_SEND)
                         .setType("text/plain")
                         .putExtra(Intent.EXTRA_STREAM, saved)
@@ -84,7 +88,7 @@ internal fun GpuLabDialog(onDismiss: () -> Unit) {
             }
         },
         dismissButton = {
-            TextButton(enabled = !running, onClick = onDismiss) { Text("Close") }
+            TextButton(enabled = !running, onClick = settingsClick(onDismiss)) { Text("Close") }
         },
     )
 }

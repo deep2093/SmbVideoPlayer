@@ -19,16 +19,18 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-14-server-artwork"
+    const val RELEASE = "2026-12-17-artwork-setup"
 
     val notes: List<Pair<String, String>> = listOf(
+        "Set up artwork, step by step" to "Four short steps on the SkyWing Server page: permission to look online, the two keys, which service comes first, and where pictures go.",
+        "Fingerprint or PIN for admin steps" to "Type the server's admin password once and tick \"Use fingerprint or PIN next time\". After that the phone asks for your fingerprint or PIN instead. It is off until you tick it, and you can forget the saved password at any time.",
         "Covers from SkyWing Server" to "While this library uses SkyWing Server, thumbnails, covers, posters and portraits come from the server, so every device shows the same ones. They are kept on this device, so they show when the server is away too.",
         "Your choices go everywhere" to "A cover, a moving cover or a frame you choose is sent to the server, and your other devices show it after their next sync. Choices made while the server is away are sent later.",
         "Your old covers come along" to "The first time, the covers and matches you chose on this device are copied to the server, once. A note tells you when it is done.",
         "One review list" to "Scene matches, portraits and movie posters that need you are the same on every device. Change cover searches through the server, with its keys.",
         "Stills while you drag" to "On films the server has stills for, a small picture shows above the seek bar while you drag it.",
         "Artwork on the admin page" to "The server's artwork settings, provider keys, jobs and \"Use this device's artwork settings\" are on the SkyWing Server page. Folders can be marked as organized, so their covers stay as they are.",
-        "SkyWing Server" to "Attach this library to your SkyWing Server in Settings > Connection > SkyWing Server. The server scans the drive, and this device fills its library from the server.",
+        "SkyWing Server" to "Attach this library to your SkyWing Server in Settings > SkyWing Server. The server scans the drive, and this device fills its library from the server.",
         "Play from the server, at home and away" to "Videos play from the server, also away from home. If the server goes away during a film, it carries on over the drive from the same moment. A note tells you once when a large video may pause away from home.",
         "Hides follow you" to "Hiding and unhiding are sent to the server, so your other devices see them too. Taps made while the server is away are sent later.",
         "Downloads from the server" to "Downloads come from the server when it is there, and carry on where they stopped.",
@@ -50,7 +52,7 @@ internal object WhatsNew {
 internal fun WhatsNewDialog(onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("What's new") },
+        title = { SettingsDialogTitle("What's new") },
         text = {
             Column(
                 Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
@@ -64,6 +66,6 @@ internal fun WhatsNewDialog(onClose: () -> Unit) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("Got it") } },
+        confirmButton = { TextButton(onClick = settingsClick(onClose)) { Text("Got it") } },
     )
 }

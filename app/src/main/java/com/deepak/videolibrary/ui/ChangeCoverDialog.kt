@@ -28,9 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -47,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
@@ -58,6 +57,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -106,6 +106,7 @@ internal fun nameChoices(label: String): List<String> {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPickFrame: (() -> Unit)?, onDismiss: () -> Unit) {
+    val touch = rememberStudioHaptics()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by vm.artworkSettings.collectAsStateWithLifecycle()
@@ -146,12 +147,16 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
     val choices = remember(target.label) { nameChoices(target.label) }
     // Choosing videos of this folder: for the photo collage ("photos") or for the folder collage ("collage").
     var choosingFrom by remember { mutableStateOf<String?>(null) }
+    fun coverApplied() {
+        touch?.confirm()
+        onDismiss()
+    }
     fun makeMoving() {
         busy = true
         error = null
         scope.launch {
             try {
-                if (vm.makeMovingCover(target.key, target.video)) onDismiss() else error = "No frames could be read from the video. Try again when the server is reachable."
+                if (vm.makeMovingCover(target.key, target.video)) coverApplied() else error = "No frames could be read from the video. Try again when the server is reachable."
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -191,7 +196,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                     val bytes = vm.pictureBytesFromWeb(url)
                     if (com.deepak.videolibrary.artwork.online.ArtworkHttp.isGif(bytes) && !collecting) {
                         vm.applyAnimatedCover(target.key, bytes)
-                        onDismiss()
+                        coverApplied()
                         return@launch
                     }
                     val still = withContext(Dispatchers.Default) { com.deepak.videolibrary.artwork.online.ArtworkHttp.decode(bytes, 1280) }
@@ -230,7 +235,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
             if (gif != null && !collecting) {
                 try {
                     vm.applyAnimatedCover(target.key, gif)
-                    onDismiss()
+                    coverApplied()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -286,7 +291,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                         collage.addAll(pictures.take(com.deepak.videolibrary.artwork.PhotoCollage.MAX_PHOTOS - collage.size))
                         if (pictures.size < videos.size) error = "Some videos have no thumbnail yet."
                     } else {
-                        if (vm.applyChosenCollage(target.key, videos)) onDismiss() else error = "Those videos have no thumbnails yet. Generate thumbnails first."
+                        if (vm.applyChosenCollage(target.key, videos)) coverApplied() else error = "Those videos have no thumbnails yet. Make them first in Settings > Artwork."
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -300,9 +305,9 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
     }
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = if (LocalLibraryTheme.current.studio != null) MaterialTheme.shapes.large else RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.padding(16.dp).widthIn(max = 720.dp).fillMaxWidth(),
+            modifier = Modifier.padding(16.dp).widthIn(max = 720.dp).fillMaxWidth().studioEnter(target.key),
         ) {
             // The Google tab holds a web page that scrolls by itself, so the dialog does not scroll around it.
             val scrollable = pending != null || tab != CoverTab.GOOGLE
@@ -333,7 +338,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                         focusX = fx,
                                         zoom = zoom,
                                     )
-                                    onDismiss()
+                                    coverApplied()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
@@ -347,7 +352,7 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                 } else {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         tabs.forEach { t ->
-                            FilterChip(selected = tab == t, onClick = { tab = t; error = null; collecting = false }, label = { Text(t.label) })
+                            SkyChip(t.label, selected = tab == t) { tab = t; error = null; collecting = false }
                         }
                     }
                     if (collecting && (tab == CoverTab.INTERNET || tab == CoverTab.TPDB || tab == CoverTab.GOOGLE)) {
@@ -382,70 +387,48 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                         )
                         CoverTab.AUTO -> {
                             if (target.isFolder) {
-                                Text("Use the frame of the first video in this folder.", style = MaterialTheme.typography.bodyMedium)
-                                Button(onClick = { vm.setCoverMode(target.key, ArtworkMode.FIRST_FRAME); onDismiss() }) { Text("Use first video frame") }
+                                Button(onClick = { vm.setCoverMode(target.key, ArtworkMode.FIRST_FRAME); coverApplied() }) { Text("Use first video frame") }
                             } else {
-                                Text("Pick any moment of this video, or go back to the automatic frame.", style = MaterialTheme.typography.bodyMedium)
                                 if (onPickFrame != null) {
-                                    Button(onClick = { onDismiss(); onPickFrame() }) { Text("Choose a frame…") }
+                                    Button(onClick = { touch?.tap(); onDismiss(); onPickFrame() }) { Text("Choose a frame…") }
                                 }
-                                OutlinedButton(onClick = { vm.setCoverMode(target.key, ArtworkMode.FRAME); onDismiss() }) { Text("Use the automatic frame") }
+                                OutlinedButton(onClick = { vm.setCoverMode(target.key, ArtworkMode.FRAME); coverApplied() }) { Text("Use the automatic frame") }
                             }
-                            Text(
-                                if (target.isFolder) "Or a moving cover: short clips from the first video, played in turn." else "Or a moving cover: short clips from this video, played in turn.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                             OutlinedButton(onClick = ::makeMoving, enabled = !busy) { Text(if (busy) "Making…" else "Make a moving cover") }
                         }
                         CoverTab.SCENE -> {
-                            Text("Search for a scene by file name or title, or pick from earlier suggestions and confirmed matches. A picture you choose here becomes your manual cover and won't be replaced by automatic matching.",
-                                style = MaterialTheme.typography.bodyMedium)
-                            val optionCard: @Composable (SceneCoverOption) -> Unit = { scene ->
-                                androidx.compose.material3.Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                ) {
-                                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(scene.title, style = MaterialTheme.typography.titleSmall)
-                                        Text("${scene.providerName} · ${scene.videoName}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        val file = scene.localFile
-                                        if (file != null) {
-                                            FileImage(file, Modifier.fillMaxWidth().heightIn(max = 148.dp))
-                                        } else {
-                                            ProviderSceneThumbnail(scene.imageUrl, null, vm)
-                                        }
-                                        OutlinedButton(
-                                            enabled = !busy && (file != null || scene.imageUrl != null),
-                                            onClick = {
-                                                if (file != null && file.isFile) {
-                                                    busy = true
-                                                    scope.launch {
-                                                        try {
-                                                            val chosenImage = withContext(Dispatchers.IO) {
-                                                                android.graphics.BitmapFactory.decodeFile(file.path)
-                                                            }
-                                                            if (chosenImage != null) takePicture(chosenImage, null)
-                                                            else error = "The saved scene picture could not be read."
-                                                        } finally { busy = false }
-                                                    }
-                                                } else if (scene.imageUrl != null) load(null, scene.imageUrl)
-                                            },
-                                        ) { Text("Choose this scene image") }
+                            // Choosing a scene's picture: a saved one from the device, else from its address.
+                            fun chooseScene(scene: SceneCoverOption) {
+                                val file = scene.localFile
+                                if (file != null && file.isFile) {
+                                    busy = true
+                                    scope.launch {
+                                        try {
+                                            val chosenImage = withContext(Dispatchers.IO) { android.graphics.BitmapFactory.decodeFile(file.path) }
+                                            if (chosenImage != null) takePicture(chosenImage, null)
+                                            else error = "The saved scene picture could not be read."
+                                        } finally { busy = false }
                                     }
-                                }
+                                } else if (scene.imageUrl != null) load(null, scene.imageUrl)
+                                else error = "This scene has no picture."
+                            }
+                            val sceneGrid: @Composable (List<SceneCoverOption>) -> Unit = { scenes ->
+                                PictureGrid(
+                                    items = scenes, minWidth = SCENE_MIN_WIDTH, aspect = 16f / 9f, enabled = !busy,
+                                    isChoosable = { it.localFile != null || it.imageUrl != null },
+                                    picture = { scene, modifier ->
+                                        val file = scene.localFile
+                                        if (file != null) FileImage(file, modifier) else Box(modifier) { ProviderSceneThumbnail(scene.imageUrl, null, vm) }
+                                    },
+                                    caption = { "${it.title} · ${it.providerName}" },
+                                    onChoose = ::chooseScene,
+                                )
                             }
                             val sceneAllowed = settings.adultConsent || vm.sceneLookupAllowed() || oneOff
                             if (!sceneAllowed) {
-                                Text(
-                                    "Searching sends only the text below to your scene providers (StashDB, ThePornDB), using the keys saved under Scene metadata. Nothing is sent until you allow it.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
+                                Text("Searching sends only these words to StashDB and ThePornDB.", style = MaterialTheme.typography.bodyMedium)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = oneOff, onCheckedChange = { oneOff = it })
+                                    SkyCheckbox(checked = oneOff, onCheckedChange = { oneOff = it })
                                     Text("Allow this one search")
                                 }
                             } else {
@@ -472,25 +455,22 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                 androidx.compose.runtime.LaunchedEffect(target.key) {
                                     if (sceneResults == null && sceneQuery.isNotBlank() && !busy) runSceneSearch()
                                 }
-                                Button(enabled = sceneQuery.isNotBlank() && !busy, onClick = { runSceneSearch() }) { Text("Search scenes") }
+                                Button(enabled = sceneQuery.isNotBlank() && !busy, onClick = { touch?.tap(); runSceneSearch() }) { Text("Search") }
                             }
                             sceneResults?.takeIf { it.isNotEmpty() }?.let { found ->
-                                Text("Search results", style = MaterialTheme.typography.titleSmall)
-                                found.forEach { optionCard(it) }
+                                Text("Results", style = MaterialTheme.typography.titleSmall)
+                                sceneGrid(found)
                             }
                             if (earlierSuggestions.isNotEmpty()) {
-                                Text("Earlier suggestions", style = MaterialTheme.typography.titleSmall)
-                                Text("Found by the automatic lookup but not clear enough to apply.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                earlierSuggestions.forEach { optionCard(it) }
+                                Text("Suggested", style = MaterialTheme.typography.titleSmall)
+                                sceneGrid(earlierSuggestions)
                             }
                             if (sceneOptions.isNotEmpty()) {
-                                Text("Confirmed matches", style = MaterialTheme.typography.titleSmall)
-                                sceneOptions.forEach { optionCard(it) }
+                                Text("Confirmed", style = MaterialTheme.typography.titleSmall)
+                                sceneGrid(sceneOptions)
                             }
                             if (sceneOptions.isEmpty() && earlierSuggestions.isEmpty() && sceneResults == null) {
-                                Text("Nothing found for this item yet. Search above, or use another tab to choose a picture.",
+                                Text("Nothing yet. Search above.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -498,12 +478,9 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                         CoverTab.MOVIE -> {
                             val allowed = settings.adultConsent || oneOff
                             if (!allowed) {
-                                Text(
-                                    "Searching sends only the name below to ThePornDB, using the key saved under Scene metadata. Nothing is sent until you allow it.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
+                                Text("Searching sends only this name to ThePornDB.", style = MaterialTheme.typography.bodyMedium)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = oneOff, onCheckedChange = { oneOff = it })
+                                    SkyCheckbox(checked = oneOff, onCheckedChange = { oneOff = it })
                                     Text("Allow this one search")
                                 }
                             } else {
@@ -529,38 +506,29 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                 androidx.compose.runtime.LaunchedEffect(target.key) {
                                     if (movieResults == null && query.isNotBlank() && !busy) runMovieSearch()
                                 }
-                                Button(enabled = query.isNotBlank() && !busy, onClick = { runMovieSearch() }) { Text("Search ThePornDB movies") }
-                                movieResults?.forEach { movie ->
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        RemoteThumb(vm, movie.previewUrl, Modifier.size(width = 64.dp, height = 96.dp).clip(RoundedCornerShape(10.dp)))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(movie.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            Text(
-                                                listOfNotNull(movie.year, movie.site).joinToString(" · ").ifEmpty { "ThePornDB" },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        OutlinedButton(enabled = !busy && movie.posterUrl != null, onClick = { movie.posterUrl?.let { load(null, it) } }) { Text("Choose") }
-                                    }
+                                Button(enabled = query.isNotBlank() && !busy, onClick = { touch?.tap(); runMovieSearch() }) { Text("Search") }
+                                movieResults?.takeIf { it.isNotEmpty() }?.let { movies ->
+                                    PictureGrid(
+                                        items = movies, minWidth = POSTER_MIN_WIDTH, aspect = 2f / 3f, enabled = !busy,
+                                        picture = { movie, modifier -> RemoteThumb(vm, movie.previewUrl, modifier, maxWidth = 480) },
+                                        caption = ::movieCaption,
+                                        isChoosable = { it.posterUrl != null },
+                                        onChoose = { movie -> movie.posterUrl?.let { load(null, it) } },
+                                    )
                                 }
                             }
                         }
                         CoverTab.COLLAGE -> {
-                            Text("A collage of ${settings.collageTiles} frames from this folder (change the number in Settings > Artwork).", style = MaterialTheme.typography.bodyMedium)
-                            Button(onClick = { vm.setCoverMode(target.key, ArtworkMode.COLLAGE); onDismiss() }) { Text("Use a collage") }
-                            Text("Or choose which videos it shows.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            OutlinedButton(onClick = { choosingFrom = "collage" }, enabled = !busy) { Text("Choose videos…") }
+                            Text("A collage of ${settings.collageTiles} frames.", style = MaterialTheme.typography.bodyMedium)
+                            Button(onClick = { vm.setCoverMode(target.key, ArtworkMode.COLLAGE); coverApplied() }) { Text("Use a collage") }
+                            OutlinedButton(onClick = { touch?.tap(); choosingFrom = "collage" }, enabled = !busy) { Text("Choose videos…") }
                         }
                         CoverTab.INTERNET, CoverTab.TPDB -> {
                             val allowed = settings.adultConsent || oneOff
                             if (!allowed) {
-                                Text(
-                                    "Searching sends only the name below to ${if (tab == CoverTab.TPDB) "ThePornDB" else "StashDB"}, using the key saved under Scene metadata. Nothing is sent until you allow it.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
+                                Text("Searching sends only this name to ${if (tab == CoverTab.TPDB) "ThePornDB" else "StashDB"}.", style = MaterialTheme.typography.bodyMedium)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = oneOff, onCheckedChange = { oneOff = it })
+                                    SkyCheckbox(checked = oneOff, onCheckedChange = { oneOff = it })
                                     Text("Allow this one search")
                                 }
                             } else {
@@ -619,22 +587,23 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                                         val savedShown = resultsTab == null && !results.isNullOrEmpty() && tab == CoverTab.INTERNET
                                         if (query.isNotBlank() && resultsTab != tab && !savedShown && !busy) runSearch(next = false)
                                     }
-                                    Button(enabled = query.isNotBlank() && !busy, onClick = { runSearch(next = false) }) { Text("Search") }
-                                    results?.forEach { candidate ->
-                                        CandidateRow(vm, candidate, enabled = !busy) {
-                                            val url = candidate.imageUrl
-                                            if (candidate.images.size > 1) {
-                                                photosOf = candidate
-                                            } else if (url != null) {
-                                                load(candidate, url)
-                                            } else {
-                                                error = "This match has no picture."
-                                            }
-                                        }
+                                    Button(enabled = query.isNotBlank() && !busy, onClick = { touch?.tap(); runSearch(next = false) }) { Text("Search") }
+                                    results?.takeIf { it.isNotEmpty() }?.let { people ->
+                                        PictureGrid(
+                                            items = people, minWidth = POSTER_MIN_WIDTH, aspect = 3f / 4f, enabled = !busy,
+                                            picture = { candidate, modifier -> RemoteThumb(vm, candidate.previewUrl, modifier, maxWidth = 480) },
+                                            caption = ::personCaption,
+                                            isChoosable = { it.imageUrl != null },
+                                            onChoose = { candidate ->
+                                                val url = candidate.imageUrl
+                                                if (candidate.images.size > 1) photosOf = candidate
+                                                else if (url != null) load(candidate, url)
+                                            },
+                                        )
                                     }
                                     if (moreResults && !results.isNullOrEmpty()) {
-                                        OutlinedButton(enabled = !busy, onClick = { runSearch(next = true) }, modifier = Modifier.fillMaxWidth()) {
-                                            Text("More results (page ${resultPage + 1})")
+                                        OutlinedButton(enabled = !busy, onClick = { touch?.tap(); runSearch(next = true) }, modifier = Modifier.fillMaxWidth()) {
+                                            Text("More results")
                                         }
                                     }
                                 }
@@ -648,12 +617,10 @@ internal fun ChangeCoverDialog(vm: LibraryViewModel, target: CoverTarget, onPick
                             onPicture = { address -> load(null, address, fromWeb = true) },
                         )
                         CoverTab.IMAGE -> {
-                            Text("Use a picture from this phone. Your original file is not changed or moved.", style = MaterialTheme.typography.bodyMedium)
-                            Button(onClick = { picker.launch("image/*") }, enabled = !busy) { Text("Choose from this phone") }
+                            Button(onClick = { touch?.tap(); picker.launch("image/*") }, enabled = !busy) { Text("Choose from this phone") }
                         }
                         CoverTab.RESET -> {
-                            Text("Go back to the automatic cover for this item. Pictures you chose are removed from the app only.", style = MaterialTheme.typography.bodyMedium)
-                            Button(onClick = { vm.resetCover(target.key, target.video); onDismiss() }) { Text("Reset to automatic") }
+                            Button(onClick = { vm.resetCover(target.key, target.video); coverApplied() }) { Text("Reset to automatic") }
                         }
                     }
                     if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(12.dp)); Text("Working…") }
@@ -684,7 +651,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, choices: List
         maxLines = 3,
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focus.clearFocus(); keyboard?.hide(); onSearch?.invoke() }),
-        shape = RoundedCornerShape(20.dp),
+        shape = if (LocalLibraryTheme.current.studio != null) MaterialTheme.shapes.medium else RoundedCornerShape(20.dp),
         trailingIcon = if (value.isNotEmpty()) {
             { androidx.compose.material3.IconButton(onClick = { onChange("") }) { androidx.compose.material3.Icon(Icons.Filled.Close, contentDescription = "Clear") } }
         } else {
@@ -707,6 +674,7 @@ private const val PHOTOS_PER_PAGE = 12
 /** Every photo the service has for one performer, a page at a time; tap one to use it. */
 @Composable
 private fun PhotoChoice(vm: LibraryViewModel, candidate: PerformerCandidate, enabled: Boolean, onBack: () -> Unit, onChoose: (String) -> Unit) {
+    val touch = rememberStudioHaptics()
     val pages = ((candidate.images.size + PHOTOS_PER_PAGE - 1) / PHOTOS_PER_PAGE).coerceAtLeast(1)
     var page by remember(candidate.performerId) { mutableIntStateOf(0) }
     val current = page.coerceIn(0, pages - 1)
@@ -719,7 +687,7 @@ private fun PhotoChoice(vm: LibraryViewModel, candidate: PerformerCandidate, ena
             row.forEach { url ->
                 Box(
                     Modifier.weight(1f).aspectRatio(3f / 4f).clip(RoundedCornerShape(14.dp))
-                        .clickable(enabled = enabled, onClickLabel = "Use this photo") { onChoose(url) },
+                        .clickable(enabled = enabled, onClickLabel = "Use this photo") { touch?.tick(); onChoose(url) },
                 ) {
                     RemoteThumb(vm, url, Modifier.fillMaxSize())
                 }
@@ -729,27 +697,74 @@ private fun PhotoChoice(vm: LibraryViewModel, candidate: PerformerCandidate, ena
     }
     if (pages > 1) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(enabled = current > 0, onClick = { page = current - 1 }) { Text("‹ Previous") }
+            TextButton(enabled = current > 0, onClick = { touch?.tick(); page = current - 1 }) { Text("‹ Previous") }
             Text("Page ${current + 1} of $pages", style = MaterialTheme.typography.labelLarge)
-            TextButton(enabled = current < pages - 1, onClick = { page = current + 1 }) { Text("Next ›") }
+            TextButton(enabled = current < pages - 1, onClick = { touch?.tick(); page = current + 1 }) { Text("Next ›") }
         }
     }
 }
 
+/** The narrowest a scene picture (16:9) and a poster or portrait may be in [PictureGrid]. */
+internal val SCENE_MIN_WIDTH = 280.dp
+internal val POSTER_MIN_WIDTH = 140.dp
+
+/** One line under a person: what tells same-name people apart (else the provider), and how many photos there are. */
+internal fun personCaption(c: com.deepak.videolibrary.artwork.online.PerformerCandidate): String = listOfNotNull(
+    c.name,
+    c.disambiguation?.takeIf { it.isNotBlank() } ?: c.providerName,
+    if (c.images.size > 1) "${c.images.size} photos" else null,
+).joinToString(" · ")
+
+/** One line under a movie poster: title, year and site. */
+internal fun movieCaption(m: com.deepak.videolibrary.artwork.online.MovieCandidate): String =
+    listOfNotNull(m.title, m.year, m.site).filter { it.isNotBlank() }.joinToString(" · ")
+
+/** How many pictures fit across [width] at [minWidth] each: at least one, at most four. */
+internal fun pictureColumns(width: Dp, minWidth: Dp): Int = (width / minWidth).toInt().coerceIn(1, 4)
+
+/**
+ * Search results as big pictures you tap to choose (design phase, owner 2026-12-14): as many across as fit, one
+ * short line under each, no separate buttons. Choosing opens the positioning step, so a slip is easy to undo.
+ */
 @Composable
-private fun CandidateRow(vm: LibraryViewModel, candidate: PerformerCandidate, enabled: Boolean, onChoose: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        RemoteThumb(vm, candidate.previewUrl, Modifier.size(width = 72.dp, height = 96.dp).clip(RoundedCornerShape(14.dp)))
-        Column(Modifier.weight(1f)) {
-            Text(candidate.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            candidate.disambiguation?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            Text(
-                candidate.providerName + if (candidate.images.size > 1) " · ${candidate.images.size} photos" else "",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+internal fun <T> PictureGrid(
+    items: List<T>,
+    minWidth: Dp,
+    aspect: Float,
+    enabled: Boolean,
+    picture: @Composable (T, Modifier) -> Unit,
+    caption: (T) -> String,
+    onChoose: (T) -> Unit,
+    /** False for a result with no picture: drawn faded and can't be tapped, like the old disabled button. */
+    isChoosable: (T) -> Boolean = { true },
+) {
+    val touch = rememberStudioHaptics()
+    val shape = if (LocalLibraryTheme.current.studio != null) MaterialTheme.shapes.small else RoundedCornerShape(12.dp)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = pictureColumns(maxWidth, minWidth)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { item ->
+                        val line = caption(item)
+                        val choosable = isChoosable(item)
+                        Column(
+                            Modifier.weight(1f).clip(shape)
+                                .alpha(if (choosable) 1f else 0.4f)
+                                .clickable(enabled = enabled && choosable, onClickLabel = "Use this picture") { touch?.tick(); onChoose(item) }
+                                .semantics(mergeDescendants = true) { contentDescription = "Use this picture: $line" },
+                        ) {
+                            picture(item, Modifier.fillMaxWidth().aspectRatio(aspect).clip(shape))
+                            Text(
+                                line, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 2.dp),
+                            )
+                        }
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
-        OutlinedButton(onClick = onChoose, enabled = enabled && candidate.imageUrl != null) { Text(if (candidate.images.size > 1) "Photos" else "Choose") }
     }
 }
 
@@ -947,6 +962,7 @@ private fun FolderVideoPicker(
     onDismiss: () -> Unit,
     onDone: (List<VideoEntity>) -> Unit,
 ) {
+    val touch = rememberStudioHaptics()
     val videos by produceState<List<VideoEntity>?>(null, coverKey) { value = vm.videosForCoverKey(coverKey) }
     val chosen = remember { androidx.compose.runtime.mutableStateListOf<VideoEntity>() }
     androidx.compose.material3.AlertDialog(
@@ -968,6 +984,7 @@ private fun FolderVideoPicker(
                         val ticked = chosen.any { it.relativePath == video.relativePath }
                         Box(
                             Modifier.aspectRatio(16f / 10f).clip(RoundedCornerShape(10.dp)).clickable {
+                                if (ticked || chosen.size < max) touch?.toggle(!ticked)
                                 if (ticked) chosen.removeAll { it.relativePath == video.relativePath } else if (chosen.size < max) chosen.add(video)
                             },
                         ) {

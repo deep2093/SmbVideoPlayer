@@ -5,6 +5,8 @@ import com.deepak.videolibrary.R
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,7 +35,6 @@ internal fun FileActionsMenu(
     path: String,
     directory: Boolean = false,
     virtual: Boolean = false,
-    onPlay: (() -> Unit)? = null,
     onPlayFromStart: (() -> Unit)? = null,
     details: String = path,
     onRemoveContinue: (() -> Unit)? = null,
@@ -51,128 +52,53 @@ internal fun FileActionsMenu(
     var merge by remember(path) { mutableStateOf(false) }
     var mergeName by remember(path) { mutableStateOf("") }
     var name by remember(path) { mutableStateOf(if (virtual) path else path.substringAfterLast('/')) }
-    DropdownMenu(expanded = expanded, onDismissRequest = dismiss, shape = RoundedCornerShape(16.dp)) {
-        // Cut, Copy, Paste, Rename on the drive and Delete run over SMB: while attached they show only where SMB
-        // reaches the drive (doc 06 section 8).
-        val fileActions = vm.fileActionsShown()
-        if (onPlay != null) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_play_5d12bd5)) }, onClick = {
-                dismiss()
-                onPlay()
-            })
-        }
-        if (onPlayFromStart != null) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_play_from_start_c052f7a)) }, onClick = {
-                dismiss()
-                onPlayFromStart()
-            })
-        }
-        // Same order as the folder menus: cover, then Select, Download, Cut, Copy, Paste, Rename, Delete, Details, Hide.
-        if (onChangeCover != null) {
-            DropdownMenuItem(text = { Text("Change cover") }, onClick = {
-                dismiss()
-                onChangeCover()
-            })
-        }
-        // While attached, an Original folder the server has can be marked organized (Phase 3B, D-110).
-        if (directory && !virtual) {
-            vm.organizedState("original:$path")?.let { organized ->
-                DropdownMenuItem(text = { Text(com.deepak.videolibrary.server.organizedLabel(organized)) }, onClick = {
-                    dismiss()
-                    vm.setOrganized("original:$path", !organized)
-                })
-            }
-        }
-        if (onFetchPosters != null) {
-            DropdownMenuItem(text = { Text("Fetch posters") }, onClick = {
-                dismiss()
-                onFetchPosters()
-            })
-        }
-        if (onFetchScenes != null) {
-            DropdownMenuItem(text = { Text("Fetch scenes") }, onClick = {
-                dismiss()
-                onFetchScenes()
-            })
-        }
-        if (onSelect != null) {
-            // Folders: start selecting folders on this page, with this one ticked.
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_select_8598222)) }, onClick = {
-                dismiss()
-                onSelect()
-            })
-        }
-        if (!directory && !virtual) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_select_8598222)) }, onClick = {
-                dismiss()
-                vm.toggleSelected(path, selectionScope)
-            })
-        }
-        if (virtual) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_merge_into_56f0e1a)) }, onClick = {
-                dismiss()
-                merge = true
-            })
-        }
-        DropdownMenuItem(text = { Text("Download") }, onClick = {
-            dismiss()
+    // Cut, Copy, Paste, Rename on the drive and Delete run over SMB: while attached they show only where SMB reaches
+    // the drive (doc 06 section 8).
+    val fileActions = vm.fileActionsShown()
+    // While attached, an Original folder the server has can be marked organized (Phase 3B, D-110).
+    val organized = if (directory && !virtual) vm.organizedState("original:$path") else null
+    val select = stringResource(R.string.ui_select_8598222)
+    // In order of use: the first four show, the rest behind "More…" (design phase, owner 2026-12-14). A tap already
+    // plays a video or opens a folder, so the menu doesn't repeat it.
+    val actions = buildList {
+        onRemoveContinue?.let { add(MenuAction(stringResource(R.string.ui_remove_from_continue_watching_b589f73), it)) }
+        onPlayFromStart?.let { add(MenuAction(stringResource(R.string.ui_play_from_start_c052f7a), it)) }
+        onChangeCover?.let { add(MenuAction("Change cover", it)) }
+        onFetchPosters?.let { add(MenuAction("Fetch posters", it)) }
+        onFetchScenes?.let { add(MenuAction("Fetch scenes", it)) }
+        add(MenuAction("Download") {
             when {
                 virtual -> vm.downloadVirtualFolder(path)
                 directory -> vm.downloadDirectory(path)
                 else -> vm.downloadFiles(listOf(path))
             }
         })
-        if (fileActions) DropdownMenuItem(text = { Text(stringResource(R.string.ui_cut_38d13bd)) }, onClick = {
-            dismiss()
-            if (virtual) vm.stageGroup(path, true) else vm.stageExplorer(path, directory, true)
-        })
-        if (fileActions) DropdownMenuItem(text = { Text(stringResource(R.string.ui_copy_af74f7c)) }, onClick = {
-            dismiss()
-            if (virtual) vm.stageGroup(path, false) else vm.stageExplorer(path, directory, false)
-        })
-        if (fileActions && vm.explorerClipboard != null) DropdownMenuItem(text = { Text(stringResource(R.string.ui_paste_9db2f69)) }, onClick = {
-            dismiss()
-            vm.pasteDestination =
-                if (virtual) {
-                    vm.settings.rootPath
-                } else if (directory) {
-                    path
-                } else {
-                    path.substringBeforeLast('/', "")
-                }
-        })
+        // Folders: start selecting folders on this page, with this one ticked.
+        if (onSelect != null) add(MenuAction(select, onSelect))
+        else if (!directory && !virtual) add(MenuAction(select) { vm.toggleSelected(path, selectionScope) })
         // Renaming a virtual folder changes the library only, so it always shows.
-        if (fileActions || virtual) DropdownMenuItem(text = { Text(stringResource(R.string.ui_rename_d3f4cb8)) }, onClick = {
-            dismiss()
-            rename = true
-        })
-        if (onRemoveFromList != null) {
-            DropdownMenuItem(text = { Text("Delete (remove from this list)") }, onClick = {
-                dismiss()
-                onRemoveFromList()
-            })
-        } else if (fileActions) DropdownMenuItem(text = { Text(stringResource(R.string.ui_delete_2695739)) }, onClick = {
-            dismiss()
-            delete = true
-        })
-        DropdownMenuItem(text = { Text(stringResource(R.string.ui_details_dc3decb)) }, onClick = {
-            dismiss()
-            info = true
-        })
-        // On every folder: take it out of this list without touching the drive. A folder you added is removed (add it
-        // again any time); any other is hidden, and Unhide in Settings > Hidden items brings it back.
-        DropdownMenuItem(text = { Text(if (directory || virtual) "Take out of this list" else stringResource(R.string.ui_remove_hide_3c3e1da)) }, onClick = {
-            dismiss()
-            if (onRemoveFromList != null) onRemoveFromList()
-            else if (virtual) vm.hideGroup(path) else vm.hidePath(path, directory)
-        })
-        if (onRemoveContinue != null) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.ui_remove_from_continue_watching_b589f73)) }, onClick = {
-                dismiss()
-                onRemoveContinue()
+        if (fileActions || virtual) add(MenuAction(stringResource(R.string.ui_rename_d3f4cb8)) { rename = true })
+        add(MenuAction(stringResource(R.string.ui_details_dc3decb)) { info = true })
+        if (fileActions) {
+            add(MenuAction(stringResource(R.string.ui_cut_38d13bd)) { if (virtual) vm.stageGroup(path, true) else vm.stageExplorer(path, directory, true) })
+            add(MenuAction(stringResource(R.string.ui_copy_af74f7c)) { if (virtual) vm.stageGroup(path, false) else vm.stageExplorer(path, directory, false) })
+            if (vm.explorerClipboard != null) add(MenuAction(stringResource(R.string.ui_paste_9db2f69)) {
+                vm.pasteDestination = when {
+                    virtual -> vm.settings.rootPath
+                    directory -> path
+                    else -> path.substringBeforeLast('/', "")
+                }
             })
         }
+        if (virtual) add(MenuAction(stringResource(R.string.ui_merge_into_56f0e1a)) { merge = true })
+        organized?.let { on -> add(MenuAction(com.deepak.videolibrary.server.organizedLabel(on)) { vm.setOrganized("original:$path", !on) }) }
+        // A folder you added leaves the list (add it again any time); anything else is hidden, and Unhide in Settings >
+        // Hidden items brings it back. Deleting from the drive is a separate line.
+        if (onRemoveFromList == null && fileActions) add(MenuAction(stringResource(R.string.ui_delete_2695739)) { delete = true })
+        if (onRemoveFromList != null) add(MenuAction("Remove from list", onRemoveFromList))
+        else add(MenuAction("Hide") { if (virtual) vm.hideGroup(path) else vm.hidePath(path, directory) })
     }
+    CompactMenu(expanded, dismiss, actions)
     if (merge) {
         AlertDialog(
             onDismissRequest = { merge = false },
@@ -261,7 +187,7 @@ internal fun FileClipboardBar(vm: LibraryViewModel) {
         it.state == WorkInfo.State.RUNNING
     } ?: transfers.firstOrNull { it.state == WorkInfo.State.ENQUEUED }
     vm.explorerClipboard?.let { clip ->
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().studioEnter(clip).studioPanel(1).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "${if (clip.third) "Cut" else "Copied"}: ${if (vm.clipboardBatch.size > 1) {
                     "${vm.clipboardBatch.size} videos"
@@ -274,15 +200,15 @@ internal fun FileClipboardBar(vm: LibraryViewModel) {
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
             )
-            TextButton(onClick = { vm.pasteDestination = vm.settings.rootPath }) { Text(stringResource(R.string.ui_paste_9db2f69)) }
-            TextButton(onClick = vm::clearClipboard) { Text(stringResource(R.string.ui_clear_719ea39)) }
+            TextButton(onClick = hapticClick { vm.pasteDestination = vm.settings.rootPath }) { Text(stringResource(R.string.ui_paste_9db2f69)) }
+            TextButton(onClick = hapticClick(vm::clearClipboard)) { Text(stringResource(R.string.ui_clear_719ea39)) }
         }
     }
     if (active != null) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().studioEnter(active.id).studioPanel(2).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val bytes = active.progress.getLong("bytes", 0)
             Text(if (bytes > 0) "Copying: ${bytes / 1048576} MB" else "File operation queued / running", modifier = Modifier.weight(1f))
-            TextButton(onClick = { vm.cancelTransfer(active.id) }) { Text(stringResource(R.string.ui_cancel_77dfd21)) }
+            TextButton(onClick = hapticClick { vm.cancelTransfer(active.id) }) { Text(stringResource(R.string.ui_cancel_77dfd21)) }
         }
         LinearProgressIndicator(Modifier.fillMaxWidth())
     }
@@ -391,7 +317,7 @@ private fun SelectionBar(vm: LibraryViewModel) {
     var merge by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     BackHandler { vm.clearSelection() }
-    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+    Column(Modifier.fillMaxWidth().studioEnter(vm.selectionScope).studioPanel(0).padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${vm.selectedPaths.size} selected", Modifier.weight(1f))
             val total = if (vm.selectionScope == "explorer") vm.explorerSelectable().size else 0
@@ -400,14 +326,14 @@ private fun SelectionBar(vm: LibraryViewModel) {
                 onSelectAll = { vm.selectAll(vm.selectionScope) },
                 onDeselectAll = vm::clearSelection,
             )
-            TextButton(onClick = vm::clearSelection) { Text(stringResource(R.string.ui_done_e9b450d)) }
+            TextButton(onClick = hapticClick(vm::clearSelection)) { Text(stringResource(R.string.ui_done_e9b450d)) }
         }
-        Row {
-            TextButton(onClick = vm::downloadSelected) { Text("Download") }
-            TextButton(onClick = { vm.stageSelected(true) }) { Text(stringResource(R.string.ui_cut_38d13bd)) }
-            TextButton(onClick = { vm.stageSelected(false) }) { Text(stringResource(R.string.ui_copy_af74f7c)) }
-            if (vm.explorerClipboard != null) TextButton(onClick = { vm.pasteDestination = vm.settings.rootPath }) { Text(stringResource(R.string.ui_paste_9db2f69)) }
-            TextButton(onClick = { merge = true }) { Text(stringResource(R.string.ui_merge_into_56f0e1a)) }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton(onClick = hapticClick(vm::downloadSelected)) { Text("Download") }
+            TextButton(onClick = hapticClick { vm.stageSelected(true) }) { Text(stringResource(R.string.ui_cut_38d13bd)) }
+            TextButton(onClick = hapticClick { vm.stageSelected(false) }) { Text(stringResource(R.string.ui_copy_af74f7c)) }
+            if (vm.explorerClipboard != null) TextButton(onClick = hapticClick { vm.pasteDestination = vm.settings.rootPath }) { Text(stringResource(R.string.ui_paste_9db2f69)) }
+            TextButton(onClick = hapticClick { merge = true }) { Text(stringResource(R.string.ui_merge_into_56f0e1a)) }
         }
     }
     if (merge) {
@@ -444,12 +370,12 @@ internal fun HiddenItemsScreen(vm: LibraryViewModel, back: () -> Unit) {
     val hidden by vm.hiddenItems.collectAsStateWithLifecycle()
     BackHandler(onBack = back)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text(stringResource(R.string.ui_settings_861b68c)) }
+        Row(Modifier.studioEnter("hidden-items"), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = hapticClick(back)) { Text(stringResource(R.string.ui_settings_861b68c)) }
             Text(stringResource(R.string.ui_hidden_files_and_folders_28d2aec), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         }
         Text(stringResource(R.string.ui_hidden_items_stay_on_your_smb_drive_and_re_26d930b))
-        TextButton(enabled = hidden.isNotEmpty(), onClick = vm::unhideAll) { Text("Unhide all (${hidden.size})") }
+        TextButton(enabled = hidden.isNotEmpty(), onClick = hapticClick(vm::unhideAll)) { Text("Unhide all (${hidden.size})") }
         if (hidden.isEmpty()) SettingsStaticCard("Hidden items") {
             Text(stringResource(R.string.ui_no_hidden_items_b5145e2))
         }
@@ -472,7 +398,7 @@ internal fun HiddenItemsScreen(vm: LibraryViewModel, back: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        TextButton(onClick = { vm.unhide(item) }) { Text(stringResource(R.string.ui_unhide_37f0297)) }
+                        TextButton(onClick = hapticClick { vm.unhide(item) }) { Text(stringResource(R.string.ui_unhide_37f0297)) }
                     }
                 }
             }
@@ -485,7 +411,7 @@ internal fun ThumbnailFailures(vm: LibraryViewModel) {
     val failures by vm.failedThumbnails.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<VideoEntity?>(null) }
     if (failures.isNotEmpty()) {
-        Text("Failed thumbnails (${failures.size})", style = MaterialTheme.typography.titleMedium)
+        Text("Failed thumbnails (${failures.size})", modifier = Modifier.studioEnter("thumbnail-failures"), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.ui_tap_a_filename_for_the_reason_these_stay_l_cb2e815),
             style = MaterialTheme.typography.bodySmall,
         )
