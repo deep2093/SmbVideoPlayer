@@ -57,6 +57,7 @@ class DownloadedPlaceTest {
             },
         )!!
         app.contentResolver.openOutputStream(file)!!.use { it.write(ByteArray(700)) }
+        inThePhonesList()
         runBlocking {
             services.db.dao().insertVideo(
                 VideoEntity(
@@ -64,6 +65,17 @@ class DownloadedPlaceTest {
                     addedAt = 1, serverId = "$id-1",
                 ),
             )
+        }
+    }
+
+    /** The phone fills in a new file's size a moment after it was written; the app's list of them shows it only then. */
+    private fun inThePhonesList() = runBlocking {
+        withTimeout(30_000) {
+            while (app.contentResolver.query(Uri.parse(listed), arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)
+                    ?.use { it.moveToFirst() && it.getLong(0) == 700L } != true
+            ) {
+                delay(20)
+            }
         }
     }
 
