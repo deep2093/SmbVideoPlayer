@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -56,7 +57,12 @@ import java.util.UUID
  * folder, then a folder inside it. A selected folder counts too; before, it was left out without a word.
  */
 class MergeWindowTest {
-    @get:Rule val rule = createComposeRule()
+    /**
+     * Effects go on in the main thread, as they do in the app. With the rule's own setting the folder names looked up in the
+     * background are written from there, and a list being drawn at that moment breaks off (GitHub run 367, Android 10).
+     */
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @get:Rule val rule = createComposeRule(kotlinx.coroutines.test.StandardTestDispatcher())
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as Application
@@ -236,8 +242,9 @@ class MergeWindowTest {
     // ---- The window ----
 
     private fun openTheWindow() {
+        waitForText("Merge into…")
         rule.onNodeWithText("Merge into…").performClick()
-        rule.onNodeWithText("Where do you want it?").assertIsDisplayed()
+        waitForText("Where do you want it?")
     }
 
     private fun waitForText(text: String) = waitFor("'$text' shows") { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
@@ -327,6 +334,7 @@ class MergeWindowTest {
     @Test fun theVideosPageAsksTheSame() {
         rule.setContent { VideoLibraryTheme { VideosScreen(vm, rememberLazyGridState(), onPlay = { _, _ -> }) } }
         onMain { vm.toggleSelected("Films/Comedy - Top.mp4") }
+        waitFor("the selection's bar shows") { rule.onAllNodesWithContentDescription("More selection actions").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("More selection actions").performClick()
         openTheWindow()
     }
