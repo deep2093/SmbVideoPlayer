@@ -45,6 +45,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deepak.videolibrary.data.VideoEntity
+import kotlinx.coroutines.launch
+
+/** Shown with a drive list that comes from the saved library. */
+internal const val SAVED_LIST_NOTE = "Away from the drive: this is the saved list, with folders and videos only."
 
 /** Real SMB filesystem browser. Unlike virtual folders, these actions change remote files. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -101,7 +105,14 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
             gridState.scrollToItem(0)
         }
     }
-    val playQueue = shown.filter { isPlayable(it.entry) }.map { explorerVideo(it, emptyMap()) }.distinctBy { it.relativePath }
+    val videosHere = shown.filter { isPlayable(it.entry) }.distinctBy { it.path }
+    val scope = rememberCoroutineScope()
+    fun play(hits: List<ExplorerHit>, first: ExplorerHit) {
+        scope.launch {
+            val videos = vm.explorerVideos(hits)
+            videos.firstOrNull { it.relativePath == first.path }?.let { onPlay(it, videos) }
+        }
+    }
     DisposableEffect(Unit) { onDispose { vm.stopExplorerSearch() } }
     LaunchedEffect(vm.explorerQuery, vm.explorerPath) { vm.searchExplorer(vm.explorerQuery, vm.explorerPath) }
     val selectingHere = vm.selectedPaths.isNotEmpty() && vm.selectionScope == "explorer"
@@ -115,11 +126,11 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
             vm.explorerQuery = ""
             vm.browse(hit.path)
         } else if (isPlayable(hit.entry)) {
-            val item = explorerVideo(hit, emptyMap())
-            onPlay(item, if (searching) playQueue else listOf(item))
+            play(if (searching) videosHere else listOf(hit), hit)
         }
     }
-    LaunchedEffect(Unit) { if (vm.explorerEntries.isEmpty()) vm.browse(focus = vm.explorerFocusPath) }
+    // A saved list is read again each time the page opens: back home it is the drive's own.
+    LaunchedEffect(Unit) { if (vm.explorerEntries.isEmpty() || vm.explorerSaved) vm.browse(focus = vm.explorerFocusPath) }
     BackHandler(enabled = searching || vm.explorerPath.isNotEmpty()) {
         if (searching) vm.explorerQuery = "" else vm.browse(vm.explorerPath.substringBeforeLast('/', ""))
     }
@@ -188,9 +199,10 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
             },
         )
         Row(Modifier.studioEnter(vm.explorerPath), verticalAlignment = Alignment.CenterVertically) {
-            Text("${playQueue.size} ${if (searching) "matching" else "playable"} videos", modifier = Modifier.weight(1f))
-            IconAction(Icons.Filled.PlayArrow, if (vm.explorerSearching) "Play found so far" else "Play all", enabled = playQueue.isNotEmpty(), onClick = { playQueue.firstOrNull()?.let { onPlay(it, playQueue) } })
+            Text("${videosHere.size} ${if (searching) "matching" else "playable"} videos", modifier = Modifier.weight(1f))
+            IconAction(Icons.Filled.PlayArrow, if (vm.explorerSearching) "Play found so far" else "Play all", enabled = videosHere.isNotEmpty(), onClick = { videosHere.firstOrNull()?.let { play(videosHere, it) } })
         }
+        if (vm.explorerSaved) Text(SAVED_LIST_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (vm.explorerSearching) LinearProgressIndicator(Modifier.fillMaxWidth())
         vm.explorerSearchMessage?.takeIf { searching }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -205,7 +217,11 @@ fun ExplorerScreen(vm: LibraryViewModel, onPlay: (VideoEntity, List<VideoEntity>
         }
         if (!vm.explorerBusy && !vm.explorerSearching && shown.isEmpty() && vm.explorerMessage == null) {
             Text(
-                if (searching) "No matching files or folders." else "No files in this folder. Pull a new listing with Refresh, or check your SMB connection.",
+                when {
+                    searching -> "No matching files or folders."
+                    vm.explorerSaved -> "No folders or videos here."
+                    else -> "No files in this folder. Pull a new listing with Refresh, or check your SMB connection."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

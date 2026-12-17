@@ -7,6 +7,7 @@ import com.deepak.videolibrary.data.*
 import com.deepak.videolibrary.scan.ScanRepository
 import com.deepak.videolibrary.settings.*
 import com.deepak.videolibrary.thumbs.*
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
@@ -80,6 +81,24 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         // The class only: never the message.
         android.util.Log.w("ServiceLocator", "SkyWing Server not started: ${e.javaClass.simpleName}")
         null
+    }
+
+    /** Counts the moves on the drive that [moveInFolderLists] wrote down, so an open Folders page reads its lists again. */
+    val folderListsMoved = MutableStateFlow(0)
+
+    /**
+     * [from] became [to] on the drive: the Virtual, Custom and Original folders that list it by its path follow it.
+     * On the main thread, where the app's own changes to these lists are made, so neither writes over the other.
+     */
+    @androidx.annotation.MainThread
+    fun moveInFolderLists(key: String, from: String, to: String) {
+        fun List<String>.moved() = map { movedPath(it, from, to) }
+        virtualSets.save(key, virtualSets.load(key).map { it.copy(folders = it.folders.moved(), files = it.files.moved()) })
+        val own = OwnFolderStore(artworkContext)
+        own.save(key, own.load(key).map { it.copy(folders = it.folders.moved(), files = it.files.moved()) })
+        val originals = OriginalRootStore(artworkContext)
+        originals.save(key, OriginalRootStore.normalize(originals.load(key).moved()))
+        folderListsMoved.value++
     }
 
     /** After attaching: the services, built once. */

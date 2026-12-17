@@ -80,6 +80,9 @@ class ConnectionHub internal constructor(
         return current
     }
 
+    /** Like [beforePlay] for a list of the drive's folders, but the very first check is waited for. */
+    suspend fun beforeListing(): ConnectionState? = if (state.value == null) checkedState() else beforePlay()
+
     /** A check when the last one is over 30 s old (any state); for downloads and the sync job, which run in the background. */
     suspend fun checkedState(): ConnectionState {
         val current = state.value

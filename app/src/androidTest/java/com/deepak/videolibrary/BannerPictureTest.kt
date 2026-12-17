@@ -5,11 +5,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.IntSize
+import com.deepak.videolibrary.ui.BannerEditor
+import com.deepak.videolibrary.ui.BannerPosition
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
@@ -71,6 +82,66 @@ class BannerPictureTest {
         waitFor("blue")
     }
 
+    /** A tall frame with a coloured upper band and green in the middle. */
+    private fun bandedPicture(name: String, width: Int, top: Int, frames: Int = 1): File = File(dir, name).also { file ->
+        val height = width * 2
+        val bitmap = Bitmap.createBitmap(width, height * frames, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.GREEN)
+        val paint = android.graphics.Paint().apply { color = top }
+        val canvas = android.graphics.Canvas(bitmap)
+        repeat(frames) { frame ->
+            val y = (frame * height).toFloat()
+            canvas.drawRect(0f, y, width.toFloat(), y + height * 0.375f, paint)
+        }
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        bitmap.recycle()
+    }
+
+    @Test fun cropSurvivesTheSharpPictureAndRecenteringDoesNotReloadIt() {
+        val small = bandedPicture("small.jpg", 160, android.graphics.Color.RED)
+        val sharp = bandedPicture("sharp.jpg", 640, android.graphics.Color.BLUE)
+        val answer = CompletableDeferred<File?>()
+        var requests = 0
+        var alignment by mutableStateOf<Alignment>(Alignment.Center)
+        rule.setContent {
+            VideoLibraryTheme {
+                BannerPicture(small, largeOf = {
+                    requests++
+                    answer.await()
+                }, modifier = size, alignment = alignment)
+            }
+        }
+        waitFor("green")
+        rule.runOnIdle { alignment = BiasAlignment(0f, -0.6f) }
+        waitFor("red")
+        answer.complete(sharp)
+        waitFor("blue")
+        rule.runOnIdle { alignment = Alignment.Center }
+        waitFor("green")
+        rule.runOnIdle { assertEquals(1, requests) }
+    }
+
+    @Test fun aStripIsCroppedInsideEachFrame() {
+        val strip = bandedPicture("movie.strip2.jpg", 160, android.graphics.Color.RED, frames = 2)
+        checkMovingCover(strip)
+    }
+
+    @Test fun aGifFollowsTheCropWhilePlaying() {
+        // Two 4 × 8 frames. Both have a red top and green middle. The last pixel changes colour.
+        val data = "R0lGODlhBAAIAPEAAP8AAAD/AAAA/wAAACH5BAAZAAAALAAAAAAEAAgAAAIZBEEQBEEQBEEQDMMwDMMw" +
+            "DMMwDMMwDMMwBQAh+QQAGQAAACwAAAAABAAIAAACGQRBEARBEARBEAzDMAzDMAzDMAzDMAzDUAUAOw=="
+        val gif = File(dir, "movie.gif").apply { writeBytes(java.util.Base64.getDecoder().decode(data)) }
+        checkMovingCover(gif)
+    }
+
+    private fun checkMovingCover(file: File) {
+        var alignment by mutableStateOf<Alignment>(Alignment.TopCenter)
+        rule.setContent { VideoLibraryTheme { BannerPicture(file, largeOf = { null }, modifier = size, alignment = alignment) } }
+        waitFor("red")
+        rule.runOnIdle { alignment = Alignment.Center }
+        waitFor("green")
+    }
+
     @Test fun withoutASharpOneTheSmallPictureStays() {
         val small = picture("small.jpg", android.graphics.Color.RED, 480)
         val broken = File(dir, "broken.jpg").apply { writeText("not a picture") }
@@ -104,5 +175,43 @@ class BannerPictureTest {
         waitFor("red")
         connected = true
         waitFor("blue")
+    }
+
+    @Test fun choosingAThumbnailKeepsTheTwoDraftsSeparateAndHonoursTheTitleSwitch() {
+        val cover = bandedPicture("art.jpg", 160, android.graphics.Color.RED)
+        val other = bandedPicture("thumbnail.jpg", 160, android.graphics.Color.BLUE)
+        var answer: Triple<Boolean, BannerPosition, Boolean>? = null
+        rule.setContent {
+            VideoLibraryTheme {
+                BannerEditor(
+                    cover, other, IntSize(1600, 700), "Film", false, false,
+                    BannerPosition(y = 20), BannerPosition(y = 60), {},
+                ) { alternate, crop, text -> answer = Triple(alternate, crop, text) }
+            }
+        }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("+20%").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Use thumbnail").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("+60%").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Title and details").performScrollTo().performClick()
+        rule.onNodeWithText("Save").performClick()
+        rule.runOnIdle { assertEquals(Triple(true, BannerPosition(y = 60), true), answer) }
+    }
+
+    @Test fun cannotSaveAnUnreadableAlternativePicture() {
+        val cover = bandedPicture("art.jpg", 160, android.graphics.Color.RED)
+        val other = File(dir, "invalid.jpg").apply { writeText("unreadable") }
+        rule.setContent {
+            VideoLibraryTheme {
+                BannerEditor(
+                    cover, other, IntSize(1600, 700), "Film", true, false,
+                    BannerPosition(), BannerPosition(), {},
+                ) { _, _, _ -> error("Invalid image saved") }
+            }
+        }
+        rule.onNodeWithText("Use thumbnail").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Picture unavailable", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Save").assertIsNotEnabled()
+        rule.onNodeWithText("Use thumbnail").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag("banner position")).fetchSemanticsNodes().isNotEmpty() }
     }
 }

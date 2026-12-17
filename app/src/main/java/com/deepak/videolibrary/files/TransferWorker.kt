@@ -133,17 +133,20 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
                                     state.journalPhase(operationId, "DONE")
                                     ThumbnailWorker.enqueue(applicationContext, services.libraryId)
                                 }
-                                "MOVE" -> services.db.withTransaction {
-                                    for (video in state.under(source)) {
-                                        val path = destination + video.relativePath.removePrefix(source)
-                                        val name = path.substringAfterLast('/')
-                                        state.moveVideo(video.id, path, path.substringBeforeLast('/', ""), name, GroupKey.fromFileName(name, profile.groupingRule))
+                                "MOVE" -> {
+                                    // Before the operation is written down as done, so it isn't left out when the app is stopped here.
+                                    withContext(Dispatchers.Main) { services.moveInFolderLists(key, source, destination) }
+                                    services.db.withTransaction {
+                                        for (video in state.under(source)) {
+                                            val path = destination + video.relativePath.removePrefix(source)
+                                            val name = path.substringAfterLast('/')
+                                            state.moveVideo(video.id, path, path.substringBeforeLast('/', ""), name, GroupKey.fromFileName(name, profile.groupingRule))
+                                        }
+                                        state.moveProgress(key, source, destination)
+                                        state.moveHidden(key, source, destination)
+                                        state.moveSourceFolders(key, source, destination)
+                                        state.journalPhase(operationId, "DONE")
                                     }
-                                    state.moveProgress(key, source, destination)
-                                    state.moveHidden(key, source, destination)
-                                    state.moveSourceFolders(key, source, destination)
-                                    state.journalPhase(operationId, "DONE")
-                                }.also {
                                     // Covers chosen for this folder (and its sub-folders) follow the rename or move.
                                     services.artwork.ensureLoaded()
                                     services.artwork.move(

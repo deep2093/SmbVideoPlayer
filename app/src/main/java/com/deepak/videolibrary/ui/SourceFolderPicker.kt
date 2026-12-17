@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deepak.videolibrary.smb.SmbEntry
 import com.deepak.videolibrary.smb.SmbErrors
 import kotlinx.coroutines.CancellationException
@@ -78,6 +79,7 @@ internal fun DrivePicker(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    val saved by vm.driveListSaved.collectAsStateWithLifecycle()
     LaunchedEffect(path, attempt) {
         loading = true
         error = null
@@ -131,6 +133,7 @@ internal fun DrivePicker(
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge)
                 Text(explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (saved) Text(SAVED_LIST_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                 BreadcrumbBar(
                     crumbs = breadcrumbs(path, root),
                     onHome = { path = root },

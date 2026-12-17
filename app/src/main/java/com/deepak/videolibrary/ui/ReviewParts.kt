@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Search
@@ -79,6 +80,8 @@ internal fun ReviewWindow(
     onClose: () -> Unit,
     maxWidth: Dp = 720.dp,
     category: ReviewCategory = ReviewCategory.ALL,
+    /** One step back, at the start of the title's line; null on a window's first (or only) page. */
+    onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -106,7 +109,8 @@ internal fun ReviewWindow(
             CompositionLocalProvider(LocalReviewCategory provides category, LocalHapticFeedback provides feedback) {
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (studio && LocalConfiguration.current.screenWidthDp >= 420) ReviewMark(category)
+                        if (onBack != null) ReviewIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
+                        else if (studio && LocalConfiguration.current.screenWidthDp >= 420) ReviewMark(category)
                         Text(
                             title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).semantics { heading() },
@@ -125,18 +129,20 @@ internal fun ReviewWindow(
 /** One thing to decide, on a panel of its own: a faint fill and rim in the theme's own ink, light or dark. */
 @Composable
 internal fun ReviewCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    val ink = MaterialTheme.colorScheme.onSurface
-    val panel = if (LocalLibraryTheme.current.studio != null) {
-        Modifier.studioPanel(LocalReviewCategory.current.swatch)
-    } else {
-        Modifier.clip(shape).background(ink.copy(alpha = 0.05f)).border(1.dp, ink.copy(alpha = 0.08f), shape)
-    }
     Column(
-        modifier.fillMaxWidth().then(panel).padding(14.dp),
+        modifier.fillMaxWidth().reviewPanel(LocalReviewCategory.current.swatch).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
+}
+
+/** The panel under a card or a row of these windows, in the theme's own ink ([swatch]: which of a studio look's colours). */
+@Composable
+internal fun Modifier.reviewPanel(swatch: Int): Modifier {
+    if (LocalLibraryTheme.current.studio != null) return studioPanel(swatch)
+    val shape = RoundedCornerShape(20.dp)
+    val ink = MaterialTheme.colorScheme.onSurface
+    return clip(shape).background(ink.copy(alpha = 0.05f)).border(1.dp, ink.copy(alpha = 0.08f), shape)
 }
 
 /** A card's first line: what is being decided ([title], with [detail] small under it) and "Reject all" at its end. */

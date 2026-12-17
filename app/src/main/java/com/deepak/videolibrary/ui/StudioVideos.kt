@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.*
@@ -27,7 +26,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -77,12 +75,11 @@ internal fun studioPosterInset(
 /** One item of the existing pager. The offset is sampled in the draw layer, never while fetching artwork. */
 @Composable
 internal fun StudioBannerArt(
-    vm: LibraryViewModel, video: VideoEntity, style: StudioStyle, poster: Boolean, rise: Dp,
-    showText: Boolean, offset: () -> Float,
+    style: StudioStyle, poster: Boolean, rise: Dp, showText: Boolean,
+    artwork: @Composable () -> Unit, offset: () -> Float,
 ) {
     val theme = LocalLibraryTheme.current
     val motion = LocalStudioMotion.current
-    val image = rememberVideoCover(vm, video, tall = poster)
     val sugar = style == StudioStyle.SUGAR_POP
     val shape = RoundedCornerShape(if (sugar) 24.dp else 16.dp)
     val layout = when {
@@ -111,14 +108,7 @@ internal fun StudioBannerArt(
         ),
         contentAlignment = Alignment.Center,
     ) {
-        if (image != null) {
-            BannerPicture(vm, image, Modifier.fillMaxSize())
-        } else {
-            // Keep the user's file in place when artwork generation is disabled.
-            val hue = theme.studioColor(video.id.hashCode())
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(hue, theme.background))))
-            Icon(Icons.Filled.Movie, null, modifier = Modifier.size(54.dp), tint = theme.ink.copy(alpha = 0.76f))
-        }
+        artwork()
     }
 }
 
