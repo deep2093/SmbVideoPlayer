@@ -25,6 +25,11 @@ class PlaceKeeper(private val strict: Boolean) {
         films[path] = Film(resumeMs)
     }
 
+    /** The film [path] comes up at 0 and jumps once its place has been read: nothing counts until it is [open]ed again. */
+    fun forget(path: String) {
+        films.remove(path)
+    }
+
     /** The player says the film is at [positionMs]: true when that is a new place, to be kept. */
     fun offer(path: String, positionMs: Long): Boolean {
         if (!strict) return true

@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.room.withTransaction
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.data.PlaybackStateEntity
+import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.ui.LibraryViewModel
@@ -127,4 +128,62 @@ class AttachedPlacesTest {
         onMain { vm.clearResume(film) }
         assertFalse(rowWhen { it?.positionMs == 0L }!!.saveUnsent)
     }
+
+    // What a player says (Task 6).
+
+    /** Rule 1, Review Focus 1: the other device's place came meanwhile; closing the paused film here changes nothing. */
+    @Test fun attachedClosingAPausedFilmChangesNothing() = runBlocking {
+        services.startServer()
+        val before = PlaybackStateEntity(key, film, 2_700_000, 5_400_000, hidden = true, updatedAt = 5)
+        had(before)
+        onMain {
+            val keeper = vm.newPlaceKeeper()
+            keeper.open(film, 1_200_000)
+            repeat(3) { vm.keepPlace(keeper, film, 1_200_000, 5_400_000, atOnce = true) }
+            vm.leftPlayer()
+        }
+        settled()
+        assertEquals(before, row())
+    }
+
+    @Test fun attachedAFilmThatMovedIsKeptAndWaits() = runBlocking {
+        services.startServer()
+        onMain {
+            val keeper = vm.newPlaceKeeper()
+            keeper.open(film, 1_200_000)
+            vm.keepPlace(keeper, film, 1_200_400, 5_400_000, atOnce = false)
+            vm.keepPlace(keeper, film, 1_205_400, 5_400_000, atOnce = false)
+        }
+        assertTrue(rowWhen { it?.positionMs == 1_205_400L }!!.saveUnsent)
+    }
+
+    /** Review Focus 4: the end of a film is its beginning, on every device. */
+    @Test fun attachedAFilmWatchedToItsEndStartsOver() = runBlocking {
+        services.startServer()
+        onMain {
+            val keeper = vm.newPlaceKeeper()
+            keeper.open(film, 5_382_000)
+            vm.keepPlace(keeper, film, 5_387_000, 5_400_000, atOnce = false)
+            vm.keepPlace(keeper, film, 5_392_000, 5_400_000, atOnce = false)
+            vm.keepPlace(keeper, film, 5_400_000, 5_400_000, atOnce = true)
+        }
+        val end = rowWhen { it?.positionMs == 0L && it.durationMs > 0 }!!
+        assertTrue(end.saveUnsent)
+    }
+
+    /** Rule 11. */
+    @Test fun notAttachedEveryReportIsKept() = runBlocking {
+        onMain {
+            val keeper = vm.newPlaceKeeper()
+            vm.keepPlace(keeper, film, 1_200_000, 5_400_000, atOnce = true)
+        }
+        val saved = rowWhen { it?.positionMs == 1_200_000L }!!
+        assertFalse(saved.saveUnsent)
+        assertEquals(1_200_000L, vm.placeBeforePlay(video())!!.positionMs)
+    }
+
+    private fun video(path: String = film) = VideoEntity(
+        relativePath = path, name = path.substringAfterLast('/'), parentDir = path.substringBeforeLast('/', ""), size = 700, modified = 1,
+        groupKey = "g", lastSeenSession = 0, addedAt = 1, serverId = "i1",
+    )
 }

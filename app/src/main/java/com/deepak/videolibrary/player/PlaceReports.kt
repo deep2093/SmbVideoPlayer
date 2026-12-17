@@ -1,0 +1,39 @@
+package com.deepak.videolibrary.player
+
+import androidx.media3.common.Player
+
+/**
+ * The main player's save points: where a film is while it plays, on a pause, on a change of film and on leaving (Phase 4B).
+ * [pathAt] names the film at a place in the queue; [keep] takes a report, `atOnce` when the server should have it now.
+ */
+class PlaceReports(
+    private val player: Player,
+    private val pathAt: (index: Int) -> String,
+    private val keep: (path: String, position: Long, duration: Long, atOnce: Boolean) -> Unit,
+) {
+    private var lastPosition = -1L
+    private var lastDuration = -1L
+
+    /** Every few seconds; a film that stands still reports nothing new. */
+    fun whilePlaying(position: Long, duration: Long) {
+        if (player.playbackState == Player.STATE_IDLE || (position == lastPosition && duration == lastDuration)) return
+        keep(pathAt(player.currentMediaItemIndex.coerceAtLeast(0)), position, duration, false)
+        lastPosition = position
+        lastDuration = duration
+    }
+
+    /** A pause, or the player closes. */
+    fun now() {
+        if (player.playbackState == Player.STATE_IDLE) return
+        keep(pathAt(player.currentMediaItemIndex.coerceAtLeast(0)), player.currentPosition, player.duration, true)
+    }
+
+    /**
+     * The player went from [old] to [new]; [oldDuration] is the length of the film it left. A player that has not started
+     * says nothing: a new one, built in the middle of a list, jumps from the first film at 0 to the one that was playing.
+     */
+    fun jumped(old: Player.PositionInfo, new: Player.PositionInfo, oldDuration: Long) {
+        if (player.playbackState == Player.STATE_IDLE) return
+        if (old.mediaItemIndex != new.mediaItemIndex) keep(pathAt(old.mediaItemIndex), old.positionMs, oldDuration, true)
+    }
+}

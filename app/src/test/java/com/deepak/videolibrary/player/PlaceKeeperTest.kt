@@ -73,6 +73,16 @@ class PlaceKeeperTest {
         assertEquals(false, keeper.offer(film, 0))
     }
 
+    /** Back to a film of the list: until its place has been read again it plays from 0, and that is no place. */
+    @Test fun aFilmComeBackToCountsNothingBeforeItIsOpenedAgain() {
+        keeper.open(film, 0)
+        assertEquals(listOf(false, true), offers(film, 5_000, 600_000))
+        keeper.forget(film)
+        assertEquals(false, keeper.offer(film, 300))
+        keeper.open(film, 600_000)
+        assertEquals(listOf(false, true), offers(film, 600_200, 605_000))
+    }
+
     /** Rule 11: without a server every report is kept, as before. */
     @Test fun withoutAServerEverythingCounts() {
         val asBefore = PlaceKeeper(strict = false)

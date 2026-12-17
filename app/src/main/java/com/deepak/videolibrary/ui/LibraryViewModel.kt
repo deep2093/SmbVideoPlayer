@@ -654,6 +654,38 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
+    /** For one visit to a player: which of its reports is a new place (Phase 4B). Without a server every one is, as before. */
+    fun newPlaceKeeper() = com.deepak.videolibrary.player.PlaceKeeper(strict = services.server != null)
+
+    /** Where [video] starts: attached, after a look for a newer place from another device (for a moment at most). */
+    suspend fun placeBeforePlay(video: VideoEntity): PlaybackStateEntity? {
+        services.server?.let { server -> dao.findVideo(video.relativePath)?.serverId?.let { server.progress.look(it) } }
+        return resumeFor(video.relativePath)
+    }
+
+    /**
+     * A player says the film [path] is at [position]: kept when [keeper] calls it a new place. Attached, it also goes to
+     * the server: within the next half minute, or now with [atOnce], new or not, as the last save may wait still.
+     */
+    fun keepPlace(keeper: com.deepak.videolibrary.player.PlaceKeeper, path: String, position: Long, duration: Long, atOnce: Boolean) {
+        val moved = keeper.offer(path, position)
+        if (services.server == null) {
+            if (moved) saveProgress(path, position, duration)
+            return
+        }
+        val place = com.deepak.videolibrary.player.PlaybackPolicy.resumePosition(position, duration)
+        if (!moved && !atOnce) return
+        keepOnServer { progress ->
+            if (moved && !path.startsWith(PHONE_URI_PREFIX)) progress.writer.save(path, place, duration)
+            if (atOnce) progress.sender.atOnce() else progress.sender.saved()
+        }
+    }
+
+    /** The player has closed, after its last [keepPlace]: the sync job runs too, in case the app is swiped away now. */
+    fun leftPlayer() {
+        keepOnServer { ServerSyncWorker.enqueue(getApplication(), services.libraryId) }
+    }
+
     /**
      * Attached: [write] in the server's own scope, as closing the app's window ends this one, and the last save with it
      * (Phase 4B). Null when not attached: then everything is as before.

@@ -109,11 +109,20 @@ internal fun VlcPlayerScreen(
             android.util.Log.i("SmbWmv", message)
         }
     }
-    fun save() {
-        if (ready)vm.saveProgress(current.relativePath, player.time.coerceAtLeast(0), player.length.coerceAtLeast(0))
+    // Which of the player's reports is a new place of a film (Phase 4B).
+    val keeper = remember { vm.newPlaceKeeper() }
+    fun keepPlace(atOnce: Boolean) {
+        if (ready) vm.keepPlace(keeper, current.relativePath, player.time.coerceAtLeast(0), player.length.coerceAtLeast(0), atOnce)
     }
+    fun save() = keepPlace(atOnce = true)
     val latestSave by rememberUpdatedState(::save)
+    val latestTick by rememberUpdatedState<() -> Unit> { keepPlace(atOnce = false) }
     val latestIndex by rememberUpdatedState(index)
+    // Until the next film has been opened the player still says where the last one was.
+    DisposableEffect(index) {
+        keeper.forget(current.relativePath)
+        onDispose { }
+    }
     val focus = remember {
         AudioFocusRequest
             .Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -208,7 +217,10 @@ internal fun VlcPlayerScreen(
             var opened: java.io.Closeable? = null
             var fromServer = false
             try {
-                val resume = vm.resumeFor(current.relativePath)
+                val saved = vm.placeBeforePlay(current)
+                val resume = if (saved != null && (saved.durationMs <= 0 || saved.positionMs < saved.durationMs - 10000)) saved.positionMs else 0L
+                // On every attempt: after an error the player says 0 again until it has jumped.
+                keeper.open(current.relativePath, resume)
                 val descriptor = withContext(Dispatchers.IO) {
                     // A linked video plays from the server when it is there (1 MiB range reads); else over SMB as today.
                     val id = current.serverId
@@ -244,11 +256,7 @@ internal fun VlcPlayerScreen(
                 source[0] = opened
                 Media(native, descriptor.fileDescriptor).apply {
                     setHWDecoderEnabled(true, false)
-                    if (resume != null &&
-                        (resume.durationMs <= 0 || resume.positionMs < resume.durationMs - 10000)
-                    ) {
-                        addOption(":start-time=${resume.positionMs / 1000.0}")
-                    }
+                    if (resume > 0) addOption(":start-time=${resume / 1000.0}")
                     player.media = this
                     release()
                 }
@@ -287,7 +295,7 @@ internal fun VlcPlayerScreen(
                     if (position !=
                         last
                     ) {
-                        latestSave()
+                        latestTick()
                         last = position
                     }
                 }
@@ -368,6 +376,7 @@ internal fun VlcPlayerScreen(
         }
         onDispose {
             latestSave()
+            vm.leftPlayer()
             player.setEventListener(null)
             player.detachViews()
             audio.abandonAudioFocusRequest(focus)
@@ -570,7 +579,7 @@ internal fun VlcPlayerScreen(
                 queueLabel = "${index + 1} / ${queue.size}",
                 onBack = onClose,
                 onTogglePlayback = { if (player.isPlaying) pause() else play() },
-                onSeek = { player.setTime(it); position = it; save() },
+                onSeek = { player.setTime(it); position = it; keepPlace(atOnce = false) },
                 onPrevious = { save(); index-- },
                 onNext = { save(); if (index < queue.lastIndex) index++ else onQueueEnded() },
                 onTracks = { tracks = true },

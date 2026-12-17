@@ -2,6 +2,7 @@ package com.deepak.videolibrary.ui
 
 import androidx.compose.ui.res.stringResource
 import com.deepak.videolibrary.ui.SkyWingQueueDialog
+import com.deepak.videolibrary.player.PlaceReports
 import com.deepak.videolibrary.R
 
 import android.app.Activity
@@ -136,7 +137,7 @@ fun PlayerScreen(
             containsControls = true,
         ) ?: 4_000L
     val prefs = remember { context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE) }
-    // Starting playback explicitly makes a previously dismissed item eligible again.
+    // Starting playback explicitly makes a previously dismissed item eligible again (attached: its first save does).
     LaunchedEffect(video.relativePath) {
         vm.hideContinue(video.relativePath, false)
     }
@@ -667,6 +668,14 @@ fun PlayerScreen(
         player.seekTo(target)
     }
 
+    // Which of the player's reports is a new place of a film; one for this visit, so a new player carries on with it.
+    val keeper = remember { vm.newPlaceKeeper() }
+    val reports = remember(player) {
+        PlaceReports(player, pathAt = { index -> queue.getOrElse(index) { video }.relativePath }) { path, at, length, atOnce ->
+            vm.keepPlace(keeper, path, at, length, atOnce)
+        }
+    }
+
     LaunchedEffect(player) {
         playSources = emptyList()
         if (server != null) {
@@ -703,15 +712,14 @@ fun PlayerScreen(
             playingPath = queue.getOrNull(currentIndex)?.relativePath ?: playingPath
             player.seekTo(restart.first, restart.second)
         } else {
-            val saved = vm.resumeFor(video.relativePath)
+            val saved = vm.placeBeforePlay(video)
             val resume = if (saved != null && !(saved.durationMs > 0 && saved.positionMs >= saved.durationMs - 10_000)) saved.positionMs else 0L
+            keeper.open(video.relativePath, resume.coerceAtLeast(0))
             player.seekTo(initialIndex, resume.coerceAtLeast(0))
         }
         player.prepare()
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))player.play()
         var saves = 0
-        var lastSavedPosition = -1L
-        var lastSavedDuration = -1L
         while (true) {
             position = player.currentPosition.coerceAtLeast(0)
             duration = player.duration.coerceAtLeast(0)
@@ -721,11 +729,7 @@ fun PlayerScreen(
             // The seek bar is refreshed twice a second; the resume position is saved every 5 seconds.
             if (++saves >= 10) {
                 saves = 0
-                if (player.playbackState != Player.STATE_IDLE && (position != lastSavedPosition || duration != lastSavedDuration)) {
-                    vm.saveProgress(queue.getOrElse(currentIndex) { video }.relativePath, position, duration)
-                    lastSavedPosition = position
-                    lastSavedDuration = duration
-                }
+                reports.whilePlaying(position, duration)
             }
             delay(500)
         }
@@ -746,10 +750,12 @@ fun PlayerScreen(
             val index = player.currentMediaItemIndex
             val item = queue.getOrNull(index)
             if (item != null) {
+                // No look at the server here: it would show the film's beginning first and then jump (D-128).
                 val saved = vm.resumeFor(item.relativePath)
-                if (index == player.currentMediaItemIndex && saved != null && player.playbackState != Player.STATE_ENDED) {
-                    val resume = com.deepak.videolibrary.player.PlaybackPolicy
+                if (index == player.currentMediaItemIndex) {
+                    val resume = if (saved == null || player.playbackState == Player.STATE_ENDED) 0L else com.deepak.videolibrary.player.PlaybackPolicy
                         .resumePosition(saved.positionMs, saved.durationMs)
+                    keeper.open(item.relativePath, resume)
                     if (resume > 0) player.seekTo(index, resume)
                 }
             }
@@ -817,26 +823,10 @@ fun PlayerScreen(
                 }
                 isPlaying = playWhenReady
                 updateKeepAwake()
-                if (!playWhenReady &&
-                    player.playbackState != Player.STATE_IDLE
-                ) {
-                    vm.saveProgress(
-                        queue.getOrElse(player.currentMediaItemIndex) { video }.relativePath,
-                        player.currentPosition,
-                        player.duration,
-                    )
-                }
+                if (!playWhenReady) reports.now()
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                if (oldPosition.mediaItemIndex !=
-                    newPosition.mediaItemIndex
-                ) {
-                    vm.saveProgress(
-                        queue.getOrElse(oldPosition.mediaItemIndex) { video }.relativePath,
-                        oldPosition.positionMs,
-                        duration,
-                    )
-                }
+                reports.jumped(oldPosition, newPosition, duration)
             }
             override fun onPlaybackSuppressionReasonChanged(reason: Int) {
                 isPlaying = player.playWhenReady
@@ -991,6 +981,8 @@ fun PlayerScreen(
                 orientation.newVideo()
                 currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
                 playingPath = queue.getOrNull(currentIndex)?.relativePath ?: playingPath
+                // The next film starts at 0 and jumps to its place once that has been read.
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) keeper.forget(playingPath)
                 player.trackSelectionParameters = player.trackSelectionParameters
                     .buildUpon()
                     .clearOverrides()
@@ -1004,18 +996,8 @@ fun PlayerScreen(
         player.addAnalyticsListener(analytics)
         updateKeepAwake()
         onDispose {
-            if (player.playbackState !=
-                Player.STATE_IDLE
-            ) {
-                vm.saveProgress(
-                    queue
-                        .getOrElse(player.currentMediaItemIndex.coerceAtLeast(0)) {
-                            video
-                        }.relativePath,
-                    player.currentPosition,
-                    player.duration,
-                )
-            }
+            reports.now()
+            vm.leftPlayer()
             player.removeListener(listener)
             player.removeAnalyticsListener(analytics)
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
