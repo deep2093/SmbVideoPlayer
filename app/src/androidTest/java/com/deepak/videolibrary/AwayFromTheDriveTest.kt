@@ -80,8 +80,7 @@ class AwayFromTheDriveTest {
         }
         services.stopServer()
         services.serverAttachment.clear()
-        instrumentation.runOnMainSync { owner.viewModelStore.clear() }
-        services.db.close()
+        closeAfterUse(vm, owner.viewModelStore, services)
         app.deleteSharedPreferences("$id-smb_settings")
     }
 
