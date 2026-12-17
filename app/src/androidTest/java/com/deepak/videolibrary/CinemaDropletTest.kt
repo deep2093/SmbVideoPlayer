@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.filters.SdkSuppress
@@ -34,7 +33,7 @@ import org.junit.Test
 
 @SdkSuppress(minSdkVersion = 33)
 class CinemaDropletTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun nativeCompilerAcceptsShaderAndBindings() {
         // Compile explicitly so the production fallback cannot hide a broken shader.

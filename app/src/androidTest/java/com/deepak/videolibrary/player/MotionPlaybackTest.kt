@@ -4,11 +4,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.platform.app.InstrumentationRegistry
+import com.deepak.videolibrary.appComposeRule
 import java.io.File
 import java.util.Collections
 import org.junit.Assert.*
@@ -18,7 +18,7 @@ import org.junit.Test
 
 /** Opt in with motionPlayback=true; generate fixtures with tools/generate_motion_fixtures.py first. */
 class MotionPlaybackTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
 
     /** Explicitly opt in with referenceName; reads only that library item and does not save playback history. */

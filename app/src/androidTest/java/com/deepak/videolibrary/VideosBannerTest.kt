@@ -22,7 +22,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -62,7 +61,7 @@ import java.util.UUID
  * folders with videos. it should able to work with all subfolders". A ticked folder brings every video beneath it.
  */
 class VideosBannerTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
     private val services = ServiceLocator(app, "videos-banner-${UUID.randomUUID()}", SettingsStore(app))

@@ -13,7 +13,6 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -49,7 +48,7 @@ import java.util.UUID
  * list and the page side by side.
  */
 class SettingsScreenTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     /** Runs [body] with Settings on screen over an empty library of its own. [wide] forces a tablet-sized screen. */
     private fun withSettings(wide: Boolean = false, prepare: (ServiceLocator) -> Unit = {}, body: (LibraryViewModel) -> Unit) {

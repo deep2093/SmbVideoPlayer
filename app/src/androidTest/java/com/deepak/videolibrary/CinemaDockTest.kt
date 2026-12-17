@@ -20,7 +20,6 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -41,7 +40,7 @@ import org.junit.Test
  * the tab under it is chosen on release. Taps work as before, and the other themes keep the bar they had.
  */
 class CinemaDockTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private val labels = listOf("Phone", "Folders", "Videos", "Files", "Settings")
     private val icons = List(labels.size) { Icons.Filled.Settings }

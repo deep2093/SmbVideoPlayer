@@ -24,7 +24,6 @@ import com.deepak.videolibrary.ui.BannerGuides
 import com.deepak.videolibrary.ui.BannerFace
 import com.deepak.videolibrary.ui.BannerEditor
 import com.deepak.videolibrary.ui.BannerPlacement
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -40,7 +39,7 @@ import java.io.File
 
 /** The Videos banner's picture (owner, 2026-12-16: "high quality banner"): the small one at once, then the sharp one. */
 class BannerPictureTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private lateinit var dir: File
 

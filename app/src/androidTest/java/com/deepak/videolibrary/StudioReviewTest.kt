@@ -15,7 +15,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -50,7 +49,7 @@ import java.util.UUID
 
 /** Exercise the real dialog shared by local and server review without fetching any media. */
 class StudioReviewTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun reviewActionsGiveOneFeedbackEventPerDecisionAndDisableWhenBusy() {
         val looks = libraryThemes.filter { it.studio != null }

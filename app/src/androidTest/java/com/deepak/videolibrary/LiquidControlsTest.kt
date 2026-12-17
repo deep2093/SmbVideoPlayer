@@ -32,7 +32,6 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -61,7 +60,7 @@ import kotlin.math.abs
  * steps has a dot at each stop, and a keyboard or a D-pad that reaches a control shows a ring round it.
  */
 class LiquidControlsTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private var on by mutableStateOf(false)
     private var level by mutableFloatStateOf(0.3f)

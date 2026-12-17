@@ -8,7 +8,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.ui.*
 import org.junit.Assert.*
@@ -16,7 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class SkyWingAppearanceTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun allThemeChoicesPersistAndApplyWithoutRestart() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

@@ -12,7 +12,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.ui.LocalAppHapticsEnabled
 import com.deepak.videolibrary.ui.LocalLibraryTheme
@@ -25,7 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class StudioAppearanceTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun mutedActionsStaySilentAcrossNewDialogViews() {
         val events = mutableListOf<HapticFeedbackType>()

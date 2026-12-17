@@ -3,7 +3,6 @@ package com.deepak.videolibrary
 import android.app.Application
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -40,7 +39,7 @@ import java.util.UUID
  * isn't there either, which the app treats the same way: the folders come from the saved library, never from the drive.
  */
 class AwayFromTheDriveTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as Application

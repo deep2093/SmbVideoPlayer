@@ -2,7 +2,6 @@ package com.deepak.videolibrary
 
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -14,7 +13,7 @@ import org.junit.Test
 
 /** The SkyWing Server page's buttons line up: equal widths, two to a row (owner, 2026-12-14: "no symmetry"). */
 class EqualButtonsTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     @Test fun buttonsShareTheWidthEquallyTwoToARow() {
         var clicked = ""

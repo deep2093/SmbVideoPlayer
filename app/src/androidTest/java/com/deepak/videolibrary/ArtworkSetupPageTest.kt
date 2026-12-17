@@ -19,7 +19,6 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -58,7 +57,7 @@ import javax.crypto.SecretKey
 
 /** The guided artwork setup on screen (Build 2, design 5.3 and 0), over a pretend server. */
 class ArtworkSetupPageTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = appComposeRule()
 
     private val calls = mutableListOf<String>()
     private val keys = mutableSetOf("stashdb")
