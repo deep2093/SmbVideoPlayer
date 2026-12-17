@@ -749,7 +749,6 @@ private fun VideoSelectionHeader(vm: LibraryViewModel, modifier: Modifier = Modi
     val artworkOn = rememberArtworkEnabled(vm)
     var more by remember { mutableStateOf(false) }
     var merge by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
     val count = vm.selectedPaths.size
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         IconButton(onClick = vm::clearSelection) { Icon(Icons.Filled.Close, contentDescription = "Done") }
@@ -783,7 +782,6 @@ private fun VideoSelectionHeader(vm: LibraryViewModel, modifier: Modifier = Modi
                 })
                 DropdownMenuItem(text = { Text(stringResource(R.string.ui_merge_into_56f0e1a)) }, onClick = {
                     more = false
-                    name = ""
                     merge = true
                 })
                 if (artworkOn) {
@@ -834,25 +832,7 @@ private fun VideoSelectionHeader(vm: LibraryViewModel, modifier: Modifier = Modi
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.ui_cancel_77dfd21)) } },
         )
     }
-    if (merge) {
-        AlertDialog(
-            onDismissRequest = { merge = false },
-            title = { Text(stringResource(R.string.ui_merge_selected_videos_e03e58e)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.ui_assign_selected_videos_to_an_existing_or_n_b820db7))
-                    PillTextField(name, { name = it }, label = stringResource(R.string.ui_destination_virtual_folder_fda9d5d), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = name.isNotBlank(), onClick = {
-                    vm.mergeSelected(name)
-                    merge = false
-                }) { Text(stringResource(R.string.ui_merge_ea8f0d0)) }
-            },
-            dismissButton = { TextButton(onClick = { merge = false }) { Text(stringResource(R.string.ui_cancel_77dfd21)) } },
-        )
-    }
+    if (merge) MergeWindow(vm) { merge = false }
 }
 
 

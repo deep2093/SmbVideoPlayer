@@ -103,7 +103,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     private val originalRootsRevision = MutableStateFlow(0)
 
     /** The drive folders you added to Original folders: the only ones that section lists at its top. */
-    val originalRoots: StateFlow<List<String>> = combine(namespace, originalRootsRevision) { key, _ ->
+    val originalRoots: StateFlow<List<String>> = combine(namespace, originalRootsRevision, services.folderListsMoved) { key, _, _ ->
         originalRootStore.load(key)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, originalRootStore.load(namespace.value))
     private fun connectionKey(s: SmbSettings) =
@@ -950,18 +950,97 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         explorerClipboard = clipboardBatch.firstOrNull()
         clearSelection()
     }
-    fun mergeSelected(folder: String) {
-        val target = cleanFolderName(folder) ?: return
-        val paths = (selectedPaths - selectedDirectories).toList()
-        viewModelScope.launch {
-            services.db.withTransaction {
-                dao.createFolder(CustomFolderEntity(target))
-                paths.chunked(500).forEach { dao.assignPaths(it, target) }
-            }
-            clearSelection()
-            notice = "${paths.size} videos assigned to virtual folder '$target'."
+
+    // ---- "Merge into…": the selection goes into a Virtual, Custom or Original folder (see MergeWindow) ----
+
+    /** What is ticked, as folders and videos. */
+    fun mergeSelection(): FolderMembers = selectionMembers(selectedPaths, selectedDirectories)
+
+    /** Adds the selection to the Virtual folder [id], or files it under [group], a name folder inside it. Nothing moves on the drive. */
+    fun mergeIntoVirtual(id: String, group: String? = null) {
+        val set = virtualStore.load(namespace.value).firstOrNull { it.id == id } ?: return
+        merge(set.name, group, { virtualStore.load(namespace.value).firstOrNull { it.id == id }?.members() }) { setVirtualSetMembers(id, it.folders, it.files) }
+    }
+
+    /**
+     * Adds the selection to the Custom folder [id], or files it under [group], a name folder inside it. Those are made
+     * of the folder's single videos, so a ticked folder's videos go in one by one there. Nothing moves on the drive.
+     */
+    fun mergeIntoCustom(id: String, group: String? = null) {
+        val folder = ownStore.load(namespace.value).firstOrNull { it.id == id } ?: return
+        merge(folder.name, group, { ownStore.load(namespace.value).firstOrNull { it.id == id }?.members() }, singles = group != null) { all ->
+            editOwn { list -> list.map { if (it.id == id) it.copy(folders = all.folders, files = all.files) else it } }
+            coverRevision++
+            scanVirtualMembersIfNeeded(all.folders, all.files)
         }
     }
+
+    /** Makes a folder in [section] (0 Custom, 1 Virtual), inside [parentId] when given, for the selection; a name already there is that folder. */
+    fun mergeIntoNewFolder(section: Int, name: String, parentId: String? = null) {
+        val clean = cleanFolderName(name) ?: return run { notice = organizerError }
+        // Checked before it is made, so no empty folder is left behind.
+        if (!fits(clean, mergeSelection())) return
+        val key = namespace.value
+        if (section == 1) {
+            val there = virtualStore.load(key).firstOrNull { it.parentId == parentId && it.name.equals(clean, ignoreCase = true) }?.id
+            mergeIntoVirtual(there ?: createVirtualSet(clean, parentId) ?: return)
+        } else {
+            val there = ownStore.load(key).firstOrNull { it.parentId == parentId && it.name.equals(clean, ignoreCase = true) }?.id
+            mergeIntoCustom(there ?: createOwnFolder(clean, parentId) ?: return)
+        }
+    }
+
+    /** Moves or copies the selected files and folders themselves into [directory] on the drive. */
+    fun mergeIntoOriginal(directory: String, move: Boolean) {
+        val picked = mergeSelection()
+        if (transfer(picked.folders.map { Triple(it, true, move) } + picked.files.map { Triple(it, false, move) }, directory)) clearSelection()
+    }
+
+    /** Whether a folder can hold [all]; false with a notice. A Virtual and a Custom folder hold as many. */
+    private fun fits(name: String, all: FolderMembers): Boolean {
+        if (all.folders.size <= MAX_OWN_FOLDERS && all.files.size <= MAX_OWN_FILES) return true
+        notice = "$name can hold up to $MAX_OWN_FOLDERS folders and $MAX_OWN_FILES single videos, so nothing was added. Select the folder the videos are in instead."
+        return false
+    }
+
+    /** [has] is read when it is added to, so a change made meanwhile (a move on the drive) isn't written over. */
+    private fun merge(name: String, group: String?, has: () -> FolderMembers?, singles: Boolean = false, save: (FolderMembers) -> Unit) {
+        val picked = mergeSelection()
+        viewModelScope.launch {
+            // The videos a name folder gets, the selected folders' own included: the ones the library knows.
+            val filed = if (group == null) emptyList() else withContext(Dispatchers.IO) {
+                (indexedVideos(picked.files).keys + picked.folders.flatMap { stateDao.under(it) }.map { it.relativePath }).distinct()
+            }
+            if (group != null && filed.isEmpty()) {
+                notice = "No videos are known in there yet. Refresh the library, then try again."
+                return@launch
+            }
+            val before = has() ?: return@launch
+            val all = if (singles) FolderMembers(before.folders, (before.files + filed).distinct()) else before + picked
+            if (!fits(name, all)) return@launch
+            save(all)
+            if (group != null) services.db.withTransaction { filed.chunked(500).forEach { dao.assignPaths(it, group) } }
+            clearSelection()
+            // A video is filed under one name, wherever it is shown.
+            notice = "Added ${countLabel(picked)} to $name" + if (group == null) "." else " › $group. Your other folders file ${if (filed.size == 1) "it" else "them"} under $group too."
+        }
+    }
+
+    /** The name folders inside a Virtual folder, as its page shows them. */
+    suspend fun virtualNameFolders(set: VirtualSet): List<String> {
+        val videos = virtualSetVideos(set).first()
+        val rules = virtualGrouping
+        return withContext(Dispatchers.Default) { VirtualGroups.sorted(VirtualGroups.build(set, videos, rules), "NAME", false).map { it.title } }
+    }
+
+    /** The name folders inside a Custom folder: of its single videos, when its page groups them. */
+    suspend fun customNameFolders(folder: OwnFolder): List<String> {
+        if (!ownFolderGroupsFiles(folder.id)) return emptyList()
+        val videos = ownFolderFiles(folder)
+        val rules = customGrouping
+        return withContext(Dispatchers.Default) { groupByNames(videos, rules).keys.map(::groupTitle) }
+    }
+
     var clipboardBatch by mutableStateOf<List<Triple<String, Boolean, Boolean>>>(emptyList())
         private set
     fun stageGroup(group: String, cut: Boolean) {
@@ -987,24 +1066,32 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     val transfers = WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(TransferWorker.name(services.libraryId)).state(emptyList())
     fun pasteInto(directory: String) {
-        val entries = clipboardBatch.ifEmpty { listOfNotNull(explorerClipboard) }
-        if (entries.isEmpty()) return
-        if (!fileActionsAllowed()) return
+        if (transfer(clipboardBatch.ifEmpty { listOfNotNull(explorerClipboard) }, directory)) clearClipboard()
+    }
+
+    /** Queues [entries] (path, whether it is a folder, whether it moves) into [directory]; false, with a notice, when they can't go there. */
+    private fun transfer(entries: List<Triple<String, Boolean, Boolean>>, directory: String): Boolean {
+        if (entries.isEmpty()) return false
+        if (!fileActionsAllowed()) return false
         val names = entries.map { it.first.substringAfterLast('/') }
         if (names.map { it.lowercase(java.util.Locale.ROOT) }.distinct().size != names.size) {
-            notice = "Several selected files have the same filename. Paste them individually to avoid overwriting."
-            return
+            notice = "Several selected files have the same filename. Move or copy them one at a time to avoid overwriting."
+            return false
+        }
+        if (entries.any { it.second && isWithinFolder(directory, it.first) }) {
+            notice = "A folder can't go inside itself. Choose another folder."
+            return false
         }
         if (entries.any { listOf(directory, it.first.substringAfterLast('/')).filter(String::isNotBlank).joinToString("/") == it.first }) {
             notice = "Choose another destination folder."
-            return
+            return false
         }
         entries.forEach { clip ->
             val dest = listOf(directory, clip.first.substringAfterLast('/')).filter(String::isNotBlank).joinToString("/")
             TransferWorker.enqueue(getApplication(), if (clip.third) "MOVE" else "COPY", clip.first, dest, clip.second, namespace.value, services.libraryId)
         }
         notice = "${entries.size} file operation(s) queued. You can keep using the app."
-        clearClipboard()
+        return true
     }
     fun cancelTransfer(id: java.util.UUID) {
         WorkManager.getInstance(getApplication()).cancelWorkById(id)
@@ -1106,7 +1193,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     // ---- Own custom folders (named by the user, filled with chosen drive folders and files) ----
     private val ownStore = OwnFolderStore(app)
     private val ownRevision = MutableStateFlow(0)
-    val ownFolders: StateFlow<List<OwnFolder>> = combine(namespace, ownRevision) { key, _ ->
+    val ownFolders: StateFlow<List<OwnFolder>> = combine(namespace, ownRevision, services.folderListsMoved) { key, _, _ ->
         withContext(Dispatchers.IO) { ownStore.load(key) }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
     }.state(emptyList())
 
@@ -1288,7 +1375,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     // ---- Virtual folders: folders you make and name, filled with chosen drive folders; the subfolders are generated ----
     private val virtualStore get() = services.virtualSets
     private val virtualRevision = MutableStateFlow(0)
-    val virtualSets: StateFlow<List<VirtualSet>> = combine(namespace, virtualRevision) { key, _ ->
+    val virtualSets: StateFlow<List<VirtualSet>> = combine(namespace, virtualRevision, services.folderListsMoved) { key, _, _ ->
         withContext(Dispatchers.IO) { virtualStore.load(key) }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
     }.state(emptyList())
 
@@ -2907,8 +2994,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 }
 
 /** Limits for own folders, so the library query stays within SQLite's parameter limit. */
-private const val MAX_OWN_FOLDERS = 100
-private const val MAX_OWN_FILES = 500
+private const val MAX_OWN_FOLDERS = VirtualSetStore.MAX_FOLDERS
+private const val MAX_OWN_FILES = VirtualSetStore.MAX_FILES
 
 /** A cover is built from a few thumbnails, so a long subfolder is sampled to stay within SQLite's parameter limit. */
 private const val COVER_SAMPLE = 300

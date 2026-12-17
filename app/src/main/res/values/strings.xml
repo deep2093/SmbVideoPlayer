@@ -8,7 +8,6 @@
     <string name="ui_advanced_connection_options_0ea75a8" formatted="false">Advanced connection options</string>
     <string name="ui_all_settings_10701c0" formatted="false">← All settings</string>
     <string name="ui_appearance_41def7a" formatted="false">Appearance</string>
-    <string name="ui_assign_selected_videos_to_an_existing_or_n_b820db7" formatted="false">Assign selected videos to an existing or new virtual folder. Original files keep their locations.</string>
     <string name="ui_audio_and_subtitles_57d12f7" formatted="false">Audio and subtitles</string>
     <string name="ui_audio_subtitles_e06b742" formatted="false">Audio &amp; subtitles</string>
     <string name="ui_automatic_virtual_folder_grouping_2cca974" formatted="false">Automatic virtual-folder grouping</string>
@@ -63,7 +62,6 @@
     <string name="ui_library_layout_ffd5af3" formatted="false">Library layout</string>
     <string name="ui_merge_ea8f0d0" formatted="false">Merge</string>
     <string name="ui_merge_into_56f0e1a" formatted="false">Merge into…</string>
-    <string name="ui_merge_selected_videos_e03e58e" formatted="false">Merge selected videos</string>
     <string name="ui_merge_virtual_folder_9d8da68" formatted="false">Merge virtual folder</string>
     <string name="ui_more_actions_a1e34f9" formatted="false">More actions</string>
     <string name="ui_move_this_folder_s_video_assignments_into__61204ac" formatted="false">Move this folder\'s video assignments into another virtual folder.</string>

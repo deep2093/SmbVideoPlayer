@@ -481,7 +481,7 @@ private fun OwnFolderPage(vm: LibraryViewModel, folder: OwnFolder, allOwn: List<
     fillNew?.let { id -> allOwn.firstOrNull { it.id == id }?.let { child -> OwnFolderContentsPicker(vm, child) { fillNew = null } } }
 }
 
-private fun groupTitle(key: String) = key.split(' ').joinToString(" ") { word -> word.replaceFirstChar { it.titlecase(java.util.Locale.ROOT) } }
+internal fun groupTitle(key: String) = key.split(' ').joinToString(" ") { word -> word.replaceFirstChar { it.titlecase(java.util.Locale.ROOT) } }
 
 /** A tick shown on a card while selecting. */
 @Composable

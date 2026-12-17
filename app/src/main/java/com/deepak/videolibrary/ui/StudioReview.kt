@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -36,6 +37,9 @@ internal enum class ReviewCategory(val swatch: Int, val icon: ImageVector) {
     PORTRAIT(1, Icons.Outlined.Person),
     MOVIE(2, Icons.Outlined.PhotoLibrary),
     ALL(0, Icons.Outlined.RateReview),
+
+    /** Not a review: "Merge into…" is made of the same parts. */
+    FOLDERS(1, Icons.Outlined.Folder),
 }
 
 internal val LocalReviewCategory = staticCompositionLocalOf { ReviewCategory.ALL }

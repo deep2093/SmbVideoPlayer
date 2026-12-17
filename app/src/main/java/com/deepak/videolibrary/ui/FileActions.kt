@@ -317,7 +317,6 @@ private fun SelectionBar(vm: LibraryViewModel) {
     // Videos show their own icon header while selecting.
     if (vm.selectedPaths.isEmpty() || vm.selectionScope == "videos" || vm.selectionScope == CONTINUE_SCOPE) return
     var merge by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
     BackHandler { vm.clearSelection() }
     Column(Modifier.fillMaxWidth().studioEnter(vm.selectionScope).studioPanel(0).padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -338,33 +337,7 @@ private fun SelectionBar(vm: LibraryViewModel) {
             TextButton(onClick = hapticClick { merge = true }) { Text(stringResource(R.string.ui_merge_into_56f0e1a)) }
         }
     }
-    if (merge) {
-        AlertDialog(
-            onDismissRequest = { merge = false },
-            title = { Text(stringResource(R.string.ui_merge_selected_videos_e03e58e)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.ui_assign_selected_videos_to_an_existing_or_n_b820db7))
-                    PillTextField(name, {
-                        name =
-                            it
-                    }, label = stringResource(R.string.ui_destination_virtual_folder_fda9d5d), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = name.isNotBlank(), onClick = {
-                    vm.mergeSelected(name)
-                    merge = false
-                }) { Text(stringResource(R.string.ui_merge_ea8f0d0)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    merge =
-                        false
-                }) { Text(stringResource(R.string.ui_cancel_77dfd21)) }
-            },
-        )
-    }
+    if (merge) MergeWindow(vm) { merge = false }
 }
 
 @Composable

@@ -255,9 +255,9 @@ private class TileGesture {
     var dragging = false
 }
 
-/** A simple rename dialog. [hint] says what renaming changes. */
+/** A simple rename dialog. [hint] says what renaming changes; [confirm] is its button, for a window that names something new. */
 @Composable
-internal fun RenameDialog(title: String, current: String, hint: String, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+internal fun RenameDialog(title: String, current: String, hint: String, onDismiss: () -> Unit, confirm: String = "Rename", onRename: (String) -> Unit) {
     var name by remember(current) { mutableStateOf(current) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -275,7 +275,7 @@ internal fun RenameDialog(title: String, current: String, hint: String, onDismis
                 if (studio != null) haptics.confirm()
                 onRename(name.trim())
                 onDismiss()
-            }) { Text("Rename") }
+            }) { Text(confirm) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
