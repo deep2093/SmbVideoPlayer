@@ -3,6 +3,7 @@ package com.deepak.videolibrary
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,8 +11,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAbsoluteAlignment
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
@@ -24,6 +29,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.ui.AppRoot
+import com.deepak.videolibrary.ui.BANNER_TAG
 import com.deepak.videolibrary.ui.BannerFace
 import com.deepak.videolibrary.ui.BannerFaces
 import com.deepak.videolibrary.ui.BannerFocus
@@ -38,6 +44,7 @@ import com.deepak.videolibrary.ui.LocalGlassSettings
 import com.deepak.videolibrary.ui.LocalLibraryTheme
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import com.deepak.videolibrary.ui.VideosBanner
+import com.deepak.videolibrary.ui.VideosScreen
 import com.deepak.videolibrary.ui.bannerPictureId
 import com.deepak.videolibrary.ui.rememberBannerFound
 import com.deepak.videolibrary.ui.rememberBannerPlace
@@ -284,6 +291,44 @@ class SmartFramingTest {
         Thread.sleep(1_000)
         rule.waitForIdle()
         for (video in videos) assertNull(BannerFaces.cache(app).peek(library.pictureId(video)))
+    }
+
+    /**
+     * Owner, 2026-12-18: "it happening whenever new group start first" picture only. With Shuffle the next five come after
+     * the last of these. The first of them is looked at while these are showing, so it too is in its place when it comes.
+     */
+    @Test fun theFirstOfTheNextFiveIsLookedAtBeforeItsTurn() {
+        val library = Library()
+        var shown by mutableStateOf(true)
+        try {
+            withBannerChoices { prefs ->
+                val films = (1..12).map { library.add("Film $it.mp4", painting()) }
+                prefs.edit().putBoolean("on", true).putString("order", "SHUFFLE").putBoolean("turns", false)
+                    .putStringSet("folders:${library.vm.namespace.value}", setOf("Films")).commit()
+                rule.setContent { if (shown) VideoLibraryTheme { VideosScreen(library.vm, rememberLazyGridState(), onPlay = { _, _ -> }) } }
+                val cache = BannerFaces.cache(app)
+                fun known() = films.filter { cache.peek(library.pictureId(it)) != null }
+                fun inTheBanner() = films.filter { film ->
+                    rule.onAllNodes(hasContentDescription("Show ${film.name.removeSuffix(".mp4")}", ignoreCase = true)).fetchSemanticsNodes().isNotEmpty()
+                }
+                rule.waitUntil(20_000) { inTheBanner().size == 5 && known().containsAll(inTheBanner()) }
+                val these = inTheBanner()
+                rule.waitUntil(5_000) { known().size == 6 }
+                val next = (known() - these).single()
+
+                val banner = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions) and hasAnyAncestor(hasTestTag(BANNER_TAG)))
+                val goOn = banner.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Show other videos" }
+                rule.runOnIdle { goOn.action() }
+                rule.waitUntil(5_000) { inTheBanner().none { it in these } && inTheBanner().size == 5 }
+                rule.onNode(hasText(next.name.removeSuffix(".mp4")) and hasAnyAncestor(hasTestTag(BANNER_TAG))).assertIsDisplayed()
+                // And so on: these five, the next five, and the first of the two that are left.
+                rule.waitUntil(10_000) { known().size == 11 }
+            }
+        } finally {
+            rule.runOnIdle { shown = false }
+            rule.waitForIdle()
+            library.close()
+        }
     }
 
     // ---- By eye ----

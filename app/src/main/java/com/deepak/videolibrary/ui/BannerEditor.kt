@@ -67,8 +67,8 @@ private fun rememberBannerPictures(vm: LibraryViewModel, video: VideoEntity, reg
 }
 
 /**
- * Finds the faces in all of this round's pictures while the first is showing, one after the other, so each is in its
- * place before it slides in. Draws nothing.
+ * Finds the faces in all of this round's pictures while the first is showing, and then in the first of the next round,
+ * one after the other, so each is in its place before it comes. Draws nothing.
  */
 @Composable
 internal fun BannerFacesAhead(vm: LibraryViewModel, videos: List<VideoEntity>) {

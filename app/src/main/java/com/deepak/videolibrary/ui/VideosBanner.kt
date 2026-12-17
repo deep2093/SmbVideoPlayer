@@ -144,6 +144,8 @@ internal fun VideosBanner(
     turns: Boolean? = null,
     /** Shuffle: asked for the next handful of videos when the banner has shown the last of these. */
     onRound: (suspend () -> Unit)? = null,
+    /** Shuffle: the first of that next handful, once it is known. Its picture is looked at while these show. */
+    next: VideoEntity? = null,
     onPlay: (VideoEntity) -> Unit,
 ) {
     if (videos.isEmpty()) return
@@ -310,7 +312,7 @@ internal fun VideosBanner(
             WindowInsets.statusBarsIgnoringVisibility.getTop(density) / density.density,
             !LocalBarBelow.current, LocalTopLine.current != null, rightToLeft, videos.size > 1, density.fontScale, studio,
         ) else null
-        if (guides != null) BannerFacesAhead(vm, videos)
+        if (guides != null) BannerFacesAhead(vm, if (next == null || videos.any { it.relativePath == next.relativePath }) videos else videos + next)
         androidx.compose.runtime.LaunchedEffect(current.relativePath, editable) {
             if (menuFor != current.relativePath) menuFor = null
             if (!editable || editingFor != current.relativePath) editingFor = null

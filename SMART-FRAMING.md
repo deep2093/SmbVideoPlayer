@@ -6,7 +6,8 @@ from the start; Settings > Videos banner > Smart framing turns it off. Without a
 ## How it works
 
 1. `BannerFacesAhead` looks at all of a round's pictures (up to five) while the first is showing, one after the other, off
-   the main thread. It only reads picture files that are already on the device: no request to the drive or the server.
+   the main thread, and then at the first of the next round (Shuffle). It only reads picture files that are already on the
+   device: no request to the drive or the server.
 2. `BannerFaces.look` brings a picture down to 320 pixels on its longest side; `FaceFinder` says where the faces are.
 3. `BannerFocusCache` keeps the places (never pictures or names) in `cacheDir/banner-faces-v1`, so a picture is looked at
    once. A changed picture has another id and is looked at again.
