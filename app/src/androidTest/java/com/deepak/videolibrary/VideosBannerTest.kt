@@ -36,7 +36,6 @@ import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.ui.BANNER_TAG
 import com.deepak.videolibrary.ui.BannerPrefs
-import com.deepak.videolibrary.ui.BannerSize
 import com.deepak.videolibrary.ui.LibraryViewModel
 import com.deepak.videolibrary.ui.ScreenColors
 import com.deepak.videolibrary.ui.VideoLibraryTheme
@@ -410,10 +409,10 @@ class VideosBannerTest {
     }
 
     /**
-     * Settings > Videos banner > Phone and Tablet banner size (owner, 2026-12-17: "Apply changes immediately without
-     * restarting"): the banner on Videos takes a newly chosen size at once, also with the list scrolled a little.
+     * Settings > Videos banner > Bigger banner (owner, 2026-12-17: "Apply changes immediately without restarting"): the
+     * banner on Videos takes its new height at once, also with the list scrolled a little.
      */
-    @Test fun theBannerTakesItsNewSizeAtOnce() = withTheBannerOn {
+    @Test fun theBannerTakesItsNewHeightAtOnce() = withTheBannerOn {
         val list = LazyGridState()
         var screen = 0.dp
         rule.setContent {
@@ -427,20 +426,20 @@ class VideosBannerTest {
         fun tall() = with(rule.density) { rule.onNodeWithTag(BANNER_TAG).fetchSemanticsNode().size.height.toDp() }
         // What it runs up behind on this screen, from the height it begins with.
         val above = tall() - bannerHeight(width, screen, bleed = true, rise = 0.dp)
-        fun choose(size: BannerSize) {
-            with(BannerPrefs(app)) { if (width < 600.dp) setPhoneSize(size) else setTabletSize(size) }
-            val wanted = bannerHeight(width, screen, bleed = true, rise = above, size = size)
-            rule.waitUntil("$size is $wanted tall", 5_000) { kotlin.math.abs((tall() - wanted).value) < 1f }
+        fun choose(large: Boolean) {
+            BannerPrefs(app).setLarge(large)
+            val wanted = bannerHeight(width, screen, bleed = true, rise = above, large = large)
+            rule.waitUntil("bigger: $large is $wanted tall", 5_000) { kotlin.math.abs((tall() - wanted).value) < 1f }
         }
-        choose(BannerSize.BIGGER)
+        choose(large = true)
         scrollDownTheBanner(list, 200)
-        choose(BannerSize.XL)
-        choose(BannerSize.STANDARD)
+        choose(large = false)
+        choose(large = true)
     }
 
     /**
-     * Trying the sizes out: from Videos, scrolled a little, to Settings and back. Videos is built anew then and its
-     * banner arrives after its list, which used to leave you below the banner, with its new size out of sight.
+     * Trying the switch out: from Videos, scrolled a little, to Settings and back. Videos is built anew then and its
+     * banner arrives after its list, which used to leave you below the banner, with its new height out of sight.
      */
     @Test fun comingBackFromSettingsTheBannerIsWhereYouLeftIt() = withTheBannerOn {
         val list = LazyGridState()
@@ -451,7 +450,7 @@ class VideosBannerTest {
         val rows = rule.runOnIdle { list.layoutInfo.totalItemsCount }
         rule.runOnIdle { onVideos.value = false }
         rule.waitForIdle()
-        with(BannerPrefs(app)) { setPhoneSize(BannerSize.XL); setTabletSize(BannerSize.XL) }
+        BannerPrefs(app).setLarge(true)
         rule.runOnIdle { onVideos.value = true }
         rule.waitUntil("the banner is back", 15_000) { list.layoutInfo.totalItemsCount == rows }
         rule.waitForIdle()
@@ -459,15 +458,14 @@ class VideosBannerTest {
         rule.onNodeWithTag(BANNER_TAG).assertIsDisplayed()
     }
 
-    /** Turning the device works the height out again: on a tablet XL is 42% of the screen upright and 78% on its side. */
+    /** Turning the device works the height out again: on the owner's tablet Bigger is 31% of the screen upright and 76% on its side. */
     @Test fun theBannerFollowsTheScreenWhenItTurns() = withTheBannerOn {
-        BannerPrefs(app).setTabletSize(BannerSize.XL)
+        BannerPrefs(app).setLarge(true)
         val upright = DpSize(1056.dp, 1691.dp)
         val onItsSide = DpSize(1691.dp, 1056.dp)
         val held = androidx.compose.runtime.mutableStateOf(upright)
-        // Only measured: drawing the page this small brought GitHub's Android 15 emulator down, which has no graphics card.
-        rule.setContent { OnScreen(held.value, drawn = false) { InLook("CINEMA_GLASS") { VideosScreen(vm, rememberLazyGridState(), onPlay = { _, _ -> }) } } }
-        for ((screen, share) in listOf(upright to 0.42f, onItsSide to 0.78f, upright to 0.42f)) {
+        rule.setContent { OnScreen(held.value) { InLook("CINEMA_GLASS") { VideosScreen(vm, rememberLazyGridState(), onPlay = { _, _ -> }) } } }
+        for ((screen, share) in listOf(upright to 0.313f, onItsSide to 0.755f, upright to 0.313f)) {
             rule.runOnIdle { held.value = screen }
             waitForTheBanner()
             val whole = rule.onNodeWithTag("screen").fetchSemanticsNode().boundsInRoot
@@ -478,9 +476,12 @@ class VideosBannerTest {
         }
     }
 
-    /** [content] on a screen of [size], made small enough to fit this one (not [drawn]: only laid out); the tag "screen" is all of it. */
+    /**
+     * [content] on a screen of [size], made small enough to fit this one; the tag "screen" is all of it. Only laid out, not
+     * drawn: drawing a page this small brought GitHub's Android 15 emulator down, which has no graphics card.
+     */
     @androidx.compose.runtime.Composable
-    private fun OnScreen(size: DpSize, drawn: Boolean = true, content: @androidx.compose.runtime.Composable () -> Unit) {
+    private fun OnScreen(size: DpSize, content: @androidx.compose.runtime.Composable () -> Unit) {
         val device = Configuration(LocalConfiguration.current).apply {
             screenWidthDp = size.width.value.toInt()
             screenHeightDp = size.height.value.toInt()
@@ -490,41 +491,8 @@ class VideosBannerTest {
         DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
             androidx.compose.runtime.CompositionLocalProvider(LocalConfiguration provides device) {
                 androidx.compose.foundation.layout.Box(
-                    androidx.compose.ui.Modifier.fillMaxSize().testTag("screen").then(if (drawn) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.drawWithContent { }),
+                    androidx.compose.ui.Modifier.fillMaxSize().testTag("screen").drawWithContent { },
                 ) { content() }
-            }
-        }
-    }
-
-    /**
-     * Pictures of the three sizes for the owner's check, only when asked for (`-e bannerShot true`): a phone and a
-     * tablet both ways up, in a dark, a light and a Studio look.
-     */
-    @Test fun picturesOfTheSizesWhenAskedFor() {
-        if (InstrumentationRegistry.getArguments().getString("bannerShot") != "true") return
-        withTheBannerOn {
-            val screens = mapOf("phone" to DpSize(411.dp, 914.dp), "upright" to DpSize(1056.dp, 1691.dp), "side" to DpSize(1691.dp, 1056.dp), "phoneside" to DpSize(914.dp, 411.dp))
-            val looks = listOf(Triple("night", "CINEMA_GLASS", false), Triple("day", "CINEMA_GLASS", true), Triple("studio", "SUGAR_POP", false), Triple("posters", "NIGHTWAVE", false))
-            val screen = androidx.compose.runtime.mutableStateOf("phone")
-            val look = androidx.compose.runtime.mutableStateOf(looks.first())
-            rule.setContent {
-                OnScreen(screens.getValue(screen.value)) {
-                    InLook(look.value.second, day = look.value.third) {
-                        val page = com.deepak.videolibrary.ui.LocalLibraryTheme.current.background
-                        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(page)) {
-                            VideosScreen(vm, rememberLazyGridState(), onPlay = { _, _ -> })
-                        }
-                    }
-                }
-            }
-            for (name in screens.keys) for (theme in looks) for (size in BannerSize.entries) {
-                with(BannerPrefs(app)) { setPhoneSize(size); setTabletSize(size) }
-                rule.runOnIdle { screen.value = name; look.value = theme }
-                waitForTheBanner()
-                rule.mainClock.advanceTimeBy(700)
-                rule.waitForIdle()
-                val image = rule.onNodeWithTag("screen").captureToImage().asAndroidBitmap()
-                File(app.getExternalFilesDir(null), "size-$name-${theme.first}-${size.name}.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
         }
     }

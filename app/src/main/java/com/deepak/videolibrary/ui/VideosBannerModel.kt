@@ -8,7 +8,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import kotlin.math.floor
 import kotlin.math.roundToLong
 
@@ -29,9 +28,8 @@ data class BannerSettings(
     val text: Boolean = true,
     val order: BannerOrder = BannerOrder.NEWEST,
     val folders: Set<String> = emptySet(),
-    /** How tall it is where it has a phone's layout, and where it has a tablet's (owner, 2026-12-17). */
-    val phoneSize: BannerSize = BannerSize.STANDARD,
-    val tabletSize: BannerSize = BannerSize.STANDARD,
+    /** "Bigger banner", off at first (owner, 2026-12-17: one switch, on a phone as on a tablet): about a fifth taller. */
+    val large: Boolean = false,
     /** Off: it moves on only when you swipe it (it still stays put with animations off or a screen reader on). */
     val turns: Boolean = true,
 )
@@ -65,23 +63,8 @@ internal fun bannerPullOn(pulled: Float, draggedX: Float, leftoverX: Float, righ
     return if (draggedX * on < 0f) 0f else pulled + (leftoverX * on).coerceAtLeast(0f)
 }
 
-/** Settings > Videos banner > Phone banner size and Tablet banner size (owner, 2026-12-17). See [bannerHeight]. */
-enum class BannerSize(val label: String) { STANDARD("Standard"), BIGGER("Bigger"), XL("XL") }
-
-/** The size [saved] by its name. Until one is, what the "Bigger banner" switch both sizes replaced was set to. */
-internal fun bannerSizeOf(saved: String?, wasLarge: Boolean): BannerSize =
-    BannerSize.entries.firstOrNull { it.name == saved } ?: if (wasLarge) BannerSize.BIGGER else BannerSize.STANDARD
-
-/** How much taller than Standard the banner is at Bigger and at XL. */
+/** How much taller the banner is with "Bigger banner" on. */
 internal const val BANNER_LARGE = 1.18f
-internal const val BANNER_XL = 1.25f
-
-/** XL's limits: this share of the screen's height, and this much over Bigger. */
-internal const val BANNER_XL_MOST = 0.78f
-internal val BANNER_XL_OVER = 40.dp
-
-/** XL on a tablet held upright: this share of the screen's height, and no other limit. */
-internal const val BANNER_XL_UPRIGHT = 0.42f
 
 /** The Folders row: what is ticked, in a few words. */
 internal fun bannerSummary(folders: Set<String>): String = when {
@@ -142,8 +125,7 @@ internal class BannerPrefs(context: Context) {
         text = prefs.getBoolean("text", true),
         order = if (prefs.getString("order", null) == BannerOrder.SHUFFLE.name) BannerOrder.SHUFFLE else BannerOrder.NEWEST,
         folders = prefs.getStringSet("folders:$library", null).orEmpty().toSet(),
-        phoneSize = size("size_phone"),
-        tabletSize = size("size_tablet"),
+        large = prefs.getBoolean("large", false),
         turns = prefs.getBoolean("turns", true),
     )
 
@@ -151,12 +133,7 @@ internal class BannerPrefs(context: Context) {
 
     fun setText(text: Boolean) = prefs.edit().putBoolean("text", text).apply()
 
-    /** "large" is the old switch. It is only read, so an older version of the app finds it as it was. */
-    private fun size(key: String) = bannerSizeOf(prefs.getString(key, null), prefs.getBoolean("large", false))
-
-    fun setPhoneSize(size: BannerSize) = prefs.edit().putString("size_phone", size.name).apply()
-
-    fun setTabletSize(size: BannerSize) = prefs.edit().putString("size_tablet", size.name).apply()
+    fun setLarge(large: Boolean) = prefs.edit().putBoolean("large", large).apply()
 
     fun setTurns(turns: Boolean) = prefs.edit().putBoolean("turns", turns).apply()
 

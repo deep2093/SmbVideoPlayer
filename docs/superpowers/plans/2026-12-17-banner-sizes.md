@@ -3,10 +3,18 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 > Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** done on 2026-12-17 for the tablet: built after the owner's "yes look ok can build it", version 1710 installed
-with "Yes, both", and checked there by the owner: "Looks good". The same file went on the phone ("install on phone to test
-first"). Left: the owner's look at it on the phone, with the question under "Open" below, and a look at the sharp picture at
-each size once the NAS runs server 0.5.3.
+**Status: the sizes are gone again (2026-12-17).** They were built ("yes look ok can build it") and tried on the owner's
+tablet and phone as version 1710. Then the owner: "let remove xl all together on phone and tab as both are marginally
+bigger. instead default is standard and bigger as an option toggle. dont make 2 toggles for tab and phone instead use one
+toggle for both." So there is one switch again, **Bigger banner**, off at first: about a fifth taller, on the device it is
+switched on (saved as `large`, as before the sizes; what 1710 saved is not read). A phone on its side keeps its height.
+
+Kept from this work: a new height shows at once and when the device turns (points 8 and 9 below), and coming back from
+Settings Videos is where the banner was left. The rest of this page tells how the sizes were built, and no longer how the
+app is.
+
+Left as it is (small, older than this work): a switch row in Settings tells a screen reader its name, and the switch at its
+end tells on or off, as two things instead of one; so for every switch in Settings (`SwitchRow`).
 
 **Goal:** Two settings, Phone banner size and Tablet banner size, each Standard, Bigger or XL with a small picture of it,
 in place of the "Bigger banner" switch.

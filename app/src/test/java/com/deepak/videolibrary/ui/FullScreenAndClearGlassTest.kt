@@ -122,17 +122,17 @@ class FullScreenAndClearGlassTest {
 
     @Test fun `the bigger banner is about a fifth taller except on a screen too low for it`() {
         // The owner's tablet on its side, then a phone.
-        assertEquals(1056 * 0.64f * BANNER_LARGE, bannerHeight(1691.dp, 1056.dp, bleed = true, rise = 90.dp, size = BannerSize.BIGGER).value, 0.5f)
-        assertEquals((411 * 1.08f + 44f) * BANNER_LARGE + 30f, bannerHeight(411.dp, 914.dp, bleed = true, rise = 30.dp, size = BannerSize.BIGGER).value, 0.5f)
+        assertEquals(1056 * 0.64f * BANNER_LARGE, bannerHeight(1691.dp, 1056.dp, bleed = true, rise = 90.dp, large = true).value, 0.5f)
+        assertEquals((411 * 1.08f + 44f) * BANNER_LARGE + 30f, bannerHeight(411.dp, 914.dp, bleed = true, rise = 30.dp, large = true).value, 0.5f)
         // The card, where the banner is not the page's top.
-        assertEquals(480 * BANNER_LARGE, bannerHeight(1691.dp, 1056.dp, bleed = false, rise = 0.dp, size = BannerSize.BIGGER).value, 0.5f)
+        assertEquals(480 * BANNER_LARGE, bannerHeight(1691.dp, 1056.dp, bleed = false, rise = 0.dp, large = true).value, 0.5f)
         for ((width, height) in listOf(1691.dp to 1056.dp, 411.dp to 914.dp, 2600.dp to 1600.dp, 700.dp to 1200.dp)) for (bleed in listOf(true, false)) {
-            assertTrue(bannerHeight(width, height, bleed, 0.dp, size = BannerSize.BIGGER) > bannerHeight(width, height, bleed, 0.dp))
+            assertTrue(bannerHeight(width, height, bleed, 0.dp, large = true) > bannerHeight(width, height, bleed, 0.dp))
         }
         // A phone on its side: the banner already has most of the height.
-        assertEquals(bannerHeight(914.dp, 411.dp, bleed = true, rise = 0.dp), bannerHeight(914.dp, 411.dp, bleed = true, rise = 0.dp, size = BannerSize.BIGGER))
+        assertEquals(bannerHeight(914.dp, 411.dp, bleed = true, rise = 0.dp), bannerHeight(914.dp, 411.dp, bleed = true, rise = 0.dp, large = true))
         // And off, nothing has changed.
-        assertEquals(bannerHeight(1691.dp, 1056.dp, bleed = true, rise = 0.dp), bannerHeight(1691.dp, 1056.dp, bleed = true, rise = 0.dp, size = BannerSize.STANDARD))
+        assertEquals(bannerHeight(1691.dp, 1056.dp, bleed = true, rise = 0.dp), bannerHeight(1691.dp, 1056.dp, bleed = true, rise = 0.dp, large = false))
     }
 
     @Test fun `the banner turns by itself unless animations are off or a screen reader is exploring`() {
