@@ -32,7 +32,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import com.deepak.videolibrary.ui.BannerFramingPrefs
-import com.deepak.videolibrary.ui.BannerPosition
+import com.deepak.videolibrary.ui.BannerPlacement
 import com.deepak.videolibrary.ui.bannerPictureId
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -509,7 +509,7 @@ class VideosBannerTest {
         paint(video, 0xFF06202B.toInt(), 0xFF0F5E63.toInt(), 0xAA7FE3D8.toInt())
         val picture = checkNotNull(vm.videoArtwork(video))
         val id = bannerPictureId(vm.currentLibraryId, vm.namespace.value, video.relativePath, picture)
-        fun saved() = BannerFramingPrefs(app).position(id)
+        fun saved() = BannerFramingPrefs(app).placement(id)
         rule.setContent {
             OnScreen(DpSize(1100.dp, 640.dp)) {
                 InLook("CINEMA_GLASS") { VideosBanner(vm, listOf(video), showText = true, bleed = true, large = true, onPlay = {}) }
@@ -528,17 +528,17 @@ class VideosBannerTest {
         edit()
         lower()
         rule.onNodeWithText("Cancel").performClick()
-        rule.runOnIdle { assertEquals(BannerPosition(), saved()) }
+        rule.runOnIdle { assertEquals(BannerPlacement(), saved()) }
         edit()
         lower()
         rule.onNodeWithText("Save").performClick()
-        rule.runOnIdle { assertEquals(BannerPosition(y = 60), saved()) }
+        rule.runOnIdle { assertEquals(BannerPlacement(y = 60), saved()) }
         assertEquals(picture, vm.videoArtwork(video))
         edit()
         rule.onNodeWithText("+60%").assertExists()
-        rule.onNodeWithText("Reset position").performScrollTo().performClick()
+        rule.onNodeWithText("Reset to automatic").performScrollTo().performClick()
         rule.onNodeWithText("Save").performClick()
-        rule.runOnIdle { assertEquals(BannerPosition(), saved()) }
+        rule.runOnIdle { assertEquals(BannerPlacement(), saved()) }
     }
 
     /** Placing a picture takes longer than a turn: the banner waits for its menu and for the editor, then goes on. */
@@ -571,21 +571,36 @@ class VideosBannerTest {
         val key = UUID.randomUUID().toString()
         val other = UUID.randomUUID().toString()
         val store = BannerFramingPrefs(app)
-        store.save(key, key, BannerPosition(y = 25))
-        store.save(key, other, BannerPosition(x = -60))
+        store.save(key, key, BannerPlacement(y = 25))
+        store.save(key, other, BannerPlacement(x = -60))
         val reloaded = BannerFramingPrefs(app)
         assertEquals(other, reloaded.alternativeFor(key))
-        assertEquals(BannerPosition(x = -60), reloaded.position(other))
-        assertEquals(BannerPosition(y = 25), reloaded.position(key))
-        store.save(key, key, BannerPosition())
-        store.save(other, other, BannerPosition())
+        assertEquals(BannerPlacement(x = -60), reloaded.placement(other))
+        assertEquals(BannerPlacement(y = 25), reloaded.placement(key))
+        store.save(key, key, BannerPlacement())
+        store.save(other, other, BannerPlacement())
         assertEquals(null, reloaded.alternativeFor(key))
-        assertEquals(BannerPosition(), reloaded.position(key))
+        assertEquals(BannerPlacement(), reloaded.placement(key))
     }
 
     @Test fun useKnownServerDurationWhenThereIsNoPlaybackHistory() {
         val video = runBlocking { add("Films/Some.Great_Film.mp4", 3) }.copy(serverDurationMs = 6_720_000L)
         rule.setContent { InLook("OCEAN") { VideosBanner(vm, listOf(video), showText = true, bleed = true, onPlay = {}) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("1h 52m").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun aSavedLegacyOffsetWinsAndZeroCanBeSavedExplicitly() {
+        val id = UUID.randomUUID().toString()
+        val prefs = app.getSharedPreferences("videos_banner_framing", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putInt("y:$id", 45).apply()
+        val store = BannerFramingPrefs(app)
+        try {
+            assertEquals(BannerPlacement(y = 45), store.placement(id))
+            store.save(id, id, BannerPlacement(y = 0))
+            assertEquals(BannerPlacement(y = 0), BannerFramingPrefs(app).placement(id))
+        } finally {
+            store.save(id, id, BannerPlacement())
+        }
+        assertEquals(false, prefs.contains("y:$id"))
     }
 }

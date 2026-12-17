@@ -125,7 +125,7 @@ class SettingsScreenTest {
             rule.onNodeWithText("Folders").performScrollTo().assertIsDisplayed()
             rule.onNodeWithText("None").assertIsDisplayed()
             rule.onNodeWithText("Newest").performScrollTo().assertIsDisplayed()
-            rule.onNodeWithText("Shuffle").assertIsDisplayed()
+            rule.onNodeWithText("Shuffle").performScrollTo().assertIsDisplayed()
             rule.runOnIdle { assertEquals(false, prefs.getBoolean("on", false)) }
 
             rule.onNodeWithText("Show banner").performScrollTo().performClick()
@@ -224,5 +224,23 @@ class SettingsScreenTest {
         rule.runOnIdle { assertEquals("Layout", vm.ui.settingsSection) }
         rule.onNodeWithText("Folder tabs").assertIsDisplayed()
         rule.onNodeWithText("Network drive").assertExists()
+    }
+
+    @Test fun smartFramingDefaultsOnAndIsIndependentOfBigger() = withBannerChoices { prefs ->
+        withSettings {
+            rule.onNodeWithText("Videos banner").performScrollTo().performClick()
+            val row = rule.onNodeWithText("Smart framing")
+            val switch = rule.onNode(isToggleable() and hasAnyAncestor(hasText("Smart framing")))
+            row.performScrollTo().assertIsNotEnabled()
+            switch.assertIsOn()
+            rule.onNodeWithText("Show banner").performScrollTo().performClick()
+            row.performScrollTo().performClick()
+            rule.waitForIdle()
+            switch.assertIsOff()
+            rule.runOnIdle {
+                assertEquals(false, prefs.getBoolean("smartFraming", true))
+                assertEquals(false, prefs.getBoolean("large", false))
+            }
+        }
     }
 }

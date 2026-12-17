@@ -486,6 +486,7 @@ private fun BannerPage(vm: LibraryViewModel) {
         SwitchRow("Show banner", null, banner.on) { prefs.setOn(it) }
         SwitchRow("Title and details", null, banner.text, enabled = banner.on) { prefs.setText(it) }
         SwitchRow("Bigger banner", "About a fifth taller, except on a phone on its side", banner.large, enabled = banner.on) { prefs.setLarge(it) }
+        SwitchRow("Smart framing", "Keeps faces in view. Worked out on this device; nothing is sent", banner.smartFraming, enabled = banner.on) { prefs.setSmartFraming(it) }
         SwitchRow("Turn by itself", "Moves on to the next video every few seconds", banner.turns, enabled = banner.on) { prefs.setTurns(it) }
         RowGo(
             "Folders", value = bannerSummary(banner.folders),

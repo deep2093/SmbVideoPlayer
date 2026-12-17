@@ -1,6 +1,9 @@
 package com.deepak.videolibrary.ui
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -30,7 +32,55 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
-/** One page. Measure the real picture bounds, including any inset used by a Studio theme. */
+/** The banner's picture of one video: its cover, or the thumbnail chosen for it in "Adjust banner". */
+private class BannerPictures(val regular: File, val mainId: String, val other: File?, val otherId: String?, val selected: Boolean) {
+    val file get() = if (selected) checkNotNull(other) else regular
+    val id get() = if (selected) checkNotNull(otherId) else mainId
+}
+
+/** [revision]: counted up when something is saved. */
+@Composable
+private fun rememberBannerPictures(vm: LibraryViewModel, video: VideoEntity, regular: File, editing: Boolean = false, revision: Int = 0): BannerPictures {
+    val context = LocalContext.current
+    val prefs = remember(context) { BannerFramingPrefs(context) }
+    val namespace by vm.namespace.collectAsStateWithLifecycle()
+    val library = vm.currentLibraryId
+    val art by vm.artworkRevision.collectAsStateWithLifecycle()
+    val custom by com.deepak.videolibrary.thumbs.CustomThumbs.revision.collectAsStateWithLifecycle()
+    val posters by vm.metadataPosterRevision.collectAsStateWithLifecycle()
+    val mainId = remember(library, namespace, video.relativePath, regular, art, custom, posters) {
+        bannerPictureId(library, namespace, video.relativePath, regular)
+    }
+    val savedAlternative = remember(mainId, revision) { prefs.alternativeFor(mainId) }
+    // Only offer an already available, distinct thumbnail. An explicit manual cover or None
+    // never gets bypassed. The normal artwork path remains the fallback when the cache changes.
+    val thumbnail = if (editing || savedAlternative != null) {
+        rememberVideoCover(vm, video, tall = false, thumbnailOnly = true)
+    } else null
+    val other = remember(mainId, thumbnail, art, custom, posters) {
+        thumbnail?.takeIf { it != regular && it.isFile && it.length() > 0 }
+    }
+    val otherId = remember(mainId, other, art, custom, posters) {
+        other?.let { bannerPictureId(library, namespace, video.relativePath, it) }
+    }
+    return BannerPictures(regular, mainId, other, otherId, selected = otherId != null && savedAlternative == otherId)
+}
+
+/**
+ * Finds the faces in all of this round's pictures while the first is showing, one after the other, so each is in its
+ * place before it slides in. Draws nothing.
+ */
+@Composable
+internal fun BannerFacesAhead(vm: LibraryViewModel, videos: List<VideoEntity>) {
+    for (video in videos) key(video.relativePath) {
+        rememberVideoCover(vm, video, tall = false)?.let { cover ->
+            val pictures = rememberBannerPictures(vm, video, cover)
+            rememberBannerFound(pictures.id, pictures.file)
+        }
+    }
+}
+
+/** One page, in its real bounds, with any inset a Studio theme gives it. */
 @Composable
 internal fun BannerArtwork(
     vm: LibraryViewModel,
@@ -39,6 +89,7 @@ internal fun BannerArtwork(
     editable: Boolean,
     editing: Boolean,
     showText: Boolean,
+    guides: BannerGuides?,
     dismiss: () -> Unit,
 ) {
     val regular = rememberVideoCover(vm, video, tall = poster)
@@ -65,52 +116,65 @@ internal fun BannerArtwork(
 
     val context = LocalContext.current
     val prefs = remember(context) { BannerFramingPrefs(context) }
-    val namespace by vm.namespace.collectAsStateWithLifecycle()
-    val library = vm.currentLibraryId
-    val art by vm.artworkRevision.collectAsStateWithLifecycle()
-    val custom by com.deepak.videolibrary.thumbs.CustomThumbs.revision.collectAsStateWithLifecycle()
-    val posters by vm.metadataPosterRevision.collectAsStateWithLifecycle()
-    val mainId = remember(library, namespace, video.relativePath, regular, art, custom, posters) {
-        bannerPictureId(library, namespace, video.relativePath, regular)
-    }
-    var revision by remember(mainId) { mutableIntStateOf(0) }
-    val savedAlternative = remember(mainId, revision) { prefs.alternativeFor(mainId) }
-    // Only offer an already available, distinct thumbnail. An explicit manual cover or None
-    // never gets bypassed. The normal artwork path remains the fallback when the cache changes.
-    val thumbnail = if (editing || savedAlternative != null) {
-        rememberVideoCover(vm, video, tall = false, thumbnailOnly = true)
-    } else null
-    val other = remember(mainId, thumbnail, art, custom, posters) {
-        thumbnail?.takeIf { it != regular && it.isFile && it.length() > 0 }
-    }
-    val otherId = remember(mainId, other, art, custom, posters) {
-        other?.let { bannerPictureId(library, namespace, video.relativePath, it) }
-    }
-    val selected = otherId != null && savedAlternative == otherId
-    val currentId = if (selected) checkNotNull(otherId) else mainId
-    val position = remember(currentId, revision) { prefs.position(currentId) }
-    var bounds by remember { mutableStateOf(IntSize.Zero) }
-    BannerPicture(
-        vm, if (selected) checkNotNull(other) else regular,
-        Modifier.fillMaxSize().onSizeChanged { bounds = it }, alignment = position.alignment,
-    )
+    var revision by remember(video.relativePath) { mutableIntStateOf(0) }
+    val pictures = rememberBannerPictures(vm, video, regular, editing, revision)
+    val found = if (guides != null) rememberBannerFound(pictures.id, pictures.file) else null
+    val placement = remember(pictures.id, revision) { prefs.placement(pictures.id) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val bounds = IntSize(constraints.maxWidth, constraints.maxHeight)
+        val motion = theme.studio == null || LocalStudioMotion.current
+        val place = key(pictures.id, revision) { rememberBannerPlace(placement, found, bounds, guides, showText, motion) }
+        BannerPicture(vm, pictures.file, Modifier.fillMaxSize(), alignment = place)
 
-    if (editing && bounds.width > 0 && bounds.height > 0) {
-        key(mainId, otherId) {
-            val info by produceState(BannerInfo(bannerTitleOf(video.name)), video.relativePath) { value = vm.bannerInfo(video) }
-            BannerEditor(
-                regular, other, bounds, info.title, showText, selected,
-                remember(mainId) { prefs.position(mainId) },
-                remember(otherId) { otherId?.let(prefs::position) ?: BannerPosition() },
-                dismiss,
-            ) { useOther, crop, text ->
-                prefs.save(mainId, if (useOther) checkNotNull(otherId) else mainId, crop)
-                if (text != showText) BannerPrefs(context).setText(text)
-                revision++
-                dismiss()
+        if (editing && bounds.width > 0 && bounds.height > 0) {
+            key(pictures.mainId, pictures.otherId) {
+                val info by produceState(BannerInfo(bannerTitleOf(video.name)), video.relativePath) { value = vm.bannerInfo(video) }
+                val other = pictures.other
+                val otherId = pictures.otherId
+                BannerEditor(
+                    pictures.regular, other, bounds, info.title, showText, pictures.selected,
+                    remember { prefs.placement(pictures.mainId) },
+                    remember { otherId?.let(prefs::placement) ?: BannerPlacement() },
+                    dismiss, guides,
+                    if (guides != null) rememberBannerFound(pictures.mainId, pictures.regular).focus else null,
+                    if (guides != null && other != null && otherId != null) rememberBannerFound(otherId, other).focus else null,
+                ) { useOther, crop, text ->
+                    prefs.save(pictures.mainId, if (useOther) checkNotNull(otherId) else pictures.mainId, crop)
+                    if (text != showText) BannerPrefs(context).setText(text)
+                    revision++
+                    dismiss()
+                }
             }
         }
     }
+}
+
+/**
+ * Where one picture lies in the banner. Its faces are mostly known before it is shown, and then it is in its place
+ * from the first frame. Only when they are found while it is showing does it move there, once and softly. When the
+ * screen is turned or the banner changes it has its new place at once.
+ */
+@Composable
+internal fun rememberBannerPlace(
+    placement: BannerPlacement, found: BannerFound?, bounds: IntSize, guides: BannerGuides?, text: Boolean, motion: Boolean,
+): Alignment {
+    val position = framedPosition(placement, found?.focus, bounds, guides, text)
+    return key(bounds, guides, text) {
+        val move = if (motion && found?.late == true) tween<Float>(260) else snap()
+        val x by animateFloatAsState(position.x.toFloat(), move, label = "banner place across")
+        val y by animateFloatAsState(position.y.toFloat(), move, label = "banner place down")
+        bannerAlignment(x, y)
+    }
+}
+
+/** Where the picture goes: where it was put by hand, else where its faces are best seen, else the middle. */
+@Composable
+private fun framedPosition(placement: BannerPlacement, focus: BannerFocus?, bounds: IntSize, guides: BannerGuides?, text: Boolean): BannerPosition {
+    val automatic = remember(focus, bounds, guides, text) {
+        if (focus == null || guides == null) BannerPosition()
+        else smartBannerPosition(focus.width, focus.height, bounds.width, bounds.height, focus.faces, guides.regions(text))
+    }
+    return placement.resolve(automatic)
 }
 
 /** No high-resolution request or drive read from the editor. Only the two cached files are previewed. */
@@ -122,18 +186,23 @@ internal fun BannerEditor(
     title: String,
     showText: Boolean,
     selectedOther: Boolean,
-    originalPosition: BannerPosition,
-    otherPosition: BannerPosition,
+    originalPosition: BannerPlacement,
+    otherPosition: BannerPlacement,
     dismiss: () -> Unit,
-    save: (Boolean, BannerPosition, Boolean) -> Unit,
+    guides: BannerGuides? = null,
+    mainFocus: BannerFocus? = null,
+    otherFocus: BannerFocus? = null,
+    save: (Boolean, BannerPlacement, Boolean) -> Unit,
 ) {
     var useOther by remember { mutableStateOf(selectedOther && other != null) }
     var text by remember { mutableStateOf(showText) }
     var first by remember { mutableStateOf(originalPosition) }
     var second by remember { mutableStateOf(otherPosition) }
     val file = if (useOther) checkNotNull(other) else regular
-    val position = if (useOther) second else first
-    fun change(next: BannerPosition) { if (useOther) second = next else first = next }
+    val draft = if (useOther) second else first
+    val focus = if (useOther) otherFocus else mainFocus
+    val position = framedPosition(draft, focus, bounds, guides, text)
+    fun change(next: BannerPlacement) { if (useOther) second = next else first = next }
     val axis by key(file, bounds) {
         produceState<BannerAxis?>(null, file, bounds) {
             value = withContext(Dispatchers.IO) {
@@ -175,6 +244,15 @@ internal fun BannerEditor(
                         val vertical = axis == BannerAxis.VERTICAL
                         val value = if (vertical) position.y else position.x
                         val label = if (vertical) "Vertical position" else "Horizontal position"
+                        if (guides != null) {
+                            val mode = when {
+                                !draft.follows(axis) -> "Manual position"
+                                focus == null -> "Automatic"
+                                focus.faces.isEmpty() -> "Automatic · Centered"
+                                else -> "Automatic · Faces"
+                            }
+                            Text(mode, style = MaterialTheme.typography.labelLarge)
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(if (vertical) "Higher" else "Left")
                             Text(if (value == 0) "Centered" else (if (value > 0) "+" else "") + "$value%")
@@ -182,7 +260,7 @@ internal fun BannerEditor(
                         }
                         SkySlider(
                             value.toFloat(), { v ->
-                                change(if (vertical) position.copy(y = v.roundToInt()) else position.copy(x = v.roundToInt()))
+                                change(draft.move(axis, v.roundToInt()))
                             }, label, Modifier.fillMaxWidth().testTag("banner position"), valueRange = -100f..100f,
                         )
                     }
@@ -190,8 +268,11 @@ internal fun BannerEditor(
                     BannerAxis.UNAVAILABLE -> Text("Picture unavailable. Choose another image or try again later.")
                     null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                TextButton(onClick = { change(BannerPosition()) }, enabled = position != BannerPosition()) {
-                    Text("Reset position")
+                if (guides != null && (axis == BannerAxis.HORIZONTAL || axis == BannerAxis.VERTICAL)) {
+                    TextButton(onClick = { change(draft.move(axis, 0)) }) { Text("Center picture") }
+                }
+                TextButton(onClick = { change(BannerPlacement()) }, enabled = draft != BannerPlacement()) {
+                    Text(if (guides == null) "Reset position" else "Reset to automatic")
                 }
                 if (other != null) BannerChoice("Use thumbnail", "Only for this banner", useOther) { useOther = it }
                 BannerChoice("Title and details", "Applies to all banners", text) { text = it }
@@ -204,7 +285,7 @@ internal fun BannerEditor(
         confirmButton = {
             TextButton(
                 enabled = axis != null && axis != BannerAxis.UNAVAILABLE,
-                onClick = { save(useOther, position, text) },
+                onClick = { save(useOther, draft, text) },
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },

@@ -1,5 +1,7 @@
 package com.deepak.videolibrary.ui
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.lifecycle.repeatOnLifecycle
@@ -120,7 +122,7 @@ private val BannerBase = Color(0xFF0A0A0E)
 /** The play button's words and symbol, as in the mockup. */
 private val PlayInk = Color(0xFF111216)
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun VideosBanner(
     vm: LibraryViewModel,
@@ -136,6 +138,8 @@ internal fun VideosBanner(
     rise: Dp = 0.dp,
     /** Settings > Videos banner > Bigger banner. */
     large: Boolean = false,
+    /** Settings > Videos banner > Smart framing: each picture placed so its faces are seen. */
+    smartFraming: Boolean = true,
     /** Whether it turns to the next video by itself; null: as this phone is set (see [bannerTurnsByItself]). */
     turns: Boolean? = null,
     /** Shuffle: asked for the next handful of videos when the banner has shown the last of these. */
@@ -300,6 +304,13 @@ internal fun VideosBanner(
         val poster = posterInset > 0.dp
         val editable = bleed && !poster
         val current = videos[pager.currentPage.coerceIn(videos.indices)]
+        val density = LocalDensity.current
+        val guides = if (editable && smartFraming) BannerGuides(
+            maxWidth.value, height.value, rise.value,
+            WindowInsets.statusBarsIgnoringVisibility.getTop(density) / density.density,
+            !LocalBarBelow.current, LocalTopLine.current != null, rightToLeft, videos.size > 1, density.fontScale, studio,
+        ) else null
+        if (guides != null) BannerFacesAhead(vm, videos)
         androidx.compose.runtime.LaunchedEffect(current.relativePath, editable) {
             if (menuFor != current.relativePath) menuFor = null
             if (!editable || editingFor != current.relativePath) editingFor = null
@@ -332,7 +343,7 @@ internal fun VideosBanner(
                     val video = videos[page]
                     val editing = editable && editingFor == video.relativePath
                     val artwork: @Composable () -> Unit = {
-                        BannerArtwork(vm, video, poster, editable, editing, showText) { editingFor = null }
+                        BannerArtwork(vm, video, poster, editable, editing, showText, guides) { editingFor = null }
                     }
                     if (studio == null) {
                         artwork()

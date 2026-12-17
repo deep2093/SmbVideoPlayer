@@ -8,12 +8,14 @@ import java.security.MessageDigest
 
 /** Percent of the room on either side of centre. Positive values move the picture right or down. */
 internal data class BannerPosition(val x: Int = 0, val y: Int = 0) {
-    val alignment: Alignment
-        get() = if (x == 0 && y == 0) Alignment.Center else BiasAbsoluteAlignment(
-            horizontalBias = -x.coerceIn(-100, 100) / 100f,
-            verticalBias = -y.coerceIn(-100, 100) / 100f,
-        )
+    val alignment: Alignment get() = bannerAlignment(x.toFloat(), y.toFloat())
 }
+
+/** The same with the steps in between, for a picture on its way to its place. */
+internal fun bannerAlignment(x: Float, y: Float): Alignment = if (x == 0f && y == 0f) Alignment.Center else BiasAbsoluteAlignment(
+    horizontalBias = -x.coerceIn(-100f, 100f) / 100f,
+    verticalBias = -y.coerceIn(-100f, 100f) / 100f,
+)
 
 internal enum class BannerAxis { HORIZONTAL, VERTICAL, NONE, UNAVAILABLE }
 
@@ -42,22 +44,40 @@ internal fun bannerPictureId(library: String, namespace: String, path: String, f
     return java.math.BigInteger(1, bytes).toString(16)
 }
 
+/** A missing axis follows automatic framing. An explicit zero is a deliberate centred crop. */
+internal data class BannerPlacement(val x: Int? = null, val y: Int? = null) {
+    fun resolve(automatic: BannerPosition) = BannerPosition(x ?: automatic.x, y ?: automatic.y)
+
+    fun move(axis: BannerAxis?, value: Int) = when (axis) {
+        BannerAxis.HORIZONTAL -> copy(x = value.coerceIn(-100, 100))
+        BannerAxis.VERTICAL -> copy(y = value.coerceIn(-100, 100))
+        else -> this
+    }
+
+    fun follows(axis: BannerAxis?) = when (axis) {
+        BannerAxis.HORIZONTAL -> x == null
+        BannerAxis.VERTICAL -> y == null
+        else -> false
+    }
+}
+
 /** Settings for the device only. Offsets belong to each picture, source choice to its main cover. */
 internal class BannerFramingPrefs(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("videos_banner_framing", Context.MODE_PRIVATE)
 
     fun alternativeFor(main: String): String? = prefs.getString("alt:$main", null)
 
-    fun position(id: String) = BannerPosition(
-        prefs.getInt("x:$id", 0).coerceIn(-100, 100),
-        prefs.getInt("y:$id", 0).coerceIn(-100, 100),
-    )
+    // Existing versions only saved nonzero axes. Read them as overrides without a migration.
+    fun placement(id: String): BannerPlacement {
+        fun axis(key: String) = if (prefs.contains(key)) prefs.getInt(key, 0).coerceIn(-100, 100) else null
+        return BannerPlacement(axis("x:$id"), axis("y:$id"))
+    }
 
-    fun save(main: String, selected: String, position: BannerPosition) {
+    fun save(main: String, selected: String, position: BannerPlacement) {
         val edit = prefs.edit()
         if (selected == main) edit.remove("alt:$main") else edit.putString("alt:$main", selected)
-        fun saveAxis(axis: String, value: Int) {
-            if (value == 0) edit.remove("$axis:$selected")
+        fun saveAxis(axis: String, value: Int?) {
+            if (value == null) edit.remove("$axis:$selected")
             else edit.putInt("$axis:$selected", value.coerceIn(-100, 100))
         }
         saveAxis("x", position.x)
