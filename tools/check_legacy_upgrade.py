@@ -79,11 +79,13 @@ for _ in range(40):
     time.sleep(1)
 else:
     raise AssertionError('Database history migration did not finish')
-time.sleep(5)  # The existing history flag does not prove Room has opened schema 7.
+time.sleep(5)  # The existing history flag does not prove Room has opened schema 8.
 stop()
 with tempfile.TemporaryDirectory() as folder:
     db=database(folder)
-    assert db.execute('PRAGMA user_version').fetchone()[0]==7
+    assert db.execute('PRAGMA user_version').fetchone()[0]==8
+    # Schema 8 (watch progress, Phase 4B): an upgraded place is neither removed nor waiting for the server.
+    assert db.execute('SELECT removedAt,saveUnsent,removalUnsent FROM playback_state WHERE connectionKey=? AND path=?',('10.0.2.2/fixtures',VIDEO)).fetchone()==(0,0,0)
     # Schema 7 (SkyWing Server artwork, Phase 3B): the four artwork tables exist, and an upgraded library is not
     # attached, so they are empty.
     for table in ('server_art_owners','server_art_files','server_names','pending_choices'):
