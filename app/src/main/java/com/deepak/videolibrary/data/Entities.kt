@@ -97,6 +97,12 @@ data class PlaybackStateEntity(
     val durationMs: Long = 0,
     val hidden: Boolean = false,
     val updatedAt: Long = 0,
+    /** When the film was removed from Continue watching while attached (Phase 4B); 0 otherwise. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val removedAt: Long = 0,
+    /** The server has not taken this position yet (D-124): the row is its own queue entry. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val saveUnsent: Boolean = false,
+    /** The server has not taken this removal from Continue watching yet (D-124). */
+    @androidx.room.ColumnInfo(defaultValue = "0") val removalUnsent: Boolean = false,
 )
 
 /** A video's id and its path inside the share. */

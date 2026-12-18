@@ -22,7 +22,7 @@ import androidx.room.RoomDatabase
         com.deepak.videolibrary.server.ServerNameEntity::class,
         com.deepak.videolibrary.server.PendingChoiceEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class LibraryDatabase : RoomDatabase() {
@@ -32,6 +32,15 @@ abstract class LibraryDatabase : RoomDatabase() {
     abstract fun serverDao(): com.deepak.videolibrary.server.ServerDao
     /** The server picture cache and the choice queue (Phase 3B, D-106); only used while attached. */
     abstract fun serverArtDao(): com.deepak.videolibrary.server.ServerArtDao
+}
+
+/** Phase 4B (D-124): what the server has not taken of a film's position and its removal from Continue watching. */
+val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        for (column in listOf("removedAt", "saveUnsent", "removalUnsent")) {
+            db.execSQL("ALTER TABLE playback_state ADD COLUMN $column INTEGER NOT NULL DEFAULT 0")
+        }
+    }
 }
 
 /** Phase 3B (D-106): the server picture cache, the reported names and the queue of hand choices. New tables only. */

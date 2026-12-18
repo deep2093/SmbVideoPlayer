@@ -3,6 +3,8 @@ package com.deepak.videolibrary
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.data.*
+import com.deepak.videolibrary.server.FEED_PROGRESS
+import com.deepak.videolibrary.server.ServerSyncEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -31,5 +33,28 @@ class LibraryBackupTest {
             try { LibraryBackup(target,"different-library","nas/share").restore(text); fail("Different library must be rejected") } catch(_:IllegalArgumentException) { }
             assertEquals("Favourites",target.dao().findVideo(video.relativePath)!!.customGroup)
         } finally { source.close(); target.close() }
+    }
+
+    /** Phase 4B: while attached a row the server has not taken yet is nowhere else, so the backup leaves it alone. */
+    @Test fun aRestoreLeavesWhatTheServerHasNotTakenAndSendsEverythingAgain() = runBlocking {
+        val db=Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext,LibraryDatabase::class.java).build()
+        try {
+            val key="nas/share"; val state=db.libraryState()
+            val backup=LibraryBackup(db,"library-one",key)
+            state.putProgress(PlaybackStateEntity(key,"A.mp4",10000,90000,updatedAt=1))
+            state.putProgress(PlaybackStateEntity(key,"B.mp4",20000,90000,updatedAt=1))
+            state.putProgress(PlaybackStateEntity(key,"C.mp4",30000,90000,updatedAt=1))
+            val text=backup.export()
+            val saved=PlaybackStateEntity(key,"A.mp4",50000,90000,updatedAt=9,saveUnsent=true)
+            val removed=PlaybackStateEntity(key,"B.mp4",20000,90000,hidden=true,updatedAt=1,removedAt=9,removalUnsent=true)
+            state.putProgress(saved); state.putProgress(removed)
+            state.putProgress(PlaybackStateEntity(key,"C.mp4",60000,90000,updatedAt=8))
+            db.serverDao().putSyncState(ServerSyncEntity(FEED_PROGRESS,"p:1",resyncing=false,keepLocalHides=false,generation=4,scopeKey="k"))
+            backup.restore(text)
+            assertEquals(saved,state.progress(key,"A.mp4")); assertEquals(removed,state.progress(key,"B.mp4"))
+            assertEquals(PlaybackStateEntity(key,"C.mp4",30000,90000,updatedAt=1),state.progress(key,"C.mp4"))
+            val feed=db.serverDao().syncState(FEED_PROGRESS)!!
+            assertNull(feed.cursor); assertEquals(5L,feed.generation)
+        } finally { db.close() }
     }
 }

@@ -103,6 +103,7 @@ class RoomLibrarySink(
         val claimed = mutableListOf<String>()
         var thumbnailsDue = 0
         private val takenRowIds = HashSet<Long>()
+        private var placesForgotten = false
         private var unlinkedByKey: Map<String, List<VideoIdPath>>? = null
 
         private fun mark(own: Long) = if (resyncing) generation else own
@@ -191,6 +192,7 @@ class RoomLibrarySink(
                     ),
                 )
                 thumbnailsDue++
+                newIdAt(target)
                 return
             }
             if (p.parked) {
@@ -209,6 +211,18 @@ class RoomLibrarySink(
             )
             if (updated != current) videos.updateVideo(updated)
             if (remake) thumbnailsDue++
+            if (current.serverId != item.id) newIdAt(target)
+        }
+
+        /**
+         * The film at [path] has an id of the server it didn't have before. If its place is known here, the next positions
+         * sync sends every place once more, with its own time and whether it was removed (Phase 4B, rule 5): the server
+         * may not have this one. Not a mark on the row: the kit would shift its old time, and a removal would stay behind.
+         */
+        private suspend fun newIdAt(path: String) {
+            if (placesForgotten || state.progress(connectionKey, path) == null) return
+            server.forgetProgressCursor()
+            placesForgotten = true
         }
 
         /** The custom folder of a file that comes back: a row this page removed first, else one a scan or sync kept. */

@@ -54,6 +54,14 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE libraryId = :libraryId AND sourcePath = :sourcePath AND targetFolder = :targetFolder AND status = 'DONE' AND uri IS NOT NULL ORDER BY id DESC LIMIT 1")
     suspend fun completedAt(libraryId: String, sourcePath: String, targetFolder: String): DownloadItem?
 
+    /**
+     * The path in the library of the file on this phone with the number [mediaId] (Phase 4B). The record's address and the
+     * one in the phone's video list differ, the number is the same; [size] too, as Android may give a deleted file's number
+     * to another one.
+     */
+    @Query("SELECT sourcePath FROM downloads WHERE libraryId = :libraryId AND uri LIKE '%/' || :mediaId AND size = :size AND status = 'DONE' ORDER BY id DESC LIMIT 1")
+    suspend fun sourceOf(libraryId: String, mediaId: String, size: Long): String?
+
     @Insert
     suspend fun insertAll(items: List<DownloadItem>): List<Long>
 

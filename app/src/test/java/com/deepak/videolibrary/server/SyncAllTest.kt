@@ -2,6 +2,7 @@ package com.deepak.videolibrary.server
 
 import com.skywing.client.connect.ApiResult
 import com.skywing.client.skywing.ImportSummary
+import com.skywing.client.skywing.ProgressSyncResult
 import com.skywing.client.skywing.SyncResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -223,5 +224,70 @@ class SyncAllTest {
         second.await()
         assertEquals(1, most)
     }
-}
 
+    // Phase 4B (D-127): the positions after the hides, once the library synced.
+
+    private val here = ProgressSyncResult.Synced(sent = 1, changed = 0, imported = null)
+    private var progress: suspend () -> ProgressSyncResult = { calls += "progress"; here }
+    private var left: (Long) -> Int = { 0 }
+
+    private fun withProgress(artwork: ArtworkSteps? = null) = SyncAll(
+        lock = Mutex(),
+        library = { library() },
+        importNeeded = { false },
+        import = { ApiResult.NotFound },
+        userData = { calls += "userData"; synced },
+        artwork = artwork,
+        progress = { progress() },
+        progressLeft = { left(it) },
+        clock = { 5_000 },
+    )
+
+    @Test fun thePositionsComeAfterTheLibraryAndTheHides() = runBlocking {
+        val run = withProgress().run()
+        assertEquals(listOf("library", "userData", "progress"), calls)
+        assertEquals(here, run.progress)
+        assertEquals(0, run.progressLeft)
+    }
+
+    @Test fun withoutTheLibraryThePositionsWait() = runBlocking {
+        library = { calls += "library"; SyncResult.Failed(ApiResult.Unreachable) }
+        val run = withProgress().run()
+        assertEquals(listOf("library", "userData"), calls)
+        assertNull(run.progress)
+    }
+
+    /** The attach screen's run: the first sync says how much of the watch history went up. */
+    @Test fun theAttachRunTakesThePositionsToo() = runBlocking {
+        withProgress(ArtworkSteps({ error("") }, { false }, { error("") }, { error("") }, { error("") }, {}, {}, { error("") }, {})).run(withArtwork = false)
+        assertEquals(listOf("library", "userData", "progress"), calls)
+    }
+
+    /** Only what waited before the run counts: a film being watched always has a newer save. */
+    @Test fun whatIsLeftIsCountedFromTheStartOfTheRun() = runBlocking {
+        left = { before -> if (before == 5_000L) 2 else 99 }
+        assertEquals(2, withProgress().run().progressLeft)
+    }
+
+    @Test fun positionsThatDidNotGoAreTriedAgain() {
+        val failed = SyncRun(synced, null, synced, progress = ProgressSyncResult.Failed(ApiResult.Unreachable), progressLeft = 1)
+        assertEquals(SyncAction.RETRY, syncOutcome(failed, queueEmpty = false, attempt = 1))
+        assertEquals(SyncAction.SUCCESS, syncOutcome(failed, queueEmpty = false, attempt = SYNC_ATTEMPTS))
+        val refused = SyncRun(synced, null, synced, progress = here, progressLeft = 1)
+        assertEquals("rule 13: one the server could not take", SyncAction.RETRY, syncOutcome(refused, queueEmpty = false, attempt = 1))
+        val nothingToSend = failed.copy(progressLeft = 0)
+        assertEquals(SyncAction.SUCCESS, syncOutcome(nothingToSend, queueEmpty = true, attempt = 1))
+    }
+
+    @Test fun aNewerSaveMadeMeanwhileDoesNotKeepTheJobTrying() {
+        val run = SyncRun(synced, null, synced, progress = here, progressLeft = 0)
+        assertEquals(SyncAction.SUCCESS, syncOutcome(run, queueEmpty = false, attempt = 1))
+    }
+
+    @Test fun aDeviceRemovedWhileThePositionsWentIsRemoved() {
+        val run = SyncRun(synced, null, synced, progress = ProgressSyncResult.Failed(ApiResult.DeviceRemoved))
+        assertEquals(SyncAction.REMOVED, syncOutcome(run, queueEmpty = true, attempt = 1))
+        val signedOut = run.copy(progress = ProgressSyncResult.Failed(ApiResult.Unauthenticated))
+        assertEquals(SyncAction.REMOVED, syncOutcome(signedOut, queueEmpty = true, attempt = 1))
+    }
+}

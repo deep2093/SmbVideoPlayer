@@ -471,6 +471,10 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         },
                     )
                 }
+                val historyNotice by vm.historyNotice.collectAsState()
+                LaunchedEffect(historyNotice, playing == null, whatsNewShowing, importNoticeShowing) {
+                    if (historyNotice != null && playing == null && !whatsNewShowing && !importNoticeShowing) vm.showHistoryNotice()
+                }
                 LookupConditionPrompt(canShow = playing == null && !whatsNewShowing && !importNoticeShowing)
                 MatchReviewPrompt(vm, canShow = playing == null && !whatsNewShowing && !importNoticeShowing, onPreviewVideo = { video ->
                     vm.resetPlaybackQueue()

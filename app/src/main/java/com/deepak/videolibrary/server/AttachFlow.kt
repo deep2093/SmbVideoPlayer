@@ -9,6 +9,7 @@ import com.skywing.client.skywing.ImportSummary
 import com.skywing.client.skywing.MappingProposal
 import com.skywing.client.skywing.PathMapping
 import com.skywing.client.skywing.PathMappingFinder
+import com.skywing.client.skywing.ProgressSyncResult
 import com.skywing.client.skywing.SyncResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +20,7 @@ sealed interface AttachStep {
     data object EnterAddress : AttachStep
     data class Mapping(val proposal: MappingProposal) : AttachStep
     data object Syncing : AttachStep
-    data class Done(val videos: Int, val imported: ImportSummary?) : AttachStep
+    data class Done(val videos: Int, val imported: ImportSummary?, val history: ImportSummary? = null) : AttachStep
     /** Something stopped; **Try again** goes back to [back]. */
     data class Problem(val message: String, val back: AttachStep) : AttachStep
 }
@@ -103,7 +104,7 @@ class AttachFlow(
         current.value = AttachStep.Syncing
         val run = syncAll()
         current.value = if (run.library is SyncResult.Synced && run.stopped == null) {
-            AttachStep.Done(linkedVideos(), (run.imported as? ApiResult.Ok)?.value)
+            AttachStep.Done(linkedVideos(), (run.imported as? ApiResult.Ok)?.value, (run.progress as? ProgressSyncResult.Synced)?.imported)
         } else {
             AttachStep.Problem(SYNC_STOPPED, AttachStep.Syncing)
         }
@@ -133,4 +134,13 @@ class AttachFlow(
 fun doneLines(done: AttachStep.Done): List<String> = listOfNotNull(
     "Attached. ${done.videos} videos are on the server.",
     done.imported?.let { "Moved your hidden items to the server: ${it.applied} (${it.unmatched} couldn't be matched)." },
+    done.history?.let(::historyLine),
 )
+
+/** What went up of this device's watch history (Phase 4B); null when there was none. */
+fun historyLine(summary: ImportSummary): String? {
+    val films = summary.applied + summary.skippedOlder
+    if (films == 0) return null
+    val left = if (summary.unmatched > 0) " (${summary.unmatched} couldn't be matched)" else ""
+    return "Your watch history is on the server: $films ${if (films == 1) "film" else "films"}$left."
+}

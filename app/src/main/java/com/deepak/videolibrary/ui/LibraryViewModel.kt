@@ -641,25 +641,96 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun progressFlow(path: String) = stateDao.observeProgress(namespace.value, path)
     suspend fun resumeFor(path: String): PlaybackStateEntity? {
         storageReady.first { it }
-        return stateDao.progress(namespace.value, path)
+        return placePath(path)?.let { stateDao.progress(namespace.value, it) }
     }
     fun saveProgress(path: String, position: Long, duration: Long) {
-        if (path.startsWith(PHONE_URI_PREFIX)) return // Files on this phone are not part of the SMB library state.
         val key = namespace.value
+        val place = com.deepak.videolibrary.player.PlaybackPolicy.resumePosition(position, duration)
+        if (keepOnServer { progress -> placePath(path)?.let { progress.writer.save(it, place, duration) } } != null) return
+        if (path.startsWith(PHONE_URI_PREFIX)) return // Files on this phone are not part of the SMB library state.
         viewModelScope.launch(Dispatchers.IO) {
             storageReady.first { it }
-            stateDao.saveProgress(
-                key,
-                path,
-                com.deepak.videolibrary.player.PlaybackPolicy
-                    .resumePosition(position, duration),
-                duration,
-            )
+            stateDao.saveProgress(key, path, place, duration)
         }
     }
+
+    /** For one visit to a player: which of its reports is a new place (Phase 4B). Without a server every one is, as before. */
+    fun newPlaceKeeper() = com.deepak.videolibrary.player.PlaceKeeper(strict = services.server != null)
+
+    /**
+     * The library's path that holds the place of [path]: itself, or for a file on this phone the film it was downloaded
+     * from, while attached, so a film watched on a plane goes on at home. Null: no place is kept, as for the phone's own files.
+     */
+    suspend fun placePath(path: String): String? {
+        if (!path.startsWith(PHONE_URI_PREFIX)) return path
+        if (services.server == null) return null
+        return withContext(Dispatchers.IO) {
+            val size = phoneFileSize(path) ?: return@withContext null
+            com.deepak.videolibrary.downloads.DownloadStore.dao(getApplication())
+                .sourceOf(services.libraryId, path.substringAfterLast('/'), size)
+                ?.takeIf { dao.findVideo(it) != null }
+        }
+    }
+
+    private fun phoneFileSize(path: String): Long? = try {
+        getApplication<Application>().contentResolver
+            .query(android.net.Uri.parse(path), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
+            ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+    } catch (e: RuntimeException) {
+        null // The file is gone, or Android no longer lets the app see it: then it has no place here.
+    }
+
+    /** Where [video] starts: attached, after a look for a newer place from another device (for a moment at most). */
+    suspend fun placeBeforePlay(video: VideoEntity): PlaybackStateEntity? {
+        val path = placePath(video.relativePath) ?: return null
+        services.server?.let { server -> dao.findVideo(path)?.serverId?.let { server.progress.look(it) } }
+        return resumeFor(path)
+    }
+
+    /**
+     * A player says the film [path] is at [position]: kept when [keeper] calls it a new place. Attached, it also goes to
+     * the server: within the next half minute, or now with [atOnce], new or not, as the last save may wait still.
+     */
+    fun keepPlace(keeper: com.deepak.videolibrary.player.PlaceKeeper, path: String, position: Long, duration: Long, atOnce: Boolean) {
+        val moved = keeper.offer(path, position)
+        if (services.server == null) {
+            if (moved) saveProgress(path, position, duration)
+            return
+        }
+        val place = com.deepak.videolibrary.player.PlaybackPolicy.resumePosition(position, duration)
+        if (!moved && !atOnce) return
+        keepOnServer { progress ->
+            if (moved) placePath(path)?.let { progress.writer.save(it, place, duration) }
+            if (atOnce) progress.sender.atOnce() else progress.sender.saved()
+        }
+    }
+
+    /** The player has closed, after its last [keepPlace]: the sync job runs too, in case the app is swiped away now. */
+    fun leftPlayer() {
+        keepOnServer { ServerSyncWorker.enqueue(getApplication(), services.libraryId) }
+    }
+
+    /**
+     * Attached: [write] in the server's own scope, as closing the app's window ends this one, and the last save with it
+     * (Phase 4B). Null when not attached: then everything is as before.
+     */
+    private fun keepOnServer(write: suspend (com.deepak.videolibrary.server.ServerProgress) -> Unit): Job? {
+        val progress = services.server?.progress ?: return null
+        return progress.keep {
+            // A view model closed before its first start never says ready; a save must not wait for that for ever.
+            kotlinx.coroutines.withTimeoutOrNull(STORAGE_WAIT_MS) { storageReady.first { it } }
+            write(progress)
+        }
+    }
+
     fun hideContinue(path: String, hidden: Boolean = true) {
         if (path.startsWith(PHONE_URI_PREFIX)) return
         val key = namespace.value
+        if (services.server != null) {
+            // Opening a film brings it back only with the first save that moved: else it would be back on this device only.
+            if (hidden) keepOnServer { it.remove(path) }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             storageReady.first { it }
             stateDao.hideContinue(key, path, hidden)
@@ -667,7 +738,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     fun playFromStart(path: String, onPlay: () -> Unit) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val kept = keepOnServer { it.startOver(path) }
+            if (kept != null) kept.join() else withContext(Dispatchers.IO) {
                 storageReady.first { it }
                 stateDao.saveProgress(
                     namespace.value,
@@ -680,6 +752,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
     fun clearResume(path: String) {
+        if (keepOnServer { it.startOver(path) } != null) return
         viewModelScope.launch(Dispatchers.IO) {
             storageReady.first { it }
             stateDao.saveProgress(namespace.value, path, 0, stateDao.progress(namespace.value, path)?.durationMs ?: 0)
@@ -2700,6 +2773,15 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     var notice by mutableStateOf<String?>(null)
         private set
 
+    /** How much of this device's watch history the first sync with the server sent, until it was shown (Phase 4B). */
+    val historyNotice: StateFlow<String?> get() = services.serverAttachment.historyNotice
+
+    /** Shows it as a notice, once; the app's frame asks for that when nothing covers the notices. */
+    fun showHistoryNotice() {
+        historyNotice.value?.let { notice = it }
+        services.serverAttachment.historyNoticeSeen()
+    }
+
     /** A saved password that this phone can no longer read (see [SettingsStore.savedPasswordUnreadable]). */
     val savedPasswordUnreadable: Boolean get() = settingsStore.savedPasswordUnreadable
 
@@ -2834,9 +2916,10 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                         output.toByteArray()
                     }
                     LibraryBackup(services.db, services.libraryId, namespace.value).restore(bytes.toString(Charsets.UTF_8)).also {
-                        // Attached: the restored file and folder hides go up to the server too (D-082).
+                        // Attached: the restored file and folder hides (D-082) and positions (Phase 4B) go up to the server too.
                         services.server?.let { server ->
-                            if (server.hideWriter.queueAllHides() > 0) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+                            server.hideWriter.queueAllHides()
+                            ServerSyncWorker.enqueue(getApplication(), services.libraryId)
                         }
                     }
                 }
@@ -2995,6 +3078,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
 /** Limits for own folders, so the library query stays within SQLite's parameter limit. */
 private const val MAX_OWN_FOLDERS = VirtualSetStore.MAX_FOLDERS
+
+/** How long a save on the server's side waits for the one-time import of an old version's history. */
+private const val STORAGE_WAIT_MS = 10_000L
 private const val MAX_OWN_FILES = VirtualSetStore.MAX_FILES
 
 /** A cover is built from a few thumbnails, so a long subfolder is sampled to stay within SQLite's parameter limit. */

@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import com.skywing.api.ReviewCounts
 import com.skywing.client.connect.ServerProfile
 import com.skywing.client.connect.ServerProfileStore
+import com.skywing.client.skywing.ImportSummary
 import com.skywing.client.skywing.PathMapping
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +58,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         check(prefs.edit().clear().commit()) { "Could not clear the server attachment" }
         reviewCountsState.value = ReviewCounts()
         importNoticeState.value = null
+        historyNoticeState.value = null
     }
 
     /** The kit's profile store over the same file, keys `profile.*`. */
@@ -140,6 +142,27 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         importNoticeState.value = null
     }
 
+    private val historyNoticeState = MutableStateFlow(prefs.getString(HISTORY_NOTICE, null))
+
+    /** What the first positions sync sent (Phase 4B), until it was shown, also across restarts; null otherwise. */
+    val historyNotice: StateFlow<String?> = historyNoticeState.asStateFlow()
+
+    /**
+     * Every place of this device went to the server. Only the first time is news: it happens again after other folders, a
+     * restored backup or a film's new id.
+     */
+    fun noteHistorySent(summary: ImportSummary) {
+        if (prefs.getBoolean(HISTORY_SENT, false)) return
+        val line = historyLine(summary)
+        prefs.edit().putBoolean(HISTORY_SENT, true).putString(HISTORY_NOTICE, line).apply()
+        historyNoticeState.value = line
+    }
+
+    fun historyNoticeSeen() {
+        prefs.edit().remove(HISTORY_NOTICE).apply()
+        historyNoticeState.value = null
+    }
+
     fun saveReviewCounts(counts: ReviewCounts) {
         prefs.edit()
             .putInt(REVIEW_SCENES, counts.scenes)
@@ -193,6 +216,8 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         const val ARTWORK_IMPORT_DONE = "artworkImportDone"
         const val ARTWORK_IMPORT_UNMATCHED = "artwork.import.unmatched"
         const val ARTWORK_NOTICE_SEEN = "artwork.import.noticeSeen"
+        const val HISTORY_SENT = "history.sent"
+        const val HISTORY_NOTICE = "history.notice"
         const val NAMES_HASH = "names.hash"
         const val NAMES_AT = "names.reportedAt"
         const val NAME_MOVES = "names.moves"

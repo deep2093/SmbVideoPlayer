@@ -13,6 +13,7 @@ import com.skywing.client.skywing.MappingProposal
 import com.skywing.client.skywing.PathMapping
 import com.skywing.client.skywing.SyncResult
 import kotlinx.coroutines.runBlocking
+import com.skywing.client.skywing.ProgressSyncResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -163,5 +164,35 @@ class AttachFlowTest {
         assertEquals(listOf("pair", "resolve", "leave"), calls)
         assertEquals(AttachStep.EnterAddress, flow.step.value)
         assertNull(saved)
+    }
+
+    // Phase 4B: how much of the watch history went up.
+
+    @Test fun theWatchHistoryLineCountsWhatIsOnTheServer() {
+        assertEquals("Your watch history is on the server: 214 films.", historyLine(ImportSummary(200, 14, 0, emptyList())))
+        assertEquals("Your watch history is on the server: 214 films (3 couldn't be matched).", historyLine(ImportSummary(214, 0, 3, emptyList())))
+        assertEquals("Your watch history is on the server: 1 film.", historyLine(ImportSummary(1, 0, 0, emptyList())))
+        assertEquals(null, historyLine(ImportSummary(0, 0, 0, emptyList())))
+        assertEquals("nothing to say about none", null, historyLine(ImportSummary(0, 0, 3, emptyList())))
+    }
+
+    @Test fun theDoneScreenSaysTheWatchHistoryWentUp() {
+        val done = AttachStep.Done(20, null, history = ImportSummary(214, 0, 0, emptyList()))
+        assertEquals(listOf("Attached. 20 videos are on the server.", "Your watch history is on the server: 214 films."), doneLines(done))
+        assertEquals(1, doneLines(AttachStep.Done(20, null, history = ImportSummary(0, 0, 0, emptyList()))).size)
+    }
+
+    @Test fun theFirstSyncsHistoryReachesTheDoneScreen() = runBlocking {
+        val history = ImportSummary(214, 0, 0, emptyList())
+        val flow = AttachFlow(
+            pairedNotAttached = { true }, pair = { _, _, _ -> PairResult.Unreachable }, resolve = { ApiResult.NotFound }, localVideos = { emptyList() },
+            saveAttachment = {}, syncAll = {
+                val synced = SyncResult.Synced(pages = 1, changed = 0, removed = 0, resynced = false)
+                SyncRun(synced, null, synced, progress = ProgressSyncResult.Synced(sent = 0, changed = 214, imported = history))
+            },
+            leave = { LeaveResult.Left }, linkedVideos = { 20 },
+        )
+        flow.accept(PathMapping("USB", ""))
+        assertEquals(AttachStep.Done(20, null, history), flow.step.value)
     }
 }

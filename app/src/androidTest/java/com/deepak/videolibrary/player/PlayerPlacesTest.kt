@@ -1,0 +1,133 @@
+package com.deepak.videolibrary.player
+
+import androidx.annotation.OptIn
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.SilenceMediaSource
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The main player's save points on a real player with two silent 90-second films (Phase 4B, Review Focus 6). A new player
+ * is built in the middle of a list when smoothing or HDR changes and when the server goes: it starts at the film that was
+ * opened first, at 0, and then jumps to the one that was playing.
+ */
+@OptIn(UnstableApi::class)
+class PlayerPlacesTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val films = listOf("Films/One.mp4", "Films/Two.mp4")
+    private val kept = mutableMapOf<String, Long>()
+    private val atOnce = mutableListOf<String>()
+    private val players = mutableListOf<ExoPlayer>()
+
+    private class Visit(val player: ExoPlayer, val reports: PlaceReports)
+
+    @After fun release() = instrumentation.runOnMainSync { players.forEach { it.release() } }
+
+    private fun <T> onMain(block: () -> T): T {
+        var result: Result<T>? = null
+        instrumentation.runOnMainSync { result = runCatching(block) }
+        return result!!.getOrThrow()
+    }
+
+    /** As the player screen builds it: at the first film, at 0, not yet prepared. */
+    private fun playerFor(keeper: PlaceKeeper): Visit = onMain {
+        val player = ExoPlayer.Builder(instrumentation.targetContext).build()
+        players += player
+        player.setMediaSources(films.map { SilenceMediaSource(90_000_000) })
+        player.seekTo(0, 0)
+        val reports = PlaceReports(player, films::get) { path, position, _, now ->
+            if (keeper.offer(path, position)) kept[path] = position
+            if (now) atOnce += path
+        }
+        player.addListener(object : Player.Listener {
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) = reports.jumped(old, new, 90_000)
+        })
+        Visit(player, reports)
+    }
+
+    private fun Visit.ready() {
+        val until = System.currentTimeMillis() + 10_000
+        while (onMain { player.playbackState } != Player.STATE_READY) {
+            check(System.currentTimeMillis() < until) { "The player is not ready" }
+            Thread.sleep(20)
+        }
+    }
+
+    private fun filmOneThenTwoThenANewPlayer(keeper: PlaceKeeper) {
+        keeper.open(films[0], 0)
+        val first = playerFor(keeper)
+        onMain { first.player.prepare() }
+        first.ready()
+        onMain { first.player.seekTo(0, 40_000) }
+        first.ready()
+        onMain { first.player.seekToNextMediaItem() }
+        assertTrue("film one was at 40 s: ${kept[films[0]]}", kept[films[0]] in 40_000L..41_000L)
+        onMain {
+            keeper.open(films[1], 0)
+            first.player.seekTo(1, 20_000)
+        }
+        first.ready()
+        onMain {
+            first.reports.now()
+            first.player.release()
+        }
+        assertEquals(20_000L, kept[films[1]])
+        val second = playerFor(keeper)
+        onMain {
+            second.player.seekTo(1, 20_000)
+            second.player.prepare()
+        }
+        second.ready()
+        onMain { second.reports.now() }
+    }
+
+    @Test fun aNewPlayerInTheMiddleOfAListLeavesTheOtherFilmsPlace() {
+        filmOneThenTwoThenANewPlayer(PlaceKeeper(strict = true))
+        assertTrue("film one: ${kept[films[0]]}", kept[films[0]] in 40_000L..41_000L)
+        assertEquals(20_000L, kept[films[1]])
+        assertEquals("each change and pause asked for a send", listOf(films[0], films[1], films[1]), atOnce)
+    }
+
+    /** It is a fault of today as well, without any server. */
+    @Test fun alsoWithoutAServer() {
+        filmOneThenTwoThenANewPlayer(PlaceKeeper(strict = false))
+        assertTrue("film one: ${kept[films[0]]}", kept[films[0]] in 40_000L..41_000L)
+    }
+
+    @Test fun aPlayerThatHasNotStartedReportsNothing() {
+        val visit = playerFor(PlaceKeeper(strict = false))
+        onMain {
+            visit.reports.now()
+            visit.reports.whilePlaying(0, 0)
+        }
+        assertEquals(emptyMap<String, Long>(), kept)
+    }
+
+    /** "Smooth" tapped while the app still asks the server for the film's place: the new player must ask again, not start at 0. */
+    @Test fun aPlayerNotYetAtItsFilmsPlaceIsNoPlaceToCarryOnFrom() {
+        val visit = playerFor(PlaceKeeper(strict = true))
+        assertEquals(null, onMain { visit.reports.restartPoint() })
+        onMain {
+            visit.player.seekTo(1, 20_000)
+            visit.reports.placed = true
+        }
+        assertEquals(1 to 20_000L, onMain { visit.reports.restartPoint() })
+    }
+
+    @Test fun aFilmThatStandsStillReportsOnce() {
+        val visit = playerFor(PlaceKeeper(strict = false))
+        onMain { visit.player.prepare() }
+        visit.ready()
+        onMain { visit.reports.whilePlaying(5_000, 90_000) }
+        kept.clear()
+        onMain { visit.reports.whilePlaying(5_000, 90_000) }
+        assertEquals(emptyMap<String, Long>(), kept)
+        onMain { visit.reports.whilePlaying(10_000, 90_000) }
+        assertEquals(10_000L, kept[films[0]])
+    }
+}
