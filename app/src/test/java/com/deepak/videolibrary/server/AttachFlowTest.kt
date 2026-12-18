@@ -30,6 +30,7 @@ class AttachFlowTest {
     private var syncRun = SyncRun(synced, null, synced)
     private var serverPrefix = ""
     private var saved: PathMapping? = null
+    private var savedServerOnly: Boolean? = null
 
     /** The server has every sample under [serverPrefix] (the app's "USB" folder). */
     private fun reply(samples: List<ResolveSample>) = ResolveReply(
@@ -38,15 +39,16 @@ class AttachFlowTest {
         },
     )
 
-    private fun flow() = AttachFlow(
+    private fun flow(serverOnly: Boolean = false) = AttachFlow(
         pairedNotAttached = { paired && saved == null },
         pair = { _, _, _ -> calls += "pair"; pairResult.also { if (it is PairResult.Paired) paired = true } },
         resolve = { samples -> calls += "resolve"; ApiResult.Ok(reply(samples)) },
         localVideos = { videos },
-        saveAttachment = { mapping -> calls += "save"; saved = mapping },
+        saveAttachment = { mapping, only -> calls += "save"; saved = mapping; savedServerOnly = only },
         syncAll = { calls += "syncAll"; syncRun },
         leave = { calls += "leave"; paired = false; LeaveResult.Left },
         linkedVideos = { 20 },
+        serverOnly = serverOnly,
     )
 
     @Test fun confirmedMappingAttachesAndSyncs() = runBlocking {
@@ -62,6 +64,39 @@ class AttachFlowTest {
         assertEquals(listOf("pair", "resolve", "save", "syncAll"), calls)
         assertEquals(PathMapping("USB", ""), saved)
         assertEquals(AttachStep.Done(20, null), flow.step.value)
+    }
+
+    /** Phase 4C: a device with no drive pairs and attaches with the plain mapping, sending no samples (D-131). */
+    @Test fun serverOnlyAttachesWithThePlainMappingAndNoSamples() = runBlocking {
+        videos = emptyList()
+        val flow = flow(serverOnly = true)
+        flow.start()
+        assertEquals(AttachStep.EnterAddress, flow.step.value)
+        flow.pair("192.168.1.10", "123456", "Sample phone")
+        assertEquals(listOf("pair", "save", "syncAll"), calls)
+        assertEquals(PathMapping("", ""), saved)
+        assertEquals(true, savedServerOnly)
+        assertEquals(AttachStep.Done(20, null), flow.step.value)
+    }
+
+    /** Phase 4C: pairing that stopped after the code was taken finishes on the next start, without a mapping step. */
+    @Test fun serverOnlyAlreadyPairedFinishesOnStart() = runBlocking {
+        paired = true
+        videos = emptyList()
+        val flow = flow(serverOnly = true)
+        flow.start()
+        assertEquals(listOf("save", "syncAll"), calls)
+        assertEquals(PathMapping("", ""), saved)
+        assertEquals(true, savedServerOnly)
+        assertTrue(flow.step.value is AttachStep.Done)
+    }
+
+    @Test fun aDriveLibraryIsSavedWithoutTheMark() = runBlocking {
+        val flow = flow()
+        flow.start()
+        flow.pair("192.168.1.10", "123456", "Sample tablet")
+        flow.accept(PathMapping("USB", ""))
+        assertEquals(false, savedServerOnly)
     }
 
     @Test fun importRunsOnceAfterTheFirstSync() = runBlocking {
@@ -108,7 +143,7 @@ class AttachFlowTest {
                 ApiResult.Ok(ResolveReply(samples.take(4).mapIndexed { i, s -> ResolveMatch(i, listOf(ResolveCandidate("i$i", s.path.removePrefix("USB/")))) }))
             },
             localVideos = { videos },
-            saveAttachment = {},
+            saveAttachment = { _, _ -> },
             syncAll = { syncRun },
             leave = { LeaveResult.Left },
             linkedVideos = { 4 },
@@ -186,7 +221,7 @@ class AttachFlowTest {
         val history = ImportSummary(214, 0, 0, emptyList())
         val flow = AttachFlow(
             pairedNotAttached = { true }, pair = { _, _, _ -> PairResult.Unreachable }, resolve = { ApiResult.NotFound }, localVideos = { emptyList() },
-            saveAttachment = {}, syncAll = {
+            saveAttachment = { _, _ -> }, syncAll = {
                 val synced = SyncResult.Synced(pages = 1, changed = 0, removed = 0, resynced = false)
                 SyncRun(synced, null, synced, progress = ProgressSyncResult.Synced(sent = 0, changed = 214, imported = history))
             },

@@ -35,10 +35,16 @@ class AttachFlow(
     private val pair: suspend (address: String, code: String, deviceName: String) -> PairResult,
     private val resolve: suspend (List<ResolveSample>) -> ApiResult<ResolveReply>,
     private val localVideos: suspend () -> List<Pair<String, Long>>,
-    private val saveAttachment: suspend (PathMapping) -> Unit,
+    /** Saves the attachment: its mapping and whether the library is server-only (D-131). */
+    private val saveAttachment: suspend (mapping: PathMapping, serverOnly: Boolean) -> Unit,
     private val syncAll: suspend () -> SyncRun,
     private val leave: suspend () -> LeaveResult,
     private val linkedVideos: suspend () -> Int,
+    /**
+     * Set up with the pairing code only (Phase 4C, D-131): the server's paths are the library's, so there is no mapping
+     * to confirm and no drive sample to send; a device with no videos can attach.
+     */
+    private val serverOnly: Boolean = false,
 ) {
     private val current = MutableStateFlow<AttachStep>(AttachStep.EnterAddress)
     val step: StateFlow<AttachStep> = current.asStateFlow()
@@ -46,23 +52,26 @@ class AttachFlow(
     private var samples: List<ResolveSample> = emptyList()
     private var reply = ResolveReply(emptyList())
 
-    /** The address form, or straight to the mapping when this device is paired but the library is not attached. */
+    /** The address form, or straight on when this device is paired but the library is not attached. */
     suspend fun start() {
-        if (pairedNotAttached()) propose() else current.value = AttachStep.EnterAddress
+        if (pairedNotAttached()) afterPairing() else current.value = AttachStep.EnterAddress
     }
 
     suspend fun pair(address: String, code: String, deviceName: String) {
         when (val result = pair.invoke(address.trim(), code.trim(), deviceName.trim())) {
-            is PairResult.Paired -> propose()
+            is PairResult.Paired -> afterPairing()
             else -> current.value = AttachStep.Problem(pairMessage(result), AttachStep.EnterAddress)
         }
     }
 
     /** **Use this**: save the attachment, then the first sync. */
     suspend fun accept(mapping: PathMapping) {
-        saveAttachment(mapping)
+        saveAttachment(mapping, serverOnly)
         firstSync()
     }
+
+    /** A server-only library takes the plain mapping at once; a drive library confirms its mapping first. */
+    private suspend fun afterPairing() = if (serverOnly) accept(PLAIN) else propose()
 
     /** **Cancel** at the mapping step: this device leaves the server, so no half-attached device stays there. */
     suspend fun cancel() {
@@ -111,6 +120,8 @@ class AttachFlow(
     }
 
     companion object {
+        /** The mapping that changes nothing: a server-only library's paths are the server's (D-131). */
+        val PLAIN = PathMapping("", "")
         const val NO_VIDEOS = "Scan this library over the drive first, then attach it."
         const val NO_ANSWER = "The server didn't answer. Try again."
         const val SYNC_STOPPED = "Attached, but the first sync didn't finish. Try again, or it finishes on its own later."

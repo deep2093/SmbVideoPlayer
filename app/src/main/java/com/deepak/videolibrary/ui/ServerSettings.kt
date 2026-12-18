@@ -609,8 +609,8 @@ private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: (
 private fun defaultDeviceName(): String =
     listOf(Build.MANUFACTURER, Build.MODEL).filter { !it.isNullOrBlank() }.joinToString(" ").ifBlank { "Android device" }
 
-/** The attach steps over this library's stores (D-080); the kit does the server work. */
-private fun attachFlow(context: Context): AttachFlow {
+/** The attach steps over this library's stores (D-080); the kit does the server work. [serverOnly]: Phase 4C, D-131. */
+private fun attachFlow(context: Context, serverOnly: Boolean = false): AttachFlow {
     val services = ServiceLocator.get(context)
     val attachment = services.serverAttachment
     val filesDir = services.artworkContext.filesDir
@@ -631,8 +631,8 @@ private fun attachFlow(context: Context): AttachFlow {
         },
         resolve = { samples -> LibraryApi(session()).resolve(samples) },
         localVideos = { services.db.dao().allStamps().map { it.relativePath to it.size } },
-        saveAttachment = { mapping ->
-            attachment.write(Attachment(mapping, System.currentTimeMillis(), importDone = false, deviceName = pairedName))
+        saveAttachment = { mapping, only ->
+            attachment.write(Attachment(mapping, System.currentTimeMillis(), importDone = false, deviceName = pairedName, serverOnly = only))
             services.startServer()
         },
         // The library and hides only: the artwork comes with the sync job that follows (final review I1).
@@ -646,6 +646,7 @@ private fun attachFlow(context: Context): AttachFlow {
             left
         },
         linkedVideos = { services.db.serverDao().linkedVideoCount() },
+        serverOnly = serverOnly,
     )
 }
 
