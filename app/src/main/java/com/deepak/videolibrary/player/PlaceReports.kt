@@ -1,6 +1,10 @@
 package com.deepak.videolibrary.player
 
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 
 /**
  * The main player's save points: where a film is while it plays, on a pause, on a change of film and on leaving (Phase 4B).
@@ -32,6 +36,17 @@ class PlaceReports(
     var placed = false
 
     /**
+     * The place of the film at [index] has come: [open] tells the keeper, then the player goes to [positionMs]. Not when
+     * "Next" or "Previous" was tapped while the app asked: the film chosen then has had its own place already.
+     */
+    fun startAt(index: Int, positionMs: Long, open: () -> Unit) {
+        placed = true
+        if (player.currentMediaItemIndex != index) return
+        open()
+        player.seekTo(index, positionMs)
+    }
+
+    /**
      * The film and the moment a new player carries on from; null while this one still waits for its film's place, as it
      * stands at 0 then.
      */
@@ -47,3 +62,7 @@ class PlaceReports(
         if (old.mediaItemIndex != new.mediaItemIndex) keep(pathAt(old.mediaItemIndex), old.positionMs, oldDuration, true)
     }
 }
+
+/** The player plays [sources] in place of the ones it had, at the same film and moment: it may have moved on already. */
+@OptIn(UnstableApi::class)
+fun ExoPlayer.useSources(sources: List<MediaSource>) = setMediaSources(sources, currentMediaItemIndex, currentPosition)
