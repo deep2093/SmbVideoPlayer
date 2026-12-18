@@ -348,7 +348,14 @@ class SmartFramingTest {
         rule.waitUntil(10_000) { known().size == 11 }
     }
 
-    /** A film that goes away while it waits for its turn is not shown any more, and the one in its place is looked at. */
+    /** Hidden from a menu (the banner's own, say), a film leaves the banner as it leaves the list. */
+    @Test fun aFilmHiddenLeavesTheBanner() = shuffled {
+        val hidden = inTheBanner().first()
+        rule.runOnIdle { library.vm.hidePath(hidden.relativePath, false) }
+        rule.waitUntil(10_000) { hidden !in inTheBanner() && inTheBanner().size == 5 }
+    }
+
+    /** A film hidden while it waits for its turn is not shown any more, and the one in its place is looked at. */
     @Test fun whenTheListChangesTheNextFiveAreChosenAgain() = shuffled {
         rule.waitUntil(5_000) { known().size == 6 }
         val gone = (known() - inTheBanner()).single()

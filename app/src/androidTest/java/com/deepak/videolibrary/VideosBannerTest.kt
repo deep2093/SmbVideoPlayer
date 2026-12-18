@@ -174,12 +174,14 @@ class VideosBannerTest {
         rule.setContent { InLook(look.value) { VideosBanner(vm, videos, showText = true, turns = true, onPlay = {}) } }
         fun onTheFirst() = rule.onAllNodesWithText("SOME GREAT FILM", ignoreCase = true).fetchSemanticsNodes().isNotEmpty()
         rule.waitUntil(10_000) { onTheFirst() }
+        // A window is looked for, not asked whether it is "displayed": GitHub's Android 10 and 15 emulators say it is not, as
+        // with the editor in theBannerWaitsWhileItsMenuOrTheEditorIsOpenAndThenTurnsAgain. Gone with a turn, it is not there at all.
         fun staysFor(window: String, close: String) {
-            rule.onNodeWithText(window, substring = true).assertIsDisplayed()
+            rule.waitUntil(5_000) { rule.onAllNodesWithText(window, substring = true).fetchSemanticsNodes().isNotEmpty() }
             rule.mainClock.autoAdvance = false
             rule.mainClock.advanceTimeBy(com.deepak.videolibrary.ui.BANNER_TURN_MS * 2)
             rule.mainClock.autoAdvance = true
-            rule.onNodeWithText(window, substring = true).assertIsDisplayed()
+            rule.onNodeWithText(window, substring = true).assertExists()
             rule.onNodeWithText(close).performClick()
             assertTrue("still on the video the window was about", onTheFirst())
         }

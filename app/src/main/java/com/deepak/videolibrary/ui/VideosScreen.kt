@@ -131,9 +131,11 @@ fun VideosScreen(
     val bannerGate = remember { kotlinx.coroutines.sync.Mutex() }
     var bannerLoad by remember { mutableStateOf<Pair<Any?, List<VideoEntity>>>(null to emptyList()) }
     val bannerSourceNow by androidx.compose.runtime.rememberUpdatedState(bannerSource)
-    androidx.compose.runtime.LaunchedEffect(bannerSource, bannerShown, total) {
+    // A video hidden from a menu (the banner's own, say) leaves the banner as it leaves the list: the count above counts it.
+    val hidden by vm.hiddenItems.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(bannerSource, bannerShown, total, hidden) {
         if (!bannerShown) return@LaunchedEffect
-        // The same banner asked again because a scan counted more videos in: wait until the count settles.
+        // The same banner asked again because a scan counted more videos in, or one was hidden: wait until it settles.
         if (bannerLoad.first == bannerSource) kotlinx.coroutines.delay(600)
         bannerGate.withLock {
             var found = vm.bannerVideos(banner.folders, shuffled, shuffle[0], skip = shuffle[1].toInt() * BANNER_LIMIT)
