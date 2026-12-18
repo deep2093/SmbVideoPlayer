@@ -4,13 +4,17 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -83,8 +87,8 @@ internal fun onTopLine(hasStart: Boolean = true, start: @Composable () -> Unit, 
     val bar = remember(owner) {
         TopLineBar(
             owner,
-            start = { CompositionLocalProvider(LocalContentColor provides ink.value) { startNow.value() } },
-            end = { CompositionLocalProvider(LocalContentColor provides ink.value) { endNow.value() } },
+            start = { CompositionLocalProvider(LocalContentColor provides ink.value) { HandedOver(startNow.value) } },
+            end = { CompositionLocalProvider(LocalContentColor provides ink.value) { HandedOver(endNow.value) } },
             hasStart = hasStartNow,
         )
     }
@@ -93,6 +97,21 @@ internal fun onTopLine(hasStart: Boolean = true, start: @Composable () -> Unit, 
         onDispose { seat.line.drop(seat.tab, owner) }
     }
     return true
+}
+
+/** Whether something handed over has been drawn before. All of it is drawn again when this changes. */
+private val LocalDrawnBefore = staticCompositionLocalOf { false }
+
+/**
+ * Draws [content], a page's title or buttons that the page hands over to be shown here. A page in a pager (Folders) is put
+ * together apart from this: if it changes in the very pass in which this first shows its content, Compose does not know
+ * this as a place to redraw yet, and never tells it again. So once it is there, all of it is drawn a second time.
+ */
+@Composable
+internal fun HandedOver(content: @Composable () -> Unit) {
+    var drawnBefore by remember(content) { mutableStateOf(false) }
+    SideEffect { drawnBefore = true }
+    CompositionLocalProvider(LocalDrawnBefore provides drawnBefore, content = content)
 }
 
 /**

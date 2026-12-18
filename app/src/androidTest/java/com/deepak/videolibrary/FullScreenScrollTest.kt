@@ -210,6 +210,80 @@ class FullScreenScrollTest {
         assertEquals("nothing again", false, line.bar(2)!!.hasStart)
     }
 
+    /**
+     * Folders as the app draws it: three pages in a pager, put together apart from the hub's line that has their buttons.
+     * That line is where it stands or, [onTabLine], on the tabs' line, drawn after the page. A folder opened in the last
+     * page has a title and buttons of its own. Each page's list comes in the very moment the line first shows the page.
+     */
+    private inner class Hub(private val onTabLine: Boolean, opened: Boolean = false) {
+        private val line = com.deepak.videolibrary.ui.TopLine()
+        private val searching = androidx.compose.runtime.mutableStateListOf(false, false, false)
+        private var page by mutableStateOf(if (opened) 2 else 0)
+        private var open by mutableStateOf(opened)
+
+        @Composable private fun Bar(index: Int, title: String, button: String) =
+            com.deepak.videolibrary.ui.SearchableTopBar(title, searching[index], { searching[index] = it }, "", {}, "Search") { Text(button) }
+
+        fun show() = rule.setContent {
+            val seat = androidx.compose.runtime.remember { if (onTabLine) com.deepak.videolibrary.ui.TopLineSeat(line, 2) else null }
+            androidx.compose.runtime.CompositionLocalProvider(com.deepak.videolibrary.ui.LocalTopLine provides seat) {
+                val bars = com.deepak.videolibrary.ui.rememberHubBars()
+                val pager = androidx.compose.foundation.pager.rememberPagerState(page) { 3 }
+                androidx.compose.runtime.LaunchedEffect(page) { pager.animateScrollToPage(page) }
+                Column(Modifier.fillMaxSize()) {
+                    if (!open) com.deepak.videolibrary.ui.HubBarLine(bars, pager.currentPage, "SkyWing")
+                    androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.weight(1f)) { index ->
+                        val inside = open && index == 2
+                        var listed by androidx.compose.runtime.remember(inside) { mutableStateOf(false) }
+                        androidx.compose.runtime.SideEffect { listed = true }
+                        val films = if (listed && pager.currentPage == index) 12 else 0
+                        // As in the app, the pages' bars are not the same code: one takes the other's place whole.
+                        val bar: @Composable () -> Unit = when {
+                            inside -> ({ Bar(index, "Folder with $films", "Play $films in the folder") })
+                            index == 1 -> ({ Bar(index, "Virtual", "Play $films on 1") })
+                            else -> ({ Bar(index, "Other", "Play $films on $index") })
+                        }
+                        androidx.compose.runtime.CompositionLocalProvider(com.deepak.videolibrary.ui.LocalHubBarSlot provides androidx.compose.runtime.remember { com.deepak.videolibrary.ui.HubBarSlot(bars, index) }) {
+                            if (inside) bar() else com.deepak.videolibrary.ui.HubTopBar(bar)
+                        }
+                    }
+                    if (onTabLine) Box(Modifier.fillMaxWidth().height(56.dp)) { line.bar(2)?.start?.invoke() }
+                    if (onTabLine) Box(Modifier.fillMaxWidth().height(56.dp)) { line.bar(2)?.end?.invoke() }
+                }
+            }
+        }
+
+        /** The page is on the line as it is now, and its buttons work. */
+        private fun assertFollowed(title: String, button: String) {
+            rule.waitForIdle()
+            rule.onNodeWithText(title).assertIsDisplayed()
+            rule.onNodeWithText(button).assertIsDisplayed()
+            rule.onNodeWithContentDescription("Search").performClick()
+            rule.onNodeWithContentDescription("Close search").assertIsDisplayed().performClick()
+            rule.onNodeWithText(button).assertIsDisplayed()
+        }
+
+        fun goTo(index: Int) {
+            rule.runOnUiThread { open = false; page = index }
+            assertFollowed("SkyWing", "Play 12 on $index")
+        }
+
+        fun openAFolder() {
+            rule.runOnUiThread { open = true }
+            assertFollowed("Folder with 12", "Play 12 in the folder")
+        }
+    }
+
+    @Test fun theLineOfFoldersFollowsThePageItShows() = Hub(onTabLine = false).run { show(); goTo(0); goTo(1); goTo(2); goTo(0) }
+
+    @Test fun onTheTabsLineItDoesTooAndSoDoesAFolderOpenedInIt() = Hub(onTabLine = true).run {
+        show(); goTo(0); goTo(1); goTo(2)
+        openAFolder(); goTo(2); openAFolder()
+    }
+
+    /** Back in Folders from another section, the folder that was open still is. */
+    @Test fun aFolderStillOpenIsOnTheTabsLineToo() = Hub(onTabLine = true, opened = true).run { show(); openAFolder(); goTo(2) }
+
     /** A page that has a title keeps its place on the line, searching or not. */
     @Test fun aPageWithATitleAlwaysHasSomethingBeforeTheTabs() {
         val line = com.deepak.videolibrary.ui.TopLine()

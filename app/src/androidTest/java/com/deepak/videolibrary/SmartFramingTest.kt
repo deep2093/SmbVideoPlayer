@@ -293,42 +293,78 @@ class SmartFramingTest {
         for (video in videos) assertNull(BannerFaces.cache(app).peek(library.pictureId(video)))
     }
 
-    /**
-     * Owner, 2026-12-18: "it happening whenever new group start first" picture only. With Shuffle the next five come after
-     * the last of these. The first of them is looked at while these are showing, so it too is in its place when it comes.
-     */
-    @Test fun theFirstOfTheNextFiveIsLookedAtBeforeItsTurn() {
+    /** The whole Videos page with twelve films and Shuffle on, not turning by itself. */
+    private inner class Shuffled(val library: Library) {
+        val films = (1..12).map { library.add("Film $it.mp4", painting()) }
+        private val cache = BannerFaces.cache(app)
+        private val banner get() = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions) and hasAnyAncestor(hasTestTag(BANNER_TAG)))
+        private fun title(film: VideoEntity) = film.name.removeSuffix(".mp4")
+
+        fun known() = films.filter { cache.peek(library.pictureId(it)) != null }
+        fun inTheBanner() = films.filter { rule.onAllNodes(hasContentDescription("Show ${title(it)}", ignoreCase = true)).fetchSemanticsNodes().isNotEmpty() }
+
+        /** On to the next five, as a pull past the last picture does. */
+        fun goOn() {
+            val these = inTheBanner()
+            val round = banner.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Show other videos" }
+            rule.runOnIdle { round.action() }
+            rule.waitUntil(5_000) { inTheBanner().none { it in these } && inTheBanner().size == 5 }
+        }
+
+        fun assertShows(film: VideoEntity) {
+            rule.onNode(hasText(title(film)) and hasAnyAncestor(hasTestTag(BANNER_TAG))).assertIsDisplayed()
+        }
+    }
+
+    private fun shuffled(check: Shuffled.() -> Unit) {
         val library = Library()
         var shown by mutableStateOf(true)
         try {
             withBannerChoices { prefs ->
-                val films = (1..12).map { library.add("Film $it.mp4", painting()) }
+                val page = Shuffled(library)
                 prefs.edit().putBoolean("on", true).putString("order", "SHUFFLE").putBoolean("turns", false)
                     .putStringSet("folders:${library.vm.namespace.value}", setOf("Films")).commit()
                 rule.setContent { if (shown) VideoLibraryTheme { VideosScreen(library.vm, rememberLazyGridState(), onPlay = { _, _ -> }) } }
-                val cache = BannerFaces.cache(app)
-                fun known() = films.filter { cache.peek(library.pictureId(it)) != null }
-                fun inTheBanner() = films.filter { film ->
-                    rule.onAllNodes(hasContentDescription("Show ${film.name.removeSuffix(".mp4")}", ignoreCase = true)).fetchSemanticsNodes().isNotEmpty()
-                }
-                rule.waitUntil(20_000) { inTheBanner().size == 5 && known().containsAll(inTheBanner()) }
-                val these = inTheBanner()
-                rule.waitUntil(5_000) { known().size == 6 }
-                val next = (known() - these).single()
-
-                val banner = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions) and hasAnyAncestor(hasTestTag(BANNER_TAG)))
-                val goOn = banner.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Show other videos" }
-                rule.runOnIdle { goOn.action() }
-                rule.waitUntil(5_000) { inTheBanner().none { it in these } && inTheBanner().size == 5 }
-                rule.onNode(hasText(next.name.removeSuffix(".mp4")) and hasAnyAncestor(hasTestTag(BANNER_TAG))).assertIsDisplayed()
-                // And so on: these five, the next five, and the first of the two that are left.
-                rule.waitUntil(10_000) { known().size == 11 }
+                rule.waitUntil(20_000) { page.inTheBanner().size == 5 && page.known().containsAll(page.inTheBanner()) }
+                page.check()
             }
         } finally {
             rule.runOnIdle { shown = false }
             rule.waitForIdle()
             library.close()
         }
+    }
+
+    /**
+     * Owner, 2026-12-18: "it happening whenever new group start first" picture only. With Shuffle the next five come after
+     * the last of these. The first of them is looked at while these are showing, so it too is in its place when it comes.
+     */
+    @Test fun theFirstOfTheNextFiveIsLookedAtBeforeItsTurn() = shuffled {
+        rule.waitUntil(5_000) { known().size == 6 }
+        val next = (known() - inTheBanner()).single()
+        goOn()
+        assertShows(next)
+        // And so on: these five, the next five, and the first of the two that are left.
+        rule.waitUntil(10_000) { known().size == 11 }
+    }
+
+    /** Hidden from a menu (the banner's own, say), a film leaves the banner as it leaves the list. */
+    @Test fun aFilmHiddenLeavesTheBanner() = shuffled {
+        val hidden = inTheBanner().first()
+        rule.runOnIdle { library.vm.hidePath(hidden.relativePath, false) }
+        rule.waitUntil(10_000) { hidden !in inTheBanner() && inTheBanner().size == 5 }
+    }
+
+    /** A film hidden while it waits for its turn is not shown any more, and the one in its place is looked at. */
+    @Test fun whenTheListChangesTheNextFiveAreChosenAgain() = shuffled {
+        rule.waitUntil(5_000) { known().size == 6 }
+        val gone = (known() - inTheBanner()).single()
+        rule.runOnIdle { library.vm.hidePath(gone.relativePath, false) }
+        rule.waitUntil(10_000) { known().size == 7 }
+        val next = (known() - inTheBanner() - gone).single()
+        goOn()
+        assertShows(next)
+        assertTrue("gone for good", gone !in inTheBanner())
     }
 
     // ---- By eye ----

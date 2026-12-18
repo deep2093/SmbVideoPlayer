@@ -29,14 +29,17 @@ import java.util.UUID
 
 /**
  * A film watched from the phone's own files on a plane goes on at home (Phase 4B, Task 8): a file SkyWing downloaded shares
- * the place of its film. A real file of 700 bytes in the phone's downloads; its record names it by another address than the
- * list does (`…/downloads/<n>`, `…/video/media/<n>`), but the number is the same.
+ * the place of its film. A small real video (the test asset Sample-black-16px.mp4) in the phone's downloads; its record names
+ * it by another address than the list does (`…/downloads/<n>`, `…/video/media/<n>`), but the number is the same.
  */
 class DownloadedPlaceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext.applicationContext as Application
     private val id = "downloaded-${UUID.randomUUID()}"
     private val film = "Films/One.mp4"
+    /** 0.2 s of black, 16 by 16: Android 10 records a video's size only when it can read the file as a video (run 376). */
+    private val video = instrumentation.context.assets.open("Sample-black-16px.mp4").use { it.readBytes() }
+    private val fileSize = video.size.toLong()
     private val settings = SettingsStore(object : ContextWrapper(app) {
         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = app.getSharedPreferences("$id-$name", mode)
     }).apply { save(SmbSettings(host = "127.0.0.1", share = "Sample")) }
@@ -57,16 +60,14 @@ class DownloadedPlaceTest {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             },
         )!!
-        app.contentResolver.openOutputStream(file)!!.use { it.write(ByteArray(700)) }
-        // Saved as the app saves a download (DownloadWorker): written while pending, then published. Android 10 fills in the
-        // size as the file is published; written in one go, it waits for a scan in the background, and on GitHub's Android 10
-        // emulator the size never came (run 372).
+        app.contentResolver.openOutputStream(file)!!.use { it.write(video) }
+        // Saved as the app saves a download (DownloadWorker): written while pending, then published.
         app.contentResolver.update(file, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         inThePhonesList()
         runBlocking {
             services.db.dao().insertVideo(
                 VideoEntity(
-                    relativePath = film, name = "One.mp4", parentDir = "Films", size = 700, modified = 1, groupKey = "g", lastSeenSession = 0,
+                    relativePath = film, name = "One.mp4", parentDir = "Films", size = fileSize, modified = 1, groupKey = "g", lastSeenSession = 0,
                     addedAt = 1, serverId = "$id-1",
                 ),
             )
@@ -77,7 +78,7 @@ class DownloadedPlaceTest {
     private fun inThePhonesList() = runBlocking {
         withTimeout(30_000) {
             while (app.contentResolver.query(Uri.parse(listed), arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)
-                    ?.use { it.moveToFirst() && it.getLong(0) == 700L } != true
+                    ?.use { it.moveToFirst() && it.getLong(0) == fileSize } != true
             ) {
                 delay(20)
             }
@@ -96,7 +97,7 @@ class DownloadedPlaceTest {
         app.deleteSharedPreferences("$id-smb_settings")
     }
 
-    private suspend fun record(uri: String = "content://media/external_primary/downloads/$number", size: Long = 700, library: String = id, status: String = DownloadItem.DONE) {
+    private suspend fun record(uri: String = "content://media/external_primary/downloads/$number", size: Long = fileSize, library: String = id, status: String = DownloadItem.DONE) {
         DownloadStore.dao(app).insertAll(
             listOf(DownloadItem(libraryId = library, sourcePath = film, name = "$id.mp4", targetFolder = "", size = size, status = status, uri = uri)),
         )
@@ -117,7 +118,7 @@ class DownloadedPlaceTest {
         assertEquals(60_000L, row()!!.positionMs)
         assertTrue(row()!!.saveUnsent)
         assertEquals(60_000L, vm.resumeFor(listed)!!.positionMs)
-        val phoneFile = VideoEntity(relativePath = listed, name = "$id.mp4", parentDir = "", size = 700, modified = 1, groupKey = "g", lastSeenSession = 0, addedAt = 1)
+        val phoneFile = VideoEntity(relativePath = listed, name = "$id.mp4", parentDir = "", size = fileSize, modified = 1, groupKey = "g", lastSeenSession = 0, addedAt = 1)
         assertEquals(60_000L, vm.placeBeforePlay(phoneFile)!!.positionMs)
         assertEquals("nothing is kept under the file's own address", listOf(film), services.db.libraryState().savedProgress(services.connectionKey).map { it.path })
     }
@@ -136,7 +137,7 @@ class DownloadedPlaceTest {
     /** Android may give a deleted file's number to another one. */
     @Test fun anotherSizeIsAnotherFile() = runBlocking {
         services.startServer()
-        record(size = 701)
+        record(size = fileSize + 1)
         assertNull(vm.placePath(listed))
     }
 

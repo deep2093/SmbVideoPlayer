@@ -90,7 +90,7 @@ internal fun HubBarLine(bars: Map<Int, @Composable () -> Unit>, page: Int, title
         val bar = bars[page]
         CompositionLocalProvider(LocalHubTitle provides title) {
             if (bar != null) {
-                bar()
+                HandedOver(bar)
             } else {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                     AppIconMark(modifier = Modifier.padding(end = 10.dp))
