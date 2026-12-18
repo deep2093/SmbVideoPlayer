@@ -83,6 +83,18 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 
+/** The two ways to set up a new device (Phase 4C): the server with a pairing code only, or a drive (SMB) as before. */
+@Composable
+private fun FirstRunChoice(onOpenSettings: (String) -> Unit) {
+    Column(Modifier.padding(vertical = 24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+        Text("Set up SkyWing", style = MaterialTheme.typography.titleMedium)
+        Text("Use your SkyWing Server with just a pairing code, or a network drive as before.")
+        androidx.compose.material3.Button(onClick = { onOpenSettings("Server") }) { Text("Use a SkyWing Server") }
+        androidx.compose.material3.OutlinedButton(onClick = { onOpenSettings("Drive") }) { Text("Use a drive (SMB)") }
+        Text("Pair at home, on the same Wi-Fi as the server.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun VideosScreen(
@@ -90,6 +102,8 @@ fun VideosScreen(
     gridState: LazyGridState,
     onPlay: (VideoEntity, List<VideoEntity>) -> Unit,
     onBackToFolders: (() -> Unit)? = null,
+    /** Opens a Settings page by its id ("Server", "Drive"): the empty screen's two ways to set up (Phase 4C). */
+    onOpenSettings: (String) -> Unit = {},
 ) {
     val videos = vm.videoPages.collectAsLazyPagingItems()
     val studio = LocalLibraryTheme.current.studio
@@ -392,14 +406,18 @@ fun VideosScreen(
                 }
                 if (count == 0 && videos.loadState.refresh is androidx.paging.LoadState.NotLoading) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            if (total == 0) {
-                                "No videos yet. Add your server in Settings, then run a scan."
-                            } else {
-                                "No videos match your search."
-                            },
-                            modifier = Modifier.padding(vertical = 24.dp),
-                        )
+                        if (total == 0 && com.deepak.videolibrary.server.firstRunChoice(vm.driveSaved(), vm.attachedToServer(), total)) {
+                            FirstRunChoice(onOpenSettings)
+                        } else {
+                            Text(
+                                when {
+                                    total != 0 -> "No videos match your search."
+                                    vm.serverOnlyLibrary() -> "Getting your library from SkyWing Server…"
+                                    else -> "No videos yet. Add your server in Settings, then run a scan."
+                                },
+                                modifier = Modifier.padding(vertical = 24.dp),
+                            )
+                        }
                     }
                 }
                 items(count = videos.itemCount, key = videos.itemKey { it.relativePath }, contentType = { "video" }) { index ->

@@ -83,7 +83,7 @@ import java.util.Date
 
 /** Attach this library to a server; once attached, its status, keys, artwork, devices and the admin steps. [onSetup] opens the artwork setup. */
 @Composable
-internal fun SkyWingServerSettings(onSetup: () -> Unit) {
+internal fun SkyWingServerSettings(onSetup: () -> Unit, serverOnly: Boolean = false) {
     val context = LocalContext.current.applicationContext
     var server by remember { mutableStateOf(ServiceLocator.get(context).server) }
     var detached by remember { mutableStateOf<String?>(null) }
@@ -94,7 +94,7 @@ internal fun SkyWingServerSettings(onSetup: () -> Unit) {
             server = null
         })
     } else {
-        AttachServerRows(notice = detached, onSetup = onSetup, onAttached = {
+        AttachServerRows(notice = detached, onSetup = onSetup, serverOnly = serverOnly, onAttached = {
             detached = null
             server = ServiceLocator.get(context).server
         })
@@ -470,10 +470,12 @@ private fun SheetButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 
 /** Attaching (doc 06 sections 3.1 and 9): not connected, the folders to match, the first sync, done, or what stopped. */
 @Composable
-private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: () -> Unit) {
+private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: () -> Unit, serverOnly: Boolean = false) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    val flow = remember { attachFlow(context) }
+    // Decided once, when the page opens: attaching makes the device "set up", which must not restart the steps.
+    val serverOnlySetup = remember { serverOnly }
+    val flow = remember { attachFlow(context, serverOnlySetup) }
     val step by flow.step.collectAsState()
     var busy by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
@@ -506,7 +508,11 @@ private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: (
         AttachStep.EnterAddress -> SettingsGroup {
             // [notice]: what Stop using SkyWing Server said, until this library is attached again.
             RowState("Not connected", detail = notice, ok = null, busy = busy)
-            RowGo("Pair with a server", note = "Attach this library to your SkyWing Server.", enabled = !busy) { pairing = true }
+            RowGo(
+                "Pair with a server",
+                note = if (serverOnlySetup) "Use SkyWing Server only. No drive settings needed." else "Attach this library to your SkyWing Server.",
+                enabled = !busy,
+            ) { pairing = true }
         }
         is AttachStep.Mapping -> {
             val proposal = current.proposal

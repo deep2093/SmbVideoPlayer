@@ -75,6 +75,15 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     private val stateDao = services.db.libraryState()
     var settings by mutableStateOf(settingsStore.load())
         private set
+
+    /** Attached to a SkyWing Server now; read on each call, as attaching starts the server's services. */
+    fun attachedToServer(): Boolean = services.server != null
+
+    /** Set up with the pairing code only: no drive at all (Phase 4C, D-131). */
+    fun serverOnlyLibrary(): Boolean = services.server?.serverOnly == true
+
+    /** Drive settings are saved (an address or a share), so the empty Videos screen keeps today's words (Phase 4C). */
+    fun driveSaved(): Boolean = settings.host.isNotBlank() || settings.share.isNotBlank()
     val namespace = MutableStateFlow(connectionKey(settings))
     private val storageReady = MutableStateFlow(false)
     // Which Folders tabs show, in order (0 Custom, 1 Virtual, 2 Original). At least one always shows.

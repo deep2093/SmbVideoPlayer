@@ -412,6 +412,10 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                                 VIDEOS_TAB -> VideosScreen(
                                     vm,
                                     gridState = if (folderDetails) folderVideosScrollState else videosScrollState,
+                                    onOpenSettings = { section ->
+                                        vm.ui.settingsSection = section
+                                        tab = SETTINGS_TAB
+                                    },
                                     onPlay = {
                                         video,
                                         queue,

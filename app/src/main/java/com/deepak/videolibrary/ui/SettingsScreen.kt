@@ -340,7 +340,14 @@ private fun SettingsPageContent(
 ) {
     when (page) {
         "Drive" -> DrivePage(vm, drive)
-        "Server" -> SkyWingServerSettings(onSetup = { open("Server/Setup") })
+        "Server" -> {
+            // Phase 4C: while nothing is set up, pairing here is server-only (no drive to match); otherwise as before.
+            val videos by vm.videoCount.collectAsStateWithLifecycle()
+            SkyWingServerSettings(
+                onSetup = { open("Server/Setup") },
+                serverOnly = com.deepak.videolibrary.server.firstRunChoice(vm.driveSaved(), vm.attachedToServer(), videos),
+            )
+        }
         "Server/Setup" -> ArtworkSetupSettings(vm.ui.artworkSetup, guard, onLeave = { open("Server") })
         "Vpn" -> VpnSettings()
         "Scan" -> {
