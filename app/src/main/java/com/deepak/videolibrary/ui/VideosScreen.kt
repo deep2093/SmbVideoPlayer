@@ -125,6 +125,8 @@ fun VideosScreen(
     val aspect = cardAspect(vm, page)
     var searchExpanded by rememberSaveable { mutableStateOf(query.isNotBlank()) }
     val total by vm.videoCount.collectAsStateWithLifecycle()
+    // Phase 4C: the first-run choice and its words follow attaching and leaving at once.
+    val serverNow by vm.serverNow.collectAsStateWithLifecycle()
     val count by vm.videoResultsCount.collectAsStateWithLifecycle()
     val continueWatching by vm.continuing.collectAsStateWithLifecycle()
     var addDialog by remember { mutableStateOf(false) }
@@ -410,13 +412,13 @@ fun VideosScreen(
                 }
                 if (count == 0 && videos.loadState.refresh is androidx.paging.LoadState.NotLoading) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        if (total == 0 && com.deepak.videolibrary.server.firstRunChoice(vm.driveSaved(), vm.attachedToServer(), total)) {
+                        if (total == 0 && com.deepak.videolibrary.server.firstRunChoice(vm.driveSaved(), serverNow != null, total)) {
                             FirstRunChoice(onOpenSettings)
                         } else {
                             Text(
                                 when {
                                     total != 0 -> "No videos match your search."
-                                    vm.serverOnlyLibrary() -> "Getting your library from SkyWing Server…"
+                                    serverNow?.serverOnly == true -> "Getting your library from SkyWing Server…"
                                     else -> "No videos yet. Add your server in Settings, then run a scan."
                                 },
                                 modifier = Modifier.padding(vertical = 24.dp),

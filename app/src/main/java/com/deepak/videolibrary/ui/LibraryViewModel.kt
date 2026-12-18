@@ -79,6 +79,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     /** Attached to a SkyWing Server now; read on each call, as attaching starts the server's services. */
     fun attachedToServer(): Boolean = services.server != null
 
+    /** The server's services as they change (null: not attached), for screens that follow attaching and leaving. */
+    val serverNow: StateFlow<com.deepak.videolibrary.server.ServerServices?> = services.serverChanges
+
     /** Set up with the pairing code only: no drive at all (Phase 4C, D-131). */
     fun serverOnlyLibrary(): Boolean = services.server?.serverOnly == true
 
@@ -651,9 +654,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
      * What Settings' Hidden list and its count show (D-134): on an attached library, a hide whose film or folder the
      * library has lost where the server looks is left out, as Unhide can't reach it. The filters keep [hiddenItems].
      */
-    val hiddenList = namespace.flatMapLatest { stateDao.hiddenPresence(it) }
-        .mapLatest { rows ->
-            val server = services.server
+    val hiddenList = combine(namespace.flatMapLatest { stateDao.hiddenPresence(it) }, services.serverChanges) { rows, server -> rows to server }
+        .mapLatest { (rows, server) ->
             val scope = server?.currentScope()
             com.deepak.videolibrary.server.hiddenListShown(rows, attached = server != null) { path -> scope?.sharePathOf(path) != null }
         }

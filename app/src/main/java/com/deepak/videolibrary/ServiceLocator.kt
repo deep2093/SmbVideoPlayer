@@ -75,6 +75,14 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         if (serverAttachment.read() != null) builtServerOrNull()?.also { if (appInFront) it.hub.onForeground() } else null
         private set
 
+    private val serverState = MutableStateFlow(server)
+
+    /**
+     * [server] to watch (Phase 4C): the screens that change with attaching and leaving (the Settings list, the empty
+     * Videos page, the Hidden list) follow it at once. Set after the attachment is written or forgotten.
+     */
+    val serverChanges: kotlinx.coroutines.flow.StateFlow<com.deepak.videolibrary.server.ServerServices?> = serverState
+
     private fun builtServerOrNull(): com.deepak.videolibrary.server.ServerServices? = try {
         buildServer()
     } catch (e: Exception) {
@@ -105,6 +113,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     @Synchronized fun startServer(): com.deepak.videolibrary.server.ServerServices =
         server ?: buildServer().also { built ->
             server = built
+            serverState.value = built
             if (appInFront) built.hub.onForeground()
         }
 
@@ -114,6 +123,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         attachedSettings = null
         server?.close()
         server = null
+        serverState.value = null
     }
 
     /**
