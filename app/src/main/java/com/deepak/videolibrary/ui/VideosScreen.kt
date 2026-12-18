@@ -60,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -124,13 +125,17 @@ fun VideosScreen(
     val shuffle = remember(bannerSource) { longArrayOf(newBannerShuffle(), 0L) }
     // The handful after the one that shows, read while that shows: its first picture is looked at before its turn.
     var following by remember(bannerSource) { mutableStateOf<BannerHandful?>(null) }
+    // Counted up each time a handful was loaded: what follows it is read then, and only then.
+    var handfulsLoaded by remember { mutableIntStateOf(0) }
     // One load at a time: a scan's reload and the banner's next handful must not cross.
     val bannerGate = remember { kotlinx.coroutines.sync.Mutex() }
     var bannerLoad by remember { mutableStateOf<Pair<Any?, List<VideoEntity>>>(null to emptyList()) }
     val bannerSourceNow by androidx.compose.runtime.rememberUpdatedState(bannerSource)
-    androidx.compose.runtime.LaunchedEffect(bannerSource, bannerShown, total) {
+    // A video hidden from a menu (the banner's own, say) leaves the banner as it leaves the list: the count above counts it.
+    val hidden by vm.hiddenItems.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(bannerSource, bannerShown, total, hidden) {
         if (!bannerShown) return@LaunchedEffect
-        // The same banner asked again because a scan counted more videos in: wait until the count settles.
+        // The same banner asked again because a scan counted more videos in, or one was hidden: wait until it settles.
         if (bannerLoad.first == bannerSource) kotlinx.coroutines.delay(600)
         bannerGate.withLock {
             var found = vm.bannerVideos(banner.folders, shuffled, shuffle[0], skip = shuffle[1].toInt() * BANNER_LIMIT)
@@ -140,6 +145,8 @@ fun VideosScreen(
                 found = vm.bannerVideos(banner.folders, shuffled, shuffle[0])
             }
             bannerLoad = bannerSource to found
+            following = null
+            handfulsLoaded++
         }
     }
     suspend fun readFollowing(): BannerHandful {
@@ -149,7 +156,7 @@ fun VideosScreen(
         val seed = newBannerShuffle()
         return BannerHandful(seed, 0L, vm.bannerVideos(banner.folders, true, seed))
     }
-    androidx.compose.runtime.LaunchedEffect(bannerLoad, total) {
+    androidx.compose.runtime.LaunchedEffect(handfulsLoaded) {
         if (shuffled && bannerLoad.first == bannerSource) bannerGate.withLock { following = readFollowing() }
     }
     val nextHandful: (suspend () -> Unit)? = if (!shuffled) null else ({
@@ -162,6 +169,7 @@ fun VideosScreen(
             shuffle[1] = next.number
             following = null
             bannerLoad = source to next.videos
+            handfulsLoaded++
         }
     })
     // Kept while you are in a folder or a search, so coming back does not push the page down a moment later.
