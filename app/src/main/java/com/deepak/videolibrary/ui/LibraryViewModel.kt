@@ -2579,7 +2579,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** A whole folder on the server, with everything inside it and its sub-folders. */
     fun downloadDirectory(path: String) {
-        if (settingsStore.loadProfile() == null) {
+        // A server-only library (Phase 4C) has no drive settings: its folders are listed from the library.
+        if (settingsStore.loadProfile() == null && !serverOnlyLibrary()) {
             notice = "Enter the server address and share name in Settings first."
             return
         }

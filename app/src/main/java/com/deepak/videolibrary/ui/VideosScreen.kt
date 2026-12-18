@@ -83,6 +83,10 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 
+/** A card's length: watch history, then the server's length (as the banner), then what the phone saved; 0 when none. */
+internal fun cardLengthMs(historyMs: Long?, serverMs: Long?, savedMs: Long?): Long =
+    historyMs?.takeIf { it > 0L } ?: serverMs?.takeIf { it > 0L } ?: savedMs?.takeIf { it > 0L } ?: 0L
+
 /** The two ways to set up a new device (Phase 4C): the server with a pairing code only, or a drive (SMB) as before. */
 @Composable
 private fun FirstRunChoice(onOpenSettings: (String) -> Unit) {
@@ -616,11 +620,15 @@ internal fun VideoCard(
     // Artwork changes must never remove the original video's time label.
     // Unplayed videos have no duration in watch history. It is read from what thumbnail creation saved on the phone;
     // a card never opens the drive just to show a length.
-    val probedDuration by produceState<Long?>(null, video.relativePath, video.size, video.modified, progress?.durationMs) {
-        value = progress?.durationMs?.takeIf { it > 0L }
-            ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.thumbs.VideoDurations.get(context, video) }
+    // Phase 4C: the server's length comes before it (as on the banner), so a server-only library shows lengths too.
+    val probedDuration by produceState<Long?>(null, video.relativePath, video.size, video.modified, progress?.durationMs, video.serverDurationMs) {
+        value = if (cardLengthMs(progress?.durationMs, video.serverDurationMs, null) > 0L) {
+            null
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.thumbs.VideoDurations.get(context, video) }
+        }
     }
-    val totalMs = progress?.durationMs?.takeIf { it > 0L } ?: probedDuration ?: 0L
+    val totalMs = cardLengthMs(progress?.durationMs, video.serverDurationMs, probedDuration)
     val haptics = rememberHaptics()
     val compactResume = studio != null && onRemoveFromContinue != null
     val resumeLabel = if (compactResume && totalMs > watchedMs && watchedMs > 0L) {
