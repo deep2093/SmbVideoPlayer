@@ -355,7 +355,7 @@ private fun SelectionBar(vm: LibraryViewModel) {
 
 @Composable
 internal fun HiddenItemsScreen(vm: LibraryViewModel, back: () -> Unit) {
-    val hidden by vm.hiddenItems.collectAsStateWithLifecycle()
+    val hidden by vm.hiddenList.collectAsStateWithLifecycle()
     BackHandler(onBack = back)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(Modifier.studioEnter("hidden-items"), verticalAlignment = Alignment.CenterVertically) {

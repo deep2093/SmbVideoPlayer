@@ -310,7 +310,7 @@ private fun settingsValue(vm: LibraryViewModel, id: String): String? {
             "%,d videos".format(count)
         }
         "Hidden" -> {
-            val hidden by vm.hiddenItems.collectAsStateWithLifecycle()
+            val hidden by vm.hiddenList.collectAsStateWithLifecycle()
             if (hidden.isEmpty()) "None" else hidden.size.toString()
         }
         "Matching" -> {

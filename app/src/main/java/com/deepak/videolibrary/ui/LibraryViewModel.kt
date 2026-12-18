@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -636,6 +637,18 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     val continuing = namespace.flatMapLatest { stateDao.continuing(LibraryQueries.continuing(it)) }.state(emptyList())
     val hiddenItems = namespace.flatMapLatest { stateDao.hiddenItems(it) }.state(emptyList())
+
+    /**
+     * What Settings' Hidden list and its count show (D-134): on an attached library, a hide whose film or folder the
+     * library has lost where the server looks is left out, as Unhide can't reach it. The filters keep [hiddenItems].
+     */
+    val hiddenList = namespace.flatMapLatest { stateDao.hiddenPresence(it) }
+        .mapLatest { rows ->
+            val server = services.server
+            val scope = server?.currentScope()
+            com.deepak.videolibrary.server.hiddenListShown(rows, attached = server != null) { path -> scope?.sharePathOf(path) != null }
+        }
+        .state(emptyList())
     val videoCount = dao.observeVideoCount().state(0)
 
     fun progressFlow(path: String) = stateDao.observeProgress(namespace.value, path)
