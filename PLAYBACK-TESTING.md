@@ -35,10 +35,13 @@ TextureView enables reliable pinch scaling; 4K rendering performance and power u
 must be checked on the actual device. Hardware decoding remains the normal choice
 with existing decoder fallback; SMB signing/encryption behavior is unchanged.
 
-CI runs the existing search benchmark, all JVM unit tests, Android lint, and a debug
-APK build on pull requests. Download the APK and validation reports from Actions.
+GitHub's Android APK check runs the search benchmark, all JVM unit tests, Android lint,
+the builds and the emulator tests. It starts by itself only for requests into `main`.
+For a request into `claude/android-audit-fixes`, start it by hand:
+`gh workflow run android.yml --repo deep2093/SmbVideoPlayer --ref <branch>`.
+Download the APK and the reports from the run's page.
 A successful build does not verify device gestures, hardware decoding or real SMB throughput.
-Do not merge the draft PR until the user has tested the APK.
+Try the APK on a device before merging.
 
 
 ## v0.11 checks
