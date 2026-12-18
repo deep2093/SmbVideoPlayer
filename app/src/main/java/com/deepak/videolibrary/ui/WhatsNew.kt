@@ -19,9 +19,11 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-18-watch-progress"
+    const val RELEASE = "2026-12-19-server-only-setup"
 
     val notes: List<Pair<String, String>> = listOf(
+        "Set up SkyWing" to "A new device asks how to start. \"Use a SkyWing Server\" needs only a pairing code, no drive: pair at home, on the same Wi-Fi as the server. \"Use a drive (SMB)\" works as before.",
+        "Deleted films leave Hidden items" to "On a library that uses SkyWing Server, a hidden film that was deleted from the drive no longer stays in Settings > Hidden items.",
         "Stop on one device, go on with the other" to "Stop on one device and go on at the same place on the other. It works while the library uses SkyWing Server; places kept while the server is away are sent later.",
         "One Continue watching" to "Continue watching is the same on all your devices. A film you remove from it on one device goes from the others too. The first time, the places already on this device are shared, once.",
         "Set up artwork, step by step" to "Four short steps on the SkyWing Server page: permission to look online, the two keys, which service comes first, and where pictures go.",
@@ -33,11 +35,11 @@ internal object WhatsNew {
         "Stills while you drag" to "On films the server has stills for, a small picture shows above the seek bar while you drag it.",
         "Artwork on the admin page" to "The server's artwork settings, provider keys, jobs and \"Use this device's artwork settings\" are on the SkyWing Server page. Folders can be marked as organized, so their covers stay as they are.",
         "SkyWing Server" to "Attach this library to your SkyWing Server in Settings > SkyWing Server. The server scans the drive, and this device fills its library from the server.",
-        "Play from the server, at home and away" to "Videos play from the server, also away from home. If the server goes away during a film, it carries on over the drive from the same moment. A note tells you once when a large video may pause away from home.",
+        "Play from the server, at home and away" to "Videos play from the server, also away from home. If the server goes away during a film, a library with a drive carries on over the drive from the same moment; a device set up with the server only stops, and Retry tries again. A note tells you once when a large video may pause away from home.",
         "Hides follow you" to "Hiding and unhiding are sent to the server, so your other devices see them too. Taps made while the server is away are sent later.",
         "Downloads from the server" to "Downloads come from the server when it is there, and carry on where they stopped.",
-        "Moving and deleting files" to "Move, copy, rename and delete work on the drive at home, or away with Remote access on. The server then rescans those places.",
-        "Server settings" to "Scan now, paired devices, a pairing code and the admin password are on the SkyWing Server page. Stop using SkyWing Server keeps your library on this device.",
+        "Moving and deleting files" to "Move, copy, rename and delete work on the drive at home, or away with Remote access on. The server then rescans those places. A device set up with the server only has no drive, so it has no file actions.",
+        "Server settings" to "Scan now, paired devices, a pairing code and the admin password are on the SkyWing Server page. Stop using SkyWing Server keeps your library when it has a drive. With the server only, it clears the library and Videos shows \"Set up SkyWing\" again.",
         "Not attached? Nothing changes" to "A library that is not attached works exactly as before.",
     )
 
