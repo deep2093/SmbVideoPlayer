@@ -225,7 +225,8 @@ internal fun VlcPlayerScreen(
                     // A linked video plays from the server when it is there (1 MiB range reads); else over SMB as today.
                     val id = current.serverId
                     val streamUrl = server?.let { attached ->
-                        val choice = choosePlaySource(current.relativePath, id, attached.hub.beforePlay(), attached.status.value.removed, attached.serverOnly)
+                        val state = if (attached.serverOnly) attached.hub.beforeServerOnlyPlay() else attached.hub.beforePlay()
+                        val choice = choosePlaySource(current.relativePath, id, state, attached.status.value.removed, attached.serverOnly)
                         if (choice is PlaySource.Server && id != null) attached.streams.url(id, choice.via) else null
                     }
                     if (server != null && streamUrl != null) {

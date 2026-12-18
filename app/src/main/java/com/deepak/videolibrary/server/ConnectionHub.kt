@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * One attached library's view of where its server is (D-083), around the kit's [ConnectionWatch]. Timed checks run only
@@ -80,6 +81,18 @@ class ConnectionHub internal constructor(
         return current
     }
 
+    /**
+     * Like [beforePlay] for a server-only library (Phase 4C, D-132), which has no drive to start on while a check runs:
+     * unless the state is a fresh Server (or an app too old for it, which a check doesn't change), a check is waited for,
+     * at most [waitMs] (one check takes up to about 5.5 s: home, then outside). Then the newest state, whatever it is.
+     */
+    suspend fun beforeServerOnlyPlay(waitMs: Long = SERVER_ONLY_WAIT_MS): ConnectionState? {
+        val current = state.value
+        if (current is ConnectionState.Server && !isOld()) return current
+        if (current is ConnectionState.AppTooOld) return current
+        return withTimeoutOrNull(waitMs) { checkAndNote() } ?: state.value
+    }
+
     /** Like [beforePlay] for a list of the drive's folders, but the very first check is waited for. */
     suspend fun beforeListing(): ConnectionState? = if (state.value == null) checkedState() else beforePlay()
 
@@ -106,6 +119,9 @@ class ConnectionHub internal constructor(
     companion object {
         /** How long a state counts as fresh for a play, a download or the sync job. */
         const val FRESH_MS = 30_000L
+
+        /** The longest a server-only play waits for a check before saying the server can't be reached (Phase 4C). */
+        const val SERVER_ONLY_WAIT_MS = 6_000L
 
         /** How often the app asks the server for changes while it is in front (new files, hides from other devices). */
         const val PULL_EVERY_MS = 60_000L

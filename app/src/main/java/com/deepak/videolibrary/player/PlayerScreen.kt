@@ -687,7 +687,12 @@ fun PlayerScreen(
             // Where to play from: this waits only when an old Server state needs a fresh check (D-083). Items that
             // can play from the server get its stream; the rest keep today's sources.
             val chosen = withContext(Dispatchers.IO) {
-                val state = if (serverOff) null else server.hub.beforePlay()
+                // Server-only (D-132): no drive to start on while a check runs, so the check is waited for (6 s at most).
+                val state = when {
+                    serverOff -> null
+                    serverOnly -> server.hub.beforeServerOnlyPlay()
+                    else -> server.hub.beforePlay()
+                }
                 queue.map { item ->
                     val choice = choosePlaySource(item.relativePath, item.serverId, state, server.status.value.removed, serverOnly)
                     val id = item.serverId
