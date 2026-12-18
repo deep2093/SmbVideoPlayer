@@ -57,6 +57,15 @@ class SettingsPagesTest {
         assertEquals("Server", searchSettings("fingerprint or pin").single().page)
     }
 
+    /** Phase 4C (D-132): a server-only device has no drive: no Network drive page on the list or in search. */
+    @Test fun aServerOnlyDeviceHasNoNetworkDrivePage() {
+        assertTrue(settingsListPages(serverOnly = true).none { it.id == "Drive" })
+        assertEquals(SETTINGS_PAGES, settingsListPages(serverOnly = false))
+        assertTrue(searchSettings("share name", serverOnly = true).none { it.page == "Drive" })
+        assertTrue(searchSettings("network drive", serverOnly = true).none { it.page == "Drive" })
+        assertEquals("Drive", searchSettings("share name").first().page)
+    }
+
     @Test fun searchFindsAPageByItsName() {
         assertEquals("Theme", searchSettings("theme").first().page)
         assertEquals("Vpn", searchSettings("remote").first().page)

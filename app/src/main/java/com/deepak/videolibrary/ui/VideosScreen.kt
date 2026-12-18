@@ -83,6 +83,22 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 
+/** A card's length: watch history, then the server's length (as the banner), then what the phone saved; 0 when none. */
+internal fun cardLengthMs(historyMs: Long?, serverMs: Long?, savedMs: Long?): Long =
+    historyMs?.takeIf { it > 0L } ?: serverMs?.takeIf { it > 0L } ?: savedMs?.takeIf { it > 0L } ?: 0L
+
+/** The two ways to set up a new device (Phase 4C): the server with a pairing code only, or a drive (SMB) as before. */
+@Composable
+private fun FirstRunChoice(onOpenSettings: (String) -> Unit) {
+    Column(Modifier.padding(vertical = 24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+        Text("Set up SkyWing", style = MaterialTheme.typography.titleMedium)
+        Text("Use your SkyWing Server with just a pairing code, or a network drive as before.")
+        androidx.compose.material3.Button(onClick = { onOpenSettings("Server") }) { Text("Use a SkyWing Server") }
+        androidx.compose.material3.OutlinedButton(onClick = { onOpenSettings("Drive") }) { Text("Use a drive (SMB)") }
+        Text("Pair at home, on the same Wi-Fi as the server.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun VideosScreen(
@@ -90,6 +106,8 @@ fun VideosScreen(
     gridState: LazyGridState,
     onPlay: (VideoEntity, List<VideoEntity>) -> Unit,
     onBackToFolders: (() -> Unit)? = null,
+    /** Opens a Settings page by its id ("Server", "Drive"): the empty screen's two ways to set up (Phase 4C). */
+    onOpenSettings: (String) -> Unit = {},
 ) {
     val videos = vm.videoPages.collectAsLazyPagingItems()
     val studio = LocalLibraryTheme.current.studio
@@ -107,6 +125,8 @@ fun VideosScreen(
     val aspect = cardAspect(vm, page)
     var searchExpanded by rememberSaveable { mutableStateOf(query.isNotBlank()) }
     val total by vm.videoCount.collectAsStateWithLifecycle()
+    // Phase 4C: the first-run choice and its words follow attaching and leaving at once.
+    val serverNow by vm.serverNow.collectAsStateWithLifecycle()
     val count by vm.videoResultsCount.collectAsStateWithLifecycle()
     val continueWatching by vm.continuing.collectAsStateWithLifecycle()
     var addDialog by remember { mutableStateOf(false) }
@@ -392,14 +412,18 @@ fun VideosScreen(
                 }
                 if (count == 0 && videos.loadState.refresh is androidx.paging.LoadState.NotLoading) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            if (total == 0) {
-                                "No videos yet. Add your server in Settings, then run a scan."
-                            } else {
-                                "No videos match your search."
-                            },
-                            modifier = Modifier.padding(vertical = 24.dp),
-                        )
+                        if (total == 0 && com.deepak.videolibrary.server.firstRunChoice(vm.driveSaved(), serverNow != null, total)) {
+                            FirstRunChoice(onOpenSettings)
+                        } else {
+                            Text(
+                                when {
+                                    total != 0 -> "No videos match your search."
+                                    serverNow?.serverOnly == true -> "Getting your library from SkyWing Server…"
+                                    else -> "No videos yet. Add your server in Settings, then run a scan."
+                                },
+                                modifier = Modifier.padding(vertical = 24.dp),
+                            )
+                        }
                     }
                 }
                 items(count = videos.itemCount, key = videos.itemKey { it.relativePath }, contentType = { "video" }) { index ->
@@ -598,11 +622,15 @@ internal fun VideoCard(
     // Artwork changes must never remove the original video's time label.
     // Unplayed videos have no duration in watch history. It is read from what thumbnail creation saved on the phone;
     // a card never opens the drive just to show a length.
-    val probedDuration by produceState<Long?>(null, video.relativePath, video.size, video.modified, progress?.durationMs) {
-        value = progress?.durationMs?.takeIf { it > 0L }
-            ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.thumbs.VideoDurations.get(context, video) }
+    // Phase 4C: the server's length comes before it (as on the banner), so a server-only library shows lengths too.
+    val probedDuration by produceState<Long?>(null, video.relativePath, video.size, video.modified, progress?.durationMs, video.serverDurationMs) {
+        value = if (cardLengthMs(progress?.durationMs, video.serverDurationMs, null) > 0L) {
+            null
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.thumbs.VideoDurations.get(context, video) }
+        }
     }
-    val totalMs = progress?.durationMs?.takeIf { it > 0L } ?: probedDuration ?: 0L
+    val totalMs = cardLengthMs(progress?.durationMs, video.serverDurationMs, probedDuration)
     val haptics = rememberHaptics()
     val compactResume = studio != null && onRemoveFromContinue != null
     val resumeLabel = if (compactResume && totalMs > watchedMs && watchedMs > 0L) {

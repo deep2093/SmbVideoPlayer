@@ -55,7 +55,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val services = ServiceLocator.get(applicationContext)
         val saved = services.settings.load()
-        if (saved.host.isBlank() || saved.share.isBlank()) return Result.success()
+        // Phase 4C (D-132): a server-only library has blank drive settings; its films come from the server.
+        val serverOnly = services.server?.serverOnly == true
+        val driveSaved = saved.host.isNotBlank() && saved.share.isNotBlank()
+        if (!com.deepak.videolibrary.server.downloadsCanRun(driveSaved, serverOnly)) return Result.success()
         // Files of another saved server wait until that server is selected again.
         if (LibraryIdentity.of(saved) != services.libraryId) return Result.retry()
         val libraryId = services.libraryId
@@ -93,7 +96,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         running[item.id] = longArrayOf(item.bytesDone, item.size)
                         jobs[item.id] = launch {
                             try {
-                                if (runOne(profile, item, running) == Outcome.RETRY_LATER) {
+                                if (runOne(profile, item, running, serverOnly) == Outcome.RETRY_LATER) {
                                     retryLater = true
                                 }
                             } finally {
@@ -129,12 +132,34 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private enum class Outcome { DONE, RETRY_LATER }
 
     /** Copies one file over its own connection, recording the result on the item. */
-    private suspend fun runOne(profile: com.deepak.videolibrary.smb.SmbProfile, item: DownloadItem, running: MutableMap<Long, LongArray>): Outcome {
+    private suspend fun runOne(
+        profile: com.deepak.videolibrary.smb.SmbProfile,
+        item: DownloadItem,
+        running: MutableMap<Long, LongArray>,
+        serverOnly: Boolean,
+    ): Outcome {
         var current = item
+        var answered = false
         serverStream(item)?.let { stream ->
             runFromServer(stream, item, running)?.let { return it }
             // The server answered but this file can't come from it: SMB, with the item as the server copy left it.
             current = dao.get(item.id) ?: item
+            answered = true
+        }
+        // Phase 4C (D-132): a server-only library has no drive to take the file from.
+        when (val next = com.deepak.videolibrary.server.withoutServer(serverOnly, answered, runAttemptCount, MAX_ATTEMPTS)) {
+            com.deepak.videolibrary.server.WithoutServer.OverSmb -> Unit
+            com.deepak.videolibrary.server.WithoutServer.Wait -> {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    if (dao.status(item.id) == DownloadItem.RUNNING) dao.setStatus(item.id, DownloadItem.QUEUED, null)
+                }
+                return Outcome.RETRY_LATER
+            }
+            is com.deepak.videolibrary.server.WithoutServer.Fail -> {
+                dao.setStatus(item.id, DownloadItem.FAILED, next.reason)
+                discard(dao.get(item.id)?.uri)
+                return Outcome.DONE
+            }
         }
         val connection = SmbConnection(profile)
         try {

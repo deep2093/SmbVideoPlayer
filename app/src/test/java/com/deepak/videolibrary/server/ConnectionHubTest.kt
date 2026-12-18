@@ -27,11 +27,13 @@ class ConnectionHubTest {
     private var timedActive = false
     private var servers = 0
     private var now = 0L
+    /** The check gets no answer (the network hangs) until cancelled. */
+    private var hang = false
 
     private fun hubTest(block: suspend (ConnectionHub) -> Unit) = runBlocking {
         val scope = CoroutineScope(coroutineContext + Job())
         val hub = ConnectionHub(
-            check = { checks++; state.value = next; next },
+            check = { checks++; if (hang) awaitCancellation(); state.value = next; next },
             report = { reports++ },
             runTimed = {
                 timedActive = true
@@ -108,6 +110,50 @@ class ConnectionHubTest {
             settle()
             assertEquals(before + 1, checks)
         }
+    }
+
+    /**
+     * Phase 4C (D-132): a server-only library has no drive to start on, so a play just after the app opens, or after the
+     * network changed, waits for the check instead of saying the server can't be reached.
+     */
+    @Test fun aServerOnlyPlayWaitsForTheFirstCheck() = hubTest { hub ->
+        next = home
+        assertEquals(home, hub.beforeServerOnlyPlay())
+        assertEquals(1, checks)
+    }
+
+    @Test fun aServerOnlyPlayChecksAgainWhenNotOnTheServer() = hubTest { hub ->
+        for (away in listOf(ConnectionState.Fallback, ConnectionState.Offline)) {
+            checkedAt(hub, away, at = 0)
+            val before = checks
+            now = 1_000
+            next = home
+            assertEquals(home, hub.beforeServerOnlyPlay())
+            assertEquals(before + 1, checks)
+        }
+    }
+
+    @Test fun aServerOnlyPlayUsesAFreshServerAtOnce() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        now = 10_000
+        assertEquals(home, hub.beforeServerOnlyPlay())
+        assertEquals(1, checks)
+        now = 40_000
+        assertEquals(home, hub.beforeServerOnlyPlay())
+        assertEquals(2, checks)
+    }
+
+    @Test fun aServerOnlyPlayWaitsNoLongerThanItsLimit() = hubTest { hub ->
+        checkedAt(hub, ConnectionState.Offline, at = 0)
+        hang = true
+        assertEquals(ConnectionState.Offline, hub.beforeServerOnlyPlay(waitMs = 50))
+    }
+
+    @Test fun anAppTooOldIsSaidAtOnce() = hubTest { hub ->
+        checkedAt(hub, ConnectionState.AppTooOld("9.9"), at = 0)
+        val before = checks
+        assertEquals(ConnectionState.AppTooOld("9.9"), hub.beforeServerOnlyPlay())
+        assertEquals(before, checks)
     }
 
     /** Opened away from home: without the first answer a list would go to a drive that can't answer. */

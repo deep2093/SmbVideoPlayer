@@ -32,6 +32,12 @@ internal val SETTINGS_PAGES = listOf(
 
 internal fun settingsTitle(id: String): String = SETTINGS_PAGES.firstOrNull { it.id == id }?.title ?: "Settings"
 
+/** Pages a server-only device does not offer: it has no drive, so no Network drive page (Phase 4C, D-132). */
+private fun pagesLeftOut(serverOnly: Boolean): Set<String> = if (serverOnly) setOf("Drive") else emptySet()
+
+/** The pages the list offers. */
+internal fun settingsListPages(serverOnly: Boolean): List<SettingsPage> = SETTINGS_PAGES.filter { it.id !in pagesLeftOut(serverOnly) }
+
 /** The page Back goes to: "Artwork/Movies" -> "Artwork"; a page on the list -> the list (null). */
 internal fun settingsParent(id: String): String? = id.substringBeforeLast('/', "").ifEmpty { null }
 
@@ -66,10 +72,11 @@ internal val SETTINGS_SEARCH: List<SettingsSearchEntry> =
 private val studioSettingsSearch = SETTINGS_SEARCH + rows("Theme", "Theme animations")
 
 /** Pages whose name has [query] in it, then rows that do. Nothing typed, nothing shown. */
-internal fun searchSettings(query: String, studio: Boolean = false): List<SettingsSearchEntry> {
+internal fun searchSettings(query: String, studio: Boolean = false, serverOnly: Boolean = false): List<SettingsSearchEntry> {
     val words = query.trim()
     if (words.isEmpty()) return emptyList()
-    val pages = SETTINGS_PAGES.filter { it.title.contains(words, ignoreCase = true) }.map { SettingsSearchEntry(it.title, it.id) }
-    val rows = (if (studio) studioSettingsSearch else SETTINGS_SEARCH).filter { it.label.contains(words, ignoreCase = true) }
+    val leftOut = pagesLeftOut(serverOnly)
+    val pages = SETTINGS_PAGES.filter { it.id !in leftOut && it.title.contains(words, ignoreCase = true) }.map { SettingsSearchEntry(it.title, it.id) }
+    val rows = (if (studio) studioSettingsSearch else SETTINGS_SEARCH).filter { it.page !in leftOut && it.label.contains(words, ignoreCase = true) }
     return (pages + rows).distinct().take(12)
 }

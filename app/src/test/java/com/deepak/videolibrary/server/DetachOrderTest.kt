@@ -62,6 +62,23 @@ class DetachOrderTest {
         assertEquals(listOf("flush", "leave") + localCleanUp, calls)
     }
 
+    /** Phase 4C (D-133): a server-only device's videos go too: after the server's data, before the attachment. */
+    @Test
+    fun serverOnlyForgetsTheVideosToo() = runBlocking {
+        val serverOnly = Detach(
+            flush = { calls += "flush" },
+            leave = { calls += "leave"; LeaveResult.Left },
+            forgetKey = { calls += "forgetKey" },
+            clearSecrets = { calls += "clearSecrets" },
+            clearAttachment = { calls += "clearAttachment" },
+            clearServerData = { calls += "clearServerData" },
+            close = { calls += "close" },
+            forgetVideos = { calls += "forgetVideos" },
+        )
+        assertEquals(LeaveResult.Left, serverOnly.run())
+        assertEquals(listOf("flush", "leave", "clearServerData", "forgetVideos", "forgetKey", "clearSecrets", "clearAttachment", "close"), calls)
+    }
+
     // Phase 3B: before leaving, the waiting hand choices are sent once, even when the user-data flush fails.
     @Test
     fun aWaitingChoiceIsSentOnceBeforeLeaving() = runBlocking {

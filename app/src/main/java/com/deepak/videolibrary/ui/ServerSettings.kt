@@ -46,6 +46,7 @@ import com.deepak.videolibrary.server.adminProblem
 import com.deepak.videolibrary.server.artworkJobLines
 import com.deepak.videolibrary.server.cacheClearedText
 import com.deepak.videolibrary.server.doneLines
+import com.deepak.videolibrary.server.leaveWords
 import com.deepak.videolibrary.server.mappingLine
 import com.deepak.videolibrary.server.pairCodeLine
 import com.deepak.videolibrary.server.reviewCountsText
@@ -68,6 +69,7 @@ import com.skywing.client.skywing.PathMapping
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -83,7 +85,7 @@ import java.util.Date
 
 /** Attach this library to a server; once attached, its status, keys, artwork, devices and the admin steps. [onSetup] opens the artwork setup. */
 @Composable
-internal fun SkyWingServerSettings(onSetup: () -> Unit) {
+internal fun SkyWingServerSettings(onSetup: () -> Unit, serverOnly: Boolean = false) {
     val context = LocalContext.current.applicationContext
     var server by remember { mutableStateOf(ServiceLocator.get(context).server) }
     var detached by remember { mutableStateOf<String?>(null) }
@@ -94,7 +96,7 @@ internal fun SkyWingServerSettings(onSetup: () -> Unit) {
             server = null
         })
     } else {
-        AttachServerRows(notice = detached, onSetup = onSetup, onAttached = {
+        AttachServerRows(notice = detached, onSetup = onSetup, serverOnly = serverOnly, onAttached = {
             detached = null
             server = ServiceLocator.get(context).server
         })
@@ -131,6 +133,8 @@ private fun ServerAdminPage(server: ServerServices, onSetup: () -> Unit, onDetac
     val admin = server.session.admin
     val state by server.hub.state.collectAsState()
     val status by server.status.collectAsState()
+    // Read before leaving: leaving forgets the attachment that says whether this device has a drive.
+    val leave = remember(server) { leaveWords(server.serverOnly) }
     var adminStatus by remember { mutableStateOf<AdminStatus?>(null) }
     var devices by remember { mutableStateOf<List<DeviceInfo>>(emptyList()) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -318,7 +322,7 @@ private fun ServerAdminPage(server: ServerServices, onSetup: () -> Unit, onDetac
     SettingsGroup {
         RowAsk(
             "Stop using SkyWing Server",
-            question = "This device leaves the server. Your library, hidden items and progress stay on this device, and it reads the drive directly again.",
+            question = leave.question,
             confirm = "Stop using",
             enabled = !busy,
         ) {
@@ -328,7 +332,7 @@ private fun ServerAdminPage(server: ServerServices, onSetup: () -> Unit, onDetac
                 val left = withContext(NonCancellable) { ServiceLocator.get(context).detachServer() }
                 val lines = listOfNotNull(
                     "Remove this device on the server's admin page when you can.".takeIf { left == LeaveResult.ServerNotReached },
-                    "Stopped using SkyWing Server. The library is back on the drive.",
+                    leave.done,
                 )
                 withContext(Dispatchers.Main) { onDetached(lines.joinToString("\n")) }
             }
@@ -470,7 +474,7 @@ private fun SheetButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 
 /** Attaching (doc 06 sections 3.1 and 9): not connected, the folders to match, the first sync, done, or what stopped. */
 @Composable
-private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: () -> Unit) {
+private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: () -> Unit, serverOnly: Boolean = false) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val flow = remember { attachFlow(context) }
@@ -506,7 +510,11 @@ private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: (
         AttachStep.EnterAddress -> SettingsGroup {
             // [notice]: what Stop using SkyWing Server said, until this library is attached again.
             RowState("Not connected", detail = notice, ok = null, busy = busy)
-            RowGo("Pair with a server", note = "Attach this library to your SkyWing Server.", enabled = !busy) { pairing = true }
+            RowGo(
+                "Pair with a server",
+                note = if (serverOnly) "Use SkyWing Server only. No drive settings needed." else "Attach this library to your SkyWing Server.",
+                enabled = !busy,
+            ) { pairing = true }
         }
         is AttachStep.Mapping -> {
             val proposal = current.proposal
@@ -631,8 +639,8 @@ private fun attachFlow(context: Context): AttachFlow {
         },
         resolve = { samples -> LibraryApi(session()).resolve(samples) },
         localVideos = { services.db.dao().allStamps().map { it.relativePath to it.size } },
-        saveAttachment = { mapping ->
-            attachment.write(Attachment(mapping, System.currentTimeMillis(), importDone = false, deviceName = pairedName))
+        saveAttachment = { mapping, only ->
+            attachment.write(Attachment(mapping, System.currentTimeMillis(), importDone = false, deviceName = pairedName, serverOnly = only))
             services.startServer()
         },
         // The library and hides only: the artwork comes with the sync job that follows (final review I1).
@@ -646,6 +654,14 @@ private fun attachFlow(context: Context): AttachFlow {
             left
         },
         linkedVideos = { services.db.serverDao().linkedVideoCount() },
+        // Phase 4C (D-131): nothing set up when pairing finishes (no drive saved, not attached, no videos).
+        serverOnly = {
+            com.deepak.videolibrary.server.firstRunChoice(
+                driveSaved = com.deepak.videolibrary.server.driveSaved(services.settings.load()),
+                attached = services.server != null,
+                videos = services.db.dao().observeVideoCount().first(),
+            )
+        },
     )
 }
 

@@ -105,6 +105,20 @@ class DetachTest {
         assertLocalLibraryKept()
     }
 
+    /** Phase 4C (D-133): leaving on a server-only device empties the library, so the first-run choice comes back. */
+    @Test fun serverOnlyLeavesNoVideos() = runBlocking {
+        attachedLibrary()
+        val serverOnly = Detach(
+            flush = {}, leave = { LeaveResult.Left }, forgetKey = {}, clearSecrets = {}, clearAttachment = {},
+            clearServerData = { db.serverDao().clearServerData() }, close = {},
+            forgetVideos = { db.dao().deleteAllVideos() },
+        )
+        assertEquals(LeaveResult.Left, serverOnly.run())
+        assertNull(db.dao().findVideo("USB/Films/a.mkv"))
+        assertEquals(0, db.dao().allStamps().size)
+        assertNull(db.serverDao().syncState(FEED_LIBRARY))
+    }
+
     @Test fun unreachableServerStillDetaches() = runBlocking {
         attachedLibrary()
         assertEquals(LeaveResult.ServerNotReached, detach(leave = { LeaveResult.ServerNotReached }).run())

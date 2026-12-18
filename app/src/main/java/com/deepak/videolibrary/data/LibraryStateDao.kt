@@ -59,6 +59,20 @@ abstract class LibraryStateDao {
     @Query("SELECT * FROM hidden_items WHERE connectionKey=:key ORDER BY label COLLATE NOCASE")
     abstract fun hiddenItems(key: String): Flow<List<HiddenItem>>
 
+    /**
+     * Each hide with whether the library still has its file or folder (D-134), judged as the library's own filter judges
+     * it (`LibraryQueries`): a file by its exact path, a folder by a film at or beneath it, or a folder the server knows.
+     */
+    @Query(
+        "SELECT h.*, CASE " +
+            "WHEN h.kind='FILE' THEN EXISTS(SELECT 1 FROM videos v WHERE v.relativePath=h.target) " +
+            "WHEN h.kind='DIRECTORY' THEN EXISTS(SELECT 1 FROM videos v WHERE v.relativePath=h.target OR substr(v.relativePath,1,length(h.target)+1)=h.target||'/') " +
+            "OR EXISTS(SELECT 1 FROM server_folders f WHERE f.appPath=h.target) " +
+            "ELSE 1 END AS present " +
+            "FROM hidden_items h WHERE h.connectionKey=:key ORDER BY h.label COLLATE NOCASE",
+    )
+    abstract fun hiddenPresence(key: String): Flow<List<HiddenPresence>>
+
     @Query("SELECT * FROM hidden_items WHERE connectionKey=:key ORDER BY label COLLATE NOCASE")
     abstract suspend fun savedHidden(key: String): List<HiddenItem>
 

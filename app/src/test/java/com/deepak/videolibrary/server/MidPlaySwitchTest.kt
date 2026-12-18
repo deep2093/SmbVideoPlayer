@@ -28,6 +28,17 @@ class MidPlaySwitchTest {
         assertEquals(AfterServerError.SwitchToSmb, afterServerError(ConnectionState.Server(Address.HOME, serverTooOld = false), removed = true))
     }
 
+    /** Phase 4C (D-132): a server-only library never switches to a drive it doesn't have; it stops and says why. */
+    @Test
+    fun serverOnlyStopsInsteadOfSwitching() {
+        val home = ConnectionState.Server(Address.HOME, serverTooOld = false)
+        assertEquals(AfterServerError.Stop, afterServerError(ConnectionState.Offline, serverOnly = true))
+        assertEquals(AfterServerError.Stop, afterServerError(null, serverOnly = true))
+        assertEquals(AfterServerError.Stop, afterServerError(home, httpStatus = 404, serverOnly = true))
+        assertEquals(AfterServerError.Stop, afterServerError(home, removed = true, serverOnly = true))
+        assertEquals(AfterServerError.RetryServer, afterServerError(home, serverOnly = true))
+    }
+
     @Test
     fun aReplyFromTheServerSwitches() {
         // An HTTP status is an answer, not "no answer": the film goes on over SMB (which says why, as today).

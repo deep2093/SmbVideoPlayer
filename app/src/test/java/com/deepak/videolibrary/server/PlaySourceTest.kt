@@ -50,4 +50,16 @@ class PlaySourceTest {
     fun removedDevicePlaysOverSmb() {
         assertEquals(PlaySource.Smb, choosePlaySource("Films/a.mkv", "id-1", outside, removed = true))
     }
+
+    /** Phase 4C (D-132): a server-only library has no drive, so without a usable server there is nothing to play from. */
+    @Test
+    fun serverOnlyWithoutAUsableServerIsUnavailable() {
+        assertEquals(PlaySource.Server(Address.OUTSIDE), choosePlaySource("Films/a.mkv", "id-1", outside, serverOnly = true))
+        assertEquals(PlaySource.Unavailable, choosePlaySource("Films/a.mkv", "id-1", ConnectionState.Fallback, serverOnly = true))
+        assertEquals(PlaySource.Unavailable, choosePlaySource("Films/a.mkv", "id-1", ConnectionState.Offline, serverOnly = true))
+        assertEquals(PlaySource.Unavailable, choosePlaySource("Films/a.mkv", "id-1", null, serverOnly = true))
+        assertEquals(PlaySource.Unavailable, choosePlaySource("Films/a.mkv", "id-1", outside, removed = true, serverOnly = true))
+        assertEquals(PlaySource.Unavailable, choosePlaySource("Films/a.mkv", null, outside, serverOnly = true))
+        assertEquals(PlaySource.Phone, choosePlaySource("content://media/external/video/1", null, null, serverOnly = true))
+    }
 }

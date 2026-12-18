@@ -90,9 +90,12 @@ android {
         }
         create("optimized") {
             initWith(getByName("release"))
-            applicationIdSuffix=".preview"
-            versionNameSuffix="-preview-optimized"
-            resValue("string","app_name","SkyWing Preview")
+            // -PtrialCopy=true makes "SkyWing Trial": its own app id, so it installs next to SkyWing Preview with
+            // nothing set up, for trying a first-run setup without touching the real app (owner, 2026-12-19).
+            val trialCopy = providers.gradleProperty("trialCopy").orNull == "true"
+            applicationIdSuffix=if (trialCopy) ".trial" else ".preview"
+            versionNameSuffix=if (trialCopy) "-trial" else "-preview-optimized"
+            resValue("string","app_name",if (trialCopy) "SkyWing Trial" else "SkyWing Preview")
             signingConfig=signingConfigs.getByName("preview")
             isDebuggable=false
             // Minification, resource shrinking and keep rules are inherited from release.

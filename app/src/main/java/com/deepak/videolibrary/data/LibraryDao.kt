@@ -54,6 +54,10 @@ interface LibraryDao {
     @Query("DELETE FROM videos WHERE lastSeenSession != :sessionId")
     suspend fun deleteNotSeen(sessionId: Long): Int
 
+    /** Phase 4C (D-133): a server-only device that stops using the server keeps no videos. */
+    @Query("DELETE FROM videos")
+    suspend fun deleteAllVideos(): Int
+
     /** Custom folders of the videos [deleteNotSeen] is about to remove, so they can be given back if the file returns. */
     @Query("SELECT relativePath, name, size, customGroup FROM videos WHERE lastSeenSession != :sessionId AND customGroup IS NOT NULL AND customGroup != ''")
     suspend fun notSeenAssignments(sessionId: Long): List<AssignmentRow>

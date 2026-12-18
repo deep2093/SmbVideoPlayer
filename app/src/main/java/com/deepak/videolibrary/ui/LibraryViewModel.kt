@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,6 +75,18 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     private val stateDao = services.db.libraryState()
     var settings by mutableStateOf(settingsStore.load())
         private set
+
+    /** Attached to a SkyWing Server now; read on each call, as attaching starts the server's services. */
+    fun attachedToServer(): Boolean = services.server != null
+
+    /** The server's services as they change (null: not attached), for screens that follow attaching and leaving. */
+    val serverNow: StateFlow<com.deepak.videolibrary.server.ServerServices?> = services.serverChanges
+
+    /** Set up with the pairing code only: no drive at all (Phase 4C, D-131). */
+    fun serverOnlyLibrary(): Boolean = services.server?.serverOnly == true
+
+    /** Drive settings are saved (an address or a share), so the empty Videos screen keeps today's words (Phase 4C). */
+    fun driveSaved(): Boolean = com.deepak.videolibrary.server.driveSaved(settings)
     val namespace = MutableStateFlow(connectionKey(settings))
     private val storageReady = MutableStateFlow(false)
     // Which Folders tabs show, in order (0 Custom, 1 Virtual, 2 Original). At least one always shows.
@@ -636,6 +649,17 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
     val continuing = namespace.flatMapLatest { stateDao.continuing(LibraryQueries.continuing(it)) }.state(emptyList())
     val hiddenItems = namespace.flatMapLatest { stateDao.hiddenItems(it) }.state(emptyList())
+
+    /**
+     * What Settings' Hidden list and its count show (D-134): on an attached library, a hide whose film or folder the
+     * library has lost where the server looks is left out, as Unhide can't reach it. The filters keep [hiddenItems].
+     */
+    val hiddenList = combine(namespace.flatMapLatest { stateDao.hiddenPresence(it) }, services.serverChanges) { rows, server -> rows to server }
+        .mapLatest { (rows, server) ->
+            val scope = server?.currentScope()
+            com.deepak.videolibrary.server.hiddenListShown(rows, attached = server != null) { path -> scope?.sharePathOf(path) != null }
+        }
+        .state(emptyList())
     val videoCount = dao.observeVideoCount().state(0)
 
     fun progressFlow(path: String) = stateDao.observeProgress(namespace.value, path)
@@ -949,6 +973,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             attached = true,
             state = server.hub.state.value,
             tunnelUp = com.deepak.videolibrary.metadata.RemoteAccess.active(getApplication()),
+            serverOnly = server.serverOnly,
         )
     }
 
@@ -973,7 +998,11 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     /** False, with a notice, when file actions cannot reach the drive now. */
     private fun fileActionsAllowed(): Boolean {
         if (fileActionsShown()) return true
-        notice = "Moving, copying, renaming and deleting need the drive: at home, or away with Remote access on."
+        notice = if (serverOnlyLibrary()) {
+            "Moving, copying, renaming and deleting need a drive. This device uses SkyWing Server only."
+        } else {
+            "Moving, copying, renaming and deleting need the drive: at home, or away with Remote access on."
+        }
         return false
     }
 
@@ -2552,7 +2581,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** A whole folder on the server, with everything inside it and its sub-folders. */
     fun downloadDirectory(path: String) {
-        if (settingsStore.loadProfile() == null) {
+        // A server-only library (Phase 4C) has no drive settings: its folders are listed from the library.
+        if (settingsStore.loadProfile() == null && !serverOnlyLibrary()) {
             notice = "Enter the server address and share name in Settings first."
             return
         }
@@ -2653,6 +2683,11 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     suspend fun originalCover(path: String, key: String): File? = artwork.cover("original:$path",key,LibraryScope(namespace.value,directory=path,subtree=true))
 
     fun startThumbnails() {
+        // Phase 4C (D-132): a server-only library's pictures come from the server; there is no drive to make them from.
+        if (serverOnlyLibrary()) {
+            notice = "Pictures come from SkyWing Server."
+            return
+        }
         if (settingsStore.loadProfile() == null) {
             notice = "Enter the server address and share name in Settings first."
             return

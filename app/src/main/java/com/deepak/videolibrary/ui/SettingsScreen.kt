@@ -255,7 +255,8 @@ private fun SettingsList(vm: LibraryViewModel, selected: String?, open: (String)
         }),
     )
     if (query.isNotBlank()) {
-        val hits = remember(query, studio) { searchSettings(query, studio) }
+        val serverOnly = vm.serverNow.collectAsStateWithLifecycle().value?.serverOnly == true
+        val hits = remember(query, studio, serverOnly) { searchSettings(query, studio, serverOnly) }
         if (hits.isEmpty()) {
             Text(
                 "No settings match \"${query.trim()}\". Try a different word.",
@@ -275,9 +276,11 @@ private fun SettingsList(vm: LibraryViewModel, selected: String?, open: (String)
         }
         return
     }
+    // Phase 4C: follows attaching and leaving at once (a server-only device has no Network drive page).
+    val serverOnlyList = vm.serverNow.collectAsStateWithLifecycle().value?.serverOnly == true
     SETTINGS_GROUPS.forEachIndexed { index, group ->
         SettingsGroup(group, modifier = Modifier.studioEnter(group, index * 28)) {
-            SETTINGS_PAGES.filter { it.group == group }.forEach { page ->
+            settingsListPages(serverOnlyList).filter { it.group == group }.forEach { page ->
                 RowGo(
                     page.title,
                     value = settingsValue(vm, page.id),
@@ -295,7 +298,14 @@ private fun settingsValue(vm: LibraryViewModel, id: String): String? {
     val context = LocalContext.current
     return when (id) {
         "Drive" -> vm.settings.host.ifBlank { "Not set up" }
-        "Server" -> if (ServiceLocator.get(context.applicationContext).server != null) "On" else "Off"
+        "Server" -> {
+            val server by vm.serverNow.collectAsStateWithLifecycle()
+            when {
+                server?.serverOnly == true -> "On (no drive)"
+                server != null -> "On"
+                else -> "Off"
+            }
+        }
         "Vpn" -> {
             val state by remember(context) { WireGuardManager.get(context) }.state.collectAsState()
             when (state) {
@@ -310,7 +320,7 @@ private fun settingsValue(vm: LibraryViewModel, id: String): String? {
             "%,d videos".format(count)
         }
         "Hidden" -> {
-            val hidden by vm.hiddenItems.collectAsStateWithLifecycle()
+            val hidden by vm.hiddenList.collectAsStateWithLifecycle()
             if (hidden.isEmpty()) "None" else hidden.size.toString()
         }
         "Matching" -> {
@@ -340,7 +350,15 @@ private fun SettingsPageContent(
 ) {
     when (page) {
         "Drive" -> DrivePage(vm, drive)
-        "Server" -> SkyWingServerSettings(onSetup = { open("Server/Setup") })
+        "Server" -> {
+            // Phase 4C: while nothing is set up, pairing here is server-only (no drive to match); otherwise as before.
+            val videos by vm.videoCount.collectAsStateWithLifecycle()
+            val server by vm.serverNow.collectAsStateWithLifecycle()
+            SkyWingServerSettings(
+                onSetup = { open("Server/Setup") },
+                serverOnly = com.deepak.videolibrary.server.firstRunChoice(vm.driveSaved(), server != null, videos),
+            )
+        }
         "Server/Setup" -> ArtworkSetupSettings(vm.ui.artworkSetup, guard, onLeave = { open("Server") })
         "Vpn" -> VpnSettings()
         "Scan" -> {

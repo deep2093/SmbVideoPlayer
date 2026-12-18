@@ -16,6 +16,11 @@ class Detach(
     private val clearAttachment: () -> Unit,
     private val clearServerData: suspend () -> Unit,
     private val close: () -> Unit,
+    /**
+     * Phase 4C (D-133): a server-only device has no drive to keep its rows for, so its videos go too and the first-run
+     * choice comes back. Null for a drive library, whose rows stay.
+     */
+    private val forgetVideos: (suspend () -> Unit)? = null,
 ) {
     /**
      * Every local step runs even when one fails (the first failure is thrown at the end); the result says whether the
@@ -42,6 +47,8 @@ class Detach(
             }
         }
         step { clearServerData() }
+        // Before the attachment goes: a stop cut short here comes back attached (and resyncs), never detached with rows.
+        forgetVideos?.let { forget -> step { forget() } }
         step { forgetKey() }
         step { clearSecrets() }
         step { clearAttachment() }

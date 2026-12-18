@@ -300,10 +300,14 @@ fun PlayerScreen(
         }
     // SkyWing Server (D-083): null when this library is not attached, and then everything plays as before.
     val server = remember { com.deepak.videolibrary.ServiceLocator.get(context).server }
+    // Phase 4C (D-132): a server-only library has no drive: it never switches to SMB, it says why and Retry asks again.
+    val serverOnly = remember { server?.serverOnly == true }
     // Where each item of the current player's queue plays from; set as the player starts.
     var playSources by remember { mutableStateOf<List<PlaySource>>(emptyList()) }
     // A server stream failed and the server had gone: the rest of this play stays on SMB.
     var serverOff by remember { mutableStateOf(false) }
+    // Server-only and the server could not be used: Retry builds the player again, which asks the server again.
+    var rebuildOnRetry by remember { mutableStateOf(false) }
     // A virtual folder is a real ExoPlayer playlist: video N advances to N+1 automatically.
     val queue = remember(video.relativePath, playlist) {
         val entries = playlist.ifEmpty { listOf(video) }
@@ -683,13 +687,22 @@ fun PlayerScreen(
             // Where to play from: this waits only when an old Server state needs a fresh check (D-083). Items that
             // can play from the server get its stream; the rest keep today's sources.
             val chosen = withContext(Dispatchers.IO) {
-                val state = if (serverOff) null else server.hub.beforePlay()
+                // Server-only (D-132): no drive to start on while a check runs, so the check is waited for (6 s at most).
+                val state = when {
+                    serverOff -> null
+                    serverOnly -> server.hub.beforeServerOnlyPlay()
+                    else -> server.hub.beforePlay()
+                }
                 queue.map { item ->
-                    val choice = choosePlaySource(item.relativePath, item.serverId, state, server.status.value.removed)
+                    val choice = choosePlaySource(item.relativePath, item.serverId, state, server.status.value.removed, serverOnly)
                     val id = item.serverId
                     val url = if (choice is PlaySource.Server && id != null) server.streams.url(id, choice.via) else null
-                    // Not paired any more: no stream address, so it plays over SMB.
-                    if (choice is PlaySource.Server && url == null) PlaySource.Smb to null else choice to url
+                    // Not paired any more: no stream address, so it plays over SMB (server-only: nothing to play from).
+                    if (choice is PlaySource.Server && url == null) {
+                        (if (serverOnly) PlaySource.Unavailable else PlaySource.Smb) to null
+                    } else {
+                        choice to url
+                    }
                 }
             }
             if (chosen.any { it.second != null }) {
@@ -704,6 +717,12 @@ fun PlayerScreen(
                 )
             }
             playSources = chosen.map { it.first }
+            // Server-only (D-132): no drive to fall back on. Say so and wait for Retry, which asks the server again.
+            if (playSources.getOrNull(restartAt?.first ?: initialIndex) is PlaySource.Unavailable) {
+                message = com.deepak.videolibrary.server.SERVER_UNREACHABLE
+                rebuildOnRetry = true
+                return@LaunchedEffect
+            }
         }
         val restart = restartAt
         if (restart != null) {
@@ -774,7 +793,11 @@ fun PlayerScreen(
                 player.seekTo(last)
                 retryPending = false
             } else {
-                message = "Connection unavailable. Check Wi-Fi or SMB server, then tap Retry."
+                message = if (serverOnly) {
+                    com.deepak.videolibrary.server.SERVER_UNREACHABLE
+                } else {
+                    "Connection unavailable. Check Wi-Fi or SMB server, then tap Retry."
+                }
                 retryPending = false
             }
         }
@@ -925,12 +948,20 @@ fun PlayerScreen(
                         } catch (e: Exception) {
                             null
                         }
-                        when (afterServerError(state, server.status.value.removed, httpStatus)) {
+                        when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly)) {
                             AfterServerError.SwitchToSmb -> {
                                 serverOff = true
                                 rebuildPlayer()
                             }
                             AfterServerError.RetryServer -> retryPending = true
+                            AfterServerError.Stop -> {
+                                message = if (httpStatus != null) {
+                                    com.deepak.videolibrary.server.SERVER_COULD_NOT_PLAY
+                                } else {
+                                    com.deepak.videolibrary.server.SERVER_UNREACHABLE
+                                }
+                                rebuildOnRetry = true
+                            }
                         }
                     }
                     return
@@ -1667,7 +1698,14 @@ fun PlayerScreen(
                 TextButton(onClick = {
                     studioTouch?.tap()
                     retry = 0
-                    retryPending = true
+                    if (rebuildOnRetry) {
+                        // Server-only (D-132): a new player asks the server again, from the same film and moment.
+                        rebuildOnRetry = false
+                        message = null
+                        rebuildPlayer()
+                    } else {
+                        retryPending = true
+                    }
                 }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }
             }
         }
