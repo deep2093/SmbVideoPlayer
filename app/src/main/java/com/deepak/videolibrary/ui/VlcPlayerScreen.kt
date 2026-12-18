@@ -225,7 +225,7 @@ internal fun VlcPlayerScreen(
                     // A linked video plays from the server when it is there (1 MiB range reads); else over SMB as today.
                     val id = current.serverId
                     val streamUrl = server?.let { attached ->
-                        val choice = choosePlaySource(current.relativePath, id, attached.hub.beforePlay(), attached.status.value.removed)
+                        val choice = choosePlaySource(current.relativePath, id, attached.hub.beforePlay(), attached.status.value.removed, attached.serverOnly)
                         if (choice is PlaySource.Server && id != null) attached.streams.url(id, choice.via) else null
                     }
                     if (server != null && streamUrl != null) {
@@ -233,6 +233,8 @@ internal fun VlcPlayerScreen(
                         return@withContext ServerProxyFile.open(context, server.streams.client, streamUrl, current.size)
                             .also { opened = it }.descriptor
                     }
+                    // Phase 4C (D-132): a server-only library has no drive to fall back on.
+                    if (server?.serverOnly == true) throw IllegalStateException("No server to play from")
                     SmbProxyFile
                         .open(
                             context,
@@ -273,7 +275,11 @@ internal fun VlcPlayerScreen(
             ) {
                 opened?.close()
                 // A server error's message can name the outside address: never shown (D-083).
-                error = if (fromServer) "Could not open this video from the server. Try again." else SmbErrors.describe(e)
+                error = when {
+                    fromServer -> "Could not open this video from the server. Try again."
+                    server?.serverOnly == true -> com.deepak.videolibrary.server.SERVER_UNREACHABLE
+                    else -> SmbErrors.describe(e)
+                }
                 AppDiagnostics.record(context, "wmv", "open_failed_${e.javaClass.simpleName}")
             }
         }
