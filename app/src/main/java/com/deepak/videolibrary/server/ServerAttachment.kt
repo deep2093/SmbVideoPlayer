@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * A library attached to a SkyWing Server: how its paths map, when it attached, whether its old hides went up, and
- * whether its artwork history went up ([artworkImportDone], Phase 3B: until then the app's own stores answer, D-106).
+ * whether its artwork history went up ([artworkImportDone], Phase 3B: until then the app's own stores answer, D-106),
+ * and whether it has no drive at all ([serverOnly], Phase 4C: set up with the pairing code only, D-131).
  */
 data class Attachment(
     val mapping: PathMapping,
@@ -20,6 +21,7 @@ data class Attachment(
     val importDone: Boolean,
     val deviceName: String,
     val artworkImportDone: Boolean = false,
+    val serverOnly: Boolean = false,
 )
 
 /**
@@ -37,6 +39,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
             prefs.getBoolean(IMPORT_DONE, false),
             prefs.getString(DEVICE_NAME, null).orEmpty(),
             prefs.getBoolean(ARTWORK_IMPORT_DONE, false),
+            prefs.getBoolean(SERVER_ONLY, false),
         )
     }
 
@@ -49,6 +52,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
                 .putBoolean(IMPORT_DONE, attachment.importDone)
                 .putString(DEVICE_NAME, attachment.deviceName)
                 .putBoolean(ARTWORK_IMPORT_DONE, attachment.artworkImportDone)
+                .putBoolean(SERVER_ONLY, attachment.serverOnly)
                 .commit(),
         ) { "Could not save the server attachment" }
     }
@@ -214,6 +218,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         const val IMPORT_DONE = "importDone"
         const val DEVICE_NAME = "deviceName"
         const val ARTWORK_IMPORT_DONE = "artworkImportDone"
+        const val SERVER_ONLY = "serverOnly"
         const val ARTWORK_IMPORT_UNMATCHED = "artwork.import.unmatched"
         const val ARTWORK_NOTICE_SEEN = "artwork.import.noticeSeen"
         const val HISTORY_SENT = "history.sent"

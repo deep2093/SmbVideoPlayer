@@ -44,6 +44,16 @@ class ServerStoresTest {
         assertEquals(attachment.copy(artworkImportDone = true), AttachmentStore(prefs).read())
     }
 
+    /** Phase 4C (Task 2): a server-only library is marked on its attachment; one saved before the mark reads as a drive library (D-131). */
+    @Test fun serverOnlyRoundTrips() {
+        AttachmentStore(prefs).write(attachment)
+        assertFalse(AttachmentStore(prefs).read()!!.serverOnly)
+        AttachmentStore(prefs).write(attachment.copy(serverOnly = true))
+        assertEquals(attachment.copy(serverOnly = true), AttachmentStore(prefs).read())
+        prefs.edit().remove("serverOnly").commit()
+        assertFalse(AttachmentStore(prefs).read()!!.serverOnly)
+    }
+
     /** Phase 3B (Task 4): the review pop-up shows the last counts the artwork feed sent, also while the server is away. */
     @Test fun reviewCountsAreKeptUntilCleared() {
         val store = AttachmentStore(prefs)

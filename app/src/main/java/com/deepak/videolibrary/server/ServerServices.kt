@@ -105,6 +105,9 @@ class ServerServices(
     /** Which paths the server covers for this library now: the same scope the sinks use (D-081). */
     suspend fun currentScope(): ServerScope = scope()
 
+    /** This library has no drive: it was set up with the pairing code only (D-131). Read each time: attaching sets it. */
+    val serverOnly: Boolean get() = attachment.read()?.serverOnly == true
+
     /** Watch progress: the same place and the same Continue watching on every device (Phase 4B). */
     val progress: ServerProgress = ServerProgress(
         ProgressWriter(db, connectionKey, clock),
