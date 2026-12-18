@@ -8,6 +8,7 @@ import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -117,6 +118,33 @@ class PlayerPlacesTest {
             visit.reports.placed = true
         }
         assertEquals(1 to 20_000L, onMain { visit.reports.restartPoint() })
+    }
+
+    /** "Next" tapped while the app still asks the server for the first film's place: the second film stays on. */
+    @Test fun aFilmChosenWhileThePlaceWasAskedForStaysOn() {
+        val visit = playerFor(PlaceKeeper(strict = true))
+        var opened = false
+        onMain { visit.player.seekToNextMediaItem() }
+        onMain { visit.reports.startAt(0, 40_000) { opened = true } }
+        assertEquals(1, onMain { visit.player.currentMediaItemIndex })
+        assertFalse("the first film's place is no place of the second", opened)
+        assertTrue(onMain { visit.reports.placed })
+    }
+
+    @Test fun aFilmStillOnGoesToItsPlace() {
+        val visit = playerFor(PlaceKeeper(strict = true))
+        var opened = false
+        onMain { visit.reports.startAt(0, 40_000) { opened = true } }
+        assertEquals(0 to 40_000L, onMain { visit.player.currentMediaItemIndex to visit.player.currentPosition })
+        assertTrue(opened)
+    }
+
+    /** The server's streams take over from the drive's before the film starts: the player stays at the film it was opened at. */
+    @Test fun newSourcesKeepTheFilmThePlayerIsAt() {
+        val visit = playerFor(PlaceKeeper(strict = false))
+        onMain { visit.player.seekTo(1, 0) }
+        onMain { visit.player.useSources(films.map { SilenceMediaSource(90_000_000) }) }
+        assertEquals(1, onMain { visit.player.currentMediaItemIndex })
     }
 
     @Test fun aFilmThatStandsStillReportsOnce() {

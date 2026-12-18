@@ -108,9 +108,12 @@ class ServerProgress(
         ProgressSyncResult.Failed(ApiResult.ServerError(0, null))
     }
 
-    /** Before "Stop using SkyWing Server": what waits goes once. */
+    /**
+     * Before "Stop using SkyWing Server": what waits goes once. Also before the job's first sync (right after a restore or a
+     * new id): the device leaves, so no later sync would send it.
+     */
     suspend fun flush() {
-        if (rows.synced()) sync()
+        if (rows.synced() || rows.waiting() > 0) sync()
     }
 
     /** True when everything that waited has gone. The first sync belongs to the job: the server must know the films first. */

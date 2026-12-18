@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.ui.res.stringResource
+import com.deepak.videolibrary.player.useSources
 import com.deepak.videolibrary.ui.SkyWingQueueDialog
 import com.deepak.videolibrary.player.PlaceReports
 import com.deepak.videolibrary.R
@@ -695,7 +696,7 @@ fun PlayerScreen(
                 val serverFactory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(server.streams.client))
                 val smb = smbSourceFactory(context, profile)
                 val phone = phoneSourceFactory(context)
-                player.setMediaSources(
+                player.useSources(
                     queue.mapIndexed { i, item ->
                         chosen[i].second?.let { serverFactory.createMediaSource(MediaItem.fromUri(it.toString())) }
                             ?: localMediaSource(item, smb, phone)
@@ -714,8 +715,7 @@ fun PlayerScreen(
         } else {
             val saved = vm.placeBeforePlay(video)
             val resume = if (saved != null && !(saved.durationMs > 0 && saved.positionMs >= saved.durationMs - 10_000)) saved.positionMs else 0L
-            keeper.open(video.relativePath, resume.coerceAtLeast(0))
-            player.seekTo(initialIndex, resume.coerceAtLeast(0))
+            reports.startAt(initialIndex, resume.coerceAtLeast(0)) { keeper.open(video.relativePath, resume.coerceAtLeast(0)) }
         }
         reports.placed = true
         player.prepare()
