@@ -46,6 +46,7 @@ import com.deepak.videolibrary.server.adminProblem
 import com.deepak.videolibrary.server.artworkJobLines
 import com.deepak.videolibrary.server.cacheClearedText
 import com.deepak.videolibrary.server.doneLines
+import com.deepak.videolibrary.server.leaveWords
 import com.deepak.videolibrary.server.mappingLine
 import com.deepak.videolibrary.server.pairCodeLine
 import com.deepak.videolibrary.server.reviewCountsText
@@ -132,6 +133,8 @@ private fun ServerAdminPage(server: ServerServices, onSetup: () -> Unit, onDetac
     val admin = server.session.admin
     val state by server.hub.state.collectAsState()
     val status by server.status.collectAsState()
+    // Read before leaving: leaving forgets the attachment that says whether this device has a drive.
+    val leave = remember(server) { leaveWords(server.serverOnly) }
     var adminStatus by remember { mutableStateOf<AdminStatus?>(null) }
     var devices by remember { mutableStateOf<List<DeviceInfo>>(emptyList()) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -319,7 +322,7 @@ private fun ServerAdminPage(server: ServerServices, onSetup: () -> Unit, onDetac
     SettingsGroup {
         RowAsk(
             "Stop using SkyWing Server",
-            question = "This device leaves the server. Your library, hidden items and progress stay on this device, and it reads the drive directly again.",
+            question = leave.question,
             confirm = "Stop using",
             enabled = !busy,
         ) {
@@ -329,7 +332,7 @@ private fun ServerAdminPage(server: ServerServices, onSetup: () -> Unit, onDetac
                 val left = withContext(NonCancellable) { ServiceLocator.get(context).detachServer() }
                 val lines = listOfNotNull(
                     "Remove this device on the server's admin page when you can.".takeIf { left == LeaveResult.ServerNotReached },
-                    "Stopped using SkyWing Server. The library is back on the drive.",
+                    leave.done,
                 )
                 withContext(Dispatchers.Main) { onDetached(lines.joinToString("\n")) }
             }

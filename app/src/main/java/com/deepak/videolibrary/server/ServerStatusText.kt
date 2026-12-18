@@ -15,6 +15,22 @@ fun serverStatusLine(state: ConnectionState?, removed: Boolean): String = when {
     else -> "Checking…"
 }
 
+/** What "Stop using SkyWing Server" asks first, and says once done. */
+data class LeaveWords(val question: String, val done: String)
+
+/** The words for leaving the server. A server-only device has no drive to go back to, and leaving clears its library (D-133). */
+fun leaveWords(serverOnly: Boolean): LeaveWords = if (serverOnly) {
+    LeaveWords(
+        question = "This device leaves the server and its library is cleared. Pair again to get it back.",
+        done = "Stopped using SkyWing Server. Set this device up again on the Videos page.",
+    )
+} else {
+    LeaveWords(
+        question = "This device leaves the server. Your library, hidden items and progress stay on this device, and it reads the drive directly again.",
+        done = "Stopped using SkyWing Server. The library is back on the drive.",
+    )
+}
+
 /** The Home note shows only while offline, unless it was closed in this same state. */
 fun showOfflineNote(state: ConnectionState?, dismissedFor: ConnectionState?): Boolean =
     state is ConnectionState.Offline && dismissedFor != state

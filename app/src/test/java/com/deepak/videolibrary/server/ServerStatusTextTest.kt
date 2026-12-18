@@ -69,4 +69,23 @@ class ServerStatusTextTest {
         assertEquals("Last sync: 8 Dec 12:00, will try again", lastSyncLine(SyncStatus(5, SyncAction.RETRY, removed = false), at))
         assertEquals("Last sync: 8 Dec 12:00, this device was removed", lastSyncLine(SyncStatus(5, SyncAction.REMOVED, removed = true), at))
     }
+
+    @Test
+    fun aDriveDeviceIsToldItGoesBackToTheDrive() {
+        val words = leaveWords(serverOnly = false)
+        assertEquals(
+            "This device leaves the server. Your library, hidden items and progress stay on this device, and it reads the drive directly again.",
+            words.question,
+        )
+        assertEquals("Stopped using SkyWing Server. The library is back on the drive.", words.done)
+    }
+
+    /** A server-only device has no drive to go back to, and leaving clears its library (D-133). */
+    @Test
+    fun aServerOnlyDeviceIsToldItsLibraryIsCleared() {
+        val words = leaveWords(serverOnly = true)
+        assertEquals("This device leaves the server and its library is cleared. Pair again to get it back.", words.question)
+        assertEquals("Stopped using SkyWing Server. Set this device up again on the Videos page.", words.done)
+        assertFalse("there is no drive to go back to", (words.question + words.done).contains("drive"))
+    }
 }
