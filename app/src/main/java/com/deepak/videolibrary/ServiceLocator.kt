@@ -122,6 +122,8 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
      */
     suspend fun detachServer(): com.skywing.client.connect.LeaveResult {
         val running = server ?: return com.skywing.client.connect.LeaveResult.Left
+        // Read before the attachment is forgotten (Phase 4C, D-133).
+        val serverOnly = running.serverOnly
         androidx.work.WorkManager.getInstance(appContext)
             .cancelUniqueWork(com.deepak.videolibrary.server.ServerSyncWorker.name(libraryId))
         return com.deepak.videolibrary.server.Detach(
@@ -143,6 +145,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
                 }
             },
             close = { stopServer() },
+            forgetVideos = if (serverOnly) ({ running.syncLock.withLock { db.dao().deleteAllVideos() } }) else null,
         ).run()
     }
 
