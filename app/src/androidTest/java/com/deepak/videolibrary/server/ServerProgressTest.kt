@@ -154,6 +154,18 @@ class ServerProgressTest {
         assertEquals(0, fallbacks)
     }
 
+    /** "Stop using" right after a restore, before the job's first sync: the places that wait still go, once. */
+    @Test fun leavingSendsWhatWaitsAlsoBeforeTheFirstSync() = runBlocking {
+        progress.writer.save(film, 90_000, 5_400_000)
+        progress.flush()
+        assertEquals(1, syncs)
+    }
+
+    @Test fun leavingBeforeTheFirstSyncWithNothingWaitingSendsNothing() = runBlocking {
+        progress.flush()
+        assertEquals(0, syncs)
+    }
+
     /** A table that refuses a page is a failed sync, not the end of the whole job. */
     @Test fun aSyncThatThrowsIsAFailedOne() = runBlocking {
         sync = { throw IllegalStateException("Films/one.mkv") }
