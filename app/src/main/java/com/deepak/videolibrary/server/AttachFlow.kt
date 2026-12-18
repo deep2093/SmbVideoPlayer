@@ -42,10 +42,13 @@ class AttachFlow(
     private val linkedVideos: suspend () -> Int,
     /**
      * Set up with the pairing code only (Phase 4C, D-131): the server's paths are the library's, so there is no mapping
-     * to confirm and no drive sample to send; a device with no videos can attach.
+     * to confirm and no drive sample to send; a device with no videos can attach. Asked when pairing finishes, so it
+     * follows the library as it is then (a library emptied since the page opened pairs server-only).
      */
-    private val serverOnly: Boolean = false,
+    private val serverOnly: suspend () -> Boolean = { false },
 ) {
+    /** What [serverOnly] answered when pairing last finished: the mark the attachment is saved with. */
+    private var onlyServer = false
     private val current = MutableStateFlow<AttachStep>(AttachStep.EnterAddress)
     val step: StateFlow<AttachStep> = current.asStateFlow()
 
@@ -66,12 +69,15 @@ class AttachFlow(
 
     /** **Use this**: save the attachment, then the first sync. */
     suspend fun accept(mapping: PathMapping) {
-        saveAttachment(mapping, serverOnly)
+        saveAttachment(mapping, onlyServer)
         firstSync()
     }
 
     /** A server-only library takes the plain mapping at once; a drive library confirms its mapping first. */
-    private suspend fun afterPairing() = if (serverOnly) accept(PLAIN) else propose()
+    private suspend fun afterPairing() {
+        onlyServer = serverOnly()
+        if (onlyServer) accept(PLAIN) else propose()
+    }
 
     /** **Cancel** at the mapping step: this device leaves the server, so no half-attached device stays there. */
     suspend fun cancel() {

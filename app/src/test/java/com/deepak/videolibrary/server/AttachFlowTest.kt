@@ -39,6 +39,8 @@ class AttachFlowTest {
         },
     )
 
+    private var nothingSetUp = false
+
     private fun flow(serverOnly: Boolean = false) = AttachFlow(
         pairedNotAttached = { paired && saved == null },
         pair = { _, _, _ -> calls += "pair"; pairResult.also { if (it is PairResult.Paired) paired = true } },
@@ -48,7 +50,7 @@ class AttachFlowTest {
         syncAll = { calls += "syncAll"; syncRun },
         leave = { calls += "leave"; paired = false; LeaveResult.Left },
         linkedVideos = { 20 },
-        serverOnly = serverOnly,
+        serverOnly = { serverOnly || nothingSetUp },
     )
 
     @Test fun confirmedMappingAttachesAndSyncs() = runBlocking {
@@ -89,6 +91,17 @@ class AttachFlowTest {
         assertEquals(PathMapping("", ""), saved)
         assertEquals(true, savedServerOnly)
         assertTrue(flow.step.value is AttachStep.Done)
+    }
+
+    /** The choice is read when pairing finishes, not when the page opened: a library emptied since then pairs server-only. */
+    @Test fun theChoiceIsReadWhenPairingFinishes() = runBlocking {
+        videos = emptyList()
+        val flow = flow()
+        flow.start()
+        nothingSetUp = true
+        flow.pair("192.168.1.10", "123456", "Sample phone")
+        assertEquals(listOf("pair", "save", "syncAll"), calls)
+        assertEquals(true, savedServerOnly)
     }
 
     @Test fun aDriveLibraryIsSavedWithoutTheMark() = runBlocking {

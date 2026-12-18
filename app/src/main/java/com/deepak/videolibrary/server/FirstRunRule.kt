@@ -6,3 +6,6 @@ package com.deepak.videolibrary.server
  * videos yet keep today's screen, so a drive setup before its first scan looks as it always did.
  */
 fun firstRunChoice(driveSaved: Boolean, attached: Boolean, videos: Int): Boolean = !driveSaved && !attached && videos == 0
+
+/** Drive settings are saved: an address or a share is filled in. */
+fun driveSaved(settings: com.deepak.videolibrary.settings.SmbSettings): Boolean = settings.host.isNotBlank() || settings.share.isNotBlank()

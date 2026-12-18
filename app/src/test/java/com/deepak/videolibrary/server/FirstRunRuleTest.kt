@@ -21,4 +21,10 @@ class FirstRunRuleTest {
     @Test fun aLibraryWithVideosIsNotOfferedIt() {
         assertFalse(firstRunChoice(driveSaved = false, attached = false, videos = 3))
     }
+
+    @Test fun driveSettingsAreSavedOnceAnAddressOrShareIsFilledIn() {
+        assertFalse(driveSaved(com.deepak.videolibrary.settings.SmbSettings()))
+        assertTrue(driveSaved(com.deepak.videolibrary.settings.SmbSettings(host = "192.168.1.10")))
+        assertTrue(driveSaved(com.deepak.videolibrary.settings.SmbSettings(share = "Media")))
+    }
 }

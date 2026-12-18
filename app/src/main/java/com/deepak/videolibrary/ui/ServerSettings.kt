@@ -68,6 +68,7 @@ import com.skywing.client.skywing.PathMapping
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -473,9 +474,7 @@ private fun SheetButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: () -> Unit, serverOnly: Boolean = false) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    // Decided once, when the page opens: attaching makes the device "set up", which must not restart the steps.
-    val serverOnlySetup = remember { serverOnly }
-    val flow = remember { attachFlow(context, serverOnlySetup) }
+    val flow = remember { attachFlow(context) }
     val step by flow.step.collectAsState()
     var busy by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
@@ -510,7 +509,7 @@ private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: (
             RowState("Not connected", detail = notice, ok = null, busy = busy)
             RowGo(
                 "Pair with a server",
-                note = if (serverOnlySetup) "Use SkyWing Server only. No drive settings needed." else "Attach this library to your SkyWing Server.",
+                note = if (serverOnly) "Use SkyWing Server only. No drive settings needed." else "Attach this library to your SkyWing Server.",
                 enabled = !busy,
             ) { pairing = true }
         }
@@ -615,8 +614,8 @@ private fun AttachServerRows(notice: String?, onSetup: () -> Unit, onAttached: (
 private fun defaultDeviceName(): String =
     listOf(Build.MANUFACTURER, Build.MODEL).filter { !it.isNullOrBlank() }.joinToString(" ").ifBlank { "Android device" }
 
-/** The attach steps over this library's stores (D-080); the kit does the server work. [serverOnly]: Phase 4C, D-131. */
-private fun attachFlow(context: Context, serverOnly: Boolean = false): AttachFlow {
+/** The attach steps over this library's stores (D-080); the kit does the server work. */
+private fun attachFlow(context: Context): AttachFlow {
     val services = ServiceLocator.get(context)
     val attachment = services.serverAttachment
     val filesDir = services.artworkContext.filesDir
@@ -652,7 +651,14 @@ private fun attachFlow(context: Context, serverOnly: Boolean = false): AttachFlo
             left
         },
         linkedVideos = { services.db.serverDao().linkedVideoCount() },
-        serverOnly = serverOnly,
+        // Phase 4C (D-131): nothing set up when pairing finishes (no drive saved, not attached, no videos).
+        serverOnly = {
+            com.deepak.videolibrary.server.firstRunChoice(
+                driveSaved = com.deepak.videolibrary.server.driveSaved(services.settings.load()),
+                attached = services.server != null,
+                videos = services.db.dao().observeVideoCount().first(),
+            )
+        },
     )
 }
 

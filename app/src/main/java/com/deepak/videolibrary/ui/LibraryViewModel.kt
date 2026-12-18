@@ -83,7 +83,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun serverOnlyLibrary(): Boolean = services.server?.serverOnly == true
 
     /** Drive settings are saved (an address or a share), so the empty Videos screen keeps today's words (Phase 4C). */
-    fun driveSaved(): Boolean = settings.host.isNotBlank() || settings.share.isNotBlank()
+    fun driveSaved(): Boolean = com.deepak.videolibrary.server.driveSaved(settings)
     val namespace = MutableStateFlow(connectionKey(settings))
     private val storageReady = MutableStateFlow(false)
     // Which Folders tabs show, in order (0 Custom, 1 Virtual, 2 Original). At least one always shows.
