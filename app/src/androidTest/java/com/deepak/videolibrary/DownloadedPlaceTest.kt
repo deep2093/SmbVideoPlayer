@@ -54,9 +54,14 @@ class DownloadedPlaceTest {
             ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, "$id.mp4")
                 put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             },
         )!!
         app.contentResolver.openOutputStream(file)!!.use { it.write(ByteArray(700)) }
+        // Saved as the app saves a download (DownloadWorker): written while pending, then published. Android 10 fills in the
+        // size as the file is published; written in one go, it waits for a scan in the background, and on GitHub's Android 10
+        // emulator the size never came (run 372).
+        app.contentResolver.update(file, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         inThePhonesList()
         runBlocking {
             services.db.dao().insertVideo(
