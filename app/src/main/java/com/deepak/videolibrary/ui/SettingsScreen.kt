@@ -255,7 +255,8 @@ private fun SettingsList(vm: LibraryViewModel, selected: String?, open: (String)
         }),
     )
     if (query.isNotBlank()) {
-        val hits = remember(query, studio) { searchSettings(query, studio) }
+        val serverOnly = vm.serverOnlyLibrary()
+        val hits = remember(query, studio, serverOnly) { searchSettings(query, studio, serverOnly) }
         if (hits.isEmpty()) {
             Text(
                 "No settings match \"${query.trim()}\". Try a different word.",
@@ -277,7 +278,7 @@ private fun SettingsList(vm: LibraryViewModel, selected: String?, open: (String)
     }
     SETTINGS_GROUPS.forEachIndexed { index, group ->
         SettingsGroup(group, modifier = Modifier.studioEnter(group, index * 28)) {
-            SETTINGS_PAGES.filter { it.group == group }.forEach { page ->
+            settingsListPages(vm.serverOnlyLibrary()).filter { it.group == group }.forEach { page ->
                 RowGo(
                     page.title,
                     value = settingsValue(vm, page.id),
@@ -295,7 +296,11 @@ private fun settingsValue(vm: LibraryViewModel, id: String): String? {
     val context = LocalContext.current
     return when (id) {
         "Drive" -> vm.settings.host.ifBlank { "Not set up" }
-        "Server" -> if (ServiceLocator.get(context.applicationContext).server != null) "On" else "Off"
+        "Server" -> when {
+            vm.serverOnlyLibrary() -> "On (no drive)"
+            ServiceLocator.get(context.applicationContext).server != null -> "On"
+            else -> "Off"
+        }
         "Vpn" -> {
             val state by remember(context) { WireGuardManager.get(context) }.state.collectAsState()
             when (state) {

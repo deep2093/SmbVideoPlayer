@@ -40,6 +40,16 @@ class FileActionsRuleTest {
         assertTrue(fileActionsShown(attached = true, state = outside, tunnelUp = true))
     }
 
+    /** Phase 4C (D-132): a server-only library has no drive, so no file actions in any state. */
+    @Test
+    fun serverOnlyHidesThem() {
+        val home = ConnectionState.Server(Address.HOME, serverTooOld = false)
+        assertFalse(fileActionsShown(attached = true, state = home, tunnelUp = true, serverOnly = true))
+        assertFalse(fileActionsShown(attached = true, state = null, tunnelUp = false, serverOnly = true))
+        assertFalse(fileActionsShown(attached = true, state = ConnectionState.Fallback, tunnelUp = false, serverOnly = true))
+        assertTrue("a drive library is unchanged", fileActionsShown(attached = true, state = home, tunnelUp = false, serverOnly = false))
+    }
+
     @Test
     fun offlineHidesThem() {
         assertFalse(fileActionsShown(attached = true, state = ConnectionState.Offline, tunnelUp = true))
