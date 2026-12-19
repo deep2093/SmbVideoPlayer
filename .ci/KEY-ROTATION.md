@@ -1,5 +1,12 @@
 # Moving preview builds to a private signing key
 
+## As it stands (2026-12-19)
+
+GitHub's builds have moved: `SkyWing-arm64.apk` from the Android APK workflow is signed with the private key and
+carries the rotation record. Builds made on the PC (`assembleOptimized`, `assembleDebug`) still use the public
+`preview-signing.p12`. A device that installs one GitHub build refuses later PC builds, because they are signed only
+with the old key; from then on it takes GitHub builds only.
+
 ## Why
 
 `preview-signing.p12` (password `android`) is in this public repository. Anyone can sign an APK with it, and Android
