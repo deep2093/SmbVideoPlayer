@@ -8,23 +8,24 @@ class PerNetworkTest {
     private var made = 0
     private val kept = PerNetwork { ++made }
 
-    @Test fun theFirstNetworkIsOnlyNoted() {
+    /** After a cold start the app hears of its first network too late to tell it: something may have been measured before. */
+    @Test fun theFirstNetworkHeardOfStartsAgain() {
         assertEquals(1, kept.current)
         kept.on(7)
-        assertEquals(1, kept.current)
+        assertEquals(2, kept.current)
     }
 
     @Test fun theSameNetworkKeepsIt() {
         kept.on(7)
         kept.on(7)
-        assertEquals(1, kept.current)
+        assertEquals(2, kept.current)
     }
 
     @Test fun anotherNetworkStartsAgain() {
         kept.on(7)
         kept.on(8)
-        assertEquals(2, kept.current)
-        kept.on(7)
         assertEquals(3, kept.current)
+        kept.on(7)
+        assertEquals(4, kept.current)
     }
 }

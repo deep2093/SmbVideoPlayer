@@ -43,14 +43,30 @@ class KitPlayback(private val api: PlaybackApi) : PlaybackCalls {
     override suspend fun speed(via: Address) = api.speed(via)
 }
 
+/** How long a link that was too slow for the speed test counts as slow: as long as the kit keeps a speed. */
+private const val SLOW_FOR_MS = 10 * 60_000L
+
+/**
+ * [calls], but a speed test that isn't through after [waitMs] is given up, and not repeated for ten minutes: the kit keeps
+ * only speeds, and every film would wait for another test. The wait is a starting value: a link that can't bring the
+ * test's 4 MiB in 8 s gets the lowest size anyway.
+ */
+class SpeedTestedOnce(private val calls: PlaybackCalls, private val now: () -> Long, private val waitMs: Long = 8_000) : PlaybackCalls by calls {
+    @Volatile private var slowAt: Long? = null
+
+    override suspend fun speed(via: Address): ApiResult<Long> {
+        if (slowAt?.let { now() - it < SLOW_FOR_MS } == true) return ApiResult.Unreachable
+        return withTimeoutOrNull(waitMs) { calls.speed(via) } ?: ApiResult.Unreachable.also { slowAt = now() }
+    }
+}
+
 /** No question to ask first: at home on Auto, a picked Original, and a film whose copy has failed. */
 fun playsOriginalAtOnce(via: Address, pick: QualityPick, fellBack: Boolean): Boolean =
     fellBack || pick == QualityPick.Original || (via == Address.HOME && pick == QualityPick.Auto)
 
 /**
  * The stream for a film (D-141, D-152): what the server has, and, when it matters, how fast the link is. Whatever goes
- * wrong gives the original, never an error; cancelling stops the question under way. [choicesMs] and [speedMs] are
- * starting values: a link that can't bring the test's 4 MiB in 8 s gets the lowest size anyway.
+ * wrong gives the original, never an error; cancelling stops the question under way. [choicesMs] is a starting value.
  */
 suspend fun planStream(
     itemId: String,
@@ -59,9 +75,8 @@ suspend fun planStream(
     device: DeviceVideo,
     calls: PlaybackCalls,
     choicesMs: Long = 6_000,
-    speedMs: Long = 8_000,
 ): PlannedStream {
-    val options = answer(choicesMs) { calls.choices(itemId, via) } ?: return PlannedStream(StreamPlan.Original, null, null, null)
+    val options = withTimeoutOrNull(choicesMs) { answer { calls.choices(itemId, via) } } ?: return PlannedStream(StreamPlan.Original, null, null, null)
     val sizes = options.sizesFor(device)
     if (sizes.isEmpty()) return PlannedStream(StreamPlan.Original, options, ChoiceReason.ONLY_ORIGINAL, null)
     val picked = when (pick) {
@@ -69,15 +84,18 @@ suspend fun planStream(
         QualityPick.Original -> options.original.quality
         is QualityPick.Size -> pick.quality.takeIf { it in sizes }
     }
-    val speed = if (picked == null && via != Address.HOME) answer(speedMs) { calls.speed(via) } else null
+    val speed = if (picked == null && via != Address.HOME) answer { calls.speed(via) } else null
     val chosen = chooseQuality(options, via, speed, device, picked)
     val name = sizes[chosen.option.quality]
     val plan = if (name == null) StreamPlan.Original else StreamPlan.Converted(chosen.option.url, name)
     return PlannedStream(plan, options, chosen.reason, speed)
 }
 
-private suspend fun <T : Any> answer(waitMs: Long, ask: suspend () -> ApiResult<T>): T? = try {
-    (withTimeoutOrNull(waitMs) { ask() } as? ApiResult.Ok)?.value
+/** A picked size the server gave no answer for: the film plays at full size, and the button must not say otherwise. */
+fun missedItsPick(pick: QualityPick, planned: PlannedStream): Boolean = pick is QualityPick.Size && planned.options == null
+
+private suspend fun <T : Any> answer(ask: suspend () -> ApiResult<T>): T? = try {
+    (ask() as? ApiResult.Ok)?.value
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {

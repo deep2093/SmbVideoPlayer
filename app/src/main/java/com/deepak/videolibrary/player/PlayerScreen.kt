@@ -7,6 +7,7 @@ import com.deepak.videolibrary.player.startQueue
 import com.deepak.videolibrary.player.useSources
 import com.deepak.videolibrary.ui.SkyWingQueueDialog
 import com.deepak.videolibrary.player.PlaceReports
+import com.deepak.videolibrary.player.PlayerHandover
 import com.deepak.videolibrary.R
 
 import android.app.Activity
@@ -106,9 +107,11 @@ import com.deepak.videolibrary.server.PlannedStream
 import com.deepak.videolibrary.server.QualityPick
 import com.deepak.videolibrary.server.StreamPlan
 import com.deepak.videolibrary.server.afterServerError
+import com.deepak.videolibrary.server.atItsEnd
 import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.server.errorRoute
 import com.deepak.videolibrary.server.mayPauseAway
+import com.deepak.videolibrary.server.missedItsPick
 import com.deepak.videolibrary.server.planStream
 import com.deepak.videolibrary.server.qualityChips
 import com.deepak.videolibrary.server.qualityLabel
@@ -327,6 +330,7 @@ fun PlayerScreen(
     val fellBack = remember { mutableStateMapOf<String, Boolean>() }
     var moves by remember { mutableIntStateOf(0) }
     var deviceVideo by remember { mutableStateOf<DeviceVideo?>(null) }
+    fun sayFullSize() = android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
     // Server-only and the server could not be used: Retry builds the player again, which asks the server again.
     var rebuildOnRetry by remember { mutableStateOf(false) }
     // A virtual folder is a real ExoPlayer playlist: video N advances to N+1 automatically.
@@ -339,7 +343,7 @@ fun PlayerScreen(
     // GPU effects pipeline, which costs speed (a 120 fps video stalled at ~100). Without smoothing the player must
     // never touch effects, so switching smoothing off rebuilds the player at the same spot instead.
     var playerGeneration by remember { mutableIntStateOf(0) }
-    var restartAt by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+    val handover = remember { PlayerHandover() }
     val effectsUsed = remember { booleanArrayOf(false) }
     val player = remember(queue, profile, playerGeneration) {
         AppDiagnostics.record(context, "player", "open")
@@ -376,7 +380,7 @@ fun PlayerScreen(
             setWakeMode(C.WAKE_MODE_NETWORK)
             val factory = smbSourceFactory(context, profile)
             val phoneFactory = phoneSourceFactory(context)
-            startQueue(queue.map { item -> localMediaSource(item, factory, phoneFactory) }, initialIndex, restartAt)
+            startQueue(queue.map { item -> localMediaSource(item, factory, phoneFactory) }, initialIndex, handover.point)
             playWhenReady = false
         }
     }
@@ -398,16 +402,15 @@ fun PlayerScreen(
     val planned = remember(player) { mutableStateMapOf<String, PlannedStream>() }
     val opening = remember(player) { mutableStateMapOf<String, Boolean>() }
     var waitedMs by remember(player) { mutableLongStateOf(0L) }
-    // The next player waits for play: the film was paused when this one gave way.
-    var startPaused by remember { mutableStateOf(false) }
+    // Goes up when another film of the list has come up: its saved place is read then.
+    var transitionSerial by remember { mutableIntStateOf(0) }
     /**
-     * Recreates the player at the same video and moment; it gets smoothing only if smoothing is on at that point. With
-     * [keepPause] a paused film stays paused. Before the film has started nobody has paused it.
+     * Recreates the player at the same video and moment; it gets smoothing only if smoothing is on at that point. A
+     * paused film stays paused, unless [keepPause] is off.
      */
-    fun rebuildPlayer(keepPause: Boolean = false) {
-        if (reports.placed) startPaused = keepPause && !player.playWhenReady
-        // Not yet at its film's place (the server is asked for it): the new player starts as this one did.
-        reports.restartPoint()?.let { restartAt = it }
+    fun rebuildPlayer(keepPause: Boolean = true) {
+        val at = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0)
+        if (handover.giveWay(reports.placed, at, player.playWhenReady, keepPause)) transitionSerial++
         playerGeneration++
     }
     LaunchedEffect(player, smooth60, nativeAvailable, nativeEffects) {
@@ -605,7 +608,6 @@ fun PlayerScreen(
             }
         }
     }
-    var transitionSerial by remember { mutableIntStateOf(0) }
     var currentIndex by remember { mutableIntStateOf(initialIndex) }
     val activeVideo = queue.getOrElse(currentIndex) { video }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -747,6 +749,10 @@ fun PlayerScreen(
                         deviceVideo = device
                         planned[item.relativePath] = stream
                         opening.remove(item.relativePath)
+                        if (missedItsPick(pick, stream)) {
+                            fellBack[item.relativePath] = true
+                            if (item.relativePath == playingPath) sayFullSize()
+                        }
                     }
                     val copy = stream.plan as? StreamPlan.Converted
                     AppDiagnostics.record(
@@ -779,19 +785,16 @@ fun PlayerScreen(
             }
             playSources = chosen.map { it.first }
             // Server-only (D-132): no drive to fall back on. Say so and wait for Retry, which asks the server again.
-            if (playSources.getOrNull(restartAt?.first ?: initialIndex) is PlaySource.Unavailable) {
+            if (playSources.getOrNull(handover.point?.first ?: initialIndex) is PlaySource.Unavailable) {
                 message = com.deepak.videolibrary.server.SERVER_UNREACHABLE
                 rebuildOnRetry = true
                 return@LaunchedEffect
             }
         }
-        val restart = restartAt
-        if (restart != null) {
-            // Rebuilt without smoothing: carry on from the same video and moment.
-            restartAt = null
-            currentIndex = restart.first
+        if (handover.point != null) {
+            // Built again: it has stood at its film and moment from the start, and a jump made since holds.
+            currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
             playingPath = queue.getOrNull(currentIndex)?.relativePath ?: playingPath
-            player.seekTo(restart.first, restart.second)
         } else {
             val saved = vm.placeBeforePlay(video)
             val resume = if (saved != null && !(saved.durationMs > 0 && saved.positionMs >= saved.durationMs - 10_000)) saved.positionMs else 0L
@@ -799,8 +802,8 @@ fun PlayerScreen(
         }
         reports.placed = true
         player.prepare()
-        if (!startPaused && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) player.play()
-        startPaused = false
+        if (!handover.paused && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) player.play()
+        handover.taken()
         var saves = 0
         var waitingSince = 0L
         while (true) {
@@ -857,7 +860,7 @@ fun PlayerScreen(
         if (playsOriginalAtOnce(via, before, fellBack = false) && playsOriginalAtOnce(via, pick, fellBack = false)) return
         retry = 0
         message = null
-        rebuildPlayer(keepPause = true)
+        rebuildPlayer()
     }
     // The away note (D-084): once per video, when it streams through the outside address at a high average bit rate.
     // A film that is chosen when it opens waits for that; a smaller copy needs no note.
@@ -888,6 +891,7 @@ fun PlayerScreen(
                     if (resume > 0) player.seekTo(index, resume)
                 }
             }
+            handover.placeRead()
         }
     }
     LaunchedEffect(retryPending) {
@@ -1012,10 +1016,8 @@ fun PlayerScreen(
                     retry = 0
                     AppDiagnostics.record(context, "quality", "back to the original ${error.errorCodeName}")
                     // Sound that outlasts the picture can leave a copy without its very last piece: nothing to say then.
-                    if (player.duration - player.currentPosition > 2_000) {
-                        android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
-                    }
-                    rebuildPlayer(keepPause = true)
+                    if (!atItsEnd(player.currentPosition, player.duration)) sayFullSize()
+                    rebuildPlayer()
                 }
                 // A server error's message can name the outside address, and GpuLab saves this text into a report
                 // the owner may share: for a server item only the error's class is kept (D-083).
@@ -1070,7 +1072,7 @@ fun PlayerScreen(
                         when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly, via, converted, retry, moves)) {
                             AfterServerError.SwitchToSmb -> {
                                 serverOff = true
-                                rebuildPlayer()
+                                rebuildPlayer(keepPause = false)
                             }
                             AfterServerError.RetryServer -> retryPending = true
                             AfterServerError.Stop -> {
@@ -1084,7 +1086,9 @@ fun PlayerScreen(
                             AfterServerError.AskAgain -> {
                                 moves++
                                 retry = 0
-                                rebuildPlayer(keepPause = true)
+                                // The choice is made anew there, a copy that failed at the old address included.
+                                fellBack.remove(path)
+                                rebuildPlayer()
                             }
                             AfterServerError.BackToOriginal -> backToOriginal()
                         }
@@ -1149,7 +1153,10 @@ fun PlayerScreen(
                     .buildUpon()
                     .clearOverrides()
                     .build()
-                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) transitionSerial++
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                    handover.filmChanged()
+                    transitionSerial++
+                }
                 zoom = 1f
                 revealControls()
             }
@@ -1681,7 +1688,7 @@ fun PlayerScreen(
                         // Server-only (D-132): a new player asks the server again, from the same film and moment.
                         rebuildOnRetry = false
                         message = null
-                        rebuildPlayer()
+                        rebuildPlayer(keepPause = false)
                     } else {
                         retryPending = true
                     }

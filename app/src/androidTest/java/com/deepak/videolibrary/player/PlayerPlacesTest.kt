@@ -110,17 +110,6 @@ class PlayerPlacesTest {
         assertEquals(emptyMap<String, Long>(), kept)
     }
 
-    /** "Smooth" tapped while the app still asks the server for the film's place: the new player must ask again, not start at 0. */
-    @Test fun aPlayerNotYetAtItsFilmsPlaceIsNoPlaceToCarryOnFrom() {
-        val visit = playerFor(PlaceKeeper(strict = true))
-        assertEquals(null, onMain { visit.reports.restartPoint() })
-        onMain {
-            visit.player.seekTo(1, 20_000)
-            visit.reports.placed = true
-        }
-        assertEquals(1 to 20_000L, onMain { visit.reports.restartPoint() })
-    }
-
     /** "Next" tapped while the app still asks the server for the first film's place: the second film stays on. */
     @Test fun aFilmChosenWhileThePlaceWasAskedForStaysOn() {
         val visit = playerFor(PlaceKeeper(strict = true))
@@ -161,13 +150,27 @@ class PlayerPlacesTest {
                 }
             })
             player.useSources(films.map { SilenceMediaSource(90_000_000) })
-            player.seekTo(1, 20_000)
             player.prepare()
             player
         }
         Visit(player, PlaceReports(player, films::get) { _, _, _, _ -> }).ready()
         assertEquals(emptyList<Int>(), changes.filter { it != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED })
         assertEquals(1 to 20_000L, onMain { player.currentMediaItemIndex to player.currentPosition })
+    }
+
+    /** Film two's saved place comes, or somebody jumps, while the rebuilt player waits for the server: that holds. */
+    @Test fun aPlaceThatComesWhileTheServerIsAskedHolds() {
+        val player = onMain {
+            ExoPlayer.Builder(instrumentation.targetContext).build().also {
+                players += it
+                it.startQueue(films.map { SilenceMediaSource(90_000_000) }, first = 0, restart = 1 to 0L)
+                it.seekTo(1, 45_000)
+                it.useSources(films.map { SilenceMediaSource(90_000_000) })
+                it.prepare()
+            }
+        }
+        Visit(player, PlaceReports(player, films::get) { _, _, _, _ -> }).ready()
+        assertEquals(1 to 45_000L, onMain { player.currentMediaItemIndex to player.currentPosition })
     }
 
     @Test fun aRestartOutsideTheListStartsAtTheFilmOpened() {

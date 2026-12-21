@@ -1,8 +1,11 @@
 package com.deepak.videolibrary.server
 
+import androidx.media3.common.C
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ConnectionState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MidPlaySwitchTest {
@@ -88,6 +91,15 @@ class MidPlaySwitchTest {
             assertEquals(AfterServerError.SwitchToSmb, afterServerError(gone, playedVia = Address.HOME, converted = true, retries = 1))
             assertEquals(AfterServerError.Stop, afterServerError(gone, serverOnly = true, playedVia = Address.HOME, converted = true, retries = 1))
         }
+    }
+
+    /** Nothing to say when a copy lacks its last instant; a film that hasn't said its length yet is at its start, not its end. */
+    @Test
+    fun theVeryEndOfAFilm() {
+        assertTrue(atItsEnd(positionMs = 299_900, durationMs = 300_000))
+        assertFalse(atItsEnd(positionMs = 297_000, durationMs = 300_000))
+        assertFalse(atItsEnd(positionMs = 0, durationMs = C.TIME_UNSET))
+        assertFalse(atItsEnd(positionMs = 60_000, durationMs = C.TIME_UNSET))
     }
 
     /** Who handles which error of the player: its codes, in the order they are asked. */

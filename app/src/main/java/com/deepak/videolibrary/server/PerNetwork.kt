@@ -2,8 +2,8 @@ package com.deepak.videolibrary.server
 
 /**
  * Something that is only true on one network (the link's measured speed): a new one is made when the device moves to
- * another. The first network heard of is only noted, as nothing was measured on another one before it. Told on the
- * network callback's thread and read on others.
+ * another. Also for the first network heard of: after a cold start the app can't be told its first one, so something may
+ * have been measured there already. Told on the network callback's thread and read on others.
  */
 class PerNetwork<T>(private val make: () -> T) {
     private var network: Long? = null
@@ -13,8 +13,7 @@ class PerNetwork<T>(private val make: () -> T) {
 
     @Synchronized
     fun on(network: Long) {
-        val before = this.network
+        if (this.network != network) value = make()
         this.network = network
-        if (before != null && before != network) value = make()
     }
 }

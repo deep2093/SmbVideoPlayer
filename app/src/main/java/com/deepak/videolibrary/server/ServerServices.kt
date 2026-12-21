@@ -97,7 +97,9 @@ class ServerServices(
     val streams = ItemStreams(session)
 
     /** The kit keeps the link's speed for 10 minutes; on another network it is measured again (Phase 5B). */
-    private val playbackHere = PerNetwork<PlaybackCalls> { KitPlayback(com.skywing.client.skywing.PlaybackApi(session)) }
+    private val playbackHere = PerNetwork<PlaybackCalls> {
+        SpeedTestedOnce(KitPlayback(com.skywing.client.skywing.PlaybackApi(session)), android.os.SystemClock::elapsedRealtime)
+    }
     val playback: PlaybackCalls get() = playbackHere.current
     fun onNetwork(handle: Long) = playbackHere.on(handle)
     val awayNotes = AwayNoteStore(app.getSharedPreferences(prefsName(libraryId), Context.MODE_PRIVATE))

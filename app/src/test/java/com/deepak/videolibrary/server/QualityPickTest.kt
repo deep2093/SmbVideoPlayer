@@ -44,7 +44,7 @@ class QualityPickTest {
         Calls({ ApiResult.Ok(options) }, { mbit?.let { ApiResult.Ok(it * 1_000_000) } ?: ApiResult.Unreachable })
 
     private fun plan(calls: PlaybackCalls, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE, device: DeviceVideo = anyScreen) =
-        runBlocking { planStream("i1", via, pick, device, calls, choicesMs = 200, speedMs = 200) }
+        runBlocking { planStream("i1", via, pick, device, calls, choicesMs = 200) }
 
     private val PlannedStream.name get() = (plan as? StreamPlan.Converted)?.name ?: "Original"
 
@@ -92,9 +92,54 @@ class QualityPickTest {
     }
 
     @Test fun aSpeedTestThatNeverEndsGivesTheLowest() {
-        val planned = plan(Calls({ ApiResult.Ok(film) }, { awaitCancellation() }))
+        val planned = plan(patient(Calls({ ApiResult.Ok(film) }, { awaitCancellation() })))
         assertEquals("720p", planned.name)
         assertEquals(ChoiceReason.NO_SPEED, planned.reason)
+    }
+
+    private var now = 0L
+    private fun patient(calls: PlaybackCalls) = SpeedTestedOnce(calls, now = { now }, waitMs = 100)
+
+    /** The kit keeps a speed, not a test that was cut off: every film on a slow link would wait for another one. */
+    @Test fun aLinkTooSlowForTheTestIsNotTestedAgainForTenMinutes() {
+        val calls = Calls({ ApiResult.Ok(film) }, { awaitCancellation() })
+        val patient = patient(calls)
+        assertEquals("720p", plan(patient).name)
+        now += 9 * 60_000
+        assertEquals("720p", plan(patient).name)
+        assertEquals(1, calls.measured)
+        now += 2 * 60_000
+        plan(patient)
+        assertEquals(2, calls.measured)
+    }
+
+    /** No answer is a drop, not a slow link. */
+    @Test fun aTestWithoutAnAnswerIsTriedAgain() {
+        val calls = calls()
+        val patient = patient(calls)
+        plan(patient)
+        plan(patient)
+        assertEquals(2, calls.measured)
+    }
+
+    /** The player closed during the test: nothing is known about the link. */
+    @Test fun aTestThatWasStoppedIsTriedAgain() = runBlocking {
+        val calls = Calls({ ApiResult.Ok(film) }, { awaitCancellation() })
+        val patient = SpeedTestedOnce(calls, now = { now }, waitMs = 60_000)
+        repeat(2) { time ->
+            val job = launch { patient.speed(Address.OUTSIDE) }
+            while (calls.measured == time) yield()
+            job.cancelAndJoin()
+        }
+        assertEquals(2, calls.measured)
+    }
+
+    /** The button would say 720p while the full film plays: the player has to say so and treat it as a failed copy. */
+    @Test fun aPickedSizeWithoutAnAnswerIsMissed() {
+        val unanswered = plan(Calls({ ApiResult.Unreachable }), QualityPick.Size("720p"))
+        assertTrue(missedItsPick(QualityPick.Size("720p"), unanswered))
+        assertFalse(missedItsPick(QualityPick.Auto, unanswered))
+        assertFalse(missedItsPick(QualityPick.Size("720p"), plan(calls(), QualityPick.Size("720p"))))
     }
 
     @Test fun choicesWithoutAnAnswerGiveTheOriginal() {

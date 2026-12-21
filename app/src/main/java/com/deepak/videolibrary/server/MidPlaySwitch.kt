@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.server
 
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import com.skywing.client.connect.Address
@@ -53,6 +54,9 @@ fun afterServerError(
     serverOnly -> AfterServerError.Stop
     else -> AfterServerError.SwitchToSmb
 }
+
+/** The last moments of a film. One that hasn't said its length yet ([C.TIME_UNSET]) is only starting. */
+fun atItsEnd(positionMs: Long, durationMs: Long): Boolean = durationMs != C.TIME_UNSET && durationMs - positionMs <= 2_000
 
 /** Who deals with an error of the player. */
 enum class ErrorRoute { SMOOTHING, SERVER, BACK_TO_ORIGINAL, SAY_SO }
