@@ -137,3 +137,14 @@ fun qualityNote(options: PlaybackOptions?, device: DeviceVideo): String? = when 
     options.notConverted == "server" -> "Update the server for smaller copies"
     else -> "Plays at full size only"
 }
+
+/** How long the player waits without a word. */
+private const val QUIET_MS = 1_500L
+
+/** What the player says while the film on screen loads: it is being chosen ([opening]), or its smaller copy is being made. */
+fun waitingLine(opening: Boolean, planned: PlannedStream?, waitedMs: Long): String? = when {
+    waitedMs < QUIET_MS -> null
+    opening -> "Checking the connection…"
+    planned?.plan is StreamPlan.Converted -> "Waiting for the smaller copy…"
+    else -> null
+}

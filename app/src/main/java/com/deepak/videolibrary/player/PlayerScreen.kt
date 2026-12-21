@@ -95,12 +95,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.MediaSource
+import com.deepak.videolibrary.player.ChosenSource
+import com.deepak.videolibrary.player.convertedSource
+import com.deepak.videolibrary.player.readDeviceVideo
+import com.deepak.videolibrary.server.AWAY_NOTE_TEXT
 import com.deepak.videolibrary.server.AfterServerError
+import com.deepak.videolibrary.server.ErrorRoute
 import com.deepak.videolibrary.server.PlaySource
+import com.deepak.videolibrary.server.PlannedStream
+import com.deepak.videolibrary.server.QualityPick
+import com.deepak.videolibrary.server.StreamPlan
 import com.deepak.videolibrary.server.afterServerError
 import com.deepak.videolibrary.server.choosePlaySource
+import com.deepak.videolibrary.server.errorRoute
 import com.deepak.videolibrary.server.mayPauseAway
+import com.deepak.videolibrary.server.planStream
+import com.deepak.videolibrary.server.playsOriginalAtOnce
 import com.deepak.videolibrary.server.safeErrorText
+import com.deepak.videolibrary.server.waitingLine
+import com.skywing.client.connect.Address
+import com.skywing.client.skywing.DeviceVideo
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -303,6 +317,11 @@ fun PlayerScreen(
     var playSources by remember { mutableStateOf<List<PlaySource>>(emptyList()) }
     // A server stream failed and the server had gone: the rest of this play stays on SMB.
     var serverOff by remember { mutableStateOf(false) }
+    // Smaller copies (Phase 5B). Kept over a rebuilt player: the films whose copy failed, which stay at full size until
+    // another size is picked, and how often the film followed the server to its other address since the last picture.
+    val fellBack = remember { mutableStateMapOf<String, Boolean>() }
+    var moves by remember { mutableIntStateOf(0) }
+    var deviceVideo by remember { mutableStateOf<DeviceVideo?>(null) }
     // Server-only and the server could not be used: Retry builds the player again, which asks the server again.
     var rebuildOnRetry by remember { mutableStateOf(false) }
     // A virtual folder is a real ExoPlayer playlist: video N advances to N+1 automatically.
@@ -370,8 +389,18 @@ fun PlayerScreen(
         runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder()
             .setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.39f) * 1000).roundToInt(), 1000)).build()) }
     }) else null
-    /** Recreates the player at the same video and moment; it gets smoothing only if smoothing is on at that point. */
-    fun rebuildPlayer() {
+    // What this player's films play as, once chosen, and the ones being chosen now (by path).
+    val planned = remember(player) { mutableStateMapOf<String, PlannedStream>() }
+    val opening = remember(player) { mutableStateMapOf<String, Boolean>() }
+    var waitedMs by remember(player) { mutableLongStateOf(0L) }
+    // The next player waits for play: the film was paused when this one gave way.
+    var startPaused by remember { mutableStateOf(false) }
+    /**
+     * Recreates the player at the same video and moment; it gets smoothing only if smoothing is on at that point. With
+     * [keepPause] a paused film stays paused. Before the film has started nobody has paused it.
+     */
+    fun rebuildPlayer(keepPause: Boolean = false) {
+        if (reports.placed) startPaused = keepPause && !player.playWhenReady
         // Not yet at its film's place (the server is asked for it): the new player starts as this one did.
         reports.restartPoint()?.let { restartAt = it }
         playerGeneration++
@@ -701,12 +730,44 @@ fun PlayerScreen(
             }
             if (chosen.any { it.second != null }) {
                 val serverFactory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(server.streams.client))
+                val pick = vm.qualityPick
+                /** Chosen when the player opens the film (D-152). Whatever goes wrong, it plays at full size. */
+                suspend fun chosenFor(item: VideoEntity, id: String, via: Address, original: MediaSource): MediaSource = try {
+                    withContext(Dispatchers.Main) { opening[item.relativePath] = true }
+                    val began = SystemClock.elapsedRealtime()
+                    val device = deviceVideo ?: withContext(Dispatchers.IO) { readDeviceVideo(context) }
+                    val stream = planStream(id, via, pick, device, server.playback)
+                    withContext(Dispatchers.Main) {
+                        deviceVideo = device
+                        planned[item.relativePath] = stream
+                        opening.remove(item.relativePath)
+                    }
+                    val copy = stream.plan as? StreamPlan.Converted
+                    AppDiagnostics.record(
+                        context, "quality",
+                        "via=$via plan=${copy?.name ?: "original"} reason=${stream.reason} speedKbps=${stream.speedBps?.div(1_000)} " +
+                            "tookMs=${SystemClock.elapsedRealtime() - began}",
+                    )
+                    if (copy == null) original else convertedSource(server.streams.client, copy.url)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppDiagnostics.record(context, "quality", "failed ${e.javaClass.simpleName}")
+                    withContext(Dispatchers.Main) { opening.remove(item.relativePath) }
+                    original
+                }
                 val smb = smbSourceFactory(context, profile)
                 val phone = phoneSourceFactory(context)
                 player.useSources(
                     queue.mapIndexed { i, item ->
-                        chosen[i].second?.let { serverFactory.createMediaSource(MediaItem.fromUri(it.toString())) }
-                            ?: localMediaSource(item, smb, phone)
+                        val via = (chosen[i].first as? PlaySource.Server)?.via
+                        val url = chosen[i].second
+                        val id = item.serverId
+                        if (url == null || via == null || id == null) return@mapIndexed localMediaSource(item, smb, phone)
+                        val stream = MediaItem.fromUri(url.toString())
+                        val original = serverFactory.createMediaSource(stream)
+                        if (playsOriginalAtOnce(via, pick, item.relativePath in fellBack)) original
+                        else ChosenSource(stream) { chosenFor(item, id, via, original) }
                     },
                 )
             }
@@ -732,12 +793,17 @@ fun PlayerScreen(
         }
         reports.placed = true
         player.prepare()
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))player.play()
+        if (!startPaused && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) player.play()
+        startPaused = false
         var saves = 0
+        var waitingSince = 0L
         while (true) {
             position = player.currentPosition.coerceAtLeast(0)
             duration = player.duration.coerceAtLeast(0)
             isPlaying = player.playWhenReady
+            val now = SystemClock.elapsedRealtime()
+            waitingSince = if (player.playbackState != Player.STATE_BUFFERING) 0L else if (waitingSince == 0L) now else waitingSince
+            waitedMs = if (waitingSince == 0L) 0L else now - waitingSince
             currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
             playingPath = queue.getOrNull(currentIndex)?.relativePath ?: playingPath
             // The seek bar is refreshed twice a second; the resume position is saved every 5 seconds.
@@ -749,14 +815,18 @@ fun PlayerScreen(
         }
     }
     // The away note (D-084): once per video, when it streams through the outside address at a high average bit rate.
-    LaunchedEffect(currentIndex, playSources) {
+    // A film that is chosen when it opens waits for that; a smaller copy needs no note.
+    val planOnScreen = queue.getOrNull(currentIndex)?.let { planned[it.relativePath] }
+    LaunchedEffect(currentIndex, playSources, planOnScreen) {
         val via = (playSources.getOrNull(currentIndex) as? PlaySource.Server)?.via ?: return@LaunchedEffect
         val item = queue.getOrNull(currentIndex) ?: return@LaunchedEffect
         val id = item.serverId ?: return@LaunchedEffect
-        if (server != null && mayPauseAway(item.size, item.serverDurationMs, via) &&
+        val chosenLater = !playsOriginalAtOnce(via, vm.qualityPick, item.relativePath in fellBack)
+        if (planOnScreen?.plan is StreamPlan.Converted || (chosenLater && planOnScreen == null)) return@LaunchedEffect
+        if (server != null && mayPauseAway(item.size, item.serverDurationMs, via, planOnScreen?.reason) &&
             withContext(Dispatchers.IO) { server.awayNotes.shouldShow(id) }
         ) {
-            android.widget.Toast.makeText(context, "This video may pause away from home until the server can convert it", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(context, AWAY_NOTE_TEXT, android.widget.Toast.LENGTH_LONG).show()
         }
     }
     LaunchedEffect(transitionSerial) {
@@ -886,19 +956,27 @@ fun PlayerScreen(
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
-                val fromServer = playSources.getOrNull(player.currentMediaItemIndex) is PlaySource.Server
+                val via = (playSources.getOrNull(player.currentMediaItemIndex) as? PlaySource.Server)?.via
+                val fromServer = via != null
+                val path = queue.getOrNull(player.currentMediaItemIndex)?.relativePath ?: playingPath
+                val converted = planned[path]?.plan is StreamPlan.Converted
+                val route = errorRoute(error.errorCode, smoothing = nativeInUse, fromServer = fromServer && server != null, converted = converted)
+                /** This film's smaller copy is no good now: on at full size, from the same moment, until another size is picked. */
+                fun backToOriginal() {
+                    fellBack[path] = true
+                    retry = 0
+                    AppDiagnostics.record(context, "quality", "back to the original ${error.errorCodeName}")
+                    android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
+                    rebuildPlayer(keepPause = true)
+                }
                 // A server error's message can name the outside address, and GpuLab saves this text into a report
                 // the owner may share: for a server item only the error's class is kept (D-083).
                 val errorText = safeErrorText(error.errorCodeName, error, fromServer)
                 AppDiagnostics.record(context, "error", error.errorCodeName)
                 NativeSvpTuning.lastVideoInfo = "PLAYBACK ERROR $errorText | was: ${NativeSvpTuning.lastVideoInfo}"
                 NativeSvpTuning.logNormal("ERROR $errorText")
-                // Both effect-pipeline failure kinds: set-up (5001) and while running (5002).
-                if (nativeInUse && (
-                        error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
-                            error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
-                        )
-                ) {
+                // Both effect-pipeline failure kinds: set-up and while running.
+                if (route == ErrorRoute.SMOOTHING) {
                     // Most engine errors are passing: fast scrubbing tripping Media3's frame hand-over ("Textures are all
                     // in use"), a mid-video size change, a timeline jump. Restart the player at the same spot with
                     // smoothing still on, up to three times per video, before giving up on smoothing for that video.
@@ -921,10 +999,9 @@ fun PlayerScreen(
                 // the film goes on over SMB, which plays it or says why as today (a 401 or 403 may mean this device
                 // was removed: the sync job finds out). No reply: the watch is told and checks at once, and then the
                 // film either carries on over SMB from the same moment with no message (the server has gone, D-083)
-                // or the server is retried as SMB is today.
-                if (fromServer && server != null &&
-                    (error.errorCode in 2000..2999 || error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT)
-                ) {
+                // or the server is retried as SMB is today. A smaller copy that is refused goes on at full size, and a
+                // server that has moved to its other address is followed there (D-153).
+                if (route == ErrorRoute.SERVER && server != null) {
                     val httpStatus = generateSequence(error as Throwable?) { it.cause }
                         .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
                         .firstOrNull()?.responseCode
@@ -942,7 +1019,7 @@ fun PlayerScreen(
                         } catch (e: Exception) {
                             null
                         }
-                        when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly)) {
+                        when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly, via, converted, retry, moves)) {
                             AfterServerError.SwitchToSmb -> {
                                 serverOff = true
                                 rebuildPlayer()
@@ -956,10 +1033,18 @@ fun PlayerScreen(
                                 }
                                 rebuildOnRetry = true
                             }
-                            // They need the address and the stream, which the player says from the next step on.
-                            AfterServerError.AskAgain, AfterServerError.BackToOriginal -> Unit
+                            AfterServerError.AskAgain -> {
+                                moves++
+                                retry = 0
+                                rebuildPlayer(keepPause = true)
+                            }
+                            AfterServerError.BackToOriginal -> backToOriginal()
                         }
                     }
+                    return
+                }
+                if (route == ErrorRoute.BACK_TO_ORIGINAL) {
+                    backToOriginal()
                     return
                 }
                 // Say what went wrong in plain words; the technical name stays at the end for reports.
@@ -999,6 +1084,7 @@ fun PlayerScreen(
                 }
                 if (playbackState == Player.STATE_READY) {
                     retry = 0
+                    moves = 0
                     message = null
                     AppDiagnostics.record(context, "player", "ready")
                 }
@@ -1328,6 +1414,14 @@ fun PlayerScreen(
             Text(
                 "Release to seek: ${formatPlaybackTime(seekingTarget)}",
                 color = Color.White,
+                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).playerReadout(Color(0xCC101010), 12.dp).padding(12.dp),
+            )
+        }
+        val waiting = if (locked || message != null || seekingGesture || gestureMessage.isNotBlank()) null
+            else waitingLine(playingPath in opening, planned[playingPath], waitedMs)
+        if (waiting != null) {
+            Text(
+                waiting, color = Color.White,
                 modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).playerReadout(Color(0xCC101010), 12.dp).padding(12.dp),
             )
         }

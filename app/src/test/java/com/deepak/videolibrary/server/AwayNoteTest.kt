@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.server
 
 import com.skywing.client.connect.Address
+import com.skywing.client.skywing.ChoiceReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -23,6 +24,16 @@ class AwayNoteTest {
     fun eightMbitAwayDoesNot() {
         assertFalse(mayPauseAway(3_089_588_495L, 2_952_000L, Address.OUTSIDE))
     }
+
+    /** Phase 5B: the link was measured and has room for it. */
+    @Test
+    fun anOriginalThatFitsShowsNoNote() {
+        assertFalse(mayPauseAway(3_125_000_000L, 1_000_000L, Address.OUTSIDE, ChoiceReason.FITS))
+        assertTrue(mayPauseAway(3_125_000_000L, 1_000_000L, Address.OUTSIDE, ChoiceReason.ONLY_ORIGINAL))
+    }
+
+    @Test
+    fun theNoteSaysFullSize() = assertEquals("This video may pause away from home: it plays at full size", AWAY_NOTE_TEXT)
 
     @Test
     fun noDurationNoNote() {

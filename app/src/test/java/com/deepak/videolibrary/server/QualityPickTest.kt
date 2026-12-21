@@ -180,6 +180,16 @@ class QualityPickTest {
         assertEquals("Auto", qualityLabel(chips(pick = shownPick(QualityPick.Auto, fellBack = true))))
     }
 
+    /** What the player says while it waits: nothing at first, so a quick start shows no words. */
+    @Test fun theWaitIsNamedAfterAMoment() {
+        assertNull(waitingLine(opening = true, planned = null, waitedMs = 1_000))
+        assertEquals("Checking the connection…", waitingLine(opening = true, planned = null, waitedMs = 1_500))
+        assertEquals("Waiting for the smaller copy…", waitingLine(opening = false, planned = by720, waitedMs = 1_500))
+        assertNull("the copy starts at once", waitingLine(opening = false, planned = by720, waitedMs = 1_499))
+        assertNull("an original", waitingLine(opening = false, planned = by720.copy(plan = StreamPlan.Original), waitedMs = 9_000))
+        assertNull("today's sources", waitingLine(opening = false, planned = null, waitedMs = 9_000))
+    }
+
     @Test fun notesSayWhy() {
         fun note(why: String?) = qualityNote(PlaybackOptions(original, emptyList(), why), anyScreen)
         assertEquals("Already small: full size only", note("small"))
