@@ -34,10 +34,12 @@ class PlaySourceTest {
         assertEquals(PlaySource.Smb, choosePlaySource("Films/a.mkv", null, outside))
     }
 
+    /** A server older than the kit goes on working with what it has (owner, 2026-12-21; D-149). */
     @Test
-    fun serverTooOldPlaysOverSmb() {
-        val tooOld = ConnectionState.Server(Address.HOME, serverTooOld = true)
-        assertEquals(PlaySource.Smb, choosePlaySource("Films/a.mkv", "id-1", tooOld))
+    fun anOlderServerStillPlays() {
+        val older = ConnectionState.Server(Address.HOME, serverTooOld = true)
+        assertEquals(PlaySource.Server(Address.HOME), choosePlaySource("Films/a.mkv", "id-1", older))
+        assertEquals(PlaySource.Server(Address.HOME), choosePlaySource("Films/a.mkv", "id-1", older, serverOnly = true))
     }
 
     @Test

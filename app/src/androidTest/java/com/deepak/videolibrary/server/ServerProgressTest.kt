@@ -287,7 +287,7 @@ class ServerProgressTest {
     }
 
     @Test fun withoutAUsableServerThereIsNoLook() = runBlocking {
-        for (other in listOf(ConnectionState.Fallback, ConnectionState.Offline, ConnectionState.Server(Address.HOME, serverTooOld = true))) {
+        for (other in listOf(ConnectionState.Fallback, ConnectionState.Offline)) {
             state = other
             progress.look("i1")
             state = null
@@ -295,6 +295,13 @@ class ServerProgressTest {
             progress.look("i1")
         }
         assertEquals(0, pulls.size)
+    }
+
+    /** A server older than the kit still has the places (D-149). */
+    @Test fun anOlderServerIsLookedAtToo() = runBlocking {
+        state = ConnectionState.Server(Address.HOME, serverTooOld = true)
+        progress.look("i1")
+        assertEquals(listOf("i1" to Address.HOME), pulls)
     }
 
     @Test fun aLookThatFailsLeavesTheLocalPlace() = runBlocking {

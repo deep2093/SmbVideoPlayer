@@ -6,7 +6,6 @@ import com.skywing.client.connect.ConnectionState
 /** The one-line connection state for Settings (doc 06 section 5). */
 fun serverStatusLine(state: ConnectionState?, removed: Boolean): String = when {
     removed -> "This device was removed from the server. Stop using SkyWing Server, then attach again."
-    state is ConnectionState.Server && state.serverTooOld -> "The server needs an update"
     state is ConnectionState.Server && state.address == Address.HOME -> "Connected at home"
     state is ConnectionState.Server -> "Connected away from home"
     state is ConnectionState.AppTooOld -> "Update SkyWing to use this server"
@@ -14,6 +13,13 @@ fun serverStatusLine(state: ConnectionState?, removed: Boolean): String = when {
     state is ConnectionState.Offline -> "Server offline"
     else -> "Checking…"
 }
+
+/** Under "Connected": where this device is, the server's last scan, and what a server older than the kit lacks (D-149). */
+fun connectedDetail(state: ConnectionState.Server, scanLine: String?): String = listOfNotNull(
+    if (state.address == Address.HOME) "At home" else "Away from home",
+    scanLine,
+    "Update the server for smaller copies".takeIf { state.serverTooOld },
+).joinToString(" · ")
 
 /** What "Stop using SkyWing Server" asks first, and says once done. */
 data class LeaveWords(val question: String, val done: String)

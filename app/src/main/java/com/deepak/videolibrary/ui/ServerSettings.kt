@@ -45,6 +45,7 @@ import com.deepak.videolibrary.server.UnlockAvailability
 import com.deepak.videolibrary.server.adminProblem
 import com.deepak.videolibrary.server.artworkJobLines
 import com.deepak.videolibrary.server.cacheClearedText
+import com.deepak.videolibrary.server.connectedDetail
 import com.deepak.videolibrary.server.doneLines
 import com.deepak.videolibrary.server.leaveWords
 import com.deepak.videolibrary.server.mappingLine
@@ -57,7 +58,6 @@ import com.deepak.videolibrary.server.unlockAvailability
 import com.skywing.api.AdminStatus
 import com.skywing.api.ArtworkRunStarted
 import com.skywing.api.DeviceInfo
-import com.skywing.client.connect.Address
 import com.skywing.client.connect.ApiResult
 import com.skywing.client.connect.ConnectionState
 import com.skywing.client.connect.DeviceSession
@@ -206,8 +206,7 @@ private fun ServerAdminPage(server: ServerServices, onSetup: () -> Unit, onDetac
     // The status row: green only while the server answers and this device is on it.
     val connection = state
     val removed = status.removed
-    val connected = !removed && connection is ConnectionState.Server && !connection.serverTooOld
-    val atHome = (connection as? ConnectionState.Server)?.address == Address.HOME
+    val connected = !removed && connection is ConnectionState.Server
     val scan = adminStatus?.scan
     val lastFinished = scan?.last?.finishedAt
     val scanLine = when {
@@ -223,7 +222,7 @@ private fun ServerAdminPage(server: ServerServices, onSetup: () -> Unit, onDetac
     }
     val statusDetail = when {
         removed -> "Stop using SkyWing Server, then pair again."
-        connected -> listOfNotNull(if (atHome) "At home" else "Away from home", scanLine).joinToString(" · ")
+        connection is ConnectionState.Server -> connectedDetail(connection, scanLine)
         else -> scanLine
     }
     val statusOk: Boolean? = when {

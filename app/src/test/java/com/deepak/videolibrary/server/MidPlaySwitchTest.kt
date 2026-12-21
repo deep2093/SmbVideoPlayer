@@ -19,8 +19,8 @@ class MidPlaySwitchTest {
     }
 
     @Test
-    fun serverTooOldSwitches() {
-        assertEquals(AfterServerError.SwitchToSmb, afterServerError(ConnectionState.Server(Address.HOME, serverTooOld = true)))
+    fun anOlderServerIsAskedAgain() {
+        assertEquals(AfterServerError.RetryServer, afterServerError(ConnectionState.Server(Address.HOME, serverTooOld = true)))
     }
 
     @Test
