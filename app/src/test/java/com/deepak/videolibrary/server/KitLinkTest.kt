@@ -4,21 +4,33 @@ import com.skywing.client.connect.ApiFit
 import com.skywing.client.connect.KIT_API_VERSION
 import com.skywing.client.connect.apiFit
 import com.skywing.client.skywing.ArtworkApi
+import com.skywing.client.skywing.PlaybackApi
+import com.skywing.client.skywing.chooseQuality
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 
-/** The kit 0.6.0 is on the app's classpath and is the API version the app is built for (Phase 4B). */
+/** The kit 0.7.2 is on the app's classpath and is the API version the app is built for (Phase 5B). */
 class KitLinkTest {
-    @Test fun kitApiIsOneFive() {
-        assertEquals("1.5", KIT_API_VERSION)
+    @Test fun kitApiIsOneSix() {
+        assertEquals("1.6", KIT_API_VERSION)
     }
 
     @Test fun serverOfTheSameApiFits() {
-        assertEquals(ApiFit.FITS, apiFit("1.5"))
+        assertEquals(ApiFit.FITS, apiFit("1.6"))
+    }
+
+    /** The app decides what that means: such a server goes on working (D-149). */
+    @Test fun theKitCallsTheServerBeforeTooOld() {
+        assertEquals(ApiFit.SERVER_TOO_OLD, apiFit("1.5"))
     }
 
     @Test fun kitHasTheNameMove() {
         assertNotNull(ArtworkApi::moveName)
+    }
+
+    @Test fun kitHasPlayback() {
+        assertNotNull(PlaybackApi::choices)
+        assertNotNull(::chooseQuality)
     }
 }
