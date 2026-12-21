@@ -118,7 +118,7 @@ internal fun PlayerTracks(
                         if (supported) label else "$label · unsupported (${format.sampleMimeType ?: "codec"})",
                         selected = supported && group.isTrackSelected(index), supported = supported,
                     ) {
-                        if (trackType == C.TRACK_TYPE_AUDIO) onPlace(SoundPlace(place, groups.size))
+                        if (trackType == C.TRACK_TYPE_AUDIO && !smallerCopy) onPlace(SoundPlace(place, groups.size))
                         player.trackSelectionParameters = player.trackSelectionParameters
                             .buildUpon()
                             .setTrackTypeDisabled(trackType, false)

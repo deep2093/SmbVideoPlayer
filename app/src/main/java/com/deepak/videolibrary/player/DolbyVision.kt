@@ -32,7 +32,8 @@ fun hevcInside(format: Format): Format? {
 /**
  * [format] with its base picture's colours when the container names none: from the stream's own header, else the profile's
  * usual ones. Without them the picture can reach the screen as plain SDR and look washed out. Profile 8 alone doesn't tell:
- * 8.4 is an HLG picture, 8.2 an SDR one. Profile 5 has no such picture.
+ * 8.4 is an HLG picture, 8.2 an SDR one. Profile 4's is SDR and needs no tag; profile 5 has no such picture. Profile 10 is AV1,
+ * whose header isn't read here.
  */
 @OptIn(UnstableApi::class)
 fun withBaseColours(format: Format): Format {
@@ -40,7 +41,8 @@ fun withBaseColours(format: Format): Format {
     val named = format.colorInfo
     if (named != null && named.colorTransfer != Format.NO_VALUE) return format
     val base = when (profile) {
-        7, 8, 10 -> coloursOf(format) ?: HDR10
+        7, 8 -> coloursOf(format) ?: HDR10
+        10 -> HDR10
         else -> return format
     }
     val colours = (named?.buildUpon() ?: ColorInfo.Builder())

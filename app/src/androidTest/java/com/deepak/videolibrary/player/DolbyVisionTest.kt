@@ -80,6 +80,12 @@ class DolbyVisionTest {
         }
     }
 
+    /** Profile 10 is an AV1 picture: whatever looks like an HEVC header in it is none. */
+    @Test fun profile10IsNotReadAsHevc() {
+        val film = format("dv84").withoutColours().buildUpon().setCodecs("dav1.10.06").build()
+        assertEquals(C.COLOR_TRANSFER_ST2084, withBaseColours(film).colorInfo!!.colorTransfer)
+    }
+
     @Test fun profile4IsLeftAlone() {
         for (codecs in listOf("dvhe.04.06", "dvhe.05.06")) {
             val film = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION).setCodecs(codecs).build()
@@ -94,7 +100,9 @@ class DolbyVisionTest {
 
     /** How many of the clip's frames reach the screen in the app's own player. */
     private fun framesShown(name: String): Int {
-        val surface = Surface(SurfaceTexture(0).apply { setDefaultBufferSize(640, 360) })
+        // Kept until the end: once it is collected, the decoder loses its surface in the middle of the film.
+        val texture = SurfaceTexture(0).apply { setDefaultBufferSize(640, 360) }
+        val surface = Surface(texture)
         var player: ExoPlayer? = null
         var error: PlaybackException? = null
         fun <T> onMain(block: () -> T): T {
@@ -123,6 +131,7 @@ class DolbyVisionTest {
         } finally {
             onMain { player?.release() }
             surface.release()
+            texture.release()
         }
     }
 }

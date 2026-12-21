@@ -1014,8 +1014,9 @@ fun PlayerScreen(
                     path !in fellBack && stream?.reason != ChoiceReason.ONLY_ORIGINAL
                 if (noPicture.heard(path, noPictureText(tracks), copy = stream?.plan is StreamPlan.Converted, mayAsk = mayAsk)) {
                     AppDiagnostics.record(context, "quality", "no picture in the original")
-                    // Not while the player is still telling its listeners: this releases it.
-                    gestureScope.launch { rebuildPlayer() }
+                    // Not while the player is still telling its listeners: this releases it. And not when it has been built again since.
+                    val generation = playerGeneration
+                    gestureScope.launch { if (generation == playerGeneration) rebuildPlayer() }
                     return
                 }
                 if (stream?.plan !is StreamPlan.Converted) player.keepSound(soundPicks[path])

@@ -60,8 +60,7 @@ class PlayerSoundsTest {
     }
 
     /** The clip has French, English and German; the player takes English. */
-    @Test fun theFullFilmShowsItsOwnTracks() {
-        panel(sounds, smallerCopy = false)
+    private fun openTheClip() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage("en").build()
             player.setMediaSource(ProgressiveMediaSource.Factory({ AssetDataSource(InstrumentationRegistry.getInstrumentation().context) })
@@ -69,6 +68,19 @@ class PlayerSoundsTest {
             player.prepare()
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("English · AAC · mono").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** A copy's own sound says nothing about the film's: a tap on it must not take the place of an earlier pick. */
+    @Test fun aCopysOwnSoundIsNoPick() {
+        panel(emptyList())
+        openTheClip()
+        rule.onNodeWithText("English · AAC · mono").performClick()
+        rule.runOnIdle { assertEquals(emptyList<SoundPlace>(), places) }
+    }
+
+    @Test fun theFullFilmShowsItsOwnTracks() {
+        panel(sounds, smallerCopy = false)
+        openTheClip()
         rule.onNodeWithText("English · AAC · mono").assertIsSelected()
         rule.onNodeWithText("French · AAC · mono").assertIsNotSelected()
         // The file has French first.

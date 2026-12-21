@@ -39,7 +39,7 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             .setEventHandler(eventHandler).setEventListener(eventListener)
             .setMaxDroppedFramesToNotify(50)) {
             private var lastCompositionUs = C.TIME_UNSET
-            private val plainDevice: Boolean by lazy { !hasDolbyVisionDecoder() }
+            private val plainDevice: Boolean by lazy { !hasDolbyVisionDecoder() } // looked up only for a film that needs it
 
             /** The HEVC picture inside a Dolby Vision [format] that this device can't play as it is; null when it can, or has none. */
             private fun insteadOf(selector: MediaCodecSelector, format: Format): Format? = hevcInside(format)
@@ -55,7 +55,8 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             // the colours of the ordinary picture inside, when the file itself doesn't name them.
             override fun onInputFormatChanged(formatHolder: FormatHolder): DecoderReuseEvaluation? {
                 formatHolder.format?.let { format ->
-                    formatHolder.format = insteadOf(mediaCodecSelector, format) ?: if (plainDevice) withBaseColours(format) else format
+                    val coloured = withBaseColours(format)
+                    formatHolder.format = insteadOf(mediaCodecSelector, format) ?: if (coloured != format && plainDevice) coloured else format
                 }
                 return super.onInputFormatChanged(formatHolder)
             }
