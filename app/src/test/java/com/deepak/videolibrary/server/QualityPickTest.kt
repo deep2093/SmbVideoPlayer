@@ -1,0 +1,192 @@
+package com.deepak.videolibrary.server
+
+import com.skywing.client.connect.Address
+import com.skywing.client.connect.ApiResult
+import com.skywing.client.skywing.ChoiceReason
+import com.skywing.client.skywing.DeviceVideo
+import com.skywing.client.skywing.PlaybackOption
+import com.skywing.client.skywing.PlaybackOptions
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Which stream a film gets, and what the player's Quality list says (Phase 5B; D-141, D-147, D-151). */
+class QualityPickTest {
+    private val anyScreen = DeviceVideo(hevcMain10 = true, hdr10 = true, hlg = true)
+
+    private fun option(quality: String, bitrate: Long?, width: Int? = null, height: Int? = null, codec: String? = "h264", hdr: String? = "none") =
+        PlaybackOption(quality, "https://server.test/$quality".toHttpUrl(), codec, width, height, hdr, bitrate)
+
+    private val original = option("original", 60_000_000, 3840, 2160)
+    private val p1080 = option("1080p", 8_160_000, 1920, 1080)
+    private val p720 = option("720p", 4_160_000, 1280, 720)
+    private val film = PlaybackOptions(original, listOf(p1080, p720), notConverted = null)
+
+    private class Calls(
+        private val choices: suspend () -> ApiResult<PlaybackOptions>,
+        private val speed: suspend () -> ApiResult<Long> = { ApiResult.Unreachable },
+    ) : PlaybackCalls {
+        var asked = 0
+        var measured = 0
+        override suspend fun choices(itemId: String, via: Address): ApiResult<PlaybackOptions> { asked++; return choices() }
+        override suspend fun speed(via: Address): ApiResult<Long> { measured++; return speed() }
+    }
+
+    private fun calls(options: PlaybackOptions = film, mbit: Long? = null) =
+        Calls({ ApiResult.Ok(options) }, { mbit?.let { ApiResult.Ok(it * 1_000_000) } ?: ApiResult.Unreachable })
+
+    private fun plan(calls: PlaybackCalls, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE, device: DeviceVideo = anyScreen) =
+        runBlocking { planStream("i1", via, pick, device, calls, choicesMs = 200, speedMs = 200) }
+
+    private val PlannedStream.name get() = (plan as? StreamPlan.Converted)?.name ?: "Original"
+
+    @Test fun homeAutoNeedsNoQuestion() {
+        assertTrue(playsOriginalAtOnce(Address.HOME, QualityPick.Auto, fellBack = false))
+        assertFalse(playsOriginalAtOnce(Address.OUTSIDE, QualityPick.Auto, fellBack = false))
+        assertFalse(playsOriginalAtOnce(Address.HOME, QualityPick.Size("720p"), fellBack = false))
+    }
+
+    @Test fun aPickedOriginalNeedsNoQuestion() {
+        assertTrue(playsOriginalAtOnce(Address.OUTSIDE, QualityPick.Original, fellBack = false))
+        assertTrue("nor a film whose copy failed", playsOriginalAtOnce(Address.OUTSIDE, QualityPick.Size("720p"), fellBack = true))
+    }
+
+    @Test fun aSizeAtHomeIsAskedFor() {
+        val calls = calls()
+        val planned = plan(calls, QualityPick.Size("720p"), Address.HOME)
+        assertEquals("720p", planned.name)
+        assertEquals(StreamPlan.Converted(p720.url, "720p"), planned.plan)
+        assertEquals(1 to 0, calls.asked to calls.measured)
+    }
+
+    @Test fun awayAutoMeasuresOnce() {
+        val calls = calls(mbit = 20)
+        val planned = plan(calls)
+        assertEquals("1080p", planned.name)
+        assertEquals(ChoiceReason.FITS, planned.reason)
+        assertEquals(20_000_000L, planned.speedBps)
+        assertEquals(1 to 1, calls.asked to calls.measured)
+    }
+
+    @Test fun aFilmWithoutCopiesIsNotMeasured() {
+        val calls = calls(PlaybackOptions(original, emptyList(), "small"), mbit = 20)
+        val planned = plan(calls)
+        assertEquals(StreamPlan.Original, planned.plan)
+        assertEquals(ChoiceReason.ONLY_ORIGINAL, planned.reason)
+        assertEquals(0, calls.measured)
+    }
+
+    /** On a link fast enough for either: the original's HDR10 is nothing this screen can show (D-147). */
+    @Test fun anOriginalTheDeviceCantShowGivesTheCopy() {
+        val hdr = film.copy(original = option("original", 20_000_000, 3840, 2160, "hevc", "hdr10"))
+        assertEquals("1080p", plan(calls(hdr, mbit = 200), device = DeviceVideo(hevcMain10 = true, hdr10 = false, hlg = false)).name)
+        assertEquals("Original", plan(calls(hdr, mbit = 200)).name)
+    }
+
+    @Test fun aSpeedTestThatNeverEndsGivesTheLowest() {
+        val planned = plan(Calls({ ApiResult.Ok(film) }, { awaitCancellation() }))
+        assertEquals("720p", planned.name)
+        assertEquals(ChoiceReason.NO_SPEED, planned.reason)
+    }
+
+    @Test fun choicesWithoutAnAnswerGiveTheOriginal() {
+        for (answer in listOf<suspend () -> ApiResult<PlaybackOptions>>({ ApiResult.Unreachable }, { ApiResult.NotFound }, { awaitCancellation() })) {
+            val calls = Calls(answer)
+            assertEquals(PlannedStream(StreamPlan.Original, null, null, null), plan(calls))
+            assertEquals(0, calls.measured)
+        }
+    }
+
+    @Test fun aSizeThisFilmLacksIsAutoAway() {
+        val calls = calls(film.copy(converted = listOf(p720)), mbit = 20)
+        assertEquals("720p", plan(calls, QualityPick.Size("1080p")).name)
+        assertEquals(1, calls.measured)
+    }
+
+    @Test fun cancellingStopsTheCall() = runBlocking {
+        var stopped = false
+        val calls = Calls({ try { awaitCancellation() } finally { stopped = true } })
+        val job = launch { planStream("i1", Address.OUTSIDE, QualityPick.Auto, anyScreen, calls) }
+        while (calls.asked == 0) yield()
+        job.cancelAndJoin()
+        assertTrue(stopped)
+    }
+
+    /** The kit throws for an id it doesn't know the shape of. An exception must never reach the player. */
+    @Test fun aCallThatThrowsGivesTheOriginal() {
+        assertEquals("Original", plan(Calls({ throw IllegalArgumentException("not a film's id") })).name)
+        assertEquals("720p", plan(Calls({ ApiResult.Ok(film) }, { throw IllegalArgumentException() })).name)
+    }
+
+    @Test fun namesAreTheFrameThePictureFits() {
+        fun name(width: Int?, height: Int?) = sizeName(option("kit", 1, width, height))
+        assertEquals("1080p", name(1920, 800))
+        assertEquals("720p", name(1280, 536))
+        assertEquals("480p", name(720, 480))
+        assertEquals("576p", name(720, 576))
+        assertEquals("1080p", name(608, 1080))
+        assertEquals("720p", name(405, 720))
+        assertEquals("kit", name(null, null))
+    }
+
+    private fun chips(options: PlaybackOptions? = film, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE,
+        planned: PlannedStream? = null, device: DeviceVideo = anyScreen) = qualityChips(options, pick, device, via, planned)
+
+    private val by720 = PlannedStream(StreamPlan.Converted(p720.url, "720p"), film, ChoiceReason.FITS, 1)
+
+    @Test fun chipsInOrder() {
+        assertEquals(listOf("Auto", "Original", "1080p", "720p"), chips().map { it.label })
+        assertEquals(listOf("Auto", "Original"), chips(options = null).map { it.label })
+        assertEquals(listOf("720p"), chips(pick = QualityPick.Size("720p")).filter { it.selected }.map { it.label })
+    }
+
+    /** The owner, 2026-12-21: the size in use stands next to Auto in the list. */
+    @Test fun autoSaysWhatItChose() {
+        assertEquals("Auto · 720p", chips(planned = by720).first().label)
+        assertEquals("Auto · Original", chips(planned = by720.copy(plan = StreamPlan.Original)).first().label)
+        assertEquals("Auto", chips(planned = by720, via = Address.HOME).first().label)
+        assertEquals("not chosen now", "Auto", chips(planned = by720, pick = QualityPick.Original).first().label)
+    }
+
+    @Test fun aMissingSizeSelectsAuto() {
+        val chips = chips(film.copy(converted = listOf(p720)), QualityPick.Size("1080p"))
+        assertEquals(listOf<QualityPick>(QualityPick.Auto), chips.filter { it.selected }.map { it.pick })
+    }
+
+    @Test fun aCopyTheScreenCantShowIsLeftOut() {
+        val hlg = film.copy(converted = listOf(option("1080p", 8_000_000, 1920, 1080, "hevc", "hlg"), p720))
+        assertEquals(listOf("Auto", "Original", "720p"), chips(hlg, device = DeviceVideo(true, hdr10 = true, hlg = false)).map { it.label })
+    }
+
+    /** Two sizes that fit the same frame keep the server's names: never two alike. */
+    @Test fun neverTwoNamesAlike() {
+        val twins = film.copy(converted = listOf(option("1080p", 5, 1280, 720), option("720p", 4, 1270, 720)))
+        assertEquals(listOf("Auto", "Original", "1080p", "720p"), chips(twins).map { it.label })
+    }
+
+    /** The owner, 2026-12-21: "dont use 1080 text next to auto only show auto" on the button. */
+    @Test fun theButtonSaysAutoWithoutASize() {
+        assertEquals("Auto", qualityLabel(chips(planned = by720)))
+        assertEquals("720p", qualityLabel(chips(pick = QualityPick.Size("720p"))))
+        assertEquals("Original", qualityLabel(chips(pick = shownPick(QualityPick.Size("720p"), fellBack = true))))
+        assertEquals("Auto", qualityLabel(chips(pick = shownPick(QualityPick.Auto, fellBack = true))))
+    }
+
+    @Test fun notesSayWhy() {
+        fun note(why: String?) = qualityNote(PlaybackOptions(original, emptyList(), why), anyScreen)
+        assertEquals("Already small: full size only", note("small"))
+        assertEquals("Update the server for smaller copies", note("server"))
+        assertEquals("Plays at full size only", note("off"))
+        assertEquals("Plays at full size only", note(null))
+        assertNull(qualityNote(film, anyScreen))
+        assertNull(qualityNote(null, anyScreen))
+    }
+}

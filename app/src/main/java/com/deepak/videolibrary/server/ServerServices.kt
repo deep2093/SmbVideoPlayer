@@ -95,6 +95,11 @@ class ServerServices(
     val library = LibraryApi(session)
     val userData = UserDataApi(session)
     val streams = ItemStreams(session)
+
+    /** The kit keeps the link's speed for 10 minutes; on another network it is measured again (Phase 5B). */
+    private val playbackHere = PerNetwork<PlaybackCalls> { KitPlayback(com.skywing.client.skywing.PlaybackApi(session)) }
+    val playback: PlaybackCalls get() = playbackHere.current
+    fun onNetwork(handle: Long) = playbackHere.on(handle)
     val awayNotes = AwayNoteStore(app.getSharedPreferences(prefsName(libraryId), Context.MODE_PRIVATE))
     val pending = RoomPendingWrites(db)
     val librarySink = RoomLibrarySink(db, scope, kept, connectionKey)
