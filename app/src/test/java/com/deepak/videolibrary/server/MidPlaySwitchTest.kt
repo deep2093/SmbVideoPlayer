@@ -39,6 +39,72 @@ class MidPlaySwitchTest {
         assertEquals(AfterServerError.RetryServer, afterServerError(home, serverOnly = true))
     }
 
+    private val atHome = ConnectionState.Server(Address.HOME, serverTooOld = false)
+    private val outside = ConnectionState.Server(Address.OUTSIDE, serverTooOld = false)
+
+    /** Phase 5B (D-153): the phone left home, or came back: the film goes on from the server's other address. */
+    @Test
+    fun theServerAtAnotherAddressIsAskedAgain() {
+        for (converted in listOf(false, true)) for (serverOnly in listOf(false, true)) {
+            assertEquals(AfterServerError.AskAgain, afterServerError(outside, serverOnly = serverOnly, playedVia = Address.HOME, converted = converted))
+            assertEquals(AfterServerError.AskAgain, afterServerError(atHome, serverOnly = serverOnly, playedVia = Address.OUTSIDE, converted = converted, moves = 1))
+        }
+        assertEquals("a reply is no move", AfterServerError.SwitchToSmb, afterServerError(outside, httpStatus = 404, playedVia = Address.HOME))
+    }
+
+    /** Twice at most without a picture in between; then today's tries. */
+    @Test
+    fun movingBackAndForthEnds() {
+        assertEquals(AfterServerError.RetryServer, afterServerError(outside, playedVia = Address.HOME, moves = 2))
+        assertEquals(AfterServerError.RetryServer, afterServerError(outside, playedVia = Address.HOME, converted = true, moves = 2))
+    }
+
+    @Test
+    fun aRefusedCopyGoesBackToTheOriginal() {
+        for (status in listOf(503, 502, 404)) for (serverOnly in listOf(false, true)) {
+            assertEquals(AfterServerError.BackToOriginal, afterServerError(outside, httpStatus = status, serverOnly = serverOnly, playedVia = Address.OUTSIDE, converted = true))
+        }
+    }
+
+    @Test
+    fun aRemovedDeviceIsNotSentToTheOriginal() {
+        for (status in listOf(401, 403)) {
+            assertEquals(AfterServerError.SwitchToSmb, afterServerError(outside, httpStatus = status, playedVia = Address.OUTSIDE, converted = true))
+        }
+        assertEquals(AfterServerError.SwitchToSmb, afterServerError(outside, removed = true, httpStatus = 404, playedVia = Address.OUTSIDE, converted = true))
+        assertEquals(AfterServerError.Stop, afterServerError(outside, removed = true, serverOnly = true, playedVia = Address.HOME, converted = true))
+    }
+
+    @Test
+    fun aDropIsTriedOnceMoreThenTheOriginal() {
+        assertEquals(AfterServerError.RetryServer, afterServerError(outside, playedVia = Address.OUTSIDE, converted = true, retries = 0))
+        assertEquals(AfterServerError.BackToOriginal, afterServerError(outside, playedVia = Address.OUTSIDE, converted = true, retries = 1))
+        assertEquals("an original keeps today's tries", AfterServerError.RetryServer, afterServerError(outside, playedVia = Address.OUTSIDE, retries = 1))
+    }
+
+    @Test
+    fun aServerThatIsGoneIsTodaysCase() {
+        for (gone in listOf(ConnectionState.Offline, ConnectionState.Fallback)) {
+            assertEquals(AfterServerError.SwitchToSmb, afterServerError(gone, playedVia = Address.HOME, converted = true, retries = 1))
+            assertEquals(AfterServerError.Stop, afterServerError(gone, serverOnly = true, playedVia = Address.HOME, converted = true, retries = 1))
+        }
+    }
+
+    /** Who handles which error of the player: its codes, in the order they are asked. */
+    @Test
+    fun theOrderOfTheErrors() {
+        fun route(code: Int, smoothing: Boolean = false, fromServer: Boolean = true, converted: Boolean = true) = errorRoute(code, smoothing, fromServer, converted)
+        assertEquals(ErrorRoute.SMOOTHING, route(7001, smoothing = true))
+        assertEquals(ErrorRoute.SMOOTHING, route(7000, smoothing = true, fromServer = false, converted = false))
+        assertEquals("not smoothing", ErrorRoute.BACK_TO_ORIGINAL, route(7001))
+        assertEquals(ErrorRoute.SERVER, route(2004))
+        assertEquals(ErrorRoute.SERVER, route(1003, converted = false))
+        for (code in listOf(3001, 4003)) assertEquals(ErrorRoute.BACK_TO_ORIGINAL, route(code))
+        assertEquals("an original's decoder", ErrorRoute.SAY_SO, route(4003, converted = false))
+        for (code in listOf(4006, 5001)) assertEquals("not the stream's fault: $code", ErrorRoute.SAY_SO, route(code))
+        assertEquals("from the drive", ErrorRoute.SAY_SO, route(2004, fromServer = false, converted = false))
+    }
+
     @Test
     fun aReplyFromTheServerSwitches() {
         // An HTTP status is an answer, not "no answer": the film goes on over SMB (which says why, as today).

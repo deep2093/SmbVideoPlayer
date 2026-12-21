@@ -956,6 +956,8 @@ fun PlayerScreen(
                                 }
                                 rebuildOnRetry = true
                             }
+                            // They need the address and the stream, which the player says from the next step on.
+                            AfterServerError.AskAgain, AfterServerError.BackToOriginal -> Unit
                         }
                     }
                     return
