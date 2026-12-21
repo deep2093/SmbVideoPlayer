@@ -14,11 +14,11 @@ fun serverStatusLine(state: ConnectionState?, removed: Boolean): String = when {
     else -> "Checking…"
 }
 
-/** Under "Connected": where this device is, the server's last scan, and what a server older than the kit lacks (D-149). */
+/** Under "Connected": where this device is, the server's last scan, and that a server older than the kit lacks something (D-149). */
 fun connectedDetail(state: ConnectionState.Server, scanLine: String?): String = listOfNotNull(
     if (state.address == Address.HOME) "At home" else "Away from home",
     scanLine,
-    "Update the server for smaller copies".takeIf { state.serverTooOld },
+    "Update the server for this app's newest features".takeIf { state.serverTooOld },
 ).joinToString(" · ")
 
 /** What "Stop using SkyWing Server" asks first, and says once done. */
