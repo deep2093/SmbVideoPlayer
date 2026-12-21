@@ -2,10 +2,16 @@ package com.deepak.videolibrary
 
 import androidx.annotation.OptIn
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.AssetDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.server.SoundRow
 import com.deepak.videolibrary.ui.PlayerTracks
@@ -36,7 +42,8 @@ class PlayerSoundsTest {
     @Test fun aCopyListsTheFilmsSounds() {
         panel(sounds)
         rule.onNodeWithText("Another sound starts the copy again from here. For subtitles, pick Original under Quality.").assertIsDisplayed()
-        rule.onNodeWithText("English · AAC").assertIsDisplayed()
+        rule.onNodeWithText("English · AAC").assertIsDisplayed().assertIsSelected()
+        rule.onNodeWithText("French · AC-3").assertIsNotSelected()
         rule.onNodeWithText("French · AC-3").performClick()
         rule.runOnIdle { assertEquals(listOf(1), picked) }
     }
@@ -48,8 +55,18 @@ class PlayerSoundsTest {
         rule.onNodeWithText("French · AC-3").assertDoesNotExist()
     }
 
+    /** The clip has French, English and German; the player takes English. */
     @Test fun theFullFilmShowsItsOwnTracks() {
         panel(sounds, smallerCopy = false)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage("en").build()
+            player.setMediaSource(ProgressiveMediaSource.Factory({ AssetDataSource(InstrumentationRegistry.getInstrumentation().context) })
+                .createMediaSource(MediaItem.fromUri("asset:///sounds/Sample-three-sounds.mp4")))
+            player.prepare()
+        }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("English · AAC · mono").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("English · AAC · mono").assertIsSelected()
+        rule.onNodeWithText("French · AAC · mono").assertIsNotSelected()
         rule.onNodeWithText("French · AC-3").assertDoesNotExist()
         rule.onNodeWithText("Another sound starts the copy again from here. For subtitles, pick Original under Quality.").assertDoesNotExist()
     }
