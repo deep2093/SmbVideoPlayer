@@ -25,7 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 @OptIn(UnstableApi::class)
 class ConvertedStreamTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val playlist = """
+    private var playlist = """
         #EXTM3U
         #EXT-X-VERSION:3
         #EXT-X-TARGETDURATION:6
@@ -102,6 +102,18 @@ class ConvertedStreamTest {
         assertTrue("it waited as asked", System.currentTimeMillis() - began >= 2_000)
     }
 
+    /** A last piece without anything in it: the sound of the film outlasts the picture just past a 6-second mark. */
+    @Test fun anEmptyLastPieceEndsTheFilm() {
+        playlist = playlist.replace("#EXT-X-ENDLIST", "#EXTINF:0.040,\n2.ts\n#EXT-X-ENDLIST")
+        val player = open(9_000)
+        until("ready") { ready() }
+        onMain { player.play() }
+        until("the end") { error != null || onMain { player.playbackState } == Player.STATE_ENDED }
+        assertNull(error)
+        assertTrue("$asked", "2.ts" in asked)
+        assertTrue("it played to the end", onMain { player.currentPosition } >= 11_900)
+    }
+
     @Test fun busyIsAnErrorAtOnce() {
         refusals["0.ts"] = 99 to "15"
         open(0)
@@ -125,7 +137,7 @@ class ConvertedStreamTest {
                     throw HttpDataSource.InvalidResponseCodeException(503, null, null, mapOf("retry-after" to listOf(seconds)), dataSpec, ByteArray(0))
                 }
             }
-            data = if (name.endsWith(".m3u8")) playlist.toByteArray() else instrumentation.context.assets.open("converted/$name").use { it.readBytes() }
+            data = if (name.endsWith(".m3u8")) playlist.toByteArray() else if (name == "2.ts") ByteArray(0) else instrumentation.context.assets.open("converted/$name").use { it.readBytes() }
             at = dataSpec.position.toInt()
             return (data.size - at).toLong()
         }
