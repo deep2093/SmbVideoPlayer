@@ -19,7 +19,7 @@ android {
         // Every CI run and its update-test build gets a higher installable version.
         versionCode = providers.gradleProperty("previewVersionCode").orNull?.toInt()
             ?: (1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) * 2)
-        versionName = "0.15.0"
+        versionName = "0.16.0"
         resValue("string", "app_name", "SkyWing")
     }
 
@@ -190,10 +190,12 @@ dependencies {
 
     // SkyWing Server client kit (pairing, the change feeds, hides, the connection states, the stream client).
     // It brings OkHttp, kotlinx.serialization and kotlinx.coroutines.
-    implementation("com.skywing:skywing-client-skywing:0.6.0")
-    implementation("com.skywing:skywing-client-android:0.6.0")
+    implementation("com.skywing:skywing-client-skywing:0.7.2")
+    implementation("com.skywing:skywing-client-android:0.7.2")
     // Media3 plays a server film through the kit's OkHttp client (device key and token inside).
     implementation("androidx.media3:media3-datasource-okhttp:1.6.1")
+    // The server's smaller copies come as HLS (Phase 5B).
+    implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
 
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is only a stub in local unit tests; provider response parsing is tested against the real one.

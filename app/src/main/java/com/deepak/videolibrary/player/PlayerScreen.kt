@@ -1,9 +1,13 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.ui.res.stringResource
+import com.deepak.videolibrary.player.frameRateLine
+import com.deepak.videolibrary.player.pausesFor
+import com.deepak.videolibrary.player.startQueue
 import com.deepak.videolibrary.player.useSources
 import com.deepak.videolibrary.ui.SkyWingQueueDialog
 import com.deepak.videolibrary.player.PlaceReports
+import com.deepak.videolibrary.player.PlayerHandover
 import com.deepak.videolibrary.R
 
 import android.app.Activity
@@ -92,12 +96,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.MediaSource
+import com.deepak.videolibrary.player.ChosenSource
+import com.deepak.videolibrary.player.convertedSource
+import com.deepak.videolibrary.player.readDeviceVideo
+import com.deepak.videolibrary.server.AWAY_NOTE_TEXT
 import com.deepak.videolibrary.server.AfterServerError
+import com.deepak.videolibrary.server.ErrorRoute
 import com.deepak.videolibrary.server.PlaySource
+import com.deepak.videolibrary.server.PlannedStream
+import com.deepak.videolibrary.server.QualityPick
+import com.deepak.videolibrary.server.StreamPlan
 import com.deepak.videolibrary.server.afterServerError
+import com.deepak.videolibrary.server.atItsEnd
 import com.deepak.videolibrary.server.choosePlaySource
+import com.deepak.videolibrary.server.errorRoute
 import com.deepak.videolibrary.server.mayPauseAway
+import com.deepak.videolibrary.server.missedItsPick
+import com.deepak.videolibrary.server.planStream
+import com.deepak.videolibrary.server.qualityChips
+import com.deepak.videolibrary.server.qualityLabel
+import com.deepak.videolibrary.server.qualityNote
+import com.deepak.videolibrary.server.playsOriginalAtOnce
 import com.deepak.videolibrary.server.safeErrorText
+import com.deepak.videolibrary.server.waitingLine
+import com.skywing.client.connect.Address
+import com.skywing.client.connect.ApiResult
+import com.skywing.client.skywing.DeviceVideo
+import com.skywing.client.skywing.PlaybackOptions
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -159,7 +184,7 @@ fun PlayerScreen(
     var smoothRetry by remember { mutableStateOf("" to 0) }
     var playingPath by remember { mutableStateOf(video.relativePath) }
     // Experiment (5 Nov 2026): smooth HDR10, HLG and Dolby Vision videos too, keeping HDR on screen. Off by default.
-    var hdrSmoothPref by remember { mutableStateOf(prefs.getBoolean("experimental_hdr_smoothing", false)) }
+    val hdrSmoothPref = remember { prefs.getBoolean("experimental_hdr_smoothing", false) }
     NativeSvpTuning.hdrAllowed = hdrSmoothPref
     val smooth60 = smoothPref && (!hdrVideo || hdrSmoothPref) && !highFpsVideo && smoothFailedPath != playingPath
     val nativeAvailable = remember { NativeSvpStream.available }
@@ -167,7 +192,6 @@ fun PlayerScreen(
     // CPU smoothing (Adreno phones) runs at 1080p only after this device passed the 1080p speed check for this app
     // version, and drops back to 720p for the session (and later ones) if live playback cannot keep up.
     val versionCode = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(0L) }
-    var showGpuLab by remember { mutableStateOf(false) }
     // The CPU engine is only the automatic fallback for phones without a working GPU path; it always runs at 720p.
     // Run the engine on the GPU on Snapdragon (Adreno) phones too, with the driver fix found by the GPU lab.
     val gpuFailedKey = "native_gpu_failed_$versionCode"
@@ -178,27 +202,22 @@ fun PlayerScreen(
     // to the highest level its quality check passed (1080p until checked; 1440p only after passing). CPU smoothing on
     // Snapdragon stays at 720p unless the CPU 1080p check passed. During playback the watchdog lowers [sessionCap] when
     // the device falls behind and raises it again after a calm stretch.
-    var quality by remember { mutableStateOf(prefs.getInt("native_quality", 2).coerceIn(0, 3)) }
+    val quality = remember { prefs.getInt("native_quality", 2).coerceIn(0, 3) }
     var gpuCheck by remember { mutableStateOf(GpuQualityStore.read(context)) } // "<max level>|summary"
     LaunchedEffect(Unit) {
         // The first-run check (run from the main screen) may finish while this screen is closed; pick it up on open.
         gpuCheck = GpuQualityStore.read(context)
     }
-    var gpuChecking by remember { mutableStateOf(false) }
-    var gpuCheckStatus by remember { mutableStateOf("") }
     // HDR experiment: HDR videos may use 1440p without the quality check (the watchdog still steps down if the
     // phone can't keep up), to see what the phone really manages.
     val gpuAllowed = if (hdrVideo && hdrSmoothPref) 3 else (gpuCheck?.substringBefore('|')?.toIntOrNull() ?: 2).coerceIn(0, 3)
     var sessionCap by remember { mutableIntStateOf(3) }
     // Power mode: 0 = Battery (at most 900p, lowered sooner when the phone warms), 1 = Balanced (default; also at most 900p
     // while Android's battery saver is on), 2 = Quality (lowered only when the phone is getting seriously hot).
-    var powerMode by remember { mutableIntStateOf(prefs.getInt("native_power_mode", 1).coerceIn(0, 2)) }
+    val powerMode = remember { prefs.getInt("native_power_mode", 1).coerceIn(0, 2) }
     var batterySaver by remember { mutableStateOf(false) }
     var heatCap by remember { mutableIntStateOf(3) }
     val modeCap = if (powerMode == 0 || (powerMode == 1 && batterySaver)) 1 else 3
-    // Highest level the device passed in its GPU check; the top stop (1440p) is also offered when only 1080p passed,
-    // as 1080p smoothing enlarged and sharpened to the screen.
-    val maxStop = if (gpuAllowed >= 2) 3 else gpuAllowed
     val gpuLevel = minOf(quality, gpuAllowed, sessionCap, heatCap, modeCap).coerceAtLeast(0)
     val cpuLevel = minOf(quality, 0, sessionCap).coerceAtLeast(0)
     // The top stop: smoothed frames smaller than the screen are enlarged (up to 1440p) with a sharp filter.
@@ -220,7 +239,7 @@ fun PlayerScreen(
     val smoothTargetFps = 60
     var smoothStrength by remember { mutableStateOf(prefs.getInt("smooth_60fps_strength", 1).coerceIn(0, 2)) }
     // Frame-rate indicator: what the video really plays at, and what the screen shows.
-    var showFps by remember { mutableStateOf(prefs.getBoolean("show_fps_indicator", true)) }
+    val showFps = remember { prefs.getBoolean("show_fps_indicator", true) }
     var smoothViewRef by remember { mutableStateOf<SmoothVideoView?>(null) }
     var smoothStats by remember { mutableStateOf<com.deepak.videolibrary.player.FrameBlendRenderer.Stats?>(null) }
     var fileFps by remember { mutableStateOf(0f) }
@@ -306,6 +325,12 @@ fun PlayerScreen(
     var playSources by remember { mutableStateOf<List<PlaySource>>(emptyList()) }
     // A server stream failed and the server had gone: the rest of this play stays on SMB.
     var serverOff by remember { mutableStateOf(false) }
+    // Smaller copies (Phase 5B). Kept over a rebuilt player: the films whose copy failed, which stay at full size until
+    // another size is picked, and how often the film followed the server to its other address since the last picture.
+    val fellBack = remember { mutableStateMapOf<String, Boolean>() }
+    var moves by remember { mutableIntStateOf(0) }
+    var deviceVideo by remember { mutableStateOf<DeviceVideo?>(null) }
+    fun sayFullSize() = android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
     // Server-only and the server could not be used: Retry builds the player again, which asks the server again.
     var rebuildOnRetry by remember { mutableStateOf(false) }
     // A virtual folder is a real ExoPlayer playlist: video N advances to N+1 automatically.
@@ -318,7 +343,7 @@ fun PlayerScreen(
     // GPU effects pipeline, which costs speed (a 120 fps video stalled at ~100). Without smoothing the player must
     // never touch effects, so switching smoothing off rebuilds the player at the same spot instead.
     var playerGeneration by remember { mutableIntStateOf(0) }
-    var restartAt by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+    val handover = remember { PlayerHandover() }
     val effectsUsed = remember { booleanArrayOf(false) }
     val player = remember(queue, profile, playerGeneration) {
         AppDiagnostics.record(context, "player", "open")
@@ -350,13 +375,12 @@ fun PlayerScreen(
                 effectsUsed[0] = true
             }
             setVideoFrameMetadataListener { _, _, _, _ -> nativeFrames.incrementAndGet() }
-            // Audio attributes and how calls are handled are set by the effect further down (playDuringCalls).
+            // Audio attributes and how calls are handled are set by the effect further down (pausesFor).
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_NETWORK)
             val factory = smbSourceFactory(context, profile)
             val phoneFactory = phoneSourceFactory(context)
-            setMediaSources(queue.map { item -> localMediaSource(item, factory, phoneFactory) })
-            seekTo(initialIndex, 0)
+            startQueue(queue.map { item -> localMediaSource(item, factory, phoneFactory) }, initialIndex, handover.point)
             playWhenReady = false
         }
     }
@@ -374,10 +398,19 @@ fun PlayerScreen(
         runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder()
             .setAspectRatio(Rational((ratio.coerceIn(0.42f, 2.39f) * 1000).roundToInt(), 1000)).build()) }
     }) else null
-    /** Recreates the player at the same video and moment; it gets smoothing only if smoothing is on at that point. */
-    fun rebuildPlayer() {
-        // Not yet at its film's place (the server is asked for it): the new player starts as this one did.
-        reports.restartPoint()?.let { restartAt = it }
+    // What this player's films play as, once chosen, and the ones being chosen now (by path).
+    val planned = remember(player) { mutableStateMapOf<String, PlannedStream>() }
+    val opening = remember(player) { mutableStateMapOf<String, Boolean>() }
+    var waitedMs by remember(player) { mutableLongStateOf(0L) }
+    // Goes up when another film of the list has come up: its saved place is read then.
+    var transitionSerial by remember { mutableIntStateOf(0) }
+    /**
+     * Recreates the player at the same video and moment; it gets smoothing only if smoothing is on at that point. A
+     * paused film stays paused, unless [keepPause] is off.
+     */
+    fun rebuildPlayer(keepPause: Boolean = true) {
+        val at = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0)
+        if (handover.giveWay(reports.placed, at, player.playWhenReady, keepPause)) transitionSerial++
         playerGeneration++
     }
     LaunchedEffect(player, smooth60, nativeAvailable, nativeEffects) {
@@ -575,7 +608,6 @@ fun PlayerScreen(
             }
         }
     }
-    var transitionSerial by remember { mutableIntStateOf(0) }
     var currentIndex by remember { mutableIntStateOf(initialIndex) }
     val activeVideo = queue.getOrElse(currentIndex) { video }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -583,6 +615,7 @@ fun PlayerScreen(
     var showTracks by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showQuality by remember { mutableStateOf(false) }
     fun revealControls() {
         controlsVisible = true
         controlsInteraction++
@@ -628,8 +661,8 @@ fun PlayerScreen(
             }
         }
     }
-    LaunchedEffect(controlsVisible, controlsInteraction, currentIndex, showTracks, showSettings, controlsTimeout) {
-        if (controlsVisible && !showTracks && !showSettings) {
+    LaunchedEffect(controlsVisible, controlsInteraction, currentIndex, showTracks, showSettings, showQuality, controlsTimeout) {
+        if (controlsVisible && !showTracks && !showSettings && !showQuality) {
             delay(controlsTimeout)
             controlsVisible = false
         }
@@ -646,18 +679,15 @@ fun PlayerScreen(
     var aspectIndex by remember { mutableIntStateOf(0) }
     val aspect = aspectModes[aspectIndex]
     var zoom by remember { mutableFloatStateOf(1f) }
-    var holdSpeed by remember { mutableFloatStateOf(prefs.getFloat("hold_speed", 1.5f)) }
-    var pipEnabled by remember { mutableStateOf(prefs.getBoolean("pip_enabled", false)) }
+    // Chosen in Settings, Player.
+    val holdSpeed = remember { prefs.getFloat("hold_speed", 1.5f) }
+    val pipEnabled = remember { prefs.getBoolean("pip_enabled", false) }
     // Playback speed for this visit to the player (the speed button steps through SPEED_STEPS).
     var speed by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(player, speed) { player.setPlaybackSpeed(speed) }
     // Screen lock: touches do nothing until Unlock is tapped (or Back is pressed).
     var locked by remember { mutableStateOf(false) }
     var unlockHint by remember { mutableIntStateOf(0) }
-    // Keep playing during phone calls (on by default, 14 Nov 2026). Android normally makes a video pause for a call
-    // and refuses to start one during a call; with this on, only another app starting its own music or video pauses it.
-    var playDuringCalls by remember { mutableStateOf(prefs.getBoolean("play_during_calls", true)) }
-    var trackRefresh by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(player.playWhenReady) }
     var position by remember { mutableLongStateOf(0L) }
@@ -707,30 +737,63 @@ fun PlayerScreen(
             }
             if (chosen.any { it.second != null }) {
                 val serverFactory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(server.streams.client))
+                val pick = vm.qualityPick
+                /** Chosen when the player opens the film (D-152). Whatever goes wrong, it plays at full size. */
+                suspend fun chosenFor(item: VideoEntity, id: String, via: Address, original: MediaSource): MediaSource = try {
+                    withContext(Dispatchers.Main) { opening[item.relativePath] = true }
+                    val began = SystemClock.elapsedRealtime()
+                    val device = deviceVideo ?: withContext(Dispatchers.IO) { readDeviceVideo(context) }
+                    val stream = planStream(id, via, pick, device, server.playback)
+                    withContext(Dispatchers.Main) {
+                        deviceVideo = device
+                        planned[item.relativePath] = stream
+                        opening.remove(item.relativePath)
+                        if (missedItsPick(pick, stream)) {
+                            fellBack[item.relativePath] = true
+                            if (item.relativePath == playingPath) sayFullSize()
+                        }
+                    }
+                    val copy = stream.plan as? StreamPlan.Converted
+                    AppDiagnostics.record(
+                        context, "quality",
+                        "via=$via plan=${copy?.name ?: "original"} reason=${stream.reason} speedKbps=${stream.speedBps?.div(1_000)} " +
+                            "tookMs=${SystemClock.elapsedRealtime() - began}",
+                    )
+                    if (copy == null) original else convertedSource(server.streams.client, copy.url)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppDiagnostics.record(context, "quality", "failed ${e.javaClass.simpleName}")
+                    withContext(Dispatchers.Main) { opening.remove(item.relativePath) }
+                    original
+                }
                 val smb = smbSourceFactory(context, profile)
                 val phone = phoneSourceFactory(context)
                 player.useSources(
                     queue.mapIndexed { i, item ->
-                        chosen[i].second?.let { serverFactory.createMediaSource(MediaItem.fromUri(it.toString())) }
-                            ?: localMediaSource(item, smb, phone)
+                        val via = (chosen[i].first as? PlaySource.Server)?.via
+                        val url = chosen[i].second
+                        val id = item.serverId
+                        if (url == null || via == null || id == null) return@mapIndexed localMediaSource(item, smb, phone)
+                        val stream = MediaItem.fromUri(url.toString())
+                        val original = serverFactory.createMediaSource(stream)
+                        if (playsOriginalAtOnce(via, pick, item.relativePath in fellBack)) original
+                        else ChosenSource(stream) { chosenFor(item, id, via, original) }
                     },
                 )
             }
             playSources = chosen.map { it.first }
             // Server-only (D-132): no drive to fall back on. Say so and wait for Retry, which asks the server again.
-            if (playSources.getOrNull(restartAt?.first ?: initialIndex) is PlaySource.Unavailable) {
+            if (playSources.getOrNull(handover.point?.first ?: initialIndex) is PlaySource.Unavailable) {
                 message = com.deepak.videolibrary.server.SERVER_UNREACHABLE
                 rebuildOnRetry = true
                 return@LaunchedEffect
             }
         }
-        val restart = restartAt
-        if (restart != null) {
-            // Rebuilt without smoothing: carry on from the same video and moment.
-            restartAt = null
-            currentIndex = restart.first
+        if (handover.point != null) {
+            // Built again: it has stood at its film and moment from the start, and a jump made since holds.
+            currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
             playingPath = queue.getOrNull(currentIndex)?.relativePath ?: playingPath
-            player.seekTo(restart.first, restart.second)
         } else {
             val saved = vm.placeBeforePlay(video)
             val resume = if (saved != null && !(saved.durationMs > 0 && saved.positionMs >= saved.durationMs - 10_000)) saved.positionMs else 0L
@@ -738,12 +801,17 @@ fun PlayerScreen(
         }
         reports.placed = true
         player.prepare()
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))player.play()
+        if (!handover.paused && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) player.play()
+        handover.taken()
         var saves = 0
+        var waitingSince = 0L
         while (true) {
             position = player.currentPosition.coerceAtLeast(0)
             duration = player.duration.coerceAtLeast(0)
             isPlaying = player.playWhenReady
+            val now = SystemClock.elapsedRealtime()
+            waitingSince = if (player.playbackState != Player.STATE_BUFFERING) 0L else if (waitingSince == 0L) now else waitingSince
+            waitedMs = if (waitingSince == 0L) 0L else now - waitingSince
             currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
             playingPath = queue.getOrNull(currentIndex)?.relativePath ?: playingPath
             // The seek bar is refreshed twice a second; the resume position is saved every 5 seconds.
@@ -754,15 +822,58 @@ fun PlayerScreen(
             delay(500)
         }
     }
+    // Quality (D-151): shown while the film on screen plays from the server.
+    val viaOnScreen = (playSources.getOrNull(currentIndex) as? PlaySource.Server)?.via
+    // At home nothing is asked before a play, so the sizes are asked for when the list is first opened.
+    val askedSizes = remember { mutableStateMapOf<String, PlaybackOptions>() }
+    val sizesOnScreen = planned[playingPath]?.options ?: askedSizes[playingPath]
+    val chips = qualityChips(
+        sizesOnScreen.takeIf { deviceVideo != null }, vm.qualityPick,
+        deviceVideo ?: DeviceVideo(hevcMain10 = false, hdr10 = false, hlg = false), viaOnScreen ?: Address.HOME, planned[playingPath],
+        playingPath in fellBack,
+    )
+    LaunchedEffect(showQuality, playingPath, viaOnScreen) {
+        val via = viaOnScreen ?: return@LaunchedEffect
+        val id = queue.firstOrNull { it.relativePath == playingPath }?.serverId ?: return@LaunchedEffect
+        if (!showQuality || server == null) return@LaunchedEffect
+        try {
+            if (deviceVideo == null) deviceVideo = withContext(Dispatchers.IO) { readDeviceVideo(context) }
+            if (sizesOnScreen == null) (server.playback.choices(id, via) as? ApiResult.Ok)?.let { askedSizes[playingPath] = it.value }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppDiagnostics.record(context, "quality", "sizes ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** A pick changes the film on screen at its own moment and holds for the ones after it. A pause is kept. */
+    fun pickQuality(pick: QualityPick) {
+        showQuality = false
+        revealControls()
+        val via = viaOnScreen ?: return
+        val before = vm.qualityPick
+        val hadFallenBack = fellBack.remove(playingPath) != null
+        if (pick == before && !hadFallenBack) return
+        vm.qualityPick = pick
+        // At home Auto and Original are the same stream, for every film of the list: nothing to start again.
+        if (playsOriginalAtOnce(via, before, fellBack = false) && playsOriginalAtOnce(via, pick, fellBack = false)) return
+        retry = 0
+        message = null
+        rebuildPlayer()
+    }
     // The away note (D-084): once per video, when it streams through the outside address at a high average bit rate.
-    LaunchedEffect(currentIndex, playSources) {
+    // A film that is chosen when it opens waits for that; a smaller copy needs no note.
+    val planOnScreen = queue.getOrNull(currentIndex)?.let { planned[it.relativePath] }
+    LaunchedEffect(currentIndex, playSources, planOnScreen) {
         val via = (playSources.getOrNull(currentIndex) as? PlaySource.Server)?.via ?: return@LaunchedEffect
         val item = queue.getOrNull(currentIndex) ?: return@LaunchedEffect
         val id = item.serverId ?: return@LaunchedEffect
-        if (server != null && mayPauseAway(item.size, item.serverDurationMs, via) &&
+        val chosenLater = !playsOriginalAtOnce(via, vm.qualityPick, item.relativePath in fellBack)
+        if (planOnScreen?.plan is StreamPlan.Converted || (chosenLater && planOnScreen == null)) return@LaunchedEffect
+        if (server != null && mayPauseAway(item.size, item.serverDurationMs, via, planOnScreen?.reason) &&
             withContext(Dispatchers.IO) { server.awayNotes.shouldShow(id) }
         ) {
-            android.widget.Toast.makeText(context, "This video may pause away from home until the server can convert it", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(context, AWAY_NOTE_TEXT, android.widget.Toast.LENGTH_LONG).show()
         }
     }
     LaunchedEffect(transitionSerial) {
@@ -779,6 +890,7 @@ fun PlayerScreen(
                     if (resume > 0) player.seekTo(index, resume)
                 }
             }
+            handover.placeRead()
         }
     }
     LaunchedEffect(retryPending) {
@@ -892,19 +1004,28 @@ fun PlayerScreen(
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
-                val fromServer = playSources.getOrNull(player.currentMediaItemIndex) is PlaySource.Server
+                val via = (playSources.getOrNull(player.currentMediaItemIndex) as? PlaySource.Server)?.via
+                val fromServer = via != null
+                val path = queue.getOrNull(player.currentMediaItemIndex)?.relativePath ?: playingPath
+                val converted = planned[path]?.plan is StreamPlan.Converted
+                val route = errorRoute(error.errorCode, smoothing = nativeInUse, fromServer = fromServer && server != null, converted = converted)
+                /** This film's smaller copy is no good now: on at full size, from the same moment, until another size is picked. */
+                fun backToOriginal() {
+                    fellBack[path] = true
+                    retry = 0
+                    AppDiagnostics.record(context, "quality", "back to the original ${error.errorCodeName}")
+                    // Sound that outlasts the picture can leave a copy without its very last piece: nothing to say then.
+                    if (!atItsEnd(player.currentPosition, player.duration)) sayFullSize()
+                    rebuildPlayer()
+                }
                 // A server error's message can name the outside address, and GpuLab saves this text into a report
                 // the owner may share: for a server item only the error's class is kept (D-083).
                 val errorText = safeErrorText(error.errorCodeName, error, fromServer)
                 AppDiagnostics.record(context, "error", error.errorCodeName)
                 NativeSvpTuning.lastVideoInfo = "PLAYBACK ERROR $errorText | was: ${NativeSvpTuning.lastVideoInfo}"
                 NativeSvpTuning.logNormal("ERROR $errorText")
-                // Both effect-pipeline failure kinds: set-up (5001) and while running (5002).
-                if (nativeInUse && (
-                        error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
-                            error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
-                        )
-                ) {
+                // Both effect-pipeline failure kinds: set-up and while running.
+                if (route == ErrorRoute.SMOOTHING) {
                     // Most engine errors are passing: fast scrubbing tripping Media3's frame hand-over ("Textures are all
                     // in use"), a mid-video size change, a timeline jump. Restart the player at the same spot with
                     // smoothing still on, up to three times per video, before giving up on smoothing for that video.
@@ -927,10 +1048,9 @@ fun PlayerScreen(
                 // the film goes on over SMB, which plays it or says why as today (a 401 or 403 may mean this device
                 // was removed: the sync job finds out). No reply: the watch is told and checks at once, and then the
                 // film either carries on over SMB from the same moment with no message (the server has gone, D-083)
-                // or the server is retried as SMB is today.
-                if (fromServer && server != null &&
-                    (error.errorCode in 2000..2999 || error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT)
-                ) {
+                // or the server is retried as SMB is today. A smaller copy that is refused goes on at full size, and a
+                // server that has moved to its other address is followed there (D-153).
+                if (route == ErrorRoute.SERVER && server != null) {
                     val httpStatus = generateSequence(error as Throwable?) { it.cause }
                         .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
                         .firstOrNull()?.responseCode
@@ -948,10 +1068,10 @@ fun PlayerScreen(
                         } catch (e: Exception) {
                             null
                         }
-                        when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly)) {
+                        when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly, via, converted, retry, moves)) {
                             AfterServerError.SwitchToSmb -> {
                                 serverOff = true
-                                rebuildPlayer()
+                                rebuildPlayer(keepPause = false)
                             }
                             AfterServerError.RetryServer -> retryPending = true
                             AfterServerError.Stop -> {
@@ -962,8 +1082,20 @@ fun PlayerScreen(
                                 }
                                 rebuildOnRetry = true
                             }
+                            AfterServerError.AskAgain -> {
+                                moves++
+                                retry = 0
+                                // The choice is made anew there, a copy that failed at the old address included.
+                                fellBack.remove(path)
+                                rebuildPlayer()
+                            }
+                            AfterServerError.BackToOriginal -> backToOriginal()
                         }
                     }
+                    return
+                }
+                if (route == ErrorRoute.BACK_TO_ORIGINAL) {
+                    backToOriginal()
                     return
                 }
                 // Say what went wrong in plain words; the technical name stays at the end for reports.
@@ -1003,6 +1135,7 @@ fun PlayerScreen(
                 }
                 if (playbackState == Player.STATE_READY) {
                     retry = 0
+                    moves = 0
                     message = null
                     AppDiagnostics.record(context, "player", "ready")
                 }
@@ -1019,7 +1152,10 @@ fun PlayerScreen(
                     .buildUpon()
                     .clearOverrides()
                     .build()
-                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) transitionSerial++
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                    handover.filmChanged()
+                    transitionSerial++
+                }
                 zoom = 1f
                 revealControls()
             }
@@ -1038,37 +1174,30 @@ fun PlayerScreen(
             player.release()
         }
     }
-    DisposableEffect(player, playDuringCalls) {
+    DisposableEffect(player) {
         val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
-        if (!playDuringCalls) {
-            // The standard behaviour: Media3 pauses for calls and other sounds, and resumes after short ones.
-            player.setAudioAttributes(attributes, true)
-            onDispose { }
-        } else {
-            player.setAudioAttributes(attributes, false)
-            // Ask for the sound ourselves, so music from another app still stops when a video starts; then only a
-            // lasting loss (another app playing) pauses the video. A call is a passing loss and is ignored.
-            val request = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
-                        .build(),
-                )
-                .setOnAudioFocusChangeListener { change -> if (change == AudioManager.AUDIOFOCUS_LOSS) player.pause() }
-                .build()
-            val focusListener = object : Player.Listener {
-                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                    // The answer is not checked: during a call the request is refused, and the video plays anyway.
-                    if (playWhenReady) runCatching { audio.requestAudioFocus(request) }
-                }
+        // Asked for here, not by Media3, which refuses to play during a call and starts by itself after it (pausesFor).
+        player.setAudioAttributes(attributes, false)
+        val request = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener { change -> if (pausesFor(change)) player.pause() }
+            .build()
+        val focusListener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // The answer is not checked: during a call the request is refused, and the video plays anyway.
+                if (playWhenReady) runCatching { audio.requestAudioFocus(request) }
             }
-            player.addListener(focusListener)
-            if (player.playWhenReady) runCatching { audio.requestAudioFocus(request) }
-            onDispose {
-                player.removeListener(focusListener)
-                runCatching { audio.abandonAudioFocusRequest(request) }
-            }
+        }
+        player.addListener(focusListener)
+        if (player.playWhenReady) runCatching { audio.requestAudioFocus(request) }
+        onDispose {
+            player.removeListener(focusListener)
+            runCatching { audio.abandonAudioFocusRequest(request) }
         }
     }
     // Bluetooth and wired headset buttons (play, pause, next, previous) control this player while it is open.
@@ -1123,6 +1252,8 @@ fun PlayerScreen(
             showTracks = false
         } else if (showSettings) {
             showSettings = false
+        } else if (showQuality) {
+            showQuality = false
         } else {
             onClose()
         }
@@ -1298,10 +1429,11 @@ fun PlayerScreen(
                     }
                     if (mode == 1 && seekingGesture) seekPlayer(seekingTarget)
                     seekingGesture = false
-                    if (!moved && !holding && (showSettings || showTracks)) {
+                    if (!moved && !holding && (showSettings || showTracks || showQuality)) {
                         // A tap on the video only closes an open menu.
                         showSettings = false
                         showTracks = false
+                        showQuality = false
                     } else if (!moved && !holding) {
                         val now = System.currentTimeMillis()
                         val chaining = tapJumpTarget != null && now - lastTapTime < 600L && lastTapSide == side
@@ -1339,6 +1471,14 @@ fun PlayerScreen(
             Text(
                 "Release to seek: ${formatPlaybackTime(seekingTarget)}",
                 color = Color.White,
+                modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).playerReadout(Color(0xCC101010), 12.dp).padding(12.dp),
+            )
+        }
+        val waiting = if (locked || message != null || seekingGesture || gestureMessage.isNotBlank()) null
+            else waitingLine(playingPath in opening, planned[playingPath], waitedMs)
+        if (waiting != null) {
+            Text(
+                waiting, color = Color.White,
                 modifier = Modifier.align(Alignment.Center).offset(y = (-96).dp).playerReadout(Color(0xCC101010), 12.dp).padding(12.dp),
             )
         }
@@ -1386,15 +1526,23 @@ fun PlayerScreen(
                     if (player.hasNextMediaItem()) player.seekToNextMediaItem() else onQueueEnded()
                     revealControls()
                 },
-                onTracks = { showTracks = !showTracks; showSettings = false; revealControls() },
-                onOptions = { showSettings = !showSettings; showTracks = false; revealControls() },
+                onOptions = { showSettings = !showSettings; showTracks = false; showQuality = false; revealControls() },
+                quality = if (viaOnScreen == null) null else { wide ->
+                    QualityButton(qualityLabel(chips), arrow = wide) { showQuality = !showQuality; showSettings = false; showTracks = false; revealControls() }
+                },
                 smoothOn = smooth60,
                 onSmooth = {
                     smoothPref = !smoothPref
                     prefs.edit().putBoolean("experimental_smooth_60fps", smoothPref).apply()
                     revealControls()
                 },
-                onAspect = { aspectIndex = (aspectIndex + 1) % aspectModes.size; zoom = 1f; revealControls() },
+                onAspect = {
+                    aspectIndex = (aspectIndex + 1) % aspectModes.size
+                    zoom = 1f
+                    // The button is a crop sign, so the picture says which mode it is.
+                    gestureMessage = aspectLabels[aspectIndex]
+                    revealControls()
+                },
                 onQueue = { showQueue = true; revealControls() },
                 speedLabel = speedText(speed),
                 onSpeed = {
@@ -1406,6 +1554,7 @@ fun PlayerScreen(
                     locked = true
                     showSettings = false
                     showTracks = false
+                    showQuality = false
                     unlockHint++
                 },
                 onInteraction = ::revealControls,
@@ -1414,299 +1563,61 @@ fun PlayerScreen(
         if (locked) {
             PlayerLockOverlay(hint = unlockHint, onTap = { unlockHint++ }, onUnlock = { locked = false; revealControls() })
         }
-        if (showFps && !locked) {
-            val stats = smoothStats
-            val hz = if (displayHz > 0f) " · display ${"%.0f".format(displayHz)} Hz" else ""
-            val line1 = if (nativeInUse) {
-                "Smooth 60 ON · video ${"%.1f".format(fileFps)} fps → screen ${"%.1f".format(nativeShownFps)} fps$hz"
-            } else if (smooth60 && stats != null) {
-                "Smooth $smoothTargetFps ON · video ${"%.1f".format(stats.sourceFps)} fps → screen ${"%.1f".format(stats.outputFps)} fps$hz"
-            } else if (smooth60) {
-                "Smooth $smoothTargetFps ON · measuring…$hz"
-            } else {
-                "Normal playback · ${"%.1f".format(decodedFps)} fps shown (file says ${"%.1f".format(fileFps)})$hz"
-            }
-            val line2 = if (nativeInUse) {
-                "Processing " + (NativeSvpTuning.lastStream ?: "starting…")
-            } else if (smooth60 && !nativeAvailable && stats != null) {
-                when {
-                    !stats.interpolating -> "Source is close to the selected target: shown as it is"
-                    stats.warping -> "Adding in-between frames with motion estimate · real frames ${stats.fallbackPercent}%"
-                    else -> "Adding in-between frames by blending only"
-                }
-            } else null
-            Column(
-                Modifier.align(Alignment.TopStart).padding(top = 56.dp, start = 12.dp)
-                    .playerReadout(Color(0x99000000), 8.dp).padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-                Text(line1, color = Color.White, style = MaterialTheme.typography.labelSmall)
-                if (line2 != null) Text(line2, color = Color(0xFFB0BEC5), style = MaterialTheme.typography.labelSmall)
-            }
+        val fpsLine = when {
+            !showFps || locked -> null
+            nativeInUse -> frameRateLine(true, fileFps, nativeShownFps)
+            smooth60 -> smoothStats?.let { frameRateLine(true, it.sourceFps, it.outputFps) }
+            else -> frameRateLine(false, fileFps, decodedFps)
         }
-        if (showGpuLab) GpuLabDialog(onDismiss = { showGpuLab = false })
+        if (fpsLine != null) BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            // Under the top buttons; on a narrow screen under the title's own line too, while they show.
+            val top = if (maxWidth < 560.dp && controlsVisible) 100.dp else 56.dp
+            Text(
+                fpsLine, color = Color.White, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(top = top, start = 12.dp).playerReadout(Color(0x99000000), 8.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
         if (showQueue) {
             SkyWingQueueDialog(queue.map { it.name }, currentIndex, vm.playbackHasMore,
                 onDismiss = { showQueue = false; revealControls() },
                 onSelect = { player.seekTo(it, 0L); showQueue = false; revealControls() })
         }
+        if (showQuality && controlsVisible && viaOnScreen != null) {
+            QualityList(chips, deviceVideo?.let { qualityNote(sizesOnScreen, it) }) { pickQuality(it) }
+        }
         if (showTracks && controlsVisible) {
-            val trackGroups = player.currentTracks.groups
-            Column(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 56.dp, end = 12.dp)
-                    .widthIn(max = 320.dp)
-                    .heightIn(max = 340.dp)
-                    // Cinema Glass: a dark glass panel; every other theme keeps this solid colour.
-                    .playerGlassPanel(RoundedCornerShape(16.dp), solid = Color(0xF21A1A1E))
-                    .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(stringResource(R.string.ui_audio_subtitles_e06b742), color = Color.White, style = MaterialTheme.typography.titleMedium)
-                listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT).forEach { trackType ->
-                    Text(
-                        if (trackType == C.TRACK_TYPE_AUDIO) "Audio tracks" else "Subtitles",
-                        color = Color.LightGray,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    if (trackType == C.TRACK_TYPE_TEXT) {
-                        TextButton(onClick = {
-                            studioTouch?.tap()
-                            player.trackSelectionParameters = player.trackSelectionParameters
-                                .buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                .build()
-                            trackRefresh++
-                            revealControls()
-                        }) { Text(stringResource(R.string.ui_off_e3de5ab), color = Color.White) }
-                    }
-                    val groups = trackGroups.filter { it.type == trackType }
-                    if (groups.isEmpty()) Text(stringResource(R.string.ui_no_available_tracks_d613c90), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-                    groups.forEach { group ->
-                        for (index in 0 until group.length) {
-                            val supported = group.isTrackSupported(index)
-                            val format = group.getTrackFormat(index)
-                            val label = trackLabel(format, index)
-                            TextButton(enabled = supported, onClick = {
-                                studioTouch?.tap()
-                                player.trackSelectionParameters = player.trackSelectionParameters
-                                    .buildUpon()
-                                    .setTrackTypeDisabled(trackType, false)
-                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
-                                    .build()
-                                trackRefresh++
-                                revealControls()
-                            }) {
-                                Text(
-                                    if (supported) label else "$label · unsupported (${format.sampleMimeType ?: "codec"})",
-                                    color = if (!supported) {
-                                        Color.Gray
-                                    } else if (group.isTrackSelected(index)) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        Color.White
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-                TextButton(onClick = { studioTouch?.tap(); showTracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) }
-            }
+            PlayerTracks(
+                player, smallerCopy = planned[playingPath]?.plan is StreamPlan.Converted,
+                onPicked = { revealControls() }, onClose = { showTracks = false },
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 12.dp),
+            )
         }
         if (showSettings && controlsVisible) {
-            var showAdvanced by remember { mutableStateOf(false) }
-            // Opening Advanced scrolls the panel so its row is at the top and what it holds shows below (owner,
-            // 2026-12-14: it opened below the panel's edge, so nothing seemed to happen).
-            val panelScroll = androidx.compose.foundation.rememberScrollState()
-            var advancedTop by remember { mutableIntStateOf(0) }
-            LaunchedEffect(showAdvanced) {
-                if (showAdvanced) {
-                    androidx.compose.runtime.withFrameNanos { }
-                    panelScroll.animateScrollTo(advancedTop)
-                }
-            }
             // Opens just under the top-right three-dot button.
-            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            Column(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 8.dp, top = 56.dp)
-                    .widthIn(max = 280.dp)
-                    .fillMaxWidth(0.9f)
-                    .heightIn(max = (maxHeight - 64.dp).coerceIn(160.dp, 380.dp))
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                PlayerMenu(
+                    onTracks = { showSettings = false; showTracks = true; revealControls() },
+                    onPip = enterPip?.let { start -> { showSettings = false; start() } },
+                    onResetZoom = { showSettings = false; zoom = 1f; aspectIndex = 0; revealControls() },
                     // Cinema Glass: a dark glass panel; every other theme keeps this solid colour.
-                    .playerGlassPanel(RoundedCornerShape(12.dp), solid = Color(0xEE202020))
-                    .verticalScroll(panelScroll)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                // Compact (design phase, owner 2026-12-14): short names, no explanations, the rarely used parts under Advanced.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Playback", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { studioTouch?.tap(); showSettings = false }) { Icon(Icons.Filled.Close, stringResource(R.string.ui_close_bbfa773), tint = Color.White) }
-                }
-                Text("Hold to speed up", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1.5f, 1.75f, 2f).forEach { speed ->
-                        SkyChip("$speed×", selected = holdSpeed == speed, onDark = true) {
-                            holdSpeed = speed
-                            prefs.edit().putFloat("hold_speed", speed).apply()
-                            revealControls()
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.ui_picture_in_picture_7a61e37), color = Color.White, modifier = Modifier.weight(1f))
-                    enterPip?.let { start -> TextButton(onClick = { studioTouch?.tap(); showSettings = false; start() }) { Text("Start", color = Color.White) } }
-                    SkySwitch(checked = pipEnabled, onDark = true, onCheckedChange = {
-                        pipEnabled = it
-                        prefs.edit().putBoolean("pip_enabled", it).apply()
-                        revealControls()
-                    })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Keep playing in calls", color = Color.White, modifier = Modifier.weight(1f))
-                    SkySwitch(checked = playDuringCalls, onDark = true, onCheckedChange = {
-                        playDuringCalls = it
-                        prefs.edit().putBoolean("play_during_calls", it).apply()
-                        revealControls()
-                    })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Smooth HDR (test)", color = Color.White, modifier = Modifier.weight(1f))
-                    SkySwitch(checked = hdrSmoothPref, onDark = true, onCheckedChange = {
-                        hdrSmoothPref = it
-                        prefs.edit().putBoolean("experimental_hdr_smoothing", it).apply()
-                        // A video that failed in the other mode gets another go.
-                        smoothFailedPath = null
-                        revealControls()
-                    })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Show frame rate", color = Color.White, modifier = Modifier.weight(1f))
-                    SkySwitch(checked = showFps, onDark = true, onCheckedChange = { value ->
-                        showFps = value
-                        prefs.edit().putBoolean("show_fps_indicator", value).apply()
-                        revealControls()
-                    })
-                }
-                Row(Modifier.onGloballyPositioned { advancedTop = it.positionInParent().y.toInt() }) {
-                    TextButton(onClick = {
-                        studioTouch?.tap()
-                        zoom = 1f
-                        aspectIndex = 0
-                        revealControls()
-                    }) { Text(stringResource(R.string.ui_reset_zoom_e573797), color = Color.White) }
-                    TextButton(onClick = { studioTouch?.tap(); showAdvanced = !showAdvanced; revealControls() }) {
-                        Text(if (showAdvanced) "Advanced ▾" else "Advanced ▸", color = Color.White)
-                    }
-                }
-                if (showAdvanced) {
-                    if (smooth60 && nativeAvailable) {
-                        Text("Smoothing quality: ${NativeSvpTuning.LEVEL_NAMES[quality.coerceAtMost(maxStop)]}${if (quality == 3 && gpuAllowed < 3) " (sharp)" else ""}", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                        var sliderPos by remember(quality, maxStop) { mutableFloatStateOf(quality.coerceAtMost(maxStop).toFloat()) }
-                        Slider(
-                            value = sliderPos,
-                            onValueChange = { sliderPos = it.coerceAtMost(maxStop.toFloat()) },
-                            onValueChangeFinished = {
-                                val level = sliderPos.toInt().coerceIn(0, maxStop)
-                                sliderPos = level.toFloat()
-                                quality = level
-                                sessionCap = 3
-                                prefs.edit().putInt("native_quality", level).apply()
-                                revealControls()
-                            },
-                            valueRange = 0f..3f,
-                            steps = 2,
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            NativeSvpTuning.LEVEL_NAMES.forEachIndexed { index, name ->
-                                Text(name, color = if (index <= maxStop) Color.White else Color.Gray, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
-                            listOf("Battery", "Balanced", "Quality").forEachIndexed { index, label ->
-                                SkyChip(label, selected = powerMode == index, onDark = true) {
-                                    powerMode = index
-                                    prefs.edit().putInt("native_power_mode", index).apply()
-                                    revealControls()
-                                }
-                            }
-                        }
-                        val qualityNote = buildString {
-                            append("Now: ${NativeSvpTuning.LEVEL_NAMES[gpuLevel]}")
-                            if (sharp) append(" smoothed, sharpened to the screen")
-                            if (heatCap < 3) append(" · lowered by heat")
-                            else if (modeCap < 3 && quality > modeCap) append(" · limited by the power mode")
-                            else if (sessionCap < minOf(quality, gpuAllowed)) append(" (lowered for this session)")
-                            if (gpuAllowed < 2) append(" · higher levels are too heavy for this device")
-                        }
-                        Text(qualityNote, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (nativeAvailable) TextButton(enabled = !gpuChecking, onClick = {
-                        studioTouch?.tap()
-                        player.pause()
-                        gpuChecking = true
-                        gpuCheckStatus = "Starting the GPU quality check (about 1 minute, video paused)…"
-                        revealControls()
-                        gestureScope.launch {
-                            val text = com.deepak.videolibrary.player.GpuLabRunner.runLevels(context) { gpuCheckStatus = "GPU check: $it" }
-                            GpuQualityStore.save(context, text)
-                            GpuQualityStore.clearFailure(context)
-                            adrenoGpu = true
-                            AppDiagnostics.record(context, "native-quality", "GPU check max=${text.substringBefore('|')}")
-                            gpuCheck = text
-                            sessionCap = 3
-                            gpuChecking = false
-                        }
-                    }) { Text("Re-run GPU quality check", color = Color.White) }
-                    if (gpuChecking) Text(gpuCheckStatus, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                    if (nativeAvailable) TextButton(enabled = !gpuChecking, onClick = {
-                        studioTouch?.tap()
-                        player.pause()
-                        showGpuLab = true
-                    }) { Text("GPU lab (diagnostics)", color = Color.White) }
-                    TextButton(onClick = {
-                        studioTouch?.tap()
-                        gestureScope.launch {
-                            val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GpuPlaybackReport.save(context) }
-                            if (uri == null) {
-                                android.widget.Toast.makeText(context, "Could not save the GPU report", android.widget.Toast.LENGTH_LONG).show()
-                            } else {
-                                val share = android.content.Intent(android.content.Intent.ACTION_SEND)
-                                    .setType("text/plain")
-                                    .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                context.startActivity(android.content.Intent.createChooser(share, "Share GPU report"))
-                            }
-                        }
-                    }) { Text("Share GPU playback report", color = Color.White) }
-                }
-            }
+                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = 56.dp)
+                        .playerGlassPanel(RoundedCornerShape(12.dp), solid = Color(0xEE202020)).padding(6.dp),
+                )
             }
         }
         message?.let { warning ->
-            Row(
-                Modifier.align(Alignment.BottomCenter).playerReadout(Color(0xDD202020), 0.dp).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(warning, color = Color.White, modifier = Modifier.weight(1f))
-                TextButton(onClick = {
-                    studioTouch?.tap()
-                    retry = 0
-                    if (rebuildOnRetry) {
-                        // Server-only (D-132): a new player asks the server again, from the same film and moment.
-                        rebuildOnRetry = false
-                        message = null
-                        rebuildPlayer()
-                    } else {
-                        retryPending = true
-                    }
-                }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }
+            PlayerWarning(warning, Modifier.align(Alignment.BottomCenter)) {
+                retry = 0
+                if (rebuildOnRetry) {
+                    // Its smaller copy may work again too: chosen anew, not at full size for good.
+                    fellBack.remove(playingPath)
+                    // Server-only (D-132): a new player asks the server again, from the same film and moment.
+                    rebuildOnRetry = false
+                    message = null
+                    rebuildPlayer(keepPause = false)
+                } else {
+                    retryPending = true
+                }
             }
         }
     }
@@ -1758,21 +1669,4 @@ private fun formatPlaybackTime(milliseconds: Long): String {
     } else {
         "%d:%02d".format(minutes, seconds % 60)
     }
-}
-
-/** "English · AC-3 · 5.1" style name for an audio or subtitle track, so tracks can be told apart. */
-private fun trackLabel(format: androidx.media3.common.Format, index: Int): String {
-    val language = format.language?.takeIf { it != "und" }?.let { java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it } }
-    val codec = when (format.sampleMimeType) {
-        "audio/ac3" -> "AC-3"; "audio/eac3" -> "E-AC-3"; "audio/eac3-joc" -> "Dolby Atmos"
-        "audio/true-hd" -> "TrueHD"; "audio/vnd.dts" -> "DTS"; "audio/vnd.dts.hd" -> "DTS-HD"
-        "audio/mp4a-latm" -> "AAC"; "audio/mpeg" -> "MP3"; "audio/opus" -> "Opus"; "audio/flac" -> "FLAC"
-        else -> null
-    }
-    val channels = when (format.channelCount) {
-        androidx.media3.common.Format.NO_VALUE, 0 -> null
-        1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${format.channelCount} ch"
-    }
-    val parts = listOfNotNull(format.label?.takeIf { it != language }, language, codec, channels.takeIf { codec != null || language != null })
-    return parts.joinToString(" · ").ifBlank { "Track ${index + 1}" }
 }

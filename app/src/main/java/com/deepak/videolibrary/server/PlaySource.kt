@@ -32,7 +32,7 @@ fun choosePlaySource(
     serverOnly: Boolean = false,
 ): PlaySource = when {
     relativePath.startsWith(PHONE_URI_PREFIX) -> PlaySource.Phone
-    !removed && serverId != null && state is ConnectionState.Server && !state.serverTooOld -> PlaySource.Server(state.address)
+    !removed && serverId != null && state is ConnectionState.Server -> PlaySource.Server(state.address)
     serverOnly -> PlaySource.Unavailable
     else -> PlaySource.Smb
 }

@@ -47,13 +47,6 @@ class PlaceReports(
     }
 
     /**
-     * The film and the moment a new player carries on from; null while this one still waits for its film's place, as it
-     * stands at 0 then.
-     */
-    fun restartPoint(): Pair<Int, Long>? =
-        if (placed) player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0) else null
-
-    /**
      * The player went from [old] to [new]; [oldDuration] is the length of the film it left. A player that has not started
      * says nothing: a new one, built in the middle of a list, jumps from the first film at 0 to the one that was playing.
      */
@@ -66,3 +59,13 @@ class PlaceReports(
 /** The player plays [sources] in place of the ones it had, at the same film and moment: it may have moved on already. */
 @OptIn(UnstableApi::class)
 fun ExoPlayer.useSources(sources: List<MediaSource>) = setMediaSources(sources, currentMediaItemIndex, currentPosition)
+
+/**
+ * A new player's queue: at the film and moment the last player left ([restart]), else at the [first] film's beginning. Set
+ * at once, as a jump to another film later counts as a change of film, and the screen then loads that film's saved place.
+ */
+@OptIn(UnstableApi::class)
+fun ExoPlayer.startQueue(sources: List<MediaSource>, first: Int, restart: Pair<Int, Long>?) {
+    val (film, moment) = restart?.takeIf { it.first in sources.indices } ?: (first to 0L)
+    setMediaSources(sources, film, moment)
+}

@@ -867,7 +867,11 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     private var queueLoading = false
     private var queueJob: Job? = null
     private var queueSerial = 0
+
+    /** What was picked under Quality: for every film until the player is closed, then Auto again (D-151). Never saved. */
+    var qualityPick: com.deepak.videolibrary.server.QualityPick by mutableStateOf(com.deepak.videolibrary.server.QualityPick.Auto)
     fun resetPlaybackQueue() {
+        qualityPick = com.deepak.videolibrary.server.QualityPick.Auto
         queueSerial++
         queueJob?.cancel(); queueJob=null; queueLoading=false
         playbackQueue.reset(); playbackHasMore=false

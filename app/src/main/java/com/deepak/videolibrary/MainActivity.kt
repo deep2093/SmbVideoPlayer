@@ -58,7 +58,10 @@ class MainActivity : ComponentActivity() {
             server?.hub?.onForeground()
             if (serverNetworkWatch == null) {
                 val watch = object : android.net.ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: android.net.Network) = changed()
+                    override fun onAvailable(network: android.net.Network) {
+                        ServiceLocator.peek()?.server?.onNetwork(network.networkHandle)
+                        changed()
+                    }
                     override fun onLost(network: android.net.Network) = changed()
                     private fun changed() {
                         ServiceLocator.peek()?.server?.hub?.onNetworkChanged()

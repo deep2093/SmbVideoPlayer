@@ -95,11 +95,8 @@ internal fun VlcPlayerScreen(
     var attempt by remember { mutableIntStateOf(0) }
     var videoOutput by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE) }
-    var pip by remember { mutableStateOf(prefs.getBoolean("pip_enabled", false)) }
+    val pip = remember { prefs.getBoolean("pip_enabled", false) }
     val audio = remember { context.getSystemService(AudioManager::class.java) }
-    var resumeFocus by remember { mutableStateOf(false) }
-    // The same "Play during calls" choice as the main player: a call or a short sound does not pause the video.
-    val playDuringCalls = remember { prefs.getBoolean("play_during_calls", true) }
     var locked by remember { mutableStateOf(false) }
     var unlockHint by remember { mutableIntStateOf(0) }
     fun debugStatus(message: String) {
@@ -133,16 +130,8 @@ internal fun VlcPlayerScreen(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             ).setOnAudioFocusChangeListener { change ->
-                if (change == AudioManager.AUDIOFOCUS_GAIN) {
-                    if (resumeFocus) {
-                        resumeFocus = false
-                        wantsPlay = true
-                        player.play()
-                    }
-                } else {
-                    val passing = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
-                    if (playDuringCalls && passing) return@setOnAudioFocusChangeListener
-                    resumeFocus = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && player.isPlaying
+                // The same rule as in the main player.
+                if (com.deepak.videolibrary.player.pausesFor(change)) {
                     player.pause()
                     wantsPlay = false
                     latestSave()
@@ -150,20 +139,12 @@ internal fun VlcPlayerScreen(
             }.build()
     }
     fun play() {
-        resumeFocus = false
-        // During a call the request is refused; with "Play during calls" on, the video plays anyway.
-        if (audio.requestAudioFocus(focus) ==
-            AudioManager.AUDIOFOCUS_REQUEST_GRANTED || playDuringCalls
-        ) {
-            wantsPlay = true
-            player.play()
-        } else {
-            error =
-                "Another app currently has audio focus. Tap Play to try again."
-        }
+        // The answer is not checked: during a call the request is refused, and the video plays anyway.
+        audio.requestAudioFocus(focus)
+        wantsPlay = true
+        player.play()
     }
     fun pause() {
-        resumeFocus = false
         wantsPlay = false
         player.pause()
         save()
@@ -424,7 +405,6 @@ internal fun VlcPlayerScreen(
                 activity?.isInPictureInPictureMode != true
             ) {
                 wantsPlay = false
-                resumeFocus = false
                 player.pause()
                 latestSave()
             }
@@ -436,7 +416,6 @@ internal fun VlcPlayerScreen(
                     AudioManager.ACTION_AUDIO_BECOMING_NOISY
                 ) {
                     wantsPlay = false
-                    resumeFocus = false
                     player.pause()
                     latestSave()
                 }
@@ -589,7 +568,6 @@ internal fun VlcPlayerScreen(
                 onSeek = { player.setTime(it); position = it; keepPlace(atOnce = false) },
                 onPrevious = { save(); index-- },
                 onNext = { save(); if (index < queue.lastIndex) index++ else onQueueEnded() },
-                onTracks = { tracks = true },
                 onOptions = { options = true },
                 onRotate = { orientation.rotate() },
                 aspectLabel = "Zoom ${(zoom * 100).toInt()}%",
@@ -648,22 +626,16 @@ internal fun VlcPlayerScreen(
         // Cinema Glass: a dark glass panel here too (see the tracks dialog above).
         AlertDialog(onDismissRequest = { options = false }, modifier = Modifier.playerDialogRim(), containerColor = playerDialogColor(), title = { Text(stringResource(R.string.ui_playback_options_75eab23)) }, text = {
             Column {
+                TextButton(onClick = { studioTouch?.tap(); options = false; tracks = true }) { Text("Audio and subtitles") }
                 TextButton(onClick = { studioTouch?.tap(); zoom = 1f }) { Text(stringResource(R.string.ui_reset_zoom_e573797)) }
                 Row { listOf(0.75f, 1f, 1.5f, 2f).forEach { speed -> TextButton(onClick = { studioTouch?.tick(); player.rate = speed }) { Text("$speed×") } } }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.ui_picture_in_picture_89f875f))
-                    // Picture in picture now (design phase: no longer in the top bar).
-                    if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) {
-                        TextButton(onClick = {
-                            studioTouch?.tap()
-                            options = false
-                            runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
-                        }) { Text("Start") }
-                    }
-                    SkySwitch(pip, {
-                        pip = it
-                        prefs.edit().putBoolean("pip_enabled", it).apply()
-                    })
+                // Picture in picture now; whether leaving the app starts it is in Settings, Player.
+                if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) {
+                    TextButton(onClick = {
+                        studioTouch?.tap()
+                        options = false
+                        runCatching { activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+                    }) { Text(stringResource(R.string.ui_picture_in_picture_89f875f)) }
                 }
                 Text(stringResource(R.string.ui_volume_3b18e8e))
                 var volume by remember { mutableFloatStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()) }

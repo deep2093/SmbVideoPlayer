@@ -208,10 +208,16 @@ class ConnectionHubTest {
         assertEquals(1, servers)
         checkedAt(hub, ConnectionState.Server(Address.OUTSIDE, serverTooOld = false), at = 2)
         assertEquals(1, servers)
-        // A server too old to use is not a server for syncing.
-        checkedAt(hub, ConnectionState.Server(Address.HOME, serverTooOld = true), at = 3)
+        checkedAt(hub, ConnectionState.Fallback, at = 3)
         checkedAt(hub, home, at = 4)
         assertEquals(2, servers)
+    }
+
+    /** A server older than the kit syncs what it has (D-149). */
+    @Test fun anOlderServerSyncsToo() = hubTest { hub ->
+        checkedAt(hub, ConnectionState.Fallback, at = 0)
+        checkedAt(hub, ConnectionState.Server(Address.HOME, serverTooOld = true), at = 1)
+        assertEquals(1, servers)
     }
 
     @Test fun whileInFrontTheServerIsAskedForChangesEveryMinute() = hubTest { hub ->

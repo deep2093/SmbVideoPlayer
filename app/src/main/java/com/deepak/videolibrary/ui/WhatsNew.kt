@@ -19,9 +19,11 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-19-server-only-setup"
+    const val RELEASE = "2026-12-21-quality"
 
     val notes: List<Pair<String, String>> = listOf(
+        "Smaller copies away from home" to "Away from home a video now plays in a size that suits your connection. SkyWing Server makes it while you watch. Quality, at the bottom right of the player, says what is picked: Auto, Original, 1080p or 720p. Open it to see the size Auto uses. At home Auto plays the full size. A smaller copy has the main sound and no subtitles; for the others, pick Original. It needs SkyWing Server 0.7.",
+        "A tidier player" to "Lock, the queue and the menu are at the top. Smoothing, speed, zoom, rotate and Quality are at the bottom. The menu holds Audio and subtitles, Picture in picture and Reset zoom; the other choices moved to Settings > Player. A phone call pauses the video, and it stays paused until you press play.",
         "Set up SkyWing" to "A new device asks how to start. \"Use a SkyWing Server\" needs only a pairing code, no drive: pair at home, on the same Wi-Fi as the server. \"Use a drive (SMB)\" works as before.",
         "Deleted films leave Hidden items" to "On a library that uses SkyWing Server, a hidden film that was deleted from the drive no longer stays in Settings > Hidden items.",
         "Stop on one device, go on with the other" to "Stop on one device and go on at the same place on the other. It works while the library uses SkyWing Server; places kept while the server is away are sent later.",
@@ -35,7 +37,7 @@ internal object WhatsNew {
         "Stills while you drag" to "On films the server has stills for, a small picture shows above the seek bar while you drag it.",
         "Artwork on the admin page" to "The server's artwork settings, provider keys, jobs and \"Use this device's artwork settings\" are on the SkyWing Server page. Folders can be marked as organized, so their covers stay as they are.",
         "SkyWing Server" to "Attach this library to your SkyWing Server in Settings > SkyWing Server. The server scans the drive, and this device fills its library from the server.",
-        "Play from the server, at home and away" to "Videos play from the server, also away from home. If the server goes away during a film, a library with a drive carries on over the drive from the same moment; a device set up with the server only stops, and Retry tries again. A note tells you once when a large video may pause away from home.",
+        "Play from the server, at home and away" to "Videos play from the server, also away from home. If the server goes away during a film, a library with a drive carries on over the drive from the same moment; a device set up with the server only stops, and Retry tries again. A note tells you once when a large video plays at full size away from home and may pause.",
         "Hides follow you" to "Hiding and unhiding are sent to the server, so your other devices see them too. Taps made while the server is away are sent later.",
         "Downloads from the server" to "Downloads come from the server when it is there, and carry on where they stopped.",
         "Moving and deleting files" to "Move, copy, rename and delete work on the drive at home, or away with Remote access on. The server then rescans those places. A device set up with the server only has no drive, so it has no file actions.",

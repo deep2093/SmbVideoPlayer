@@ -23,6 +23,14 @@ def click(label):
 def swipe(start,end):
     width,height=map(int,re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1])
     adb('shell','input','swipe',str(width//10),str(int(height*start)),str(width//10),str(int(height*end)),'350');time.sleep(1)
+def scroll_to(label):
+    """Scrolls the Settings list until [label] stands clear of the floating bar: how far down it is changes with the list."""
+    height=int(re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1][1])
+    for _ in range(8):
+        for n in tree().iter('node'):
+            if label in n.get('text','').splitlines() and int(re.findall(r'\d+',n.get('bounds'))[3])<height*.8:return
+        swipe(.7,.45)
+    raise AssertionError('Could not scroll to '+label)
 def tab(name):
     # The bar is the lowest thing on the screen. On a page scrolled down it is a small pill with the open section's name:
     # a tap on the pill brings the whole bar back.
@@ -46,7 +54,7 @@ for _ in range(5):
         x1,y1,x2,y2=map(int,re.findall(r'\d+',got.get('bounds')));adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2));time.sleep(1)
     else:break
 find('Search')  # The app opens on Videos.
-tab('Settings');find('Network drive');swipe(.7,.45);click('Theme')
+tab('Settings');find('Network drive');scroll_to('Theme');click('Theme')
 # The theme chosen in check_library_ui (Pearl) is kept: its tile is the checked one.
 end=time.monotonic()+20
 while not any(n.get('content-desc')=='Pearl' and 'true' in (n.get('checked'),n.get('selected')) for n in tree().iter('node')):

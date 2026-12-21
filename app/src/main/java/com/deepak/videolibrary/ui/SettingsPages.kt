@@ -18,6 +18,7 @@ internal val SETTINGS_PAGES = listOf(
     SettingsPage("Hidden", "Hidden items", "Library"),
     SettingsPage("Artwork", "Artwork", "Library"),
     SettingsPage("Matching", "Online matching", "Library"),
+    SettingsPage("Player", "Player", "Library"),
     SettingsPage("Theme", "Theme", "Appearance"),
     SettingsPage("Banner", "Videos banner", "Appearance"),
     SettingsPage("Layout", "Layout", "Appearance"),
@@ -62,11 +63,12 @@ internal val SETTINGS_SEARCH: List<SettingsSearchEntry> =
     rows("Artwork/Portraits", "Performer portraits on folders") +
     rows("Matching", "Match online", "Try first", "StashDB key", "ThePornDB key", "StashDB address", "Wi-Fi only", "Allow metered connections",
         "File name only", "Video fingerprint", "Recheck unmatched videos", "Clear scene matches", "Clear downloaded posters", "Clear portraits") +
+    rows("Player", "Hold to speed up", "Picture in picture when you leave", "Show frame rate", "Smoothing quality", "Smoothing power", "Smooth HDR (test)") +
     rows("Theme", "Appearance", "Haptic feedback", "Glass effect", "Glass style", "Tint", "Clear", "Blur", "Bar position", "Shrink bar while scrolling") +
     rows("Banner", "Show banner", "Title and details", "Bigger banner", "Smart framing", "Turn by itself", "Folders", "Order") +
     rows("Layout", "Folder tabs", "Show folders as a list", "Show videos as a list", "Columns when held upright", "Columns when turned sideways") +
     rows("Backup", "Export library", "Restore from a backup") +
-    rows("Diagnostics", "Record diagnostics", "Export report", "Clear recorded data") +
+    rows("Diagnostics", "Record diagnostics", "Export report", "Clear recorded data", "Re-run GPU quality check", "GPU lab", "Share GPU playback report") +
     rows("WhatsNew", "Changes in this version")
 
 private val studioSettingsSearch = SETTINGS_SEARCH + rows("Theme", "Theme animations")

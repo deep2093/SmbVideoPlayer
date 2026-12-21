@@ -379,6 +379,7 @@ private fun SettingsPageContent(
         "Artwork/Portraits" -> SceneMetadataSettingsSection(vm, onPreviewVideo = onPreviewVideo, part = "portraits")
         // One call for both halves, so the page has the section's prompts once.
         "Matching" -> SceneMetadataSettingsSection(vm, onPreviewVideo = onPreviewVideo, part = "matching")
+        "Player" -> PlayerSettings()
         "Theme" -> ThemeSettings()
         "Banner" -> BannerPage(vm)
         "Layout" -> LayoutPage(vm)

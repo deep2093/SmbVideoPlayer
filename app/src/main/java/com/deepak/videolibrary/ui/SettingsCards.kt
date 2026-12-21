@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.ViewCarousel
@@ -165,7 +166,7 @@ internal fun settingsIcon(title: String): ImageVector = when {
     title.contains("Performance", true) -> Icons.Outlined.Speed
     title.contains("diagnostic", true) || title.contains("advanced", true) -> Icons.Outlined.Tune
     title.contains("folder", true) || title.contains("files", true) -> Icons.Outlined.Folder
-    title.contains("Video", true) -> Icons.Outlined.PlayCircleOutline
+    title.contains("Video", true) || title == "Player" -> Icons.Outlined.PlayCircleOutline
     title.contains("new", true) -> Icons.Outlined.NewReleases
     else -> Icons.Outlined.Settings
 }
@@ -202,6 +203,7 @@ internal fun settingsGlyph(title: String): SettingsGlyph = when (title) {
     "Hidden items" -> SettingsGlyph(Icons.Rounded.VisibilityOff, Color(0xFF6E6E73))
     "Artwork" -> SettingsGlyph(Icons.Rounded.Image, Color(0xFFFF9500))
     "Online matching" -> SettingsGlyph(Icons.Rounded.TravelExplore, Color(0xFF32ADE6))
+    "Player" -> SettingsGlyph(Icons.Rounded.PlayCircle, Color(0xFFFF375F))
     "Theme" -> SettingsGlyph(Icons.Rounded.Palette, Color(0xFFFF2D55))
     "Videos banner" -> SettingsGlyph(Icons.Rounded.ViewCarousel, Color(0xFFBF5AF2))
     "Layout" -> SettingsGlyph(Icons.Rounded.GridView, Color(0xFFFF6B4A))

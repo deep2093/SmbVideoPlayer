@@ -185,5 +185,56 @@ fun DiagnosticsSettings() {
                 refresh++
             }
         }
+        SmoothingTools()
     }
+}
+
+/**
+ * The checks of the smoothing engine, which were under Advanced in the player's menu until 2026-12-21. The first two need
+ * the engine in this app file ([smoothing]).
+ */
+@Composable
+internal fun SmoothingTools(smoothing: Boolean = com.deepak.videolibrary.player.NativeSvpStream.available) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var lab by remember { mutableStateOf(false) }
+    SettingsGroup("Smoothing") {
+        if (smoothing) {
+            RowDo("Re-run GPU quality check", note = status ?: "About 1 minute; keep this page open", busy = checking) {
+                checking = true
+                status = "Starting…"
+                scope.launch {
+                    status = try {
+                        val text = com.deepak.videolibrary.player.GpuLabRunner.runLevels(context) { status = it }
+                        GpuQualityStore.save(context, text)
+                        GpuQualityStore.clearFailure(context)
+                        val level = text.substringBefore('|')
+                        AppDiagnostics.record(context, "native-quality", "GPU check max=$level")
+                        "Done: smooths up to ${com.deepak.videolibrary.player.NativeSvpTuning.LEVEL_NAMES[(level.toIntOrNull() ?: 0).coerceIn(0, 3)]}"
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        "The check couldn't run. Try again."
+                    } finally {
+                        checking = false
+                    }
+                }
+            }
+            RowDo("GPU lab", enabled = !checking) { lab = true }
+        }
+        RowDo("Share GPU playback report") {
+            scope.launch {
+                val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.player.GpuPlaybackReport.save(context) }
+                if (uri == null) {
+                    android.widget.Toast.makeText(context, "Could not save the GPU report", android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    context.startActivity(Intent.createChooser(share, "Share GPU report"))
+                }
+            }
+        }
+    }
+    if (lab) GpuLabDialog(onDismiss = { lab = false })
 }

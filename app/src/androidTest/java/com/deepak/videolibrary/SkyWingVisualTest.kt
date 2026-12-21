@@ -81,7 +81,7 @@ class SkyWingVisualTest {
                         if (player.value) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF377C95), Color(0xFF09233B))))) {
                             LibraryPlayerControls(title = "SkyWing controls preview", position = 85_000, duration = 360_000,
                                 isPlaying = true, canNext = true, queueLabel = "1 / 12", aspectLabel = "Fit",
-                                onBack = {}, onTogglePlayback = {}, onSeek = {}, onTracks = {}, onOptions = {},
+                                onBack = {}, onTogglePlayback = {}, onSeek = {}, onOptions = {},
                                 onRotate = {}, onQueue = {})
                         } else AppRoot(vm)
                     }

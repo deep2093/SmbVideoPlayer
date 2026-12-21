@@ -1,0 +1,150 @@
+package com.deepak.videolibrary.ui
+
+import androidx.annotation.OptIn
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import com.deepak.videolibrary.R
+
+// Parts of the player that stand on their own. PlayerScreen is one very large function: above 256 registers the dex
+// compiler can get it wrong (BigScreensLoadTest), so what needs little of its state belongs here.
+
+/**
+ * Audio and subtitles, from the player's menu: the film's own tracks. [smallerCopy]: the server's copy has the main sound
+ * only, and says so.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+internal fun PlayerTracks(player: Player, smallerCopy: Boolean, onPicked: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val studioTouch = rememberStudioHaptics()
+    var trackGroups by remember(player) { mutableStateOf(player.currentTracks.groups) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                trackGroups = tracks.groups
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    Column(
+        modifier
+            .widthIn(max = 320.dp)
+            .heightIn(max = 340.dp)
+            // Cinema Glass: a dark glass panel; every other theme keeps this solid colour.
+            .playerGlassPanel(RoundedCornerShape(16.dp), solid = Color(0xF21A1A1E))
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(stringResource(R.string.ui_audio_subtitles_e06b742), color = Color.White, style = MaterialTheme.typography.titleMedium)
+        if (smallerCopy) {
+            Text(
+                "A smaller copy has the main sound and no subtitles. For the others, pick Original under Quality.",
+                color = Color.LightGray, style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT).forEach { trackType ->
+            Text(
+                if (trackType == C.TRACK_TYPE_AUDIO) "Audio tracks" else "Subtitles",
+                color = Color.LightGray,
+                style = MaterialTheme.typography.labelLarge,
+            )
+            if (trackType == C.TRACK_TYPE_TEXT) {
+                TextButton(onClick = {
+                    studioTouch?.tap()
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                    onPicked()
+                }) { Text(stringResource(R.string.ui_off_e3de5ab), color = Color.White) }
+            }
+            val groups = trackGroups.filter { it.type == trackType }
+            if (groups.isEmpty()) Text(stringResource(R.string.ui_no_available_tracks_d613c90), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+            groups.forEach { group ->
+                for (index in 0 until group.length) {
+                    val supported = group.isTrackSupported(index)
+                    val format = group.getTrackFormat(index)
+                    val label = trackLabel(format, index)
+                    TextButton(enabled = supported, onClick = {
+                        studioTouch?.tap()
+                        player.trackSelectionParameters = player.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(trackType, false)
+                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+                            .build()
+                        onPicked()
+                    }) {
+                        Text(
+                            if (supported) label else "$label · unsupported (${format.sampleMimeType ?: "codec"})",
+                            color = if (!supported) {
+                                Color.Gray
+                            } else if (group.isTrackSelected(index)) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.White
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        TextButton(onClick = { studioTouch?.tap(); onClose() }) { Text(stringResource(R.string.ui_close_bbfa773)) }
+    }
+}
+
+/** Why the film stopped, and Retry. */
+@Composable
+internal fun PlayerWarning(warning: String, modifier: Modifier = Modifier, onRetry: () -> Unit) {
+    val studioTouch = rememberStudioHaptics()
+    Row(modifier.playerReadout(Color(0xDD202020), 0.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(warning, color = Color.White, modifier = Modifier.weight(1f))
+        TextButton(onClick = { studioTouch?.tap(); onRetry() }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }
+    }
+}
+
+/** "English · AC-3 · 5.1" style name for an audio or subtitle track, so tracks can be told apart. */
+private fun trackLabel(format: androidx.media3.common.Format, index: Int): String {
+    val language = format.language?.takeIf { it != "und" }?.let { java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it } }
+    val codec = when (format.sampleMimeType) {
+        "audio/ac3" -> "AC-3"; "audio/eac3" -> "E-AC-3"; "audio/eac3-joc" -> "Dolby Atmos"
+        "audio/true-hd" -> "TrueHD"; "audio/vnd.dts" -> "DTS"; "audio/vnd.dts.hd" -> "DTS-HD"
+        "audio/mp4a-latm" -> "AAC"; "audio/mpeg" -> "MP3"; "audio/opus" -> "Opus"; "audio/flac" -> "FLAC"
+        else -> null
+    }
+    val channels = when (format.channelCount) {
+        androidx.media3.common.Format.NO_VALUE, 0 -> null
+        1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${format.channelCount} ch"
+    }
+    val parts = listOfNotNull(format.label?.takeIf { it != language }, language, codec, channels.takeIf { codec != null || language != null })
+    return parts.joinToString(" · ").ifBlank { "Track ${index + 1}" }
+}

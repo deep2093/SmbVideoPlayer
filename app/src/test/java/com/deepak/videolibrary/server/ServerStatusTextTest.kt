@@ -19,11 +19,25 @@ class ServerStatusTextTest {
         serverStatusLine(ConnectionState.Server(Address.OUTSIDE, serverTooOld = false), removed = false),
     )
 
+    /** A server older than the kit goes on working (D-149); the line under it says what is missing. */
     @Test
-    fun serverTooOld() = assertEquals(
-        "The server needs an update",
+    fun anOlderServerIsConnected() = assertEquals(
+        "Connected at home",
         serverStatusLine(ConnectionState.Server(Address.HOME, serverTooOld = true), removed = false),
     )
+
+    @Test
+    fun anOlderServerSaysWhatIsMissing() {
+        val older = ConnectionState.Server(Address.HOME, serverTooOld = true)
+        assertEquals("At home · Update the server for smaller copies", connectedDetail(older, scanLine = null))
+        assertEquals("At home · No scan yet · Update the server for smaller copies", connectedDetail(older, scanLine = "No scan yet"))
+    }
+
+    @Test
+    fun aServerOfOurVersionSaysNothingMore() {
+        assertEquals("At home · No scan yet", connectedDetail(home, scanLine = "No scan yet"))
+        assertEquals("Away from home", connectedDetail(ConnectionState.Server(Address.OUTSIDE, serverTooOld = false), scanLine = null))
+    }
 
     @Test
     fun appTooOld() = assertEquals("Update SkyWing to use this server", serverStatusLine(ConnectionState.AppTooOld("9.9"), removed = false))

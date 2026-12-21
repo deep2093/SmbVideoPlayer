@@ -128,5 +128,8 @@ class ConnectionHub internal constructor(
     }
 }
 
-/** Server and not too old: the only state that plays, downloads and syncs through the server. */
-fun ConnectionState?.isUsableServer(): Boolean = this is ConnectionState.Server && !serverTooOld
+/**
+ * The only state that plays, downloads and syncs through the server. One older than the kit counts too: it goes on
+ * working with what it has, and the kit's own syncs know what that is (owner, 2026-12-21; D-149).
+ */
+fun ConnectionState?.isUsableServer(): Boolean = this is ConnectionState.Server
