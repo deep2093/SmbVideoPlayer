@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.player
 
 import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -145,6 +146,38 @@ class PlayerPlacesTest {
         onMain { visit.player.seekTo(1, 0) }
         onMain { visit.player.useSources(films.map { SilenceMediaSource(90_000_000) }) }
         assertEquals(1, onMain { visit.player.currentMediaItemIndex })
+    }
+
+    /** Smoothing or another size on a later film of a list: no change of film, or the screen would load its saved place. */
+    @Test fun aRebuiltPlayerIsAtItsMomentFromTheStart() {
+        val changes = mutableListOf<Int>()
+        val player = onMain {
+            val player = ExoPlayer.Builder(instrumentation.targetContext).build()
+            players += player
+            player.startQueue(films.map { SilenceMediaSource(90_000_000) }, first = 0, restart = 1 to 20_000L)
+            player.addListener(object : Player.Listener {
+                override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                    changes += reason
+                }
+            })
+            player.useSources(films.map { SilenceMediaSource(90_000_000) })
+            player.seekTo(1, 20_000)
+            player.prepare()
+            player
+        }
+        Visit(player, PlaceReports(player, films::get) { _, _, _, _ -> }).ready()
+        assertEquals(emptyList<Int>(), changes.filter { it != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED })
+        assertEquals(1 to 20_000L, onMain { player.currentMediaItemIndex to player.currentPosition })
+    }
+
+    @Test fun aRestartOutsideTheListStartsAtTheFilmOpened() {
+        val at = onMain {
+            val player = ExoPlayer.Builder(instrumentation.targetContext).build()
+            players += player
+            player.startQueue(films.map { SilenceMediaSource(90_000_000) }, first = 0, restart = 5 to 20_000L)
+            player.currentMediaItemIndex to player.currentPosition
+        }
+        assertEquals(0 to 0L, at)
     }
 
     @Test fun aFilmThatStandsStillReportsOnce() {

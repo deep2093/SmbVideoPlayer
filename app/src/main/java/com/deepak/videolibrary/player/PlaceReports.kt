@@ -66,3 +66,13 @@ class PlaceReports(
 /** The player plays [sources] in place of the ones it had, at the same film and moment: it may have moved on already. */
 @OptIn(UnstableApi::class)
 fun ExoPlayer.useSources(sources: List<MediaSource>) = setMediaSources(sources, currentMediaItemIndex, currentPosition)
+
+/**
+ * A new player's queue: at the film and moment the last player left ([restart]), else at the [first] film's beginning. Set
+ * at once, as a jump to another film later counts as a change of film, and the screen then loads that film's saved place.
+ */
+@OptIn(UnstableApi::class)
+fun ExoPlayer.startQueue(sources: List<MediaSource>, first: Int, restart: Pair<Int, Long>?) {
+    val (film, moment) = restart?.takeIf { it.first in sources.indices } ?: (first to 0L)
+    setMediaSources(sources, film, moment)
+}

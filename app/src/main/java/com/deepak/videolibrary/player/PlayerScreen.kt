@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.ui.res.stringResource
+import com.deepak.videolibrary.player.startQueue
 import com.deepak.videolibrary.player.useSources
 import com.deepak.videolibrary.ui.SkyWingQueueDialog
 import com.deepak.videolibrary.player.PlaceReports
@@ -355,8 +356,7 @@ fun PlayerScreen(
             setWakeMode(C.WAKE_MODE_NETWORK)
             val factory = smbSourceFactory(context, profile)
             val phoneFactory = phoneSourceFactory(context)
-            setMediaSources(queue.map { item -> localMediaSource(item, factory, phoneFactory) })
-            seekTo(initialIndex, 0)
+            startQueue(queue.map { item -> localMediaSource(item, factory, phoneFactory) }, initialIndex, restartAt)
             playWhenReady = false
         }
     }
