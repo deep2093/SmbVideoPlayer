@@ -33,11 +33,12 @@ import kotlinx.coroutines.launch
 /**
  * Player overlay (redesigned 14 Nov 2026). Soft dark gradients at the top and bottom instead of solid bars.
  *
- * - Top: back, the title, then audio and subtitles and the options (picture in picture is in the options).
+ * - Top: back, the title, then what is used least (owner, 2026-12-21): lock, queue, and the menu ([PlayerMenu]: audio and
+ *   subtitles, picture in picture, reset zoom). On a narrow screen the title has a line of its own under them.
  * - Middle: one row for moving through the video: back 10 s, play/pause, forward 10 s, with previous and next when the
  *   queue has more than one video.
  * - Bottom: elapsed time, a slim seek bar, total (tap it for time left); under it one row of small buttons (60 fps,
- *   speed, zoom, rotate, queue, lock): icons, or a short word for speed and zoom (design phase, owner 2026-12-14).
+ *   speed, zoom, rotate): icons, or a short word for speed (design phase, owner 2026-12-14).
  *
  * Shared presentation only: ExoPlayer and VLC retain their own playback and lifecycle logic.
  */
@@ -52,13 +53,13 @@ internal fun LibraryPlayerControls(
     canPrevious: Boolean = false,
     canNext: Boolean = false,
     queueLabel: String? = null,
+    /** "Fit", "Crop"...: said by a screen reader; the button itself is a crop sign (owner, 2026-12-21). */
     aspectLabel: String? = null,
     onBack: () -> Unit,
     onTogglePlayback: () -> Unit,
     onSeek: (Long) -> Unit,
     onPrevious: () -> Unit = {},
     onNext: () -> Unit = {},
-    onTracks: () -> Unit,
     onOptions: () -> Unit,
     onAspect: () -> Unit = {},
     onRotate: (() -> Unit)? = null,
@@ -113,7 +114,6 @@ internal fun LibraryPlayerControls(
     val shownPosition = pendingJump ?: if (scrubbing) (fraction.toDouble() * duration).toLong() else position
     var showRemaining by remember { mutableStateOf(false) }
     val ink = Color.White
-    val muted = Color.White.copy(alpha = 0.72f)
     val disabled = Color.White.copy(alpha = 0.35f)
     val accent = MaterialTheme.colorScheme.tertiary
     val studio = LocalLibraryTheme.current.studio
@@ -130,7 +130,7 @@ internal fun LibraryPlayerControls(
         val wide = maxWidth >= 560.dp
         // Soft scrims instead of solid bars, so the picture stays visible behind the controls.
         Box(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if (wide) 132.dp else 176.dp)
                 .background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent))),
         )
         Box(
@@ -182,23 +182,22 @@ internal fun LibraryPlayerControls(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top: back, title, then audio/subtitles and options.
+            // Top: back, title, then lock, queue and options.
+            Column {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Cinema Glass: round glass on each button's 40dp face (4dp inside its 48dp touch area), where the
                 // button's own clip and ripple are, so taps land as before.
                 IconButton(onClick = { feedback?.tap(); onBack() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.ArrowBack, "Back to library", tint = ink) }
-                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                    Text(
-                        title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = ink,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    queueLabel?.let { Text(it, color = muted, style = MaterialTheme.typography.labelSmall) }
+                if (wide) PlayerTitle(title, queueLabel, Modifier.weight(1f).padding(horizontal = 4.dp)) else Spacer(Modifier.weight(1f))
+                onLock?.let { callback ->
+                    IconButton(onClick = { feedback?.tap(); callback() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.Lock, "Lock the screen against touches", tint = ink) }
                 }
-                IconButton(onClick = { feedback?.tap(); onTracks(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.Subtitles, "Audio and subtitles", tint = ink) }
+                onQueue?.let { callback ->
+                    IconButton(onClick = { feedback?.tap(); callback(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.QueuePlayNext, "Playback queue", tint = ink) }
+                }
                 IconButton(onClick = { feedback?.tap(); onOptions(); onInteraction() }, modifier = Modifier.playerGlass(CircleShape, inset = 4.dp)) { Icon(Icons.Filled.MoreVert, "Playback options", tint = ink) }
+            }
+            if (!wide) PlayerTitle(title, queueLabel, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
             }
 
             // Bottom: time, slim seek bar, time; then the small buttons.
@@ -268,16 +267,10 @@ internal fun LibraryPlayerControls(
                         ControlButton("Playback speed: $speedLabel", text = speedLabel) { onSpeed(); onInteraction() }
                     }
                     if (aspectLabel != null) {
-                        ControlButton("Zoom and aspect ratio: $aspectLabel", text = aspectLabel) { onAspect(); onInteraction() }
+                        ControlButton("Zoom and aspect ratio: $aspectLabel", icon = Icons.Filled.Crop) { onAspect(); onInteraction() }
                     }
                     if (onRotate != null) {
                         ControlButton("Rotate screen", icon = Icons.Filled.ScreenRotation) { onRotate(); onInteraction() }
-                    }
-                    onQueue?.let { callback ->
-                        ControlButton("Playback queue", icon = Icons.Filled.QueuePlayNext) { callback(); onInteraction() }
-                    }
-                    onLock?.let { callback ->
-                        ControlButton("Lock the screen against touches", icon = Icons.Filled.Lock) { callback() }
                     }
                 }
             }
@@ -285,8 +278,38 @@ internal fun LibraryPlayerControls(
     }
 }
 
+/** The film's name, and "1 / 5" in a queue. */
+@Composable
+private fun PlayerTitle(title: String, queueLabel: String?, modifier: Modifier) {
+    Column(modifier) {
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White, style = MaterialTheme.typography.titleMedium)
+        queueLabel?.let { Text(it, color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall) }
+    }
+}
+
 /**
- * A small button under the seek bar: an icon, a short word for a setting with a value (speed, zoom), or both (60 fps);
+ * What the player's three-dot button opens (owner, 2026-12-21): only what belongs to this film, now. The settings that were
+ * here are in Settings, Player. [onPip] is null where the device has no picture in picture.
+ */
+@Composable
+internal fun PlayerMenu(onTracks: () -> Unit, onPip: (() -> Unit)?, onResetZoom: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.width(IntrinsicSize.Max)) {
+        PlayerMenuRow("Audio and subtitles", onTracks)
+        onPip?.let { PlayerMenuRow("Picture in picture", it) }
+        PlayerMenuRow("Reset zoom", onResetZoom)
+    }
+}
+
+@Composable
+private fun PlayerMenuRow(words: String, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = hapticClick(onClick)).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) { Text(words, color = Color.White, style = MaterialTheme.typography.bodyLarge) }
+}
+
+/**
+ * A small button under the seek bar: an icon, a short word for a setting with a value (speed), or both (60 fps);
  * no pill, a white disc only when [active]. 44 dp, so it stays easy to tap.
  */
 @Composable

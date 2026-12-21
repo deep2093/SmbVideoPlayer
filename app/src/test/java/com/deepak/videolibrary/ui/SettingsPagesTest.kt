@@ -14,7 +14,7 @@ class SettingsPagesTest {
         assertEquals(listOf("Connection", "Library", "Appearance", "Support"), SETTINGS_GROUPS)
         val byGroup = SETTINGS_GROUPS.associateWith { group -> SETTINGS_PAGES.filter { it.group == group }.map { it.title } }
         assertEquals(listOf("Network drive", "SkyWing Server", "Remote access"), byGroup["Connection"])
-        assertEquals(listOf("Scan", "Hidden items", "Artwork", "Online matching"), byGroup["Library"])
+        assertEquals(listOf("Scan", "Hidden items", "Artwork", "Online matching", "Player"), byGroup["Library"])
         assertEquals(listOf("Theme", "Videos banner", "Layout"), byGroup["Appearance"])
         assertEquals(listOf("Backup", "Diagnostics", "What's new"), byGroup["Support"])
     }
@@ -64,6 +64,15 @@ class SettingsPagesTest {
         assertTrue(searchSettings("share name", serverOnly = true).none { it.page == "Drive" })
         assertTrue(searchSettings("network drive", serverOnly = true).none { it.page == "Drive" })
         assertEquals("Drive", searchSettings("share name").first().page)
+    }
+
+    /** What left the player's three-dot menu (owner, 2026-12-21). */
+    @Test fun thePlayersSettingsAreFoundByTheirWords() {
+        assertEquals("Player", searchSettings("hold").single().page)
+        assertEquals("Player", searchSettings("frame rate").single().page)
+        assertEquals("Player", searchSettings("smoothing power").single().page)
+        assertEquals(listOf("Diagnostics"), searchSettings("GPU").map { it.page }.distinct())
+        assertTrue(searchSettings("calls").isEmpty())
     }
 
     @Test fun searchFindsAPageByItsName() {

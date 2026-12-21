@@ -37,7 +37,7 @@ internal fun FirstRunGpuCheck() {
                 when {
                     result != null -> Text(
                         "Done. This device can smooth up to ${com.deepak.videolibrary.player.NativeSvpTuning.LEVEL_NAMES[result!!.substringBefore('|').toIntOrNull()?.coerceIn(0, 3) ?: 2]}. " +
-                            "You can change the quality in the player menu.",
+                            "You can change the quality in Settings, Player.",
                     )
                     running -> Text(status.ifEmpty { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
                     else -> Text(

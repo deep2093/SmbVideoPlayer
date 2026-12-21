@@ -34,12 +34,8 @@ internal fun GpuLabDialog(onDismiss: () -> Unit) {
     var status by remember { mutableStateOf("") }
     var outcomes by remember { mutableStateOf<List<GpuLabRunner.Outcome>>(emptyList()) }
     var saved by remember { mutableStateOf<Uri?>(null) }
-    // Cinema Glass: the same dark glass panel as the player's menus; every other theme keeps Material's own. It is only
-    // opened from the player's Advanced settings, so its words already have the player's light colours.
     AlertDialog(
         onDismissRequest = { if (!running) onDismiss() },
-        modifier = Modifier.playerDialogRim(),
-        containerColor = playerDialogColor(),
         title = { SettingsDialogTitle("GPU lab") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {

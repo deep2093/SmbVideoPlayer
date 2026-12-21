@@ -39,7 +39,6 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.deepak.videolibrary.ui.GlassSettings
-import com.deepak.videolibrary.ui.GpuLabDialog
 import com.deepak.videolibrary.ui.LocalGlassSettings
 import com.deepak.videolibrary.ui.LocalLibraryTheme
 import com.deepak.videolibrary.ui.PlayerDarkColors
@@ -56,7 +55,7 @@ import org.junit.Test
 /**
  * Cinema Glass in the player (owner, 2026-12-15): its buttons and menus are a dark see-through veil painted over the
  * picture. Every other theme, and Cinema Glass with the glass effect off, keeps the player it had. A white page stands
- * in for a bright video picture. The windows opened from the player (the queue, the GPU lab) are that glass too.
+ * in for a bright video picture. The windows opened from the player (the queue) are that glass too.
  */
 class PlayerGlassTest {
     @get:Rule val rule = appComposeRule()
@@ -195,12 +194,6 @@ class PlayerGlassTest {
     @Test fun theQueueWindowIsGlassOnlyInCinemaGlass() =
         aPlayerWindowIsGlassOnlyInCinemaGlass(listOf("Playback queue", "More videos load", "1. One.mp4", "2. Two.mp4", "Close")) {
             SkyWingQueueDialog(listOf("One.mp4", "Two.mp4"), current = 1, hasMore = true, onDismiss = {}, onSelect = {})
-        }
-
-    /** The GPU lab, opened from the player's Advanced settings. Nothing is started: only Start does that. */
-    @Test fun theGpuLabWindowIsGlassOnlyInCinemaGlass() =
-        aPlayerWindowIsGlassOnlyInCinemaGlass(listOf("GPU lab", "Runs the advanced smoothing engine", "Start", "Close")) {
-            GpuLabDialog(onDismiss = {})
         }
 
     /**

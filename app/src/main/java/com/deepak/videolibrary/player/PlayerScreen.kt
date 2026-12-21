@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.ui.res.stringResource
+import com.deepak.videolibrary.player.frameRateLine
 import com.deepak.videolibrary.player.startQueue
 import com.deepak.videolibrary.player.useSources
 import com.deepak.videolibrary.ui.SkyWingQueueDialog
@@ -160,7 +161,7 @@ fun PlayerScreen(
     var smoothRetry by remember { mutableStateOf("" to 0) }
     var playingPath by remember { mutableStateOf(video.relativePath) }
     // Experiment (5 Nov 2026): smooth HDR10, HLG and Dolby Vision videos too, keeping HDR on screen. Off by default.
-    var hdrSmoothPref by remember { mutableStateOf(prefs.getBoolean("experimental_hdr_smoothing", false)) }
+    val hdrSmoothPref = remember { prefs.getBoolean("experimental_hdr_smoothing", false) }
     NativeSvpTuning.hdrAllowed = hdrSmoothPref
     val smooth60 = smoothPref && (!hdrVideo || hdrSmoothPref) && !highFpsVideo && smoothFailedPath != playingPath
     val nativeAvailable = remember { NativeSvpStream.available }
@@ -168,7 +169,6 @@ fun PlayerScreen(
     // CPU smoothing (Adreno phones) runs at 1080p only after this device passed the 1080p speed check for this app
     // version, and drops back to 720p for the session (and later ones) if live playback cannot keep up.
     val versionCode = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(0L) }
-    var showGpuLab by remember { mutableStateOf(false) }
     // The CPU engine is only the automatic fallback for phones without a working GPU path; it always runs at 720p.
     // Run the engine on the GPU on Snapdragon (Adreno) phones too, with the driver fix found by the GPU lab.
     val gpuFailedKey = "native_gpu_failed_$versionCode"
@@ -179,27 +179,22 @@ fun PlayerScreen(
     // to the highest level its quality check passed (1080p until checked; 1440p only after passing). CPU smoothing on
     // Snapdragon stays at 720p unless the CPU 1080p check passed. During playback the watchdog lowers [sessionCap] when
     // the device falls behind and raises it again after a calm stretch.
-    var quality by remember { mutableStateOf(prefs.getInt("native_quality", 2).coerceIn(0, 3)) }
+    val quality = remember { prefs.getInt("native_quality", 2).coerceIn(0, 3) }
     var gpuCheck by remember { mutableStateOf(GpuQualityStore.read(context)) } // "<max level>|summary"
     LaunchedEffect(Unit) {
         // The first-run check (run from the main screen) may finish while this screen is closed; pick it up on open.
         gpuCheck = GpuQualityStore.read(context)
     }
-    var gpuChecking by remember { mutableStateOf(false) }
-    var gpuCheckStatus by remember { mutableStateOf("") }
     // HDR experiment: HDR videos may use 1440p without the quality check (the watchdog still steps down if the
     // phone can't keep up), to see what the phone really manages.
     val gpuAllowed = if (hdrVideo && hdrSmoothPref) 3 else (gpuCheck?.substringBefore('|')?.toIntOrNull() ?: 2).coerceIn(0, 3)
     var sessionCap by remember { mutableIntStateOf(3) }
     // Power mode: 0 = Battery (at most 900p, lowered sooner when the phone warms), 1 = Balanced (default; also at most 900p
     // while Android's battery saver is on), 2 = Quality (lowered only when the phone is getting seriously hot).
-    var powerMode by remember { mutableIntStateOf(prefs.getInt("native_power_mode", 1).coerceIn(0, 2)) }
+    val powerMode = remember { prefs.getInt("native_power_mode", 1).coerceIn(0, 2) }
     var batterySaver by remember { mutableStateOf(false) }
     var heatCap by remember { mutableIntStateOf(3) }
     val modeCap = if (powerMode == 0 || (powerMode == 1 && batterySaver)) 1 else 3
-    // Highest level the device passed in its GPU check; the top stop (1440p) is also offered when only 1080p passed,
-    // as 1080p smoothing enlarged and sharpened to the screen.
-    val maxStop = if (gpuAllowed >= 2) 3 else gpuAllowed
     val gpuLevel = minOf(quality, gpuAllowed, sessionCap, heatCap, modeCap).coerceAtLeast(0)
     val cpuLevel = minOf(quality, 0, sessionCap).coerceAtLeast(0)
     // The top stop: smoothed frames smaller than the screen are enlarged (up to 1440p) with a sharp filter.
@@ -221,7 +216,7 @@ fun PlayerScreen(
     val smoothTargetFps = 60
     var smoothStrength by remember { mutableStateOf(prefs.getInt("smooth_60fps_strength", 1).coerceIn(0, 2)) }
     // Frame-rate indicator: what the video really plays at, and what the screen shows.
-    var showFps by remember { mutableStateOf(prefs.getBoolean("show_fps_indicator", true)) }
+    val showFps = remember { prefs.getBoolean("show_fps_indicator", true) }
     var smoothViewRef by remember { mutableStateOf<SmoothVideoView?>(null) }
     var smoothStats by remember { mutableStateOf<com.deepak.videolibrary.player.FrameBlendRenderer.Stats?>(null) }
     var fileFps by remember { mutableStateOf(0f) }
@@ -646,8 +641,9 @@ fun PlayerScreen(
     var aspectIndex by remember { mutableIntStateOf(0) }
     val aspect = aspectModes[aspectIndex]
     var zoom by remember { mutableFloatStateOf(1f) }
-    var holdSpeed by remember { mutableFloatStateOf(prefs.getFloat("hold_speed", 1.5f)) }
-    var pipEnabled by remember { mutableStateOf(prefs.getBoolean("pip_enabled", false)) }
+    // Chosen in Settings, Player.
+    val holdSpeed = remember { prefs.getFloat("hold_speed", 1.5f) }
+    val pipEnabled = remember { prefs.getBoolean("pip_enabled", false) }
     // Playback speed for this visit to the player (the speed button steps through SPEED_STEPS).
     var speed by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(player, speed) { player.setPlaybackSpeed(speed) }
@@ -1386,7 +1382,6 @@ fun PlayerScreen(
                     if (player.hasNextMediaItem()) player.seekToNextMediaItem() else onQueueEnded()
                     revealControls()
                 },
-                onTracks = { showTracks = !showTracks; showSettings = false; revealControls() },
                 onOptions = { showSettings = !showSettings; showTracks = false; revealControls() },
                 smoothOn = smooth60,
                 onSmooth = {
@@ -1394,7 +1389,13 @@ fun PlayerScreen(
                     prefs.edit().putBoolean("experimental_smooth_60fps", smoothPref).apply()
                     revealControls()
                 },
-                onAspect = { aspectIndex = (aspectIndex + 1) % aspectModes.size; zoom = 1f; revealControls() },
+                onAspect = {
+                    aspectIndex = (aspectIndex + 1) % aspectModes.size
+                    zoom = 1f
+                    // The button is a crop sign, so the picture says which mode it is.
+                    gestureMessage = aspectLabels[aspectIndex]
+                    revealControls()
+                },
                 onQueue = { showQueue = true; revealControls() },
                 speedLabel = speedText(speed),
                 onSpeed = {
@@ -1414,36 +1415,20 @@ fun PlayerScreen(
         if (locked) {
             PlayerLockOverlay(hint = unlockHint, onTap = { unlockHint++ }, onUnlock = { locked = false; revealControls() })
         }
-        if (showFps && !locked) {
-            val stats = smoothStats
-            val hz = if (displayHz > 0f) " · display ${"%.0f".format(displayHz)} Hz" else ""
-            val line1 = if (nativeInUse) {
-                "Smooth 60 ON · video ${"%.1f".format(fileFps)} fps → screen ${"%.1f".format(nativeShownFps)} fps$hz"
-            } else if (smooth60 && stats != null) {
-                "Smooth $smoothTargetFps ON · video ${"%.1f".format(stats.sourceFps)} fps → screen ${"%.1f".format(stats.outputFps)} fps$hz"
-            } else if (smooth60) {
-                "Smooth $smoothTargetFps ON · measuring…$hz"
-            } else {
-                "Normal playback · ${"%.1f".format(decodedFps)} fps shown (file says ${"%.1f".format(fileFps)})$hz"
-            }
-            val line2 = if (nativeInUse) {
-                "Processing " + (NativeSvpTuning.lastStream ?: "starting…")
-            } else if (smooth60 && !nativeAvailable && stats != null) {
-                when {
-                    !stats.interpolating -> "Source is close to the selected target: shown as it is"
-                    stats.warping -> "Adding in-between frames with motion estimate · real frames ${stats.fallbackPercent}%"
-                    else -> "Adding in-between frames by blending only"
-                }
-            } else null
-            Column(
-                Modifier.align(Alignment.TopStart).padding(top = 56.dp, start = 12.dp)
-                    .playerReadout(Color(0x99000000), 8.dp).padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-                Text(line1, color = Color.White, style = MaterialTheme.typography.labelSmall)
-                if (line2 != null) Text(line2, color = Color(0xFFB0BEC5), style = MaterialTheme.typography.labelSmall)
-            }
+        val fpsLine = when {
+            !showFps || locked -> null
+            nativeInUse -> frameRateLine(true, fileFps, nativeShownFps)
+            smooth60 -> smoothStats?.let { frameRateLine(true, it.sourceFps, it.outputFps) }
+            else -> frameRateLine(false, fileFps, decodedFps)
         }
-        if (showGpuLab) GpuLabDialog(onDismiss = { showGpuLab = false })
+        if (fpsLine != null) BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            // Under the top buttons; on a narrow screen under the title's own line too, while they show.
+            val top = if (maxWidth < 560.dp && controlsVisible) 100.dp else 56.dp
+            Text(
+                fpsLine, color = Color.White, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(top = top, start = 12.dp).playerReadout(Color(0x99000000), 8.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
         if (showQueue) {
             SkyWingQueueDialog(queue.map { it.name }, currentIndex, vm.playbackHasMore,
                 onDismiss = { showQueue = false; revealControls() },
@@ -1518,175 +1503,16 @@ fun PlayerScreen(
             }
         }
         if (showSettings && controlsVisible) {
-            var showAdvanced by remember { mutableStateOf(false) }
-            // Opening Advanced scrolls the panel so its row is at the top and what it holds shows below (owner,
-            // 2026-12-14: it opened below the panel's edge, so nothing seemed to happen).
-            val panelScroll = androidx.compose.foundation.rememberScrollState()
-            var advancedTop by remember { mutableIntStateOf(0) }
-            LaunchedEffect(showAdvanced) {
-                if (showAdvanced) {
-                    androidx.compose.runtime.withFrameNanos { }
-                    panelScroll.animateScrollTo(advancedTop)
-                }
-            }
             // Opens just under the top-right three-dot button.
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            Column(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 8.dp, top = 56.dp)
-                    .widthIn(max = 280.dp)
-                    .fillMaxWidth(0.9f)
-                    .heightIn(max = (maxHeight - 64.dp).coerceIn(160.dp, 380.dp))
+                PlayerMenu(
+                    onTracks = { showSettings = false; showTracks = true; revealControls() },
+                    onPip = enterPip?.let { start -> { showSettings = false; start() } },
+                    onResetZoom = { showSettings = false; zoom = 1f; aspectIndex = 0; revealControls() },
                     // Cinema Glass: a dark glass panel; every other theme keeps this solid colour.
-                    .playerGlassPanel(RoundedCornerShape(12.dp), solid = Color(0xEE202020))
-                    .verticalScroll(panelScroll)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                // Compact (design phase, owner 2026-12-14): short names, no explanations, the rarely used parts under Advanced.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Playback", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { studioTouch?.tap(); showSettings = false }) { Icon(Icons.Filled.Close, stringResource(R.string.ui_close_bbfa773), tint = Color.White) }
-                }
-                Text("Hold to speed up", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1.5f, 1.75f, 2f).forEach { speed ->
-                        SkyChip("$speed×", selected = holdSpeed == speed, onDark = true) {
-                            holdSpeed = speed
-                            prefs.edit().putFloat("hold_speed", speed).apply()
-                            revealControls()
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.ui_picture_in_picture_7a61e37), color = Color.White, modifier = Modifier.weight(1f))
-                    enterPip?.let { start -> TextButton(onClick = { studioTouch?.tap(); showSettings = false; start() }) { Text("Start", color = Color.White) } }
-                    SkySwitch(checked = pipEnabled, onDark = true, onCheckedChange = {
-                        pipEnabled = it
-                        prefs.edit().putBoolean("pip_enabled", it).apply()
-                        revealControls()
-                    })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Keep playing in calls", color = Color.White, modifier = Modifier.weight(1f))
-                    SkySwitch(checked = playDuringCalls, onDark = true, onCheckedChange = {
-                        playDuringCalls = it
-                        prefs.edit().putBoolean("play_during_calls", it).apply()
-                        revealControls()
-                    })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Smooth HDR (test)", color = Color.White, modifier = Modifier.weight(1f))
-                    SkySwitch(checked = hdrSmoothPref, onDark = true, onCheckedChange = {
-                        hdrSmoothPref = it
-                        prefs.edit().putBoolean("experimental_hdr_smoothing", it).apply()
-                        // A video that failed in the other mode gets another go.
-                        smoothFailedPath = null
-                        revealControls()
-                    })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Show frame rate", color = Color.White, modifier = Modifier.weight(1f))
-                    SkySwitch(checked = showFps, onDark = true, onCheckedChange = { value ->
-                        showFps = value
-                        prefs.edit().putBoolean("show_fps_indicator", value).apply()
-                        revealControls()
-                    })
-                }
-                Row(Modifier.onGloballyPositioned { advancedTop = it.positionInParent().y.toInt() }) {
-                    TextButton(onClick = {
-                        studioTouch?.tap()
-                        zoom = 1f
-                        aspectIndex = 0
-                        revealControls()
-                    }) { Text(stringResource(R.string.ui_reset_zoom_e573797), color = Color.White) }
-                    TextButton(onClick = { studioTouch?.tap(); showAdvanced = !showAdvanced; revealControls() }) {
-                        Text(if (showAdvanced) "Advanced ▾" else "Advanced ▸", color = Color.White)
-                    }
-                }
-                if (showAdvanced) {
-                    if (smooth60 && nativeAvailable) {
-                        Text("Smoothing quality: ${NativeSvpTuning.LEVEL_NAMES[quality.coerceAtMost(maxStop)]}${if (quality == 3 && gpuAllowed < 3) " (sharp)" else ""}", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                        var sliderPos by remember(quality, maxStop) { mutableFloatStateOf(quality.coerceAtMost(maxStop).toFloat()) }
-                        Slider(
-                            value = sliderPos,
-                            onValueChange = { sliderPos = it.coerceAtMost(maxStop.toFloat()) },
-                            onValueChangeFinished = {
-                                val level = sliderPos.toInt().coerceIn(0, maxStop)
-                                sliderPos = level.toFloat()
-                                quality = level
-                                sessionCap = 3
-                                prefs.edit().putInt("native_quality", level).apply()
-                                revealControls()
-                            },
-                            valueRange = 0f..3f,
-                            steps = 2,
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            NativeSvpTuning.LEVEL_NAMES.forEachIndexed { index, name ->
-                                Text(name, color = if (index <= maxStop) Color.White else Color.Gray, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
-                            listOf("Battery", "Balanced", "Quality").forEachIndexed { index, label ->
-                                SkyChip(label, selected = powerMode == index, onDark = true) {
-                                    powerMode = index
-                                    prefs.edit().putInt("native_power_mode", index).apply()
-                                    revealControls()
-                                }
-                            }
-                        }
-                        val qualityNote = buildString {
-                            append("Now: ${NativeSvpTuning.LEVEL_NAMES[gpuLevel]}")
-                            if (sharp) append(" smoothed, sharpened to the screen")
-                            if (heatCap < 3) append(" · lowered by heat")
-                            else if (modeCap < 3 && quality > modeCap) append(" · limited by the power mode")
-                            else if (sessionCap < minOf(quality, gpuAllowed)) append(" (lowered for this session)")
-                            if (gpuAllowed < 2) append(" · higher levels are too heavy for this device")
-                        }
-                        Text(qualityNote, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (nativeAvailable) TextButton(enabled = !gpuChecking, onClick = {
-                        studioTouch?.tap()
-                        player.pause()
-                        gpuChecking = true
-                        gpuCheckStatus = "Starting the GPU quality check (about 1 minute, video paused)…"
-                        revealControls()
-                        gestureScope.launch {
-                            val text = com.deepak.videolibrary.player.GpuLabRunner.runLevels(context) { gpuCheckStatus = "GPU check: $it" }
-                            GpuQualityStore.save(context, text)
-                            GpuQualityStore.clearFailure(context)
-                            adrenoGpu = true
-                            AppDiagnostics.record(context, "native-quality", "GPU check max=${text.substringBefore('|')}")
-                            gpuCheck = text
-                            sessionCap = 3
-                            gpuChecking = false
-                        }
-                    }) { Text("Re-run GPU quality check", color = Color.White) }
-                    if (gpuChecking) Text(gpuCheckStatus, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
-                    if (nativeAvailable) TextButton(enabled = !gpuChecking, onClick = {
-                        studioTouch?.tap()
-                        player.pause()
-                        showGpuLab = true
-                    }) { Text("GPU lab (diagnostics)", color = Color.White) }
-                    TextButton(onClick = {
-                        studioTouch?.tap()
-                        gestureScope.launch {
-                            val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GpuPlaybackReport.save(context) }
-                            if (uri == null) {
-                                android.widget.Toast.makeText(context, "Could not save the GPU report", android.widget.Toast.LENGTH_LONG).show()
-                            } else {
-                                val share = android.content.Intent(android.content.Intent.ACTION_SEND)
-                                    .setType("text/plain")
-                                    .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                context.startActivity(android.content.Intent.createChooser(share, "Share GPU report"))
-                            }
-                        }
-                    }) { Text("Share GPU playback report", color = Color.White) }
-                }
-            }
+                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = 56.dp)
+                        .playerGlassPanel(RoundedCornerShape(12.dp), solid = Color(0xEE202020)).padding(6.dp),
+                )
             }
         }
         message?.let { warning ->
