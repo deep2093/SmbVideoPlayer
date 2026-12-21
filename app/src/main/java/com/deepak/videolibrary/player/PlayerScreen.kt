@@ -2,6 +2,7 @@ package com.deepak.videolibrary.ui
 
 import androidx.compose.ui.res.stringResource
 import com.deepak.videolibrary.player.frameRateLine
+import com.deepak.videolibrary.player.pausesFor
 import com.deepak.videolibrary.player.startQueue
 import com.deepak.videolibrary.player.useSources
 import com.deepak.videolibrary.ui.SkyWingQueueDialog
@@ -346,7 +347,7 @@ fun PlayerScreen(
                 effectsUsed[0] = true
             }
             setVideoFrameMetadataListener { _, _, _, _ -> nativeFrames.incrementAndGet() }
-            // Audio attributes and how calls are handled are set by the effect further down (playDuringCalls).
+            // Audio attributes and how calls are handled are set by the effect further down (pausesFor).
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_NETWORK)
             val factory = smbSourceFactory(context, profile)
@@ -650,9 +651,6 @@ fun PlayerScreen(
     // Screen lock: touches do nothing until Unlock is tapped (or Back is pressed).
     var locked by remember { mutableStateOf(false) }
     var unlockHint by remember { mutableIntStateOf(0) }
-    // Keep playing during phone calls (on by default, 14 Nov 2026). Android normally makes a video pause for a call
-    // and refuses to start one during a call; with this on, only another app starting its own music or video pauses it.
-    var playDuringCalls by remember { mutableStateOf(prefs.getBoolean("play_during_calls", true)) }
     var trackRefresh by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(player.playWhenReady) }
@@ -1034,37 +1032,30 @@ fun PlayerScreen(
             player.release()
         }
     }
-    DisposableEffect(player, playDuringCalls) {
+    DisposableEffect(player) {
         val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
-        if (!playDuringCalls) {
-            // The standard behaviour: Media3 pauses for calls and other sounds, and resumes after short ones.
-            player.setAudioAttributes(attributes, true)
-            onDispose { }
-        } else {
-            player.setAudioAttributes(attributes, false)
-            // Ask for the sound ourselves, so music from another app still stops when a video starts; then only a
-            // lasting loss (another app playing) pauses the video. A call is a passing loss and is ignored.
-            val request = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
-                        .build(),
-                )
-                .setOnAudioFocusChangeListener { change -> if (change == AudioManager.AUDIOFOCUS_LOSS) player.pause() }
-                .build()
-            val focusListener = object : Player.Listener {
-                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                    // The answer is not checked: during a call the request is refused, and the video plays anyway.
-                    if (playWhenReady) runCatching { audio.requestAudioFocus(request) }
-                }
+        // Asked for here, not by Media3, which refuses to play during a call and starts by itself after it (pausesFor).
+        player.setAudioAttributes(attributes, false)
+        val request = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener { change -> if (pausesFor(change)) player.pause() }
+            .build()
+        val focusListener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // The answer is not checked: during a call the request is refused, and the video plays anyway.
+                if (playWhenReady) runCatching { audio.requestAudioFocus(request) }
             }
-            player.addListener(focusListener)
-            if (player.playWhenReady) runCatching { audio.requestAudioFocus(request) }
-            onDispose {
-                player.removeListener(focusListener)
-                runCatching { audio.abandonAudioFocusRequest(request) }
-            }
+        }
+        player.addListener(focusListener)
+        if (player.playWhenReady) runCatching { audio.requestAudioFocus(request) }
+        onDispose {
+            player.removeListener(focusListener)
+            runCatching { audio.abandonAudioFocusRequest(request) }
         }
     }
     // Bluetooth and wired headset buttons (play, pause, next, previous) control this player while it is open.

@@ -97,9 +97,6 @@ internal fun VlcPlayerScreen(
     val prefs = remember { context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE) }
     val pip = remember { prefs.getBoolean("pip_enabled", false) }
     val audio = remember { context.getSystemService(AudioManager::class.java) }
-    var resumeFocus by remember { mutableStateOf(false) }
-    // The same "Play during calls" choice as the main player: a call or a short sound does not pause the video.
-    val playDuringCalls = remember { prefs.getBoolean("play_during_calls", true) }
     var locked by remember { mutableStateOf(false) }
     var unlockHint by remember { mutableIntStateOf(0) }
     fun debugStatus(message: String) {
@@ -133,16 +130,8 @@ internal fun VlcPlayerScreen(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             ).setOnAudioFocusChangeListener { change ->
-                if (change == AudioManager.AUDIOFOCUS_GAIN) {
-                    if (resumeFocus) {
-                        resumeFocus = false
-                        wantsPlay = true
-                        player.play()
-                    }
-                } else {
-                    val passing = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
-                    if (playDuringCalls && passing) return@setOnAudioFocusChangeListener
-                    resumeFocus = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && player.isPlaying
+                // The same rule as in the main player.
+                if (com.deepak.videolibrary.player.pausesFor(change)) {
                     player.pause()
                     wantsPlay = false
                     latestSave()
@@ -150,20 +139,12 @@ internal fun VlcPlayerScreen(
             }.build()
     }
     fun play() {
-        resumeFocus = false
-        // During a call the request is refused; with "Play during calls" on, the video plays anyway.
-        if (audio.requestAudioFocus(focus) ==
-            AudioManager.AUDIOFOCUS_REQUEST_GRANTED || playDuringCalls
-        ) {
-            wantsPlay = true
-            player.play()
-        } else {
-            error =
-                "Another app currently has audio focus. Tap Play to try again."
-        }
+        // The answer is not checked: during a call the request is refused, and the video plays anyway.
+        audio.requestAudioFocus(focus)
+        wantsPlay = true
+        player.play()
     }
     fun pause() {
-        resumeFocus = false
         wantsPlay = false
         player.pause()
         save()
@@ -424,7 +405,6 @@ internal fun VlcPlayerScreen(
                 activity?.isInPictureInPictureMode != true
             ) {
                 wantsPlay = false
-                resumeFocus = false
                 player.pause()
                 latestSave()
             }
@@ -436,7 +416,6 @@ internal fun VlcPlayerScreen(
                     AudioManager.ACTION_AUDIO_BECOMING_NOISY
                 ) {
                     wantsPlay = false
-                    resumeFocus = false
                     player.pause()
                     latestSave()
                 }
