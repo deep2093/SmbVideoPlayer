@@ -110,11 +110,17 @@ import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.server.errorRoute
 import com.deepak.videolibrary.server.mayPauseAway
 import com.deepak.videolibrary.server.planStream
+import com.deepak.videolibrary.server.qualityChips
+import com.deepak.videolibrary.server.qualityLabel
+import com.deepak.videolibrary.server.qualityNote
+import com.deepak.videolibrary.server.shownPick
 import com.deepak.videolibrary.server.playsOriginalAtOnce
 import com.deepak.videolibrary.server.safeErrorText
 import com.deepak.videolibrary.server.waitingLine
 import com.skywing.client.connect.Address
+import com.skywing.client.connect.ApiResult
 import com.skywing.client.skywing.DeviceVideo
+import com.skywing.client.skywing.PlaybackOptions
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -608,6 +614,7 @@ fun PlayerScreen(
     var showTracks by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showQuality by remember { mutableStateOf(false) }
     fun revealControls() {
         controlsVisible = true
         controlsInteraction++
@@ -653,8 +660,8 @@ fun PlayerScreen(
             }
         }
     }
-    LaunchedEffect(controlsVisible, controlsInteraction, currentIndex, showTracks, showSettings, controlsTimeout) {
-        if (controlsVisible && !showTracks && !showSettings) {
+    LaunchedEffect(controlsVisible, controlsInteraction, currentIndex, showTracks, showSettings, showQuality, controlsTimeout) {
+        if (controlsVisible && !showTracks && !showSettings && !showQuality) {
             delay(controlsTimeout)
             controlsVisible = false
         }
@@ -813,6 +820,44 @@ fun PlayerScreen(
             }
             delay(500)
         }
+    }
+    // Quality (D-151): shown while the film on screen plays from the server.
+    val viaOnScreen = (playSources.getOrNull(currentIndex) as? PlaySource.Server)?.via
+    // At home nothing is asked before a play, so the sizes are asked for when the list is first opened.
+    val askedSizes = remember { mutableStateMapOf<String, PlaybackOptions>() }
+    val sizesOnScreen = planned[playingPath]?.options ?: askedSizes[playingPath]
+    val chips = qualityChips(
+        sizesOnScreen.takeIf { deviceVideo != null }, shownPick(vm.qualityPick, playingPath in fellBack),
+        deviceVideo ?: DeviceVideo(hevcMain10 = false, hdr10 = false, hlg = false), viaOnScreen ?: Address.HOME, planned[playingPath],
+    )
+    LaunchedEffect(showQuality, playingPath, viaOnScreen) {
+        val via = viaOnScreen ?: return@LaunchedEffect
+        val id = queue.firstOrNull { it.relativePath == playingPath }?.serverId ?: return@LaunchedEffect
+        if (!showQuality || server == null) return@LaunchedEffect
+        try {
+            if (deviceVideo == null) deviceVideo = withContext(Dispatchers.IO) { readDeviceVideo(context) }
+            if (sizesOnScreen == null) (server.playback.choices(id, via) as? ApiResult.Ok)?.let { askedSizes[playingPath] = it.value }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppDiagnostics.record(context, "quality", "sizes ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** A pick changes the film on screen at its own moment and holds for the ones after it. A pause is kept. */
+    fun pickQuality(pick: QualityPick) {
+        showQuality = false
+        revealControls()
+        val via = viaOnScreen ?: return
+        val before = vm.qualityPick
+        val hadFallenBack = fellBack.remove(playingPath) != null
+        if (pick == before && !hadFallenBack) return
+        vm.qualityPick = pick
+        // At home Auto and Original are the same stream, for every film of the list: nothing to start again.
+        if (playsOriginalAtOnce(via, before, fellBack = false) && playsOriginalAtOnce(via, pick, fellBack = false)) return
+        retry = 0
+        message = null
+        rebuildPlayer(keepPause = true)
     }
     // The away note (D-084): once per video, when it streams through the outside address at a high average bit rate.
     // A film that is chosen when it opens waits for that; a smaller copy needs no note.
@@ -1198,6 +1243,8 @@ fun PlayerScreen(
             showTracks = false
         } else if (showSettings) {
             showSettings = false
+        } else if (showQuality) {
+            showQuality = false
         } else {
             onClose()
         }
@@ -1373,10 +1420,11 @@ fun PlayerScreen(
                     }
                     if (mode == 1 && seekingGesture) seekPlayer(seekingTarget)
                     seekingGesture = false
-                    if (!moved && !holding && (showSettings || showTracks)) {
+                    if (!moved && !holding && (showSettings || showTracks || showQuality)) {
                         // A tap on the video only closes an open menu.
                         showSettings = false
                         showTracks = false
+                        showQuality = false
                     } else if (!moved && !holding) {
                         val now = System.currentTimeMillis()
                         val chaining = tapJumpTarget != null && now - lastTapTime < 600L && lastTapSide == side
@@ -1469,7 +1517,10 @@ fun PlayerScreen(
                     if (player.hasNextMediaItem()) player.seekToNextMediaItem() else onQueueEnded()
                     revealControls()
                 },
-                onOptions = { showSettings = !showSettings; showTracks = false; revealControls() },
+                onOptions = { showSettings = !showSettings; showTracks = false; showQuality = false; revealControls() },
+                quality = if (viaOnScreen == null) null else { wide ->
+                    QualityButton(qualityLabel(chips), arrow = wide) { showQuality = !showQuality; showSettings = false; showTracks = false; revealControls() }
+                },
                 smoothOn = smooth60,
                 onSmooth = {
                     smoothPref = !smoothPref
@@ -1494,6 +1545,7 @@ fun PlayerScreen(
                     locked = true
                     showSettings = false
                     showTracks = false
+                    showQuality = false
                     unlockHint++
                 },
                 onInteraction = ::revealControls,
@@ -1521,6 +1573,9 @@ fun PlayerScreen(
                 onDismiss = { showQueue = false; revealControls() },
                 onSelect = { player.seekTo(it, 0L); showQueue = false; revealControls() })
         }
+        if (showQuality && controlsVisible && viaOnScreen != null) {
+            QualityList(chips, deviceVideo?.let { qualityNote(sizesOnScreen, it) }) { pickQuality(it) }
+        }
         if (showTracks && controlsVisible) {
             val trackGroups = player.currentTracks.groups
             Column(
@@ -1536,6 +1591,12 @@ fun PlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(stringResource(R.string.ui_audio_subtitles_e06b742), color = Color.White, style = MaterialTheme.typography.titleMedium)
+                if (planned[playingPath]?.plan is StreamPlan.Converted) {
+                    Text(
+                        "A smaller copy has the main sound and no subtitles. For the others, pick Original under Quality.",
+                        color = Color.LightGray, style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT).forEach { trackType ->
                     Text(
                         if (trackType == C.TRACK_TYPE_AUDIO) "Audio tracks" else "Subtitles",

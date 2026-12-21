@@ -38,7 +38,8 @@ import kotlinx.coroutines.launch
  * - Middle: one row for moving through the video: back 10 s, play/pause, forward 10 s, with previous and next when the
  *   queue has more than one video.
  * - Bottom: elapsed time, a slim seek bar, total (tap it for time left); under it one row of small buttons (60 fps,
- *   speed, zoom, rotate): icons, or a short word for speed (design phase, owner 2026-12-14).
+ *   speed, zoom, rotate): icons, or a short word for speed (design phase, owner 2026-12-14); at their right end Quality,
+ *   while the film plays from the server.
  *
  * Shared presentation only: ExoPlayer and VLC retain their own playback and lifecycle logic.
  */
@@ -72,6 +73,8 @@ internal fun LibraryPlayerControls(
     /** Locks the screen against touches (the player shows its own unlock button). */
     onLock: (() -> Unit)? = null,
     onInteraction: () -> Unit = {},
+    /** The Quality button, at the right end of the bottom row; told whether there is room for its arrow. */
+    quality: (@Composable (wide: Boolean) -> Unit)? = null,
     /** While attached: the server's still at a moment, shown above the thumb while dragging (Phase 3B, D-108). */
     stillAt: (suspend (Long) -> android.graphics.Bitmap?)? = null,
 ) {
@@ -255,8 +258,9 @@ internal fun LibraryPlayerControls(
                             .padding(vertical = 6.dp),
                     )
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -272,6 +276,8 @@ internal fun LibraryPlayerControls(
                     if (onRotate != null) {
                         ControlButton("Rotate screen", icon = Icons.Filled.ScreenRotation) { onRotate(); onInteraction() }
                     }
+                }
+                quality?.let { button -> Box(Modifier.padding(start = 4.dp)) { button(wide) } }
                 }
             }
         }
@@ -310,10 +316,10 @@ private fun PlayerMenuRow(words: String, onClick: () -> Unit) {
 
 /**
  * A small button under the seek bar: an icon, a short word for a setting with a value (speed), or both (60 fps);
- * no pill, a white disc only when [active]. 44 dp, so it stays easy to tap.
+ * no pill, a white disc only when [active]. [after]: a small sign behind the word. 44 dp, so it stays easy to tap.
  */
 @Composable
-private fun ControlButton(description: String, icon: ImageVector? = null, text: String? = null, active: Boolean = false, onClick: () -> Unit) {
+internal fun ControlButton(description: String, icon: ImageVector? = null, text: String? = null, active: Boolean = false, after: ImageVector? = null, onClick: () -> Unit) {
     val theme = LocalLibraryTheme.current
     val fill = theme.playbackAccent
     val tint = if (active) studioInk(fill) else Color.White
@@ -328,6 +334,7 @@ private fun ControlButton(description: String, icon: ImageVector? = null, text: 
         Row(Modifier.studioEnter(active), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (text != null) 18.dp else 22.dp))
             if (text != null) Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            if (after != null) Icon(after, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
         }
     }
 }
