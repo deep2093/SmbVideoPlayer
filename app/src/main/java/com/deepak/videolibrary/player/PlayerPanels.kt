@@ -33,17 +33,24 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import com.deepak.videolibrary.R
+import com.deepak.videolibrary.server.SoundPlace
+import com.deepak.videolibrary.server.SoundRow
 
 // Parts of the player that stand on their own. PlayerScreen is one very large function: above 256 registers the dex
 // compiler can get it wrong (BigScreensLoadTest), so what needs little of its state belongs here.
 
 /**
- * Audio and subtitles, from the player's menu: the film's own tracks. [smallerCopy]: the server's copy has the main sound
- * only, and says so.
+ * Audio and subtitles, from the player's menu: the film's own tracks. [smallerCopy]: the server's copy has one sound at a
+ * time. Its [sounds] are the server's list then, and [onSound] starts it again with another; without a list (an older server,
+ * or a film with one sound) it says that it has the main sound only. [onPlace]: a sound picked in the film's own file.
  */
 @OptIn(UnstableApi::class)
 @Composable
-internal fun PlayerTracks(player: Player, smallerCopy: Boolean, onPicked: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PlayerTracks(
+    player: Player, smallerCopy: Boolean, sounds: List<SoundRow>, onSound: (Int) -> Unit, onPlace: (SoundPlace) -> Unit,
+    onPicked: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier,
+) {
+    val otherSounds = smallerCopy && sounds.size > 1
     val studioTouch = rememberStudioHaptics()
     var trackGroups by remember(player) { mutableStateOf(player.currentTracks.groups) }
     DisposableEffect(player) {
@@ -68,7 +75,8 @@ internal fun PlayerTracks(player: Player, smallerCopy: Boolean, onPicked: () -> 
         Text(stringResource(R.string.ui_audio_subtitles_e06b742), color = Color.White, style = MaterialTheme.typography.titleMedium)
         if (smallerCopy) {
             Text(
-                "A smaller copy has the main sound and no subtitles. For the others, pick Original under Quality.",
+                if (otherSounds) "Another sound starts the copy again from here. For subtitles, pick Original under Quality."
+                else "A smaller copy has the main sound and no subtitles. For the others, pick Original under Quality.",
                 color = Color.LightGray, style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -88,15 +96,27 @@ internal fun PlayerTracks(player: Player, smallerCopy: Boolean, onPicked: () -> 
                     onPicked()
                 }) { Text(stringResource(R.string.ui_off_e3de5ab), color = Color.White) }
             }
+            if (trackType == C.TRACK_TYPE_AUDIO && otherSounds) {
+                sounds.forEach { sound ->
+                    TextButton(onClick = { studioTouch?.tap(); onSound(sound.index) }) {
+                        Text(
+                            sound.label, color = if (sound.selected) MaterialTheme.colorScheme.primary else Color.White,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                return@forEach
+            }
             val groups = trackGroups.filter { it.type == trackType }
             if (groups.isEmpty()) Text(stringResource(R.string.ui_no_available_tracks_d613c90), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-            groups.forEach { group ->
+            groups.forEachIndexed { place, group ->
                 for (index in 0 until group.length) {
                     val supported = group.isTrackSupported(index)
                     val format = group.getTrackFormat(index)
                     val label = trackLabel(format, index)
                     TextButton(enabled = supported, onClick = {
                         studioTouch?.tap()
+                        if (trackType == C.TRACK_TYPE_AUDIO) onPlace(SoundPlace(place, groups.size))
                         player.trackSelectionParameters = player.trackSelectionParameters
                             .buildUpon()
                             .setTrackTypeDisabled(trackType, false)

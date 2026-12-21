@@ -118,7 +118,11 @@ import com.deepak.videolibrary.server.missedItsPick
 import com.deepak.videolibrary.server.planStream
 import com.deepak.videolibrary.server.qualityChips
 import com.deepak.videolibrary.server.qualityLabel
+import com.deepak.videolibrary.server.SoundPicks
+import com.deepak.videolibrary.server.keepSound
+import com.deepak.videolibrary.server.placeOf
 import com.deepak.videolibrary.server.qualityNote
+import com.deepak.videolibrary.server.soundRows
 import com.deepak.videolibrary.server.playsOriginalAtOnce
 import com.deepak.videolibrary.server.safeErrorText
 import com.deepak.videolibrary.server.waitingLine
@@ -335,6 +339,7 @@ fun PlayerScreen(
     var moves by remember { mutableIntStateOf(0) }
     // The films whose own file shows no picture on this device, and the words for one on screen (Phase 5C, D-163).
     val noPicture = remember { NoPicture() }
+    val soundPicks = remember { SoundPicks() }
     var deviceVideo by remember { mutableStateOf<DeviceVideo?>(null) }
     fun sayFullSize() = android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
     // Server-only and the server could not be used: Retry builds the player again, which asks the server again.
@@ -416,6 +421,8 @@ fun PlayerScreen(
      */
     fun rebuildPlayer(keepPause: Boolean = true) {
         val at = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0)
+        val path = queue.getOrNull(at.first)?.relativePath
+        if (path != null) soundPicks.keep(path, planned[path], player.currentTracks)
         if (handover.giveWay(reports.placed, at, player.playWhenReady, keepPause)) transitionSerial++
         noPicture.startingAgain()
         playerGeneration++
@@ -750,7 +757,7 @@ fun PlayerScreen(
                     withContext(Dispatchers.Main) { opening[item.relativePath] = true }
                     val began = SystemClock.elapsedRealtime()
                     val device = deviceVideo ?: withContext(Dispatchers.IO) { readDeviceVideo(context) }
-                    val stream = planStream(id, via, pick, device, server.playback, originalShows = noPicture.originalShows(item.relativePath))
+                    val stream = planStream(id, via, pick, device, server.playback, originalShows = noPicture.originalShows(item.relativePath), sound = soundPicks[item.relativePath])
                     withContext(Dispatchers.Main) {
                         deviceVideo = device
                         planned[item.relativePath] = stream
@@ -871,6 +878,16 @@ fun PlayerScreen(
         // shows no picture: then Auto looks for a copy.
         val shows = noPicture.originalShows(playingPath)
         if (playsOriginalAtOnce(via, before, fellBack = false, shows) && playsOriginalAtOnce(via, pick, fellBack = false, shows)) return
+        retry = 0
+        message = null
+        rebuildPlayer()
+    }
+    /** Another sound of the smaller copy on screen: the copy starts again with it, at the same moment. A pause is kept. */
+    fun pickSound(index: Int) {
+        showTracks = false
+        revealControls()
+        if (index == (planned[playingPath]?.plan as? StreamPlan.Converted)?.sound) return
+        soundPicks[playingPath] = sizesOnScreen?.sounds?.placeOf(index) ?: return
         retry = 0
         message = null
         rebuildPlayer()
@@ -1001,6 +1018,7 @@ fun PlayerScreen(
                     gestureScope.launch { rebuildPlayer() }
                     return
                 }
+                if (stream?.plan !is StreamPlan.Converted) player.keepSound(soundPicks[path])
                 // The track list carries the file's colour info; player.videoFormat is still empty at this point.
                 val format = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
                     .firstNotNullOfOrNull { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
@@ -1611,8 +1629,10 @@ fun PlayerScreen(
             QualityList(chips, deviceVideo?.let { qualityNote(sizesOnScreen, it) }) { pickQuality(it) }
         }
         if (showTracks && controlsVisible) {
+            val copy = planned[playingPath]?.plan as? StreamPlan.Converted
             PlayerTracks(
-                player, smallerCopy = planned[playingPath]?.plan is StreamPlan.Converted,
+                player, smallerCopy = copy != null, sounds = soundRows(sizesOnScreen?.sounds.orEmpty(), copy?.sound), onSound = ::pickSound,
+                onPlace = { soundPicks[playingPath] = it },
                 onPicked = { revealControls() }, onClose = { showTracks = false },
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 12.dp),
             )
