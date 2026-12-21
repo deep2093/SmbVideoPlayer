@@ -25,7 +25,10 @@ private val CODECS = mapOf(
     "opus" to "Opus", "flac" to "FLAC", "vorbis" to "Vorbis",
 )
 
-/** "English · AC-3 · Commentary"; a second row with the same words gets its number. */
+/** English stands first in every list of languages, whatever the file's order (the owner, 2026-12-22). */
+fun isEnglish(language: String?): Boolean = language?.lowercase(Locale.ROOT)?.substringBefore('-') in setOf("en", "eng")
+
+/** "English · AC-3 · Commentary", English first; a second row with the same words gets its number in the file. */
 fun soundRows(sounds: List<PlaybackSound>, playing: Int?): List<SoundRow> {
     val used = HashSet<String>()
     return sounds.mapIndexed { place, sound ->
@@ -33,8 +36,8 @@ fun soundRows(sounds: List<PlaybackSound>, playing: Int?): List<SoundRow> {
         val title = sound.title?.trim()?.takeIf { it.isNotEmpty() && it != language }
         val codec = sound.codec?.let { if (it.startsWith("pcm_")) "PCM" else CODECS[it] ?: it.uppercase(Locale.ROOT) }
         val label = listOfNotNull(language ?: "Track ${place + 1}".takeIf { title == null }, codec, title).joinToString(" · ")
-        SoundRow(if (used.add(label)) label else "$label (${place + 1})", sound.index, selected = sound.index == playing)
-    }
+        sound to SoundRow(if (used.add(label)) label else "$label (${place + 1})", sound.index, selected = sound.index == playing)
+    }.sortedBy { (sound, _) -> !isEnglish(sound.language) }.map { it.second }
 }
 
 /** Files name a language with two letters or with three, of which some have two spellings ("ger", "deu"). */

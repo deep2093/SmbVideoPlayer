@@ -41,6 +41,7 @@ import androidx.media3.common.util.UnstableApi
 import com.deepak.videolibrary.R
 import com.deepak.videolibrary.server.SoundPlace
 import com.deepak.videolibrary.server.SoundRow
+import com.deepak.videolibrary.server.isEnglish
 
 // Parts of the player that stand on their own. PlayerScreen is one very large function: above 256 registers the dex
 // compiler can get it wrong (BigScreensLoadTest), so what needs little of its state belongs here.
@@ -108,7 +109,7 @@ internal fun PlayerTracks(
             }
             val groups = trackGroups.filter { it.type == trackType }
             if (groups.isEmpty()) Text(stringResource(R.string.ui_no_available_tracks_d613c90), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-            groups.forEachIndexed { place, group ->
+            groups.withIndex().sortedBy { !isEnglish(it.value.getTrackFormat(0).language) }.forEach { (place, group) ->
                 for (index in 0 until group.length) {
                     val supported = group.isTrackSupported(index)
                     val format = group.getTrackFormat(index)

@@ -28,7 +28,7 @@ class SoundPickTest {
     private fun labels(vararg sounds: PlaybackSound) = soundRows(sounds.toList(), playing = null).map { it.label }
 
     @Test fun rowsSayLanguageCodecAndTitle() = assertEquals(
-        listOf("English · AC-3 · Commentary", "French · E-AC-3", "German · TrueHD", "Hindi · DTS", "Japanese · PCM", "English · AAC", "WMAV2 · Extra"),
+        listOf("English · AC-3 · Commentary", "English · AAC", "French · E-AC-3", "German · TrueHD", "Hindi · DTS", "Japanese · PCM", "WMAV2 · Extra"),
         labels(
             PlaybackSound(1, "ac3", "eng", "Commentary"), PlaybackSound(2, "eac3", "fre"), PlaybackSound(3, "truehd", "ger"),
             PlaybackSound(4, "dts", "hin"), PlaybackSound(5, "pcm_s24le", "ja"), PlaybackSound(6, "aac", "en-US", "English"),
@@ -42,14 +42,15 @@ class SoundPickTest {
         assertEquals(10, labels.toSet().size)
         assertEquals("English · AAC", labels[0])
         assertEquals("English · AAC (2)", labels[1])
-        assertEquals("Track 3 · AAC", labels[2])
-        assertEquals("English · AAC (10)", labels[9])
+        assertEquals("English · AAC (10)", labels[5])
+        assertEquals("numbered as in the file", "Track 3 · AAC", labels[6])
         assertEquals("nothing known", listOf("Track 1"), labels(PlaybackSound(1)))
     }
 
-    @Test fun thePlayingOneIsMarked() {
-        val rows = soundRows(listOf(PlaybackSound(1, "ac3", "fre"), PlaybackSound(3, "ac3", "eng")), playing = 3)
-        assertEquals(listOf(1 to false, 3 to true), rows.map { it.index to it.selected })
+    /** English stands at the top, whatever the file's order (the owner, 2026-12-22); the rest keep theirs. */
+    @Test fun englishIsFirstAndThePlayingOneIsMarked() {
+        val rows = soundRows(listOf(PlaybackSound(1, "ac3", "hin"), PlaybackSound(2, "ac3", "fre"), PlaybackSound(3, "ac3", "eng")), playing = 3)
+        assertEquals(listOf(3 to true, 1 to false, 2 to false), rows.map { it.index to it.selected })
     }
 
     private val sounds = listOf(PlaybackSound(1, "ac3", "eng"), PlaybackSound(2, "truehd", "eng"), PlaybackSound(4, "aac", "fre"))
