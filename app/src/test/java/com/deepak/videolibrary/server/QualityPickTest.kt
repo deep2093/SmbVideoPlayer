@@ -138,7 +138,8 @@ class QualityPickTest {
     }
 
     private fun chips(options: PlaybackOptions? = film, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE,
-        planned: PlannedStream? = null, device: DeviceVideo = anyScreen) = qualityChips(options, pick, device, via, planned)
+        planned: PlannedStream? = null, device: DeviceVideo = anyScreen, fellBack: Boolean = false) =
+        qualityChips(options, pick, device, via, planned, fellBack)
 
     private val by720 = PlannedStream(StreamPlan.Converted(p720.url, "720p"), film, ChoiceReason.FITS, 1)
 
@@ -152,8 +153,15 @@ class QualityPickTest {
     @Test fun autoSaysWhatItChose() {
         assertEquals("Auto · 720p", chips(planned = by720).first().label)
         assertEquals("Auto · Original", chips(planned = by720.copy(plan = StreamPlan.Original)).first().label)
-        assertEquals("Auto", chips(planned = by720, via = Address.HOME).first().label)
         assertEquals("not chosen now", "Auto", chips(planned = by720, pick = QualityPick.Original).first().label)
+        assertEquals("not known yet", "Auto", chips().first().label)
+    }
+
+    /** At home Auto is always the film's own file, and so is a film whose copy failed: the list says so at once. */
+    @Test fun autoSaysOriginalWhereItAsksNothing() {
+        assertEquals("Auto · Original", chips(options = null, via = Address.HOME).first().label)
+        assertEquals("Auto · Original", chips(fellBack = true).first().label)
+        assertEquals("Auto", chips(via = Address.HOME, pick = QualityPick.Size("720p")).first().label)
     }
 
     @Test fun aMissingSizeSelectsAuto() {
@@ -176,8 +184,8 @@ class QualityPickTest {
     @Test fun theButtonSaysAutoWithoutASize() {
         assertEquals("Auto", qualityLabel(chips(planned = by720)))
         assertEquals("720p", qualityLabel(chips(pick = QualityPick.Size("720p"))))
-        assertEquals("Original", qualityLabel(chips(pick = shownPick(QualityPick.Size("720p"), fellBack = true))))
-        assertEquals("Auto", qualityLabel(chips(pick = shownPick(QualityPick.Auto, fellBack = true))))
+        assertEquals("Original", qualityLabel(chips(pick = QualityPick.Size("720p"), fellBack = true)))
+        assertEquals("Auto", qualityLabel(chips(fellBack = true)))
     }
 
     /** What the player says while it waits: nothing at first, so a quick start shows no words. */

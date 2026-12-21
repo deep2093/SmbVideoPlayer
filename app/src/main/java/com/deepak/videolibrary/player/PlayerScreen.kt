@@ -113,7 +113,6 @@ import com.deepak.videolibrary.server.planStream
 import com.deepak.videolibrary.server.qualityChips
 import com.deepak.videolibrary.server.qualityLabel
 import com.deepak.videolibrary.server.qualityNote
-import com.deepak.videolibrary.server.shownPick
 import com.deepak.videolibrary.server.playsOriginalAtOnce
 import com.deepak.videolibrary.server.safeErrorText
 import com.deepak.videolibrary.server.waitingLine
@@ -827,8 +826,9 @@ fun PlayerScreen(
     val askedSizes = remember { mutableStateMapOf<String, PlaybackOptions>() }
     val sizesOnScreen = planned[playingPath]?.options ?: askedSizes[playingPath]
     val chips = qualityChips(
-        sizesOnScreen.takeIf { deviceVideo != null }, shownPick(vm.qualityPick, playingPath in fellBack),
+        sizesOnScreen.takeIf { deviceVideo != null }, vm.qualityPick,
         deviceVideo ?: DeviceVideo(hevcMain10 = false, hdr10 = false, hlg = false), viaOnScreen ?: Address.HOME, planned[playingPath],
+        playingPath in fellBack,
     )
     LaunchedEffect(showQuality, playingPath, viaOnScreen) {
         val via = viaOnScreen ?: return@LaunchedEffect

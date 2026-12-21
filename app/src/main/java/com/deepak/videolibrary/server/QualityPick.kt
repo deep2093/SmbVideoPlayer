@@ -107,25 +107,32 @@ data class QualityChip(val label: String, val pick: QualityPick, val selected: B
 
 /**
  * The Quality list: Auto, Original, then each copy this device can show. Auto is chosen too when this film lacks the
- * picked size; away from home it says what it chose ("Auto · 720p") once that is known.
+ * picked size; it says what it plays ("Auto · 720p") once that is known, which at home it always is.
  */
-fun qualityChips(options: PlaybackOptions?, pick: QualityPick, device: DeviceVideo, via: Address, planned: PlannedStream?): List<QualityChip> {
+fun qualityChips(
+    options: PlaybackOptions?,
+    pick: QualityPick,
+    device: DeviceVideo,
+    via: Address,
+    planned: PlannedStream?,
+    fellBack: Boolean = false,
+): List<QualityChip> {
     val sizes = options?.sizesFor(device).orEmpty()
-    val chosen = if (pick is QualityPick.Size && pick.quality !in sizes) QualityPick.Auto else pick
-    val size = if (chosen == QualityPick.Auto && via != Address.HOME) {
-        when (val plan = planned?.plan) {
-            is StreamPlan.Converted -> plan.name
-            StreamPlan.Original -> "Original"
-            null -> null
-        }
-    } else null
+    val shown = shownPick(pick, fellBack)
+    val chosen = if (shown is QualityPick.Size && shown.quality !in sizes) QualityPick.Auto else shown
+    val plan = if (playsOriginalAtOnce(via, pick, fellBack)) StreamPlan.Original else planned?.plan
+    val size = if (chosen != QualityPick.Auto) null else when (plan) {
+        is StreamPlan.Converted -> plan.name
+        StreamPlan.Original -> "Original"
+        null -> null
+    }
     val lines = listOf((if (size == null) "Auto" else "Auto · $size") to QualityPick.Auto, "Original" to QualityPick.Original) +
         sizes.map { (quality, name) -> name to QualityPick.Size(quality) }
     return lines.map { (label, value) -> QualityChip(label, value, selected = value == chosen) }
 }
 
 /** The pick as the player shows it: a film whose picked copy failed plays its original. */
-fun shownPick(pick: QualityPick, fellBack: Boolean): QualityPick = if (fellBack && pick is QualityPick.Size) QualityPick.Original else pick
+private fun shownPick(pick: QualityPick, fellBack: Boolean): QualityPick = if (fellBack && pick is QualityPick.Size) QualityPick.Original else pick
 
 /** The words on the Quality button: "Auto" without a size (the owner, 2026-12-21), else what is chosen. */
 fun qualityLabel(chips: List<QualityChip>): String = chips.firstOrNull { it.selected && it.pick != QualityPick.Auto }?.label ?: "Auto"
