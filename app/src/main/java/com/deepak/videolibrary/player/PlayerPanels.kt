@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
@@ -130,6 +132,16 @@ internal fun PlayerWarning(warning: String, modifier: Modifier = Modifier, onRet
         Text(warning, color = Color.White, modifier = Modifier.weight(1f))
         TextButton(onClick = { studioTouch?.tap(); onRetry() }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }
     }
+}
+
+/** What stands in the middle for as long as the film has no picture this device can show; [text] null: nothing. */
+@Composable
+internal fun NoPictureNote(text: String?, modifier: Modifier = Modifier) {
+    if (text == null) return
+    Text(
+        text, color = Color.White, textAlign = TextAlign.Center,
+        modifier = modifier.offset(y = (-96).dp).widthIn(max = 420.dp).playerReadout(Color(0xCC101010), 12.dp).padding(12.dp),
+    )
 }
 
 /** "English · AC-3 · 5.1" style name for an audio or subtitle track, so tracks can be told apart. */

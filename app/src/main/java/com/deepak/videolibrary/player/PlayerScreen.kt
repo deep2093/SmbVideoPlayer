@@ -96,7 +96,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.MediaSource
+import com.deepak.videolibrary.player.COPY_INSTEAD_TEXT
 import com.deepak.videolibrary.player.ChosenSource
+import com.deepak.videolibrary.player.NoPicture
+import com.deepak.videolibrary.player.noPictureText
 import com.deepak.videolibrary.player.convertedSource
 import com.deepak.videolibrary.player.readDeviceVideo
 import com.deepak.videolibrary.server.AWAY_NOTE_TEXT
@@ -121,6 +124,7 @@ import com.deepak.videolibrary.server.safeErrorText
 import com.deepak.videolibrary.server.waitingLine
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ApiResult
+import com.skywing.client.skywing.ChoiceReason
 import com.skywing.client.skywing.DeviceVideo
 import com.skywing.client.skywing.PlaybackOptions
 import kotlin.math.abs
@@ -329,6 +333,8 @@ fun PlayerScreen(
     // another size is picked, and how often the film followed the server to its other address since the last picture.
     val fellBack = remember { mutableStateMapOf<String, Boolean>() }
     var moves by remember { mutableIntStateOf(0) }
+    // The films whose own file shows no picture on this device, and the words for one on screen (Phase 5C, D-163).
+    val noPicture = remember { NoPicture() }
     var deviceVideo by remember { mutableStateOf<DeviceVideo?>(null) }
     fun sayFullSize() = android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
     // Server-only and the server could not be used: Retry builds the player again, which asks the server again.
@@ -411,6 +417,7 @@ fun PlayerScreen(
     fun rebuildPlayer(keepPause: Boolean = true) {
         val at = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0)
         if (handover.giveWay(reports.placed, at, player.playWhenReady, keepPause)) transitionSerial++
+        noPicture.startingAgain()
         playerGeneration++
     }
     LaunchedEffect(player, smooth60, nativeAvailable, nativeEffects) {
@@ -743,7 +750,7 @@ fun PlayerScreen(
                     withContext(Dispatchers.Main) { opening[item.relativePath] = true }
                     val began = SystemClock.elapsedRealtime()
                     val device = deviceVideo ?: withContext(Dispatchers.IO) { readDeviceVideo(context) }
-                    val stream = planStream(id, via, pick, device, server.playback)
+                    val stream = planStream(id, via, pick, device, server.playback, originalShows = noPicture.originalShows(item.relativePath))
                     withContext(Dispatchers.Main) {
                         deviceVideo = device
                         planned[item.relativePath] = stream
@@ -751,6 +758,11 @@ fun PlayerScreen(
                         if (missedItsPick(pick, stream)) {
                             fellBack[item.relativePath] = true
                             if (item.relativePath == playingPath) sayFullSize()
+                        }
+                        if (stream.plan is StreamPlan.Converted && stream.reason != ChoiceReason.PICKED && item.relativePath == playingPath &&
+                            noPicture.tellOnce(item.relativePath)
+                        ) {
+                            android.widget.Toast.makeText(context, COPY_INSTEAD_TEXT, android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
                     val copy = stream.plan as? StreamPlan.Converted
@@ -777,7 +789,7 @@ fun PlayerScreen(
                         if (url == null || via == null || id == null) return@mapIndexed localMediaSource(item, smb, phone)
                         val stream = MediaItem.fromUri(url.toString())
                         val original = serverFactory.createMediaSource(stream)
-                        if (playsOriginalAtOnce(via, pick, item.relativePath in fellBack)) original
+                        if (playsOriginalAtOnce(via, pick, item.relativePath in fellBack, noPicture.originalShows(item.relativePath))) original
                         else ChosenSource(stream) { chosenFor(item, id, via, original) }
                     },
                 )
@@ -830,7 +842,7 @@ fun PlayerScreen(
     val chips = qualityChips(
         sizesOnScreen.takeIf { deviceVideo != null }, vm.qualityPick,
         deviceVideo ?: DeviceVideo(hevcMain10 = false, hdr10 = false, hlg = false), viaOnScreen ?: Address.HOME, planned[playingPath],
-        playingPath in fellBack,
+        playingPath in fellBack, noPicture.originalShows(playingPath),
     )
     LaunchedEffect(showQuality, playingPath, viaOnScreen) {
         val via = viaOnScreen ?: return@LaunchedEffect
@@ -855,8 +867,10 @@ fun PlayerScreen(
         val hadFallenBack = fellBack.remove(playingPath) != null
         if (pick == before && !hadFallenBack) return
         vm.qualityPick = pick
-        // At home Auto and Original are the same stream, for every film of the list: nothing to start again.
-        if (playsOriginalAtOnce(via, before, fellBack = false) && playsOriginalAtOnce(via, pick, fellBack = false)) return
+        // At home Auto and Original are the same stream, for every film of the list: nothing to start again. Unless this film
+        // shows no picture: then Auto looks for a copy.
+        val shows = noPicture.originalShows(playingPath)
+        if (playsOriginalAtOnce(via, before, fellBack = false, shows) && playsOriginalAtOnce(via, pick, fellBack = false, shows)) return
         retry = 0
         message = null
         rebuildPlayer()
@@ -977,6 +991,16 @@ fun PlayerScreen(
                 else orientation.onVideoShape(shownWidth, videoSize.height)
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                val path = queue.getOrNull(player.currentMediaItemIndex)?.relativePath ?: playingPath
+                val stream = planned[path]
+                val mayAsk = playSources.getOrNull(player.currentMediaItemIndex) is PlaySource.Server && vm.qualityPick != QualityPick.Original &&
+                    path !in fellBack && stream?.reason != ChoiceReason.ONLY_ORIGINAL
+                if (noPicture.heard(path, noPictureText(tracks), copy = stream?.plan is StreamPlan.Converted, mayAsk = mayAsk)) {
+                    AppDiagnostics.record(context, "quality", "no picture in the original")
+                    // Not while the player is still telling its listeners: this releases it.
+                    gestureScope.launch { rebuildPlayer() }
+                    return
+                }
                 // The track list carries the file's colour info; player.videoFormat is still empty at this point.
                 val format = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
                     .firstNotNullOfOrNull { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
@@ -1560,6 +1584,7 @@ fun PlayerScreen(
                 onInteraction = ::revealControls,
             )
         }
+        NoPictureNote(noPicture.text.takeIf { !seekingGesture && gestureMessage.isBlank() }, Modifier.align(Alignment.Center))
         if (locked) {
             PlayerLockOverlay(hint = unlockHint, onTap = { unlockHint++ }, onUnlock = { locked = false; revealControls() })
         }

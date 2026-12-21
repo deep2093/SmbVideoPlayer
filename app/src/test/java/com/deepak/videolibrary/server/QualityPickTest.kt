@@ -43,8 +43,9 @@ class QualityPickTest {
     private fun calls(options: PlaybackOptions = film, mbit: Long? = null) =
         Calls({ ApiResult.Ok(options) }, { mbit?.let { ApiResult.Ok(it * 1_000_000) } ?: ApiResult.Unreachable })
 
-    private fun plan(calls: PlaybackCalls, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE, device: DeviceVideo = anyScreen) =
-        runBlocking { planStream("i1", via, pick, device, calls, choicesMs = 200) }
+    private fun plan(calls: PlaybackCalls, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE, device: DeviceVideo = anyScreen,
+        originalShows: Boolean = true) =
+        runBlocking { planStream("i1", via, pick, device, calls, choicesMs = 200, originalShows = originalShows) }
 
     private val PlannedStream.name get() = (plan as? StreamPlan.Converted)?.name ?: "Original"
 
@@ -57,6 +58,34 @@ class QualityPickTest {
     @Test fun aPickedOriginalNeedsNoQuestion() {
         assertTrue(playsOriginalAtOnce(Address.OUTSIDE, QualityPick.Original, fellBack = false))
         assertTrue("nor a film whose copy failed", playsOriginalAtOnce(Address.OUTSIDE, QualityPick.Size("720p"), fellBack = true))
+    }
+
+    /** The player found no picture in the film's own file: the best copy plays, at home too (D-163). */
+    @Test fun atHomeAFilmWithoutAPictureIsPlanned() {
+        assertFalse(playsOriginalAtOnce(Address.HOME, QualityPick.Auto, fellBack = false, originalShows = false))
+        val calls = calls()
+        val planned = plan(calls, via = Address.HOME, originalShows = false)
+        assertEquals("1080p", planned.name)
+        assertEquals(ChoiceReason.CANT_SHOW, planned.reason)
+        assertEquals("the home network is fast enough", 0, calls.measured)
+        assertEquals("a size this film lacks", "1080p", plan(calls(), QualityPick.Size("480p"), Address.HOME, originalShows = false).name)
+    }
+
+    /** Away the server may not know that the picture can't be shown. */
+    @Test fun awayAFilmWithoutAPictureNeverPlaysItsOwnFile() {
+        assertEquals("Original", plan(calls(mbit = 200)).name)
+        assertEquals("1080p", plan(calls(mbit = 200), originalShows = false).name)
+    }
+
+    @Test fun withoutACopyItStaysTheOriginal() {
+        val planned = plan(calls(PlaybackOptions(original, emptyList(), "off")), via = Address.HOME, originalShows = false)
+        assertEquals(StreamPlan.Original, planned.plan)
+        assertEquals(ChoiceReason.ONLY_ORIGINAL, planned.reason)
+    }
+
+    @Test fun aPickedOriginalStays() {
+        for (via in listOf(Address.HOME, Address.OUTSIDE)) assertTrue(playsOriginalAtOnce(via, QualityPick.Original, fellBack = false, originalShows = false))
+        assertTrue("and one whose copy failed", playsOriginalAtOnce(Address.HOME, QualityPick.Auto, fellBack = true, originalShows = false))
     }
 
     @Test fun aSizeAtHomeIsAskedFor() {
@@ -183,8 +212,8 @@ class QualityPickTest {
     }
 
     private fun chips(options: PlaybackOptions? = film, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE,
-        planned: PlannedStream? = null, device: DeviceVideo = anyScreen, fellBack: Boolean = false) =
-        qualityChips(options, pick, device, via, planned, fellBack)
+        planned: PlannedStream? = null, device: DeviceVideo = anyScreen, fellBack: Boolean = false, originalShows: Boolean = true) =
+        qualityChips(options, pick, device, via, planned, fellBack, originalShows)
 
     private val by720 = PlannedStream(StreamPlan.Converted(p720.url, "720p"), film, ChoiceReason.FITS, 1)
 
@@ -207,6 +236,7 @@ class QualityPickTest {
         assertEquals("Auto · Original", chips(options = null, via = Address.HOME).first().label)
         assertEquals("Auto · Original", chips(fellBack = true).first().label)
         assertEquals("Auto", chips(via = Address.HOME, pick = QualityPick.Size("720p")).first().label)
+        assertEquals("a film that plays as a copy at home", "Auto · 720p", chips(via = Address.HOME, planned = by720, originalShows = false).first().label)
     }
 
     @Test fun aMissingSizeSelectsAuto() {
