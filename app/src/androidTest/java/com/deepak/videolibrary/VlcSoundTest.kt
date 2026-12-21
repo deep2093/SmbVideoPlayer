@@ -24,13 +24,12 @@ class VlcSoundTest {
         try {
             Media(vlc, clip.path).apply { player.media = this; release() }
             player.play()
-            val end = System.currentTimeMillis() + 15_000
-            while ((player.audioTracks?.size ?: 0) < 3 || player.audioTrack < 0) {
-                check(System.currentTimeMillis() < end) { "No sounds: ${player.audioTracks?.map { it.name }}" }
-                Thread.sleep(50)
-            }
-            val names = player.audioTracks.map { it.id to it.name }
-            assertTrue("$names, on ${player.audioTrack}", names.first { it.first == player.audioTrack }.second.contains("English"))
+            fun sound() = player.audioTrack.let { on -> player.audioTracks?.firstOrNull { it.id == on }?.name }
+            // VLC takes the file's first sound for some milliseconds, before it has looked at the languages.
+            val end = System.currentTimeMillis() + 10_000
+            while (sound()?.contains("English") != true && System.currentTimeMillis() < end) Thread.sleep(50)
+            Thread.sleep(500)
+            assertTrue("${player.audioTracks?.map { it.name }}, on ${sound()}", sound()?.contains("English") == true)
         } finally {
             player.release()
             vlc.release()
