@@ -1673,6 +1673,8 @@ fun PlayerScreen(
                     studioTouch?.tap()
                     retry = 0
                     if (rebuildOnRetry) {
+                        // Its smaller copy may work again too: chosen anew, not at full size for good.
+                        fellBack.remove(playingPath)
                         // Server-only (D-132): a new player asks the server again, from the same film and moment.
                         rebuildOnRetry = false
                         message = null

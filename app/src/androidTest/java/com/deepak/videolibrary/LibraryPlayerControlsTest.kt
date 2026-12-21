@@ -71,6 +71,16 @@ class LibraryPlayerControlsTest {
         rule.runOnIdle { assertEquals(0, seeks); assertEquals(1, queue) }
     }
 
+    /** A film can take seconds to open away from home (Phase 5B): the bar must not look as if it had ended. */
+    @Test fun aFilmStillOpeningIsNotShownAtItsEnd() {
+        rule.setContent {
+            VideoLibraryTheme {
+                LibraryPlayerControls(title = "Sample", position = 62_000, duration = 0, isPlaying = true, onBack = {}, onTogglePlayback = {}, onSeek = {}, onOptions = {})
+            }
+        }
+        rule.onNodeWithContentDescription("Playback position").assertRangeInfoEquals(androidx.compose.ui.semantics.ProgressBarRangeInfo(0f, 0f..1f))
+    }
+
     // The owner's design request (2026-12-14): fewer, smaller buttons in the player.
     @Test fun oneVideoShowsACompactPlayer() {
         rule.setContent {

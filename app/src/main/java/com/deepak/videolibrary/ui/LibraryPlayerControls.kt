@@ -213,7 +213,7 @@ internal fun LibraryPlayerControls(
                         style = MaterialTheme.typography.labelLarge,
                     )
                     Slider(
-                        value = if (scrubbing) fraction else ((pendingJump ?: position).toDouble() / duration.coerceAtLeast(1)).coerceIn(0.0, 1.0).toFloat(),
+                        value = if (scrubbing) fraction else if (duration <= 0) 0f else ((pendingJump ?: position).toDouble() / duration.coerceAtLeast(1)).coerceIn(0.0, 1.0).toFloat(),
                         onValueChange = { scrubbing = true; fraction = it; onInteraction() },
                         onValueChangeFinished = {
                             if (duration > 0) {
@@ -259,25 +259,25 @@ internal fun LibraryPlayerControls(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    onSmooth?.let { callback ->
-                        ControlButton(if (smoothOn) "60 fps smoothing is on" else "Turn on 60 fps smoothing", icon = Icons.Filled.Animation, text = "60", active = smoothOn) { callback(); onInteraction() }
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        onSmooth?.let { callback ->
+                            ControlButton(if (smoothOn) "60 fps smoothing is on" else "Turn on 60 fps smoothing", icon = Icons.Filled.Animation, text = "60", active = smoothOn) { callback(); onInteraction() }
+                        }
+                        if (onSpeed != null && speedLabel != null) {
+                            ControlButton("Playback speed: $speedLabel", text = speedLabel) { onSpeed(); onInteraction() }
+                        }
+                        if (aspectLabel != null) {
+                            ControlButton("Zoom and aspect ratio: $aspectLabel", icon = Icons.Filled.Crop) { onAspect(); onInteraction() }
+                        }
+                        if (onRotate != null) {
+                            ControlButton("Rotate screen", icon = Icons.Filled.ScreenRotation) { onRotate(); onInteraction() }
+                        }
                     }
-                    if (onSpeed != null && speedLabel != null) {
-                        ControlButton("Playback speed: $speedLabel", text = speedLabel) { onSpeed(); onInteraction() }
-                    }
-                    if (aspectLabel != null) {
-                        ControlButton("Zoom and aspect ratio: $aspectLabel", icon = Icons.Filled.Crop) { onAspect(); onInteraction() }
-                    }
-                    if (onRotate != null) {
-                        ControlButton("Rotate screen", icon = Icons.Filled.ScreenRotation) { onRotate(); onInteraction() }
-                    }
-                }
-                quality?.let { button -> Box(Modifier.padding(start = 4.dp)) { button(wide) } }
+                    quality?.let { button -> Box(Modifier.padding(start = 4.dp)) { button(wide) } }
                 }
             }
         }
