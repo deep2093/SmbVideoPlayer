@@ -1011,7 +1011,10 @@ fun PlayerScreen(
                     fellBack[path] = true
                     retry = 0
                     AppDiagnostics.record(context, "quality", "back to the original ${error.errorCodeName}")
-                    android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
+                    // Sound that outlasts the picture can leave a copy without its very last piece: nothing to say then.
+                    if (player.duration - player.currentPosition > 2_000) {
+                        android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
+                    }
                     rebuildPlayer(keepPause = true)
                 }
                 // A server error's message can name the outside address, and GpuLab saves this text into a report
@@ -1652,7 +1655,7 @@ fun PlayerScreen(
         }
         if (showSettings && controlsVisible) {
             // Opens just under the top-right three-dot button.
-            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 PlayerMenu(
                     onTracks = { showSettings = false; showTracks = true; revealControls() },
                     onPip = enterPip?.let { start -> { showSettings = false; start() } },

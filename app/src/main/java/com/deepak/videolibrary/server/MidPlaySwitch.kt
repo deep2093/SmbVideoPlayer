@@ -1,6 +1,8 @@
 package com.deepak.videolibrary.server
 
+import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ConnectionState
 
@@ -60,6 +62,7 @@ enum class ErrorRoute { SMOOTHING, SERVER, BACK_TO_ORIGINAL, SAY_SO }
  * anything else about a smaller copy (its pieces or their decoder), which the original may well play. Not the copy's
  * fault, so said as before: a decoder another app took away, and the sound output.
  */
+@OptIn(UnstableApi::class)
 fun errorRoute(errorCode: Int, smoothing: Boolean, fromServer: Boolean, converted: Boolean): ErrorRoute = when {
     smoothing && (
         errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
