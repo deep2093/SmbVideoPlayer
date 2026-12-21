@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -54,5 +55,7 @@ fun convertedSource(client: OkHttpClient, url: HttpUrl): MediaSource = converted
 
 @OptIn(UnstableApi::class)
 fun convertedSource(data: DataSource.Factory, uri: String): MediaSource = HlsMediaSource.Factory(data)
+    // Without this Media3 makes up a caption track, and the player would offer subtitles a copy doesn't have.
+    .setExtractorFactory(DefaultHlsExtractorFactory(0, false))
     .setLoadErrorHandlingPolicy(ConvertedLoadPolicy())
     .createMediaSource(MediaItem.Builder().setUri(uri).setMimeType(MimeTypes.APPLICATION_M3U8).build())

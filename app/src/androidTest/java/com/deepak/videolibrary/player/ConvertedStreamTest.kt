@@ -83,6 +83,15 @@ class ConvertedStreamTest {
         assertNull(error)
     }
 
+    /** A copy has no subtitles, and none may be offered: Media3 makes up a caption track for such streams by default. */
+    @Test fun noSubtitlesAreOffered() {
+        val player = open(0)
+        until("ready") { ready() }
+        val kinds = onMain { player.currentTracks.groups.map { it.type } }
+        assertTrue("$kinds", C.TRACK_TYPE_VIDEO in kinds && C.TRACK_TYPE_AUDIO in kinds)
+        assertFalse("$kinds", C.TRACK_TYPE_TEXT in kinds)
+    }
+
     @Test fun notReadyYetIsAskedAgain() {
         refusals["0.ts"] = 1 to "2"
         val began = System.currentTimeMillis()

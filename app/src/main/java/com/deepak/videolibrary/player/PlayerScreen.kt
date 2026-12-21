@@ -688,7 +688,6 @@ fun PlayerScreen(
     // Screen lock: touches do nothing until Unlock is tapped (or Back is pressed).
     var locked by remember { mutableStateOf(false) }
     var unlockHint by remember { mutableIntStateOf(0) }
-    var trackRefresh by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(player.playWhenReady) }
     var position by remember { mutableLongStateOf(0L) }
@@ -1587,78 +1586,11 @@ fun PlayerScreen(
             QualityList(chips, deviceVideo?.let { qualityNote(sizesOnScreen, it) }) { pickQuality(it) }
         }
         if (showTracks && controlsVisible) {
-            val trackGroups = player.currentTracks.groups
-            Column(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 56.dp, end = 12.dp)
-                    .widthIn(max = 320.dp)
-                    .heightIn(max = 340.dp)
-                    // Cinema Glass: a dark glass panel; every other theme keeps this solid colour.
-                    .playerGlassPanel(RoundedCornerShape(16.dp), solid = Color(0xF21A1A1E))
-                    .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(stringResource(R.string.ui_audio_subtitles_e06b742), color = Color.White, style = MaterialTheme.typography.titleMedium)
-                if (planned[playingPath]?.plan is StreamPlan.Converted) {
-                    Text(
-                        "A smaller copy has the main sound and no subtitles. For the others, pick Original under Quality.",
-                        color = Color.LightGray, style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT).forEach { trackType ->
-                    Text(
-                        if (trackType == C.TRACK_TYPE_AUDIO) "Audio tracks" else "Subtitles",
-                        color = Color.LightGray,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    if (trackType == C.TRACK_TYPE_TEXT) {
-                        TextButton(onClick = {
-                            studioTouch?.tap()
-                            player.trackSelectionParameters = player.trackSelectionParameters
-                                .buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                .build()
-                            trackRefresh++
-                            revealControls()
-                        }) { Text(stringResource(R.string.ui_off_e3de5ab), color = Color.White) }
-                    }
-                    val groups = trackGroups.filter { it.type == trackType }
-                    if (groups.isEmpty()) Text(stringResource(R.string.ui_no_available_tracks_d613c90), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-                    groups.forEach { group ->
-                        for (index in 0 until group.length) {
-                            val supported = group.isTrackSupported(index)
-                            val format = group.getTrackFormat(index)
-                            val label = trackLabel(format, index)
-                            TextButton(enabled = supported, onClick = {
-                                studioTouch?.tap()
-                                player.trackSelectionParameters = player.trackSelectionParameters
-                                    .buildUpon()
-                                    .setTrackTypeDisabled(trackType, false)
-                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
-                                    .build()
-                                trackRefresh++
-                                revealControls()
-                            }) {
-                                Text(
-                                    if (supported) label else "$label · unsupported (${format.sampleMimeType ?: "codec"})",
-                                    color = if (!supported) {
-                                        Color.Gray
-                                    } else if (group.isTrackSelected(index)) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        Color.White
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-                TextButton(onClick = { studioTouch?.tap(); showTracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) }
-            }
+            PlayerTracks(
+                player, smallerCopy = planned[playingPath]?.plan is StreamPlan.Converted,
+                onPicked = { revealControls() }, onClose = { showTracks = false },
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 12.dp),
+            )
         }
         if (showSettings && controlsVisible) {
             // Opens just under the top-right three-dot button.
@@ -1674,25 +1606,18 @@ fun PlayerScreen(
             }
         }
         message?.let { warning ->
-            Row(
-                Modifier.align(Alignment.BottomCenter).playerReadout(Color(0xDD202020), 0.dp).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(warning, color = Color.White, modifier = Modifier.weight(1f))
-                TextButton(onClick = {
-                    studioTouch?.tap()
-                    retry = 0
-                    if (rebuildOnRetry) {
-                        // Its smaller copy may work again too: chosen anew, not at full size for good.
-                        fellBack.remove(playingPath)
-                        // Server-only (D-132): a new player asks the server again, from the same film and moment.
-                        rebuildOnRetry = false
-                        message = null
-                        rebuildPlayer(keepPause = false)
-                    } else {
-                        retryPending = true
-                    }
-                }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }
+            PlayerWarning(warning, Modifier.align(Alignment.BottomCenter)) {
+                retry = 0
+                if (rebuildOnRetry) {
+                    // Its smaller copy may work again too: chosen anew, not at full size for good.
+                    fellBack.remove(playingPath)
+                    // Server-only (D-132): a new player asks the server again, from the same film and moment.
+                    rebuildOnRetry = false
+                    message = null
+                    rebuildPlayer(keepPause = false)
+                } else {
+                    retryPending = true
+                }
             }
         }
     }
@@ -1744,21 +1669,4 @@ private fun formatPlaybackTime(milliseconds: Long): String {
     } else {
         "%d:%02d".format(minutes, seconds % 60)
     }
-}
-
-/** "English · AC-3 · 5.1" style name for an audio or subtitle track, so tracks can be told apart. */
-private fun trackLabel(format: androidx.media3.common.Format, index: Int): String {
-    val language = format.language?.takeIf { it != "und" }?.let { java.util.Locale.forLanguageTag(it).displayLanguage.ifBlank { it } }
-    val codec = when (format.sampleMimeType) {
-        "audio/ac3" -> "AC-3"; "audio/eac3" -> "E-AC-3"; "audio/eac3-joc" -> "Dolby Atmos"
-        "audio/true-hd" -> "TrueHD"; "audio/vnd.dts" -> "DTS"; "audio/vnd.dts.hd" -> "DTS-HD"
-        "audio/mp4a-latm" -> "AAC"; "audio/mpeg" -> "MP3"; "audio/opus" -> "Opus"; "audio/flac" -> "FLAC"
-        else -> null
-    }
-    val channels = when (format.channelCount) {
-        androidx.media3.common.Format.NO_VALUE, 0 -> null
-        1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${format.channelCount} ch"
-    }
-    val parts = listOfNotNull(format.label?.takeIf { it != language }, language, codec, channels.takeIf { codec != null || language != null })
-    return parts.joinToString(" · ").ifBlank { "Track ${index + 1}" }
 }
