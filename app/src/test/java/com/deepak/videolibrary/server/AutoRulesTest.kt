@@ -112,11 +112,12 @@ class AutoRulesTest {
         assertEquals("the minute is one of playing", 261 to original, rules.firstWish(from = 201))
     }
 
-    @Test fun afterANoItWaitsHalfAMinute() {
+    /** A film that is about to stop, or stops all the time: a place on the server may be free again. */
+    @Test fun afterANoOnTheWayDownItAsksEveryMinute() {
         val rules = rules()
         fun nextAsk(from: Int) = (from..from + 2_000).first { rules.look(look(it, left = 10.0, gain = 0.6f, line = 6.0)) != null }
         var at = 20
-        for (wait in listOf(30, 60, 120, 240, 480, 960, 960)) {
+        for (wait in listOf(30, 60, 60, 60, 60)) {
             rules.refused(at * 1_000L)
             assertEquals(at + wait, nextAsk(at + 1))
             at += wait
@@ -124,6 +125,23 @@ class AutoRulesTest {
         rules.changed(p1080, at * 1_000L)
         rules.refused(at * 1_000L)
         assertEquals("a change that worked sets it back", at + 30, nextAsk(at + 1))
+    }
+
+    /** Nothing is wrong with a film that plays: it asks more and more rarely. */
+    @Test fun afterANoOnTheWayUpItWaitsLongerEachTime() {
+        val rules = rules(p720)
+        fun nextAsk(from: Int) = (from..from + 2_000).first { rules.look(look(it, line = 30.0)) != null }
+        assertEquals(60, nextAsk(0))
+        var at = 60
+        for (wait in listOf(30, 60, 120, 240, 480, 960, 960)) {
+            rules.refused(at * 1_000L)
+            assertEquals(at + wait, nextAsk(at + 1))
+            at += wait
+        }
+        assertEquals("a film that is about to stop doesn't wait as long", p720, rules().let { late ->
+            repeat(5) { late.refused(0) }
+            late.look(look(60, left = 10.0, gain = 0.6f, line = 6.0))
+        })
     }
 
     @Test fun noChangeWhenTheRestIsNearlyLoaded() {

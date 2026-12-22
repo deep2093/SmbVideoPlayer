@@ -536,8 +536,12 @@ class StretchSourceTest {
         val source = source(film)
         play(source, nextFilm())
         assertEquals(Change.MADE, change(source, p360))
-        onMain { player.setPlaybackSpeed(4f) }
-        until("the next film", 20_000) { player.currentMediaItemIndex == 1 && player.currentPosition > 1_000 }
+        playsPast(lastCutMs())
+        // Not all of it: on a busy PC the emulator's decoder is slower than four times the speed.
+        jumpTo(33_000)
+        until("it plays there") { player.isPlaying && player.currentPosition > 33_000 }
+        waits.clear()
+        until("the next film") { player.currentMediaItemIndex == 1 && player.currentPosition > 1_000 }
         assertEquals(listOf(Player.MEDIA_ITEM_TRANSITION_REASON_AUTO), nextFilms)
         assertNull(error)
         assertTrue("it stood still: $waits ms", waits.all { it < 500 })
@@ -573,6 +577,41 @@ class StretchSourceTest {
         assertEquals(Change.TOO_LATE, answers.single())
         assertTrue("what was loaded is played first: ${position()} of $loadedTo", position() > loadedTo - 2_500)
         until("the piece isn't waited for any more") { server.calls["640x360/1.ts"]!!.isCanceled() }
+    }
+
+    /** So little is loaded that a cut would come too late: the film starts again in the copy, but not before that one is there. */
+    @Test fun whatIsLoadedIsPlayedUntilTheNewStart() {
+        server.lateMs["640x360/0.ts"] = 1_500
+        val source = source(film)
+        play(source, aheadMs = 3_500)
+        val from = position()
+        assertEquals(Change.TOO_LATE, change(source, p360))
+        assertTrue("its piece was asked for: ${server.asked}", "640x360/0.ts" in server.asked)
+        assertTrue("and the film played meanwhile: from $from to ${position()}", position() > from + 1_000)
+        assertEquals("without a stop", emptyList<Long>(), waits)
+    }
+
+    /** Started again for a copy that isn't to be had, the film would lose what is loaded, and play at full size for good (tried with the real server). */
+    @Test fun aBusyServerKeepsAFilmThatIsAboutToStop() {
+        server.busy += "640x360/0.ts"
+        val source = source(film)
+        play(source, aheadMs = 3_500)
+        assertEquals(Change.REFUSED, change(source, p360))
+        playsToTheEnd()
+        assertEquals(listOf(Stretch(0, film)), stretches.map { it.first })
+    }
+
+    /** The server's no takes a moment on a slow line, and all that was loaded is played by then. */
+    @Test fun aNoIsHeardAlsoWhenNothingIsLeft() {
+        server.busy += "640x360/0.ts"
+        server.lateMs["640x360/0.ts"] = 1_700
+        val source = source(film)
+        play(source, aheadMs = 3_500)
+        onMain { player.setPlaybackSpeed(3f) }
+        assertEquals(Change.REFUSED, change(source, p360))
+        until("it goes on") { player.isPlaying }
+        waits.clear()
+        playsToTheEnd()
     }
 
     /** The player works out the second jump before it has heard that the first one did away with the stretch it leads to. */

@@ -18,6 +18,9 @@ private const val LONGEST_REST_MS = 960_000L
 /** After a size that was refused; doubled with each further one, up to [LONGEST_REST_MS]. */
 private const val AFTER_A_NO_MS = 30_000L
 
+/** A film that is about to stop asks again after this at the latest: a busy server may have a place again. */
+private const val AFTER_A_NO_DOWN_MS = 60_000L
+
 /** With less than this still to be loaded a change would come too late to matter. */
 private const val NEARLY_LOADED_MS = 30_000L
 
@@ -50,8 +53,8 @@ class AutoRules(val sizes: List<PlaybackOption>, inUse: PlaybackOption, private 
     private var restMs = REST_MS
     private var changedAt: Long? = null
     private var wentUpAt: Long? = null
-    private var noMs = AFTER_A_NO_MS
-    private var waitUntil = Long.MIN_VALUE
+    private var refusedAt: Long? = null
+    private var noMs = 0L
 
     /** The size to go on in; null: stay. */
     fun look(look: AutoLook): PlaybackOption? {
@@ -64,12 +67,14 @@ class AutoRules(val sizes: List<PlaybackOption>, inUse: PlaybackOption, private 
         val wish = sizes.indexOf(fits((line / look.speed).toLong()))
         val good = wish in 0 until here
         goodSince = if (good) goodSince ?: look.atMs else null
-        if (look.restMs < NEARLY_LOADED_MS || look.atMs < waitUntil) return null
+        if (look.restMs < NEARLY_LOADED_MS) return null
         if (look.leftMs < DOWN_BELOW_MS) {
+            if (isRefused(look.atMs, AFTER_A_NO_DOWN_MS)) return null
             val keepsUp = look.gain == null || look.gain >= 1f
             val fullFilmStays = look.subtitles && inUse.quality == ORIGINAL
             return if (keepsUp || fullFilmStays || here == sizes.lastIndex) null else sizes[maxOf(wish, here + 1)]
         }
+        if (isRefused(look.atMs, LONGEST_REST_MS)) return null
         val longGood = goodSince?.let { look.atMs - it >= UP_AFTER_MS } == true
         val rested = changedAt?.let { look.atMs - it >= restMs } != false
         return if (longGood && rested) sizes[wish] else null
@@ -87,14 +92,17 @@ class AutoRules(val sizes: List<PlaybackOption>, inUse: PlaybackOption, private 
         inUse = to
         changedAt = atMs
         goodSince = null
-        noMs = AFTER_A_NO_MS
+        refusedAt = null
+        noMs = 0
     }
 
     /** The size asked for can't be had now: the film stays as it is. */
     fun refused(atMs: Long) {
-        waitUntil = atMs + noMs
-        noMs = minOf(noMs * 2, LONGEST_REST_MS)
+        refusedAt = atMs
+        noMs = (noMs * 2).coerceIn(AFTER_A_NO_MS, LONGEST_REST_MS)
     }
+
+    private fun isRefused(atMs: Long, atMostMs: Long) = refusedAt?.let { atMs - it < minOf(noMs, atMostMs) } == true
 }
 
 /** The kit's name for the film's own file. */

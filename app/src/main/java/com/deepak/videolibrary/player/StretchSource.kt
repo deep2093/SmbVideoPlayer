@@ -34,6 +34,9 @@ private const val UNEVEN_US = 1_000_000L
 /** How often a stream that is being prepared is asked for its error. */
 private const val WATCH_MS = 500L
 
+/** So long the server has at least to refuse a copy: a film that starts again for one that isn't to be had loses what is loaded for nothing. */
+private const val ANSWER_MS = 2_000L
+
 /** One stream a film can go on as. [suits] sees its tracks before the film goes on in it (playback thread); false, and it doesn't. */
 @OptIn(UnstableApi::class)
 class FilmStream(val plan: StreamPlan, val line: StretchLine, val suits: (TrackGroupArray) -> Boolean = { true }, val open: () -> MediaSource)
@@ -67,7 +70,10 @@ fun Player.forSession(retry: () -> Unit): Player = object : ForwardingPlayer(thi
     override fun prepare() = if (playerError != null) retry() else super.prepare()
 }
 
-/** How a change ended: made, or not and the film plays on as it was, because it came too late or the stream can't be had. */
+/**
+ * How a change ended: made, or not and the film plays on as it was, because the stream can't be had or a cut would come too late.
+ * Too late is told when the server has the copy's first piece ready for a new start, and at the latest when all that was loaded is played.
+ */
 enum class Change { MADE, TOO_LATE, REFUSED }
 
 /** A film that can go on as another stream while it plays. */
@@ -114,8 +120,11 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         var atUs = 0L
         var period: StretchPeriod? = null
 
-        /** The old stream's download has ended for it: what is loaded is all there is until the new one comes. */
-        var oldEnded = false
+        /** Too late for a cut: the film is to start again in it. */
+        var startsAnew = false
+
+        /** When the old stream's download was ended for it: what is loaded is all there is until the new one comes. */
+        var oldEndedAtMs: Long? = null
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -268,22 +277,29 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
     /** The new stream is open: its period is prepared where the film is loaded to. */
     private fun prepare(change: Coming) {
         if (change.period != null) return
-        val loadedUs = loadedUs(parts.last())
+        val old = parts.last()
         val pieces = (change.open.timeline?.getWindow(0, Timeline.Window())?.manifest as? HlsManifest)?.mediaPlaylist?.segments
-        change.atUs = pieces?.lastOrNull { it.relativeStartTimeUs <= loadedUs }?.relativeStartTimeUs ?: loadedUs
+        fun startOfThePiece(us: Long) = pieces?.lastOrNull { it.relativeStartTimeUs <= us }?.relativeStartTimeUs ?: us
+        change.atUs = startOfThePiece(loadedUs(old))
         if (change.open.isCopy) {
-            hindrance(change.atUs)?.let { return callOff(change, it) }
+            val against = hindrance(change.atUs)
+            if (against == Change.REFUSED) return callOff(change, against)
+            if (against == Change.TOO_LATE) {
+                // The piece for the new start is asked for all the same: the server may refuse it, and until it comes the film plays what is loaded.
+                change.startsAnew = true
+                change.atUs = startOfThePiece(checkNotNull(old.period).shownUs)
+            }
             // Up to the cut it is all here. More of it would fill the line, and the piece would have to wait behind that.
-            end(parts.last(), change)
+            end(old, change)
         }
         val period = StretchPeriod(openPeriod(change.open, change.atUs), change.open.stream.line, 0)
         change.period = period
-        period.openAhead(change.atUs) { cut(change, period) }
+        period.openAhead(change.atUs) { if (change.startsAnew) callOff(change, Change.TOO_LATE) else cut(change, period) }
     }
 
     private fun end(old: Part, change: Coming) {
         old.open.stream.line.hold()
-        change.oldEnded = true
+        change.oldEndedAtMs = SystemClock.elapsedRealtime()
     }
 
     private fun cut(change: Coming, next: StretchPeriod) {
@@ -339,10 +355,12 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         } catch (_: IOException) {
             return callOff(change, Change.REFUSED)
         }
+        val now = SystemClock.elapsedRealtime()
+        val hadTimeToRefuse = change.oldEndedAtMs?.let { now - it >= ANSWER_MS } == true
         when {
             // The film would stand still from here on, for as long as the server needs.
-            change.oldEnded && isPlayedOut(parts.last()) -> callOff(change, Change.TOO_LATE)
-            SystemClock.elapsedRealtime() >= change.untilMs -> callOff(change, Change.REFUSED)
+            hadTimeToRefuse && isPlayedOut(parts.last()) -> callOff(change, Change.TOO_LATE)
+            now >= change.untilMs -> callOff(change, Change.REFUSED)
             else -> playback?.postDelayed({ watch(change) }, WATCH_MS)
         }
     }
