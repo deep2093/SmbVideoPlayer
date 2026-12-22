@@ -65,7 +65,7 @@ class AutoWatch(
     }
 
     private fun ask(to: PlaybackOption, atMs: Long, why: String) {
-        val what = "auto ${rules.inUse.quality}>${to.quality} $why"
+        val what = "auto ${rules.inUse.quality} to ${to.quality} $why"
         val stream = streamOf(to)
         if (stream == null) {
             log("$what other sound")

@@ -14,6 +14,7 @@ import com.skywing.client.skywing.withSound
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
+import java.util.concurrent.ConcurrentHashMap
 
 /** What the person picked under Quality in the player; it lasts until the player is closed (D-151). */
 sealed interface QualityPick {
@@ -52,18 +53,25 @@ class KitPlayback(private val api: PlaybackApi) : PlaybackCalls {
     override suspend fun speed(via: Address) = api.speed(via)
 }
 
-/** How long a link that was too slow for the speed test counts as slow, and a speed that was heard holds: as long as the kit keeps a speed. */
-private const val SLOW_FOR_MS = 10 * 60_000L
+/** How long an answer holds: a film's sizes, a speed that was heard, and that a link was too slow for the speed test. As long as the kit keeps a speed. */
+private const val HOLDS_MS = 10 * 60_000L
 
 /**
- * [calls], but a speed test that isn't through after [waitMs] is given up, and not repeated for ten minutes: the kit keeps
- * only speeds, and every film would wait for another test. The wait is a starting value: a link that can't bring the
- * test's 4 MiB in 8 s gets the lowest size anyway.
+ * [calls], but a film's sizes are asked for once in ten minutes: a film that starts again on a slow line would wait behind
+ * its own old data for the answer. And a speed test that isn't through after [waitMs] is given up, and not repeated for ten
+ * minutes: the kit keeps only speeds, and every film would wait for another test. The wait is a starting value: a link that
+ * can't bring the test's 4 MiB in 8 s gets the lowest size anyway.
  */
-class SpeedTestedOnce(private val calls: PlaybackCalls, private val now: () -> Long, private val waitMs: Long = 8_000) : PlaybackCalls by calls {
+class AskedOnce(private val calls: PlaybackCalls, private val now: () -> Long, private val waitMs: Long = 8_000) : PlaybackCalls by calls {
     @Volatile private var slowAt: Long? = null
     @Volatile private var heard: ApiResult.Ok<Long>? = null
     @Volatile private var heardAt = 0L
+    private val sizes = ConcurrentHashMap<Pair<String, Address>, Pair<Long, ApiResult.Ok<PlaybackOptions>>>()
+
+    override suspend fun choices(itemId: String, via: Address): ApiResult<PlaybackOptions> {
+        sizes[itemId to via]?.let { (at, answer) -> if (now() - at < HOLDS_MS) return answer }
+        return calls.choices(itemId, via).also { if (it is ApiResult.Ok) sizes[itemId to via] = now() to it }
+    }
 
     override fun heard(bps: Long) {
         heardAt = now()
@@ -71,8 +79,8 @@ class SpeedTestedOnce(private val calls: PlaybackCalls, private val now: () -> L
     }
 
     override suspend fun speed(via: Address): ApiResult<Long> {
-        heard?.let { if (now() - heardAt < SLOW_FOR_MS) return it }
-        if (slowAt?.let { now() - it < SLOW_FOR_MS } == true) return ApiResult.Unreachable
+        heard?.let { if (now() - heardAt < HOLDS_MS) return it }
+        if (slowAt?.let { now() - it < HOLDS_MS } == true) return ApiResult.Unreachable
         return withTimeoutOrNull(waitMs) { calls.speed(via) } ?: ApiResult.Unreachable.also { slowAt = now() }
     }
 }

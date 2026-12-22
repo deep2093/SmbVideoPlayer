@@ -53,6 +53,7 @@ class AutoWatchTest {
     private val meter = LineMeter()
     private val again = ArrayList<PlaybackOption>()
     private val made = ArrayList<PlaybackOption>()
+    private val log = ArrayList<String>()
     private var canKeepTheSound = true
     private var second = 0
 
@@ -63,7 +64,7 @@ class AutoWatchTest {
         return AutoWatch(
             film, rules, meter, now = { second * 1_000L },
             streamOf = { option -> FilmStream(planOf(option), StretchLine(OkHttpClient(), meter)) { error("not opened here") }.takeIf { canKeepTheSound } },
-            startAgain = { again += it }, made = { made += it }, log = {},
+            startAgain = { again += it }, made = { made += it }, log = { log += it },
         )
     }
 
@@ -103,6 +104,17 @@ class AutoWatchTest {
         film.answers(Change.MADE)
         assertEquals(listOf(p720), made)
         assertTrue(again.isEmpty())
+    }
+
+    /** The app's log drops every other sign, and what is longer. */
+    @Test fun theAppsLogKeepsEveryWord() {
+        val watch = watch(original)
+        line(6.0)
+        watch.slow(34)
+        film.answers(Change.MADE)
+        val said = Regex("auto original to 720p leftMs=17500 gain=0\\.50 lineKbps=(59|60)\\d\\d MADE tookMs=\\d+")
+        assertTrue("$log", said.matches(log.single()))
+        assertTrue(Regex("[a-zA-Z0-9 _.,:=-]{1,160}").matches(log.single()))
     }
 
     @Test fun nothingIsAskedDuringAChange() {

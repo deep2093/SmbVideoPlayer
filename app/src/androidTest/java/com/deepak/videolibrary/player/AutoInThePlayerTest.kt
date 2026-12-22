@@ -73,7 +73,7 @@ class AutoInThePlayerTest {
         override fun heard(bps: Long) { heard += bps }
     }
     private val log = CopyOnWriteArrayList<String>()
-    private val changes get() = log.filter { ">" in it }
+    private val changes get() = log.filter { " to " in it }
     private val sounds = SoundPicks()
     private val auto = AutoPlay(server.client, { calls }, sounds) { log += it }
     private val planned = mutableStateMapOf<String, PlannedStream>()
@@ -159,7 +159,7 @@ class AutoInThePlayerTest {
         play(original)
         assertEquals("Auto · Original", chips().first().label)
         slowLine()
-        until("the cut is made") { changes.any { it.startsWith("auto original>720p") && "MADE" in it } }
+        until("the cut is made") { changes.any { it.startsWith("auto original to 720p") && "MADE" in it } }
         assertEquals("not before it is seen", "Auto · Original", chips().first().label)
         changedOnScreen()
         assertEquals("Auto · 720p", chips().first().label)
@@ -207,13 +207,13 @@ class AutoInThePlayerTest {
     @Test fun aFilmWithASoundThisDeviceCantPlayStaysACopy() {
         play(p720, sound = 2)
         goodLine()
-        until("the full film is refused") { changes.any { it.startsWith("auto 720p>original") && "REFUSED" in it } }
+        until("the full film is refused") { changes.any { it.startsWith("auto 720p to original") && "REFUSED" in it } }
         goodLine()
-        until("the larger copy") { changes.any { it.startsWith("auto 720p>1080p") && "MADE" in it } }
+        until("the larger copy") { changes.any { it.startsWith("auto 720p to 1080p") && "MADE" in it } }
         assertTrue("${server.asked}", "426x240/audio/3/index.m3u8" in server.asked)
         play(original)
         slowLine()
-        until("opened at full size it still goes down") { changes.last().startsWith("auto original>720p") }
+        until("opened at full size it still goes down") { changes.last().startsWith("auto original to 720p") }
     }
 
     /** The other way round: the full film is silent here, and the copy has the sound a film starts with. */
@@ -262,6 +262,6 @@ class AutoInThePlayerTest {
         play(original)
         slowLine()
         until("it knows what it opened in") { changes.size == 2 }
-        assertTrue(changes.last().startsWith("auto original>720p"))
+        assertTrue(changes.last().startsWith("auto original to 720p"))
     }
 }

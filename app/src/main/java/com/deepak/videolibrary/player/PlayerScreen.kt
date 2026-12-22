@@ -828,6 +828,7 @@ fun PlayerScreen(
         handover.taken()
         var saves = 0
         var waitingSince = 0L
+        var loadedTo = 0L
         while (true) {
             position = player.currentPosition.coerceAtLeast(0)
             duration = player.duration.coerceAtLeast(0)
@@ -837,6 +838,12 @@ fun PlayerScreen(
             waitedMs = if (waitingSince == 0L) 0L else now - waitingSince
             currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
             playingPath = queue.getOrNull(currentIndex)?.relativePath ?: playingPath
+            val loaded = player.bufferedPosition
+            // Right after a jump this is only the new place: nothing has come in yet.
+            if (loaded > loadedTo && player.totalBufferedDuration > 0) {
+                (playSources.getOrNull(currentIndex) as? PlaySource.Server)?.let { server?.hub?.filmComesIn(it.via) }
+            }
+            loadedTo = loaded
             // The seek bar is refreshed twice a second; the resume position is saved every 5 seconds.
             if (++saves >= 10) {
                 saves = 0

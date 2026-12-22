@@ -148,7 +148,7 @@ class QualityPickTest {
     }
 
     private var now = 0L
-    private fun patient(calls: PlaybackCalls) = SpeedTestedOnce(calls, now = { now }, waitMs = 100)
+    private fun patient(calls: PlaybackCalls) = AskedOnce(calls, now = { now }, waitMs = 100)
 
     /** The kit keeps a speed, not a test that was cut off: every film on a slow link would wait for another one. */
     @Test fun aLinkTooSlowForTheTestIsNotTestedAgainForTenMinutes() {
@@ -175,7 +175,7 @@ class QualityPickTest {
     /** The player closed during the test: nothing is known about the link. */
     @Test fun aTestThatWasStoppedIsTriedAgain() = runBlocking {
         val calls = Calls({ ApiResult.Ok(film) }, { awaitCancellation() })
-        val patient = SpeedTestedOnce(calls, now = { now }, waitMs = 60_000)
+        val patient = AskedOnce(calls, now = { now }, waitMs = 60_000)
         repeat(2) { time ->
             val job = launch { patient.speed(Address.OUTSIDE) }
             while (calls.measured == time) yield()
@@ -367,11 +367,32 @@ class QualityPickTest {
         assertEquals("of the film's own file the player knows", SoundPlace(0, of = 2), film.soundOf(StreamPlan.Original, SoundPlace(0, of = 2)))
     }
 
+    /** A film that starts again on a slow line full of itself waited for this answer, gave up, and came at full size. */
+    @Test fun theSizesOfAFilmAreAskedForOnceInTenMinutes() {
+        val calls = calls(mbit = 50)
+        val once = AskedOnce(calls, now = { now })
+        repeat(2) { assertEquals("1080p", plan(once, pick = QualityPick.Size("1080p")).name) }
+        assertEquals(1, calls.asked)
+        plan(once, via = Address.HOME, pick = QualityPick.Size("720p"))
+        assertEquals("the other address has other links", 2, calls.asked)
+        now += 10 * 60_000
+        plan(once)
+        assertEquals(3, calls.asked)
+    }
+
+    @Test fun withoutAnAnswerTheSizesAreAskedForAgain() {
+        var answer: ApiResult<PlaybackOptions> = ApiResult.Unreachable
+        val once = AskedOnce(Calls({ answer }), now = { now })
+        assertNull(plan(once).options)
+        answer = ApiResult.Ok(film)
+        assertEquals(film, plan(once).options)
+    }
+
     /** What a change found out about the line holds for the next film too, for ten minutes. */
     @Test fun theLineHeardAnswersForTheNextFilm() {
         var now = 0L
         val calls = calls(mbit = 50)
-        val heard = SpeedTestedOnce(calls, now = { now })
+        val heard = AskedOnce(calls, now = { now })
         runBlocking {
             heard.heard(6_000_000)
             assertEquals(ApiResult.Ok(6_000_000L), heard.speed(Address.OUTSIDE))
