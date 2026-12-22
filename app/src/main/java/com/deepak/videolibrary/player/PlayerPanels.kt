@@ -5,11 +5,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,6 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
@@ -31,17 +39,25 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import com.deepak.videolibrary.R
+import com.deepak.videolibrary.server.SoundPlace
+import com.deepak.videolibrary.server.SoundRow
+import com.deepak.videolibrary.server.isEnglish
 
 // Parts of the player that stand on their own. PlayerScreen is one very large function: above 256 registers the dex
 // compiler can get it wrong (BigScreensLoadTest), so what needs little of its state belongs here.
 
 /**
- * Audio and subtitles, from the player's menu: the film's own tracks. [smallerCopy]: the server's copy has the main sound
- * only, and says so.
+ * Audio and subtitles, from the player's menu: the film's own tracks. [smallerCopy]: the server's copy has one sound at a
+ * time. Its [sounds] are the server's list then, and [onSound] starts it again with another; without a list (an older server,
+ * or a film with one sound) it says that it has the main sound only. [onPlace]: a sound picked in the film's own file.
  */
 @OptIn(UnstableApi::class)
 @Composable
-internal fun PlayerTracks(player: Player, smallerCopy: Boolean, onPicked: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PlayerTracks(
+    player: Player, smallerCopy: Boolean, sounds: List<SoundRow>, onSound: (Int) -> Unit, onPlace: (SoundPlace) -> Unit,
+    onPicked: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier,
+) {
+    val otherSounds = smallerCopy && sounds.size > 1
     val studioTouch = rememberStudioHaptics()
     var trackGroups by remember(player) { mutableStateOf(player.currentTracks.groups) }
     DisposableEffect(player) {
@@ -66,7 +82,8 @@ internal fun PlayerTracks(player: Player, smallerCopy: Boolean, onPicked: () -> 
         Text(stringResource(R.string.ui_audio_subtitles_e06b742), color = Color.White, style = MaterialTheme.typography.titleMedium)
         if (smallerCopy) {
             Text(
-                "A smaller copy has the main sound and no subtitles. For the others, pick Original under Quality.",
+                if (otherSounds) "Another sound starts the copy again from here. For subtitles, pick Original under Quality."
+                else "A smaller copy has the main sound and no subtitles. For the others, pick Original under Quality.",
                 color = Color.LightGray, style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -86,39 +103,48 @@ internal fun PlayerTracks(player: Player, smallerCopy: Boolean, onPicked: () -> 
                     onPicked()
                 }) { Text(stringResource(R.string.ui_off_e3de5ab), color = Color.White) }
             }
+            if (trackType == C.TRACK_TYPE_AUDIO && otherSounds) {
+                sounds.forEach { sound -> TrackLine(sound.label, sound.selected) { onSound(sound.index) } }
+                return@forEach
+            }
             val groups = trackGroups.filter { it.type == trackType }
             if (groups.isEmpty()) Text(stringResource(R.string.ui_no_available_tracks_d613c90), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-            groups.forEach { group ->
+            groups.withIndex().sortedBy { !isEnglish(it.value.getTrackFormat(0).language) }.forEach { (place, group) ->
                 for (index in 0 until group.length) {
                     val supported = group.isTrackSupported(index)
                     val format = group.getTrackFormat(index)
                     val label = trackLabel(format, index)
-                    TextButton(enabled = supported, onClick = {
-                        studioTouch?.tap()
+                    TrackLine(
+                        if (supported) label else "$label · unsupported (${format.sampleMimeType ?: "codec"})",
+                        selected = supported && group.isTrackSelected(index), supported = supported,
+                    ) {
+                        if (trackType == C.TRACK_TYPE_AUDIO && !smallerCopy) onPlace(SoundPlace(place, groups.size))
                         player.trackSelectionParameters = player.trackSelectionParameters
                             .buildUpon()
                             .setTrackTypeDisabled(trackType, false)
                             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
                             .build()
                         onPicked()
-                    }) {
-                        Text(
-                            if (supported) label else "$label · unsupported (${format.sampleMimeType ?: "codec"})",
-                            color = if (!supported) {
-                                Color.Gray
-                            } else if (group.isTrackSelected(index)) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                Color.White
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
             }
         }
         TextButton(onClick = { studioTouch?.tap(); onClose() }) { Text(stringResource(R.string.ui_close_bbfa773)) }
+    }
+}
+
+/** One sound or subtitle; a tick marks the one that is on, as in the Quality list. */
+@Composable
+private fun TrackLine(label: String, selected: Boolean, supported: Boolean = true, onClick: () -> Unit) {
+    val studioTouch = rememberStudioHaptics()
+    TextButton(enabled = supported, onClick = { studioTouch?.tap(); onClick() }, modifier = Modifier.semantics { this.selected = selected }) {
+        Text(
+            label, color = if (supported) Color.White else Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (selected) {
+            Icon(Icons.Filled.Check, contentDescription = null, tint = LocalLibraryTheme.current.playbackAccent, modifier = Modifier.padding(start = 10.dp).size(20.dp))
+        }
     }
 }
 
@@ -130,6 +156,16 @@ internal fun PlayerWarning(warning: String, modifier: Modifier = Modifier, onRet
         Text(warning, color = Color.White, modifier = Modifier.weight(1f))
         TextButton(onClick = { studioTouch?.tap(); onRetry() }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }
     }
+}
+
+/** What stands in the middle for as long as the film has no picture this device can show; [text] null: nothing. */
+@Composable
+internal fun NoPictureNote(text: String?, modifier: Modifier = Modifier) {
+    if (text == null) return
+    Text(
+        text, color = Color.White, textAlign = TextAlign.Center,
+        modifier = modifier.offset(y = (-96).dp).widthIn(max = 420.dp).playerReadout(Color(0xCC101010), 12.dp).padding(12.dp),
+    )
 }
 
 /** "English · AC-3 · 5.1" style name for an audio or subtitle track, so tracks can be told apart. */

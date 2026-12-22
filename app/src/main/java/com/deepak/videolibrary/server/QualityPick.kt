@@ -9,6 +9,8 @@ import com.skywing.client.skywing.PlaybackOption
 import com.skywing.client.skywing.PlaybackOptions
 import com.skywing.client.skywing.canShow
 import com.skywing.client.skywing.chooseQuality
+import com.skywing.client.skywing.startsWith
+import com.skywing.client.skywing.withSound
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
@@ -25,7 +27,9 @@ sealed interface QualityPick {
 /** What a film plays as: its own file, or one of the server's smaller copies. */
 sealed interface StreamPlan {
     data object Original : StreamPlan
-    data class Converted(val url: HttpUrl, val name: String) : StreamPlan
+
+    /** [sound] is the server's number of the copy's sound; null from a server without a choice of sound (before API 1.7). */
+    data class Converted(val url: HttpUrl, val name: String, val sound: Int? = null) : StreamPlan
 }
 
 /** The [plan] for a film and how it came about; [options] is null when the server gave no answer. */
@@ -60,13 +64,18 @@ class SpeedTestedOnce(private val calls: PlaybackCalls, private val now: () -> L
     }
 }
 
-/** No question to ask first: at home on Auto, a picked Original, and a film whose copy has failed. */
-fun playsOriginalAtOnce(via: Address, pick: QualityPick, fellBack: Boolean): Boolean =
-    fellBack || pick == QualityPick.Original || (via == Address.HOME && pick == QualityPick.Auto)
+/**
+ * No question to ask first: at home on Auto, a picked Original, and a film whose copy has failed. With [originalShows] false
+ * the film's own file showed no picture on this device, and Auto looks for a copy at home too (D-163).
+ */
+fun playsOriginalAtOnce(via: Address, pick: QualityPick, fellBack: Boolean, originalShows: Boolean = true): Boolean =
+    fellBack || pick == QualityPick.Original || (via == Address.HOME && pick == QualityPick.Auto && originalShows)
 
 /**
  * The stream for a film (D-141, D-152): what the server has, and, when it matters, how fast the link is. Whatever goes
- * wrong gives the original, never an error; cancelling stops the question under way. [choicesMs] is a starting value.
+ * wrong gives the original, never an error; cancelling stops the question under way. [choicesMs] is a starting value. With
+ * [originalShows] false the original is only for a film without a copy. A copy has the sound at [sound], else it starts in
+ * English as the full film does (D-160).
  */
 suspend fun planStream(
     itemId: String,
@@ -75,6 +84,8 @@ suspend fun planStream(
     device: DeviceVideo,
     calls: PlaybackCalls,
     choicesMs: Long = 6_000,
+    originalShows: Boolean = true,
+    sound: SoundPlace? = null,
 ): PlannedStream {
     val options = withTimeoutOrNull(choicesMs) { answer { calls.choices(itemId, via) } } ?: return PlannedStream(StreamPlan.Original, null, null, null)
     val sizes = options.sizesFor(device)
@@ -85,9 +96,11 @@ suspend fun planStream(
         is QualityPick.Size -> pick.quality.takeIf { it in sizes }
     }
     val speed = if (picked == null && via != Address.HOME) answer { calls.speed(via) } else null
-    val chosen = chooseQuality(options, via, speed, device, picked)
+    val chosen = chooseQuality(options, via, speed, device, picked, originalShows)
     val name = sizes[chosen.option.quality]
-    val plan = if (name == null) StreamPlan.Original else StreamPlan.Converted(chosen.option.url, name)
+    val number = options.sounds.numberAt(sound) ?: options.sounds.startsWith("en")?.index
+    val plan = if (name == null) StreamPlan.Original
+        else StreamPlan.Converted(if (number == null) chosen.option.url else chosen.option.withSound(number), name, number)
     return PlannedStream(plan, options, chosen.reason, speed)
 }
 
@@ -134,11 +147,12 @@ fun qualityChips(
     via: Address,
     planned: PlannedStream?,
     fellBack: Boolean = false,
+    originalShows: Boolean = true,
 ): List<QualityChip> {
     val sizes = options?.sizesFor(device).orEmpty()
     val shown = shownPick(pick, fellBack)
     val chosen = if (shown is QualityPick.Size && shown.quality !in sizes) QualityPick.Auto else shown
-    val plan = if (playsOriginalAtOnce(via, pick, fellBack)) StreamPlan.Original else planned?.plan
+    val plan = if (playsOriginalAtOnce(via, pick, fellBack, originalShows)) StreamPlan.Original else planned?.plan
     val size = if (chosen != QualityPick.Auto) null else when (plan) {
         is StreamPlan.Converted -> plan.name
         StreamPlan.Original -> "Original"

@@ -10,19 +10,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 
-/** The kit 0.7.2 is on the app's classpath and is the API version the app is built for (Phase 5B). */
+/** The kit 0.8.0 is on the app's classpath and is the API version the app is built for (Phase 5C). */
 class KitLinkTest {
-    @Test fun kitApiIsOneSix() {
-        assertEquals("1.6", KIT_API_VERSION)
+    @Test fun kitApiIsOneSeven() {
+        assertEquals("1.7", KIT_API_VERSION)
     }
 
     @Test fun serverOfTheSameApiFits() {
-        assertEquals(ApiFit.FITS, apiFit("1.6"))
+        assertEquals(ApiFit.FITS, apiFit("1.7"))
     }
 
     /** The app decides what that means: such a server goes on working (D-149). */
     @Test fun theKitCallsTheServerBeforeTooOld() {
-        assertEquals(ApiFit.SERVER_TOO_OLD, apiFit("1.5"))
+        assertEquals(ApiFit.SERVER_TOO_OLD, apiFit("1.6"))
     }
 
     @Test fun kitHasTheNameMove() {

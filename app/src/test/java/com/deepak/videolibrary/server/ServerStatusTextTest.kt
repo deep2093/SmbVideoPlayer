@@ -26,11 +26,12 @@ class ServerStatusTextTest {
         serverStatusLine(ConnectionState.Server(Address.HOME, serverTooOld = true), removed = false),
     )
 
+    /** The one before has smaller copies without a choice of sound, those before it have none: the line fits them all. */
     @Test
-    fun anOlderServerSaysWhatIsMissing() {
+    fun anOlderServerIsWorthAnUpdate() {
         val older = ConnectionState.Server(Address.HOME, serverTooOld = true)
-        assertEquals("At home · Update the server for smaller copies", connectedDetail(older, scanLine = null))
-        assertEquals("At home · No scan yet · Update the server for smaller copies", connectedDetail(older, scanLine = "No scan yet"))
+        assertEquals("At home · Update the server for this app's newest features", connectedDetail(older, scanLine = null))
+        assertEquals("At home · No scan yet · Update the server for this app's newest features", connectedDetail(older, scanLine = "No scan yet"))
     }
 
     @Test

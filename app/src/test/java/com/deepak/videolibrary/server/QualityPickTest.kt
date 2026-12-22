@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.server
 
+import com.skywing.api.PlaybackSound
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ApiResult
 import com.skywing.client.skywing.ChoiceReason
@@ -43,8 +44,9 @@ class QualityPickTest {
     private fun calls(options: PlaybackOptions = film, mbit: Long? = null) =
         Calls({ ApiResult.Ok(options) }, { mbit?.let { ApiResult.Ok(it * 1_000_000) } ?: ApiResult.Unreachable })
 
-    private fun plan(calls: PlaybackCalls, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE, device: DeviceVideo = anyScreen) =
-        runBlocking { planStream("i1", via, pick, device, calls, choicesMs = 200) }
+    private fun plan(calls: PlaybackCalls, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE, device: DeviceVideo = anyScreen,
+        originalShows: Boolean = true, sound: SoundPlace? = null) =
+        runBlocking { planStream("i1", via, pick, device, calls, choicesMs = 200, originalShows = originalShows, sound = sound) }
 
     private val PlannedStream.name get() = (plan as? StreamPlan.Converted)?.name ?: "Original"
 
@@ -59,6 +61,34 @@ class QualityPickTest {
         assertTrue("nor a film whose copy failed", playsOriginalAtOnce(Address.OUTSIDE, QualityPick.Size("720p"), fellBack = true))
     }
 
+    /** The player found no picture in the film's own file: the best copy plays, at home too (D-163). */
+    @Test fun atHomeAFilmWithoutAPictureIsPlanned() {
+        assertFalse(playsOriginalAtOnce(Address.HOME, QualityPick.Auto, fellBack = false, originalShows = false))
+        val calls = calls()
+        val planned = plan(calls, via = Address.HOME, originalShows = false)
+        assertEquals("1080p", planned.name)
+        assertEquals(ChoiceReason.CANT_SHOW, planned.reason)
+        assertEquals("the home network is fast enough", 0, calls.measured)
+        assertEquals("a size this film lacks", "1080p", plan(calls(), QualityPick.Size("480p"), Address.HOME, originalShows = false).name)
+    }
+
+    /** Away the server may not know that the picture can't be shown. */
+    @Test fun awayAFilmWithoutAPictureNeverPlaysItsOwnFile() {
+        assertEquals("Original", plan(calls(mbit = 200)).name)
+        assertEquals("1080p", plan(calls(mbit = 200), originalShows = false).name)
+    }
+
+    @Test fun withoutACopyItStaysTheOriginal() {
+        val planned = plan(calls(PlaybackOptions(original, emptyList(), "off")), via = Address.HOME, originalShows = false)
+        assertEquals(StreamPlan.Original, planned.plan)
+        assertEquals(ChoiceReason.ONLY_ORIGINAL, planned.reason)
+    }
+
+    @Test fun aPickedOriginalStays() {
+        for (via in listOf(Address.HOME, Address.OUTSIDE)) assertTrue(playsOriginalAtOnce(via, QualityPick.Original, fellBack = false, originalShows = false))
+        assertTrue("and one whose copy failed", playsOriginalAtOnce(Address.HOME, QualityPick.Auto, fellBack = true, originalShows = false))
+    }
+
     @Test fun aSizeAtHomeIsAskedFor() {
         val calls = calls()
         val planned = plan(calls, QualityPick.Size("720p"), Address.HOME)
@@ -66,6 +96,26 @@ class QualityPickTest {
         assertEquals(StreamPlan.Converted(p720.url, "720p"), planned.plan)
         assertEquals(1 to 0, calls.asked to calls.measured)
     }
+
+    private val sounds = listOf(PlaybackSound(1, "ac3", "fre", isDefault = true), PlaybackSound(2, "aac", "eng"), PlaybackSound(3, "aac", "ger"))
+    private fun copyOf(planned: PlannedStream) = (planned.plan as StreamPlan.Converted).let { it.sound to it.url.encodedPath }
+
+    /** The file's default sound is French: the full film starts in English on this app, and so does its copy (D-160). */
+    @Test fun aCopyStartsInEnglish() {
+        val planned = plan(calls(film.copy(sounds = sounds)), QualityPick.Size("720p"))
+        assertEquals(2, copyOf(planned).first)
+        assertTrue(copyOf(planned).second, copyOf(planned).second.endsWith("audio/2/index.m3u8"))
+        val noEnglish = plan(calls(film.copy(sounds = sounds.filter { it.language != "eng" })), QualityPick.Size("720p"))
+        assertEquals("the file's default", 1, copyOf(noEnglish).first)
+    }
+
+    @Test fun aPickedSoundIsAsked() {
+        assertEquals(3, copyOf(plan(calls(film.copy(sounds = sounds)), QualityPick.Size("720p"), sound = SoundPlace(2, of = 3))).first)
+        assertEquals("not this film's list", 2, copyOf(plan(calls(film.copy(sounds = sounds)), QualityPick.Size("720p"), sound = SoundPlace(2, of = 4))).first)
+    }
+
+    @Test fun anOlderServerHasNoSounds() =
+        assertEquals(null to p720.url.encodedPath, copyOf(plan(calls(), QualityPick.Size("720p"), sound = SoundPlace(1, of = 2))))
 
     @Test fun awayAutoMeasuresOnce() {
         val calls = calls(mbit = 20)
@@ -183,8 +233,8 @@ class QualityPickTest {
     }
 
     private fun chips(options: PlaybackOptions? = film, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE,
-        planned: PlannedStream? = null, device: DeviceVideo = anyScreen, fellBack: Boolean = false) =
-        qualityChips(options, pick, device, via, planned, fellBack)
+        planned: PlannedStream? = null, device: DeviceVideo = anyScreen, fellBack: Boolean = false, originalShows: Boolean = true) =
+        qualityChips(options, pick, device, via, planned, fellBack, originalShows)
 
     private val by720 = PlannedStream(StreamPlan.Converted(p720.url, "720p"), film, ChoiceReason.FITS, 1)
 
@@ -207,6 +257,7 @@ class QualityPickTest {
         assertEquals("Auto · Original", chips(options = null, via = Address.HOME).first().label)
         assertEquals("Auto · Original", chips(fellBack = true).first().label)
         assertEquals("Auto", chips(via = Address.HOME, pick = QualityPick.Size("720p")).first().label)
+        assertEquals("a film that plays as a copy at home", "Auto · 720p", chips(via = Address.HOME, planned = by720, originalShows = false).first().label)
     }
 
     @Test fun aMissingSizeSelectsAuto() {

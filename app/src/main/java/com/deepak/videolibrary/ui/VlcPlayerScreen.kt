@@ -73,7 +73,7 @@ internal fun VlcPlayerScreen(
     val queue = remember(playlist, video.relativePath) { playlist.ifEmpty { listOf(video) }.distinctBy { it.relativePath } }
     var index by remember { mutableIntStateOf(queue.indexOfFirst { it.relativePath == video.relativePath }.coerceAtLeast(0)) }
     val current = queue[index]
-    val native = remember { LibVLC(context, arrayListOf("--no-video-title-show", "--no-stats", "--file-caching=1500")) }
+    val native = remember { LibVLC(context, ArrayList(VLC_OPTIONS)) }
     val player = remember { MediaPlayer(native) }
     // SkyWing Server (D-083): null when this library is not attached, and then everything plays as before.
     val server = remember { com.deepak.videolibrary.ServiceLocator.get(context).server }
@@ -605,14 +605,14 @@ internal fun VlcPlayerScreen(
         // Cinema Glass: the same dark glass panel as the main player's menus; every other theme keeps Material's own.
         AlertDialog(onDismissRequest = { tracks = false }, modifier = Modifier.playerDialogRim(), containerColor = playerDialogColor(), title = { Text(stringResource(R.string.ui_audio_and_subtitles_57d12f7)) }, text = {
             Column {
-                player.audioTracks?.forEach { track ->
+                player.audioTracks?.sortedBy { vlcTrackOrder(it.id, it.name) }?.forEach { track ->
                     TextButton(onClick = {
                         studioTouch?.tap()
                         player.setAudioTrack(track.id)
                         tracks = false
                     }) { Text("Audio: ${track.name}") }
                 }
-                player.spuTracks?.forEach { track ->
+                player.spuTracks?.sortedBy { vlcTrackOrder(it.id, it.name) }?.forEach { track ->
                     TextButton(onClick = {
                         studioTouch?.tap()
                         player.setSpuTrack(track.id)
@@ -667,4 +667,14 @@ internal fun VlcPlayerScreen(
             }
         }, confirmButton = { TextButton(onClick = { studioTouch?.tap(); options = false }) { Text(stringResource(R.string.ui_close_bbfa773)) } })
     }
+}
+
+/** English to start with, when the film has it, as in the main player. */
+internal val VLC_OPTIONS = listOf("--no-video-title-show", "--no-stats", "--file-caching=1500", "--audio-language=en")
+
+/** The list's order: "Disable" (VLC's own first line, -1), then English, then the file's order. */
+internal fun vlcTrackOrder(id: Int, name: String?): Int = when {
+    id < 0 -> 0
+    name?.contains("English", ignoreCase = true) == true -> 1
+    else -> 2
 }

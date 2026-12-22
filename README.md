@@ -1,6 +1,6 @@
 # SkyWing (Android)
 
-SkyWing plays your home video library on Android phones and tablets (Android 10 or newer). This is version 0.16. The
+SkyWing plays your home video library on Android phones and tablets (Android 10 or newer). This is version 0.17. The
 library comes from a network drive (SMB), from SkyWing Server, or from both. Android work goes into the branch
 `claude/android-audit-fixes` through pull requests; `main` is an older point of it.
 
@@ -21,7 +21,10 @@ A new device shows **Set up SkyWing** on Videos:
   the server, at home and away. Covers, Continue watching, places and hides are the same on every device. Downloads come
   from the server.
 - Away from home a video plays as a smaller copy (1080p or 720p) that the server makes while you watch, in the size the
-  connection can carry. Quality in the player shows what is picked and changes it. It needs SkyWing Server 0.7.
+  connection can carry. Quality in the player shows what is picked and changes it. It needs SkyWing Server 0.7. With
+  SkyWing Server 0.8 the sound of a copy can be picked, and Dolby Vision films have copies too.
+- HDR10, HLG and Dolby Vision films play in HDR where the device can. A film whose picture the device can't show plays as a
+  smaller copy when the server has one; else the player says so while its sound plays.
 - Videos play with Media3; WMV and ASF use the bundled VLC player. Smooth motion uses the native smoothing engine
   (`NATIVE-SVP-ENGINE.md`). Smart framing keeps faces in view on the Videos banner (`SMART-FRAMING.md`).
 - On a drive library: move, copy, rename, delete and hide, at home or away with Remote access (`WIREGUARD.md`).

@@ -3,13 +3,14 @@ package com.deepak.videolibrary.player
 import android.content.Context
 import android.os.Handler
 import androidx.media3.common.C
-import androidx.media3.common.ColorInfo
-import androidx.media3.common.MimeTypes
+import androidx.media3.common.Format
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.FormatHolder
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
@@ -38,31 +39,24 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             .setEventHandler(eventHandler).setEventListener(eventListener)
             .setMaxDroppedFramesToNotify(50)) {
             private var lastCompositionUs = C.TIME_UNSET
-            private val hasDolbyVisionDecoder: Boolean by lazy {
-                runCatching {
-                    android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
-                        .any { !it.isEncoder && it.supportedTypes.any { t -> t.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) } }
-                }.getOrDefault(false)
-            }
-            // Dolby Vision files without colour tags in the container, on a phone with no Dolby Vision decoder: the
-            // player decodes their HDR10 base layer (profiles 4, 7, 8 and 10), so tell the decoder it is HDR10 PQ.
-            // Otherwise the picture can reach the screen as plain SDR and look washed out. Profile 5 has no such layer.
+            private val plainDevice: Boolean by lazy { !hasDolbyVisionDecoder() } // looked up only for a film that needs it
+
+            /** The HEVC picture inside a Dolby Vision [format] that this device can't play as it is; null when it can, or has none. */
+            private fun insteadOf(selector: MediaCodecSelector, format: Format): Format? = hevcInside(format)
+                ?.takeUnless { RendererCapabilities.getFormatSupport(super.supportsFormat(selector, format)) == C.FORMAT_HANDLED }
+
+            override fun supportsFormat(mediaCodecSelector: MediaCodecSelector, format: Format): Int =
+                super.supportsFormat(mediaCodecSelector, insteadOf(mediaCodecSelector, format) ?: format)
+
+            override fun getDecoderInfos(mediaCodecSelector: MediaCodecSelector, format: Format, requiresSecureDecoder: Boolean): List<MediaCodecInfo> =
+                super.getDecoderInfos(mediaCodecSelector, insteadOf(mediaCodecSelector, format) ?: format, requiresSecureDecoder)
+
+            // The decoder starts with the same format as the two answers above. Without a Dolby Vision decoder it also hears
+            // the colours of the ordinary picture inside, when the file itself doesn't name them.
             override fun onInputFormatChanged(formatHolder: FormatHolder): DecoderReuseEvaluation? {
-                val format = formatHolder.format
-                if (format != null && format.colorInfo == null && !hasDolbyVisionDecoder) {
-                    val codecs = format.codecs.orEmpty()
-                    val profile = if (format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION &&
-                        (codecs.startsWith("dvhe.") || codecs.startsWith("dvh1.") || codecs.startsWith("dav1."))
-                    ) codecs.substringAfter('.').substringBefore('.').toIntOrNull() else null
-                    if (profile == 4 || profile == 7 || profile == 8 || profile == 10) {
-                        formatHolder.format = format.buildUpon().setColorInfo(
-                            ColorInfo.Builder()
-                                .setColorSpace(C.COLOR_SPACE_BT2020)
-                                .setColorRange(C.COLOR_RANGE_LIMITED)
-                                .setColorTransfer(C.COLOR_TRANSFER_ST2084)
-                                .build(),
-                        ).build()
-                    }
+                formatHolder.format?.let { format ->
+                    val coloured = withBaseColours(format)
+                    formatHolder.format = insteadOf(mediaCodecSelector, format) ?: if (coloured != format && plainDevice) coloured else format
                 }
                 return super.onInputFormatChanged(formatHolder)
             }

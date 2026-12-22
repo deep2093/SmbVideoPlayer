@@ -19,10 +19,14 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-21-quality"
+    const val RELEASE = "2026-12-22-every-hdr"
 
     val notes: List<Pair<String, String>> = listOf(
-        "Smaller copies away from home" to "Away from home a video now plays in a size that suits your connection. SkyWing Server makes it while you watch. Quality, at the bottom right of the player, says what is picked: Auto, Original, 1080p or 720p. Open it to see the size Auto uses. At home Auto plays the full size. A smaller copy has the main sound and no subtitles; for the others, pick Original. It needs SkyWing Server 0.7.",
+        "Every kind of HDR" to "With SkyWing Server 0.8, covers and the small pictures above the seek bar of HDR films have their real colours, and Dolby Vision films can play as a smaller copy too. More Dolby Vision films show their picture on a device without Dolby Vision.",
+        "Choose the sound in a smaller copy" to "A smaller copy starts in English when the film has it. Audio and subtitles, in the player's menu, lists the film's other sounds: pick one, and the copy goes on from the same moment with it. The sound you hear stays when you change the quality. Subtitles still need Original. It needs SkyWing Server 0.8.",
+        "English first" to "When a video has several languages, English stands at the top of the list and is the sound the video starts with. A tick shows the sound that is on. WMV videos do the same.",
+        "When this device can't show a film" to "The player says so in plain words while the sound plays. If the server has a smaller copy that this device can show, that plays by itself.",
+        "Smaller copies away from home" to "Away from home a video now plays in a size that suits your connection. SkyWing Server makes it while you watch. Quality, at the bottom right of the player, says what is picked: Auto, Original, 1080p or 720p. Open it to see the size Auto uses. At home Auto plays the full size. A smaller copy has no subtitles; for those, pick Original. It needs SkyWing Server 0.7.",
         "A tidier player" to "Lock, the queue and the menu are at the top. Smoothing, speed, zoom, rotate and Quality are at the bottom. The menu holds Audio and subtitles, Picture in picture and Reset zoom; the other choices moved to Settings > Player. A phone call pauses the video, and it stays paused until you press play.",
         "Set up SkyWing" to "A new device asks how to start. \"Use a SkyWing Server\" needs only a pairing code, no drive: pair at home, on the same Wi-Fi as the server. \"Use a drive (SMB)\" works as before.",
         "Deleted films leave Hidden items" to "On a library that uses SkyWing Server, a hidden film that was deleted from the drive no longer stays in Settings > Hidden items.",
