@@ -42,7 +42,7 @@ data class AutoLook(
  * when the line has been good for a while, and calmly. [sizes] are the ones this device can show, largest first, the
  * film's own file among them when it can; [fits] is the size for a line's speed, the same choice as when a film opens.
  */
-class AutoRules(private val sizes: List<PlaybackOption>, inUse: PlaybackOption, private val fits: (lineBps: Long) -> PlaybackOption) {
+class AutoRules(val sizes: List<PlaybackOption>, inUse: PlaybackOption, private val fits: (lineBps: Long) -> PlaybackOption) {
     var inUse: PlaybackOption = inUse
         private set
 
@@ -98,4 +98,4 @@ class AutoRules(private val sizes: List<PlaybackOption>, inUse: PlaybackOption, 
 }
 
 /** The kit's name for the film's own file. */
-private const val ORIGINAL = "original"
+const val ORIGINAL = "original"

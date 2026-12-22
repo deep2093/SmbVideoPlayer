@@ -303,4 +303,82 @@ class QualityPickTest {
         assertNull(qualityNote(film, anyScreen))
         assertNull(qualityNote(null, anyScreen))
     }
+
+    private fun autoSizes(options: PlaybackOptions? = film, via: Address = Address.OUTSIDE, pick: QualityPick = QualityPick.Auto, device: DeviceVideo = anyScreen,
+        originalShows: Boolean = true) = autoSizes(PlannedStream(StreamPlan.Original, options, null, null), via, pick, device, originalShows)?.map { it.quality }
+
+    /** What Auto may go on in while the film plays (Phase 5D, D-168). */
+    @Test fun autoMayUseTheOriginalAndBothCopies() = assertEquals(listOf("original", "1080p", "720p"), autoSizes())
+
+    @Test fun onlyAutoAwayFromHomeChangesTheSize() {
+        assertNull("picked", autoSizes(pick = QualityPick.Size("1080p")))
+        assertNull("picked", autoSizes(pick = QualityPick.Original))
+        assertNull("at home", autoSizes(via = Address.HOME))
+        assertNull("no answer from the server", autoSizes(options = null))
+    }
+
+    @Test fun aFilmWithOneSizeIsNotWatched() {
+        assertNull(autoSizes(PlaybackOptions(original, emptyList(), "off")))
+        assertNull("its own bit rate isn't known", autoSizes(PlaybackOptions(option("original", null), listOf(p720), null)))
+        assertEquals(listOf("1080p", "720p"), autoSizes(PlaybackOptions(option("original", null), listOf(p1080, p720), null)))
+    }
+
+    @Test fun aFilmWithoutAPictureHasNoOriginalAmongItsSizes() {
+        assertEquals(listOf("1080p", "720p"), autoSizes(originalShows = false))
+        val hdr = film.copy(original = option("original", 60_000_000, codec = "hevc", hdr = "hdr10"))
+        assertEquals("the kit's own choice never takes it either", listOf("1080p", "720p"), autoSizes(hdr, device = DeviceVideo(false, false, false)))
+    }
+
+    /** The size a player that is built again opens in. */
+    @Test fun aSpeedLeadsToItsSize() {
+        for (size in listOf(original, p1080, p720)) {
+            val planned = runBlocking { planStream("i1", Address.OUTSIDE, QualityPick.Auto, anyScreen, Calls({ ApiResult.Ok(film) }, { ApiResult.Ok(speedFor(size)) })) }
+            assertEquals(size, planned.option)
+        }
+    }
+
+    @Test fun theOptionInUseIsKnown() {
+        assertEquals(p1080, plan(calls(mbit = 12)).option)
+        assertEquals(original, plan(calls(mbit = 200)).option)
+        assertNull(plan(Calls({ ApiResult.Unreachable })).option)
+    }
+
+    /** The second of three sounds stays the second, down and up (D-160). */
+    @Test fun theSoundGoesAlong() {
+        val film = film.copy(sounds = sounds)
+        val copy = film.planWith(p720, SoundPlace(2, of = 3), anyScreen) as StreamPlan.Converted
+        assertEquals(3 to "720p", copy.sound to copy.name)
+        assertTrue("${copy.url}", copy.url.encodedPath.endsWith("audio/3/index.m3u8"))
+        assertEquals(StreamPlan.Original, film.planWith(original, SoundPlace(2, of = 3), anyScreen))
+    }
+
+    @Test fun aSizeThatCantHaveTheSoundIsNone() {
+        assertNull("the player counts other sounds than the server", film.copy(sounds = sounds).planWith(p720, SoundPlace(1, of = 2), anyScreen))
+        assertNull("an older server names none, and the film has two", film.planWith(p720, SoundPlace(0, of = 2), anyScreen))
+        assertEquals("one is that one", StreamPlan.Converted(p720.url, "720p"), film.planWith(p720, SoundPlace(0, of = 1), anyScreen))
+        assertEquals("a film without a sound", StreamPlan.Converted(p720.url, "720p"), film.planWith(p720, null, anyScreen))
+    }
+
+    /** From a copy: what sounds the film's own file has, an older server doesn't say. */
+    @Test fun anOlderServersCopyStaysACopy() {
+        val copy = StreamPlan.Converted(p720.url, "720p")
+        assertNull(film.soundOf(copy, null))
+        assertEquals(SoundPlace(1, of = 3), film.copy(sounds = sounds).soundOf(StreamPlan.Converted(p720.url, "720p", 2), null))
+        assertEquals("of the film's own file the player knows", SoundPlace(0, of = 2), film.soundOf(StreamPlan.Original, SoundPlace(0, of = 2)))
+    }
+
+    /** What a change found out about the line holds for the next film too, for ten minutes. */
+    @Test fun theLineHeardAnswersForTheNextFilm() {
+        var now = 0L
+        val calls = calls(mbit = 50)
+        val heard = SpeedTestedOnce(calls, now = { now })
+        runBlocking {
+            heard.heard(6_000_000)
+            assertEquals(ApiResult.Ok(6_000_000L), heard.speed(Address.OUTSIDE))
+            assertEquals(0, calls.measured)
+            now = 10 * 60_000L
+            assertEquals(ApiResult.Ok(50_000_000L), heard.speed(Address.OUTSIDE))
+            assertEquals(1, calls.measured)
+        }
+    }
 }
