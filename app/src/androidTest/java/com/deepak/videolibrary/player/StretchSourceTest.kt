@@ -181,7 +181,8 @@ class StretchSourceTest {
 
     private fun playsPast(cutMs: Long) {
         onMain { player.setPlaybackSpeed(3f) }
-        until("the cut at $cutMs") { player.currentPosition > cutMs + 700 }
+        // The player reckons its place on by itself until it has gone over the cut, on a slow emulator some 0.3 s.
+        until("the cut at $cutMs") { player.currentPosition > cutMs + 700 && player.stretchOnScreen()!!.fromUs == cutMs * 1_000 }
         onMain { player.setPlaybackSpeed(1f) }
     }
 
@@ -337,6 +338,39 @@ class StretchSourceTest {
         jumpsToTheEnd()
     }
 
+    /**
+     * Tried with the real server on a line of 6 Mbit/s: while the server made the piece, the film went on filling the line with
+     * what comes after the cut, and the piece had to wait behind that for seconds.
+     */
+    @Test fun theOldDownloadEndsWhenThePieceIsAskedFor() {
+        server.bytesPerSecond["film.mkv"] = 90_000
+        server.lateMs["640x360/1.ts"] = 700
+        val source = source(film)
+        play(source, aheadMs = 60_000)
+        until("enough for a cut") { player.bufferedPosition > 9_000 }
+        val answers = ask(source, p360)
+        until("the piece is asked for") { server.calls.containsKey("640x360/1.ts") }
+        until("the film's download ends") { answers.isNotEmpty() || server.calls["film.mkv"]!!.isCanceled() }
+        assertEquals("before the piece is there", emptyList<Change>(), answers)
+        until("the change") { answers.isNotEmpty() }
+        assertEquals(Change.MADE, answers.single())
+        jumpsToTheEnd()
+    }
+
+    @Test fun afterARefusalTheFilmLoadsOn() {
+        server.bytesPerSecond["film.mkv"] = 90_000
+        server.busy += "640x360/1.ts"
+        val source = source(film)
+        play(source, aheadMs = 60_000)
+        until("enough for a cut") { player.bufferedPosition > 7_500 }
+        assertEquals(Change.REFUSED, change(source, p360))
+        val loaded = onMain { player.bufferedPosition }
+        until("more of it comes in") { player.bufferedPosition > loaded + 3_000 }
+        server.bytesPerSecond.clear()
+        playsToTheEnd()
+        assertEquals(listOf(Stretch(0, film)), stretches.map { it.first })
+    }
+
     @Test fun busyLeavesTheFilmAsItIs() {
         server.busy += "640x360/1.ts"
         val source = source(film)
@@ -428,7 +462,7 @@ class StretchSourceTest {
     /** The place moved while the new stream was prepared: a cut past what is loaded would leave a hole. */
     @Test fun aJumpBackDuringAChangeLeavesNoHole() {
         server.lateMs["640x360/1.ts"] = 1_000
-        server.bytesPerSecond["film.mkv"] = 45_000
+        server.bytesPerSecond["film.mkv"] = 90_000
         val source = source(film)
         play(source)
         until("enough for a cut") { player.bufferedPosition > 7_500 }

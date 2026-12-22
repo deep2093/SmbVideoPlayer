@@ -248,7 +248,11 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         val loadedUs = loadedUs(parts.last())
         val pieces = (change.open.timeline?.getWindow(0, Timeline.Window())?.manifest as? HlsManifest)?.mediaPlaylist?.segments
         change.atUs = pieces?.lastOrNull { it.relativeStartTimeUs <= loadedUs }?.relativeStartTimeUs ?: loadedUs
-        if (change.open.isCopy && isTooLate(change.atUs)) return callOff(change, Change.TOO_LATE)
+        if (change.open.isCopy) {
+            if (isTooLate(change.atUs)) return callOff(change, Change.TOO_LATE)
+            // Up to the cut it is all here. More of it would fill the line, and the piece would have to wait behind that.
+            parts.last().open.stream.line.hold()
+        }
         val period = StretchPeriod(openPeriod(change.open, change.atUs), change.open.stream.line, 0)
         change.period = period
         period.openAhead(change.atUs) { cut(change, period) }

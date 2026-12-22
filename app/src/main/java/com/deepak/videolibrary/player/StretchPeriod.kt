@@ -109,6 +109,8 @@ internal class StretchPeriod(val inner: MediaPeriod, val line: StretchLine, from
     override fun seekToUs(positionUs: Long): Long {
         shownUs = positionUs + fromUs
         readUs = shownUs
+        // Held for a change that isn't made yet: what the jump needs must come in.
+        if (cutUs == null) line.letGo()
         return inner.seekToUs(shownUs) - fromUs
     }
 
