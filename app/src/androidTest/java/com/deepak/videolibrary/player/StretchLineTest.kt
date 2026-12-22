@@ -1,0 +1,164 @@
+package com.deepak.videolibrary.player
+
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
+import okio.Source
+import okio.Timeout
+import okio.buffer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
+
+/** A film's download that can be ended at once, and goes on later where it was (Phase 5D). Made-up bytes, sent slowly, no network. */
+@OptIn(UnstableApi::class)
+class StretchLineTest {
+    private var size = 400_000L
+    private var waitMs = 5L
+    @Volatile private var broken = false
+
+    /** From which byte the file was asked for, each time; how many bytes were sent in all. */
+    private val asked = CopyOnWriteArrayList<Long>()
+    private val sent = AtomicLong()
+
+    private fun byteAt(place: Long) = (place * 31 + place / 256).toByte()
+
+    private val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val from = chain.request().header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toLong() ?: 0L
+        asked += from
+        val slow = object : Source {
+            private var at = from
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (at >= size) return -1
+                if (waitMs > 0) Thread.sleep(waitMs)
+                if (chain.call().isCanceled()) throw IOException("Canceled")
+                if (broken) throw IOException("The line is gone")
+                val count = minOf(8_192L, byteCount, size - at)
+                sink.write(ByteArray(count.toInt()) { byteAt(at + it) })
+                at += count
+                sent.addAndGet(count)
+                return count
+            }
+            override fun timeout() = Timeout.NONE
+            override fun close() = Unit
+        }
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (from > 0) 206 else 200).message("OK")
+            .body(slow.buffer().asResponseBody(null, size - from)).build()
+    }.build()
+
+    private val meter = LineMeter()
+    private val line = StretchLine(client, meter)
+    private val got = ByteArrayOutputStream()
+    @Volatile private var ended: Throwable? = null
+
+    /** Reads the whole file as the player's loader does, on a thread of its own. */
+    private val reader = Thread {
+        ended = runCatching {
+            val data = line.createDataSource()
+            data.open(DataSpec.Builder().setUri("https://server.test/film").build())
+            val buffer = ByteArray(16_384)
+            while (true) {
+                val count = data.read(buffer, 0, buffer.size)
+                if (count == C.RESULT_END_OF_INPUT) break
+                synchronized(got) { got.write(buffer, 0, count) }
+            }
+            data.close()
+        }.exceptionOrNull()
+    }
+
+    @After fun end() = reader.interrupt()
+
+    private fun gotSoFar() = synchronized(got) { got.size() }
+    private fun until(what: String, ms: Long = 5_000, done: () -> Boolean) {
+        val end = System.currentTimeMillis() + ms
+        while (!done()) {
+            check(System.currentTimeMillis() < end) { "Not in time: $what (got ${gotSoFar()}, asked $asked, ended $ended)" }
+            Thread.sleep(5)
+        }
+    }
+
+    private fun isWhole() {
+        until("the end") { !reader.isAlive }
+        assertEquals(null, ended)
+        assertArrayEquals(ByteArray(size.toInt()) { byteAt(it.toLong()) }, got.toByteArray())
+    }
+
+    @Test fun holdingEndsTheTransfer() {
+        reader.start()
+        until("some of it") { gotSoFar() > 100_000 }
+        line.hold()
+        Thread.sleep(100)
+        val then = sent.get()
+        Thread.sleep(300)
+        assertEquals("not one byte more", then, sent.get())
+        assertTrue("and it doesn't fail", reader.isAlive)
+    }
+
+    @Test fun aHeldReadWaitsAndGoesOnWhereItWas() {
+        reader.start()
+        until("some of it") { gotSoFar() > 100_000 }
+        line.hold()
+        Thread.sleep(300)
+        val then = gotSoFar()
+        line.letGo()
+        isWhole()
+        assertEquals(listOf(0L, then.toLong()), asked)
+    }
+
+    @Test fun heldAndLetGoAtOnceIsNoError() {
+        reader.start()
+        until("some of it") { gotSoFar() > 50_000 }
+        repeat(3) { line.hold(); line.letGo(); Thread.sleep(40) }
+        isWhole()
+    }
+
+    @Test fun aHeldOpenWaitsToo() {
+        line.hold()
+        reader.start()
+        Thread.sleep(300)
+        assertEquals("nothing is asked for", 0, asked.size)
+        line.letGo()
+        isWhole()
+    }
+
+    /** The player leaves the film: it interrupts its loader. */
+    @Test fun leavingEndsAHeldRead() {
+        reader.start()
+        until("some of it") { gotSoFar() > 50_000 }
+        line.hold()
+        Thread.sleep(100)
+        reader.interrupt()
+        until("the end", 1_000) { !reader.isAlive }
+        assertTrue("$ended", ended is InterruptedIOException)
+    }
+
+    @Test fun anErrorWithoutAHoldStaysAnError() {
+        reader.start()
+        until("some of it") { gotSoFar() > 50_000 }
+        broken = true
+        until("the end") { !reader.isAlive }
+        assertTrue("$ended", ended is IOException && ended !is InterruptedIOException)
+    }
+
+    @Test fun theLineIsMeasured() {
+        size = 14L shl 20
+        waitMs = 0
+        reader.start()
+        until("the end", 15_000) { !reader.isAlive }
+        assertNotNull(meter.bps)
+    }
+}

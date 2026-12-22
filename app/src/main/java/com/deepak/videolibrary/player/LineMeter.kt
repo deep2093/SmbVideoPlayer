@@ -1,0 +1,93 @@
+package com.deepak.videolibrary.player
+
+// Starting values, none of them a measurement (D-168).
+
+/** A new connection starts slowly: its first bytes say little about the line. */
+private const val FIRST_BYTES = 1L shl 20
+
+/** After a pause of the reader this much may lie ready: the network part takes it in by itself (OkHttp's window). */
+private const val TAKEN_IN_BYTES = 16L shl 20
+private const val PAUSE_NS = 500_000_000L
+
+/** One reading: a second of waiting for data, or as many bytes as the kit's own speed test loads. */
+private const val READING_NS = 1_000_000_000L
+private const val READING_BYTES = 4L shl 20
+private const val READINGS = 8
+private const val LEAST_READINGS = 3
+
+private const val GROWTH_MS = 10_000L
+private const val STILL_LOOKS = 3
+
+/**
+ * How fast the line is, by the film's own transfers: only the time spent waiting for data counts, and the middle one of
+ * the last readings, so one that is far off changes nothing. Written on the loading threads, read on the main thread.
+ */
+class LineMeter {
+    private val readings = ArrayDeque<Long>()
+    private var bytes = 0L
+    private var waitedNs = 0L
+
+    /** Bit/s; null before three readings. */
+    val bps: Long?
+        @Synchronized get() {
+            if (readings.size < LEAST_READINGS) return null
+            val sorted = readings.sorted()
+            return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2
+        }
+
+    /** What was known is old: nothing came in for a while. */
+    @Synchronized fun forget() {
+        readings.clear()
+        bytes = 0
+        waitedNs = 0
+    }
+
+    @Synchronized private fun add(count: Int, ns: Long) {
+        bytes += count
+        waitedNs += ns
+        if (waitedNs < READING_NS && bytes < READING_BYTES) return
+        readings += (bytes * 8 * 1_000_000_000.0 / maxOf(waitedNs, 1)).toLong()
+        if (readings.size > READINGS) readings.removeFirst()
+        bytes = 0
+        waitedNs = 0
+    }
+
+    /** One request: its reads, one after the other. */
+    inner class Transfer {
+        private var leftOut = FIRST_BYTES
+        private var lastNs: Long? = null
+
+        fun read(count: Int, beganNs: Long, endedNs: Long) {
+            if (lastNs?.let { beganNs - it > PAUSE_NS } == true) leftOut = TAKEN_IN_BYTES + FIRST_BYTES
+            lastNs = endedNs
+            if (leftOut > 0) leftOut -= count else add(count, endedNs - beganNs)
+        }
+    }
+}
+
+/** How fast the loaded part of the film grows, against how fast it is played. Main thread, once a second. */
+class Growth {
+    private val looks = ArrayDeque<Pair<Long, Long>>()
+    private var still = 0
+
+    /** Nothing came in for three looks in a row: what was known about the line is old. */
+    val stoodStill: Boolean get() = still >= STILL_LOOKS
+
+    /** Film loaded per film played over the last ten seconds; null without ten seconds of loading in a row. */
+    fun look(atMs: Long, loadedToMs: Long, loading: Boolean, speed: Float): Float? {
+        val last = looks.lastOrNull()?.second
+        if (!loading || (last != null && loadedToMs < last)) forget()
+        if (!loading) return null
+        still = if (loadedToMs == last) still + 1 else 0
+        if (stoodStill) looks.clear()
+        looks += atMs to loadedToMs
+        while (looks.size > 2 && atMs - looks[1].first >= GROWTH_MS) looks.removeFirst()
+        val (since, from) = looks.first()
+        return if (atMs - since < GROWTH_MS) null else (loadedToMs - from) / ((atMs - since) * speed)
+    }
+
+    fun forget() {
+        looks.clear()
+        still = 0
+    }
+}

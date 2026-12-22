@@ -1,0 +1,119 @@
+package com.deepak.videolibrary.player
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import okhttp3.Call
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/**
+ * The transfers of one stretch of a film (D-167): counted for [meter], and ended at once when the line is wanted for the
+ * next stretch. A held read waits and goes on where it was; it never fails, as the player would take that for an error
+ * of the film. Pausing is not enough: the network part goes on taking in up to 16 MiB by itself.
+ */
+@OptIn(UnstableApi::class)
+class StretchLine(private val client: Call.Factory, private val meter: LineMeter) : DataSource.Factory {
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
+    private val open = HashSet<Source>()
+    private var held = false
+    private var holds = 0
+
+    override fun createDataSource(): DataSource = Source()
+
+    /** Ends the transfers under way. From any thread. */
+    fun hold() {
+        val under = lock.withLock {
+            held = true
+            holds++
+            open.mapNotNull { it.call }
+        }
+        under.forEach { it.cancel() }
+    }
+
+    fun letGo() = lock.withLock {
+        held = false
+        changed.signalAll()
+    }
+
+    private inner class Source : DataSource {
+        @Volatile var call: Call? = null
+        private val http = OkHttpDataSource.Factory(Call.Factory { request ->
+            client.newCall(request).also {
+                call = it
+                if (wasHeld()) it.cancel()
+            }
+        }).createDataSource()
+        private var spec: DataSpec? = null
+        private var got = 0L
+        private var holdsBefore = 0
+        private var transfer = meter.Transfer()
+
+        override fun open(dataSpec: DataSpec): Long {
+            spec = dataSpec
+            got = 0
+            return openFrom(dataSpec)
+        }
+
+        private fun openFrom(dataSpec: DataSpec): Long {
+            while (true) {
+                waitWhileHeld()
+                try {
+                    return http.open(dataSpec).also { transfer = meter.Transfer() }
+                } catch (e: IOException) {
+                    if (!wasHeld()) throw e
+                    http.close()
+                }
+            }
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            while (true) {
+                try {
+                    val began = System.nanoTime()
+                    val count = http.read(buffer, offset, length)
+                    if (count > 0) {
+                        transfer.read(count, began, System.nanoTime())
+                        got += count
+                    }
+                    return count
+                } catch (e: IOException) {
+                    if (!wasHeld()) throw e
+                    http.close()
+                    openFrom(checkNotNull(spec).subrange(got))
+                }
+            }
+        }
+
+        /** The player ends its loader by interrupting it. */
+        private fun waitWhileHeld() = lock.withLock {
+            open += this
+            try {
+                while (held) changed.await()
+            } catch (e: InterruptedException) {
+                throw InterruptedIOException()
+            }
+            holdsBefore = holds
+        }
+
+        /** Held since this transfer began: its error is the end [hold] gave it. */
+        private fun wasHeld() = lock.withLock { holds != holdsBefore }
+
+        override fun close() {
+            lock.withLock { open -= this }
+            http.close()
+            call = null
+        }
+
+        override fun getUri(): Uri? = http.uri
+        override fun getResponseHeaders(): Map<String, List<String>> = http.responseHeaders
+        override fun addTransferListener(transferListener: TransferListener) = http.addTransferListener(transferListener)
+    }
+}
