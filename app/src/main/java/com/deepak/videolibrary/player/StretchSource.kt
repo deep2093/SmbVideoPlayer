@@ -128,7 +128,10 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         var atUs = 0L
         var period: StretchPeriod? = null
 
-        /** Too late for a cut: the film is to start again in it. */
+        /** Its first data has come in. */
+        var isHere = false
+
+        /** Too late for a cut: the film is to start again in it, as soon as it is here and the picture has come to where it begins. */
         var startsAnew = false
 
         /** Where the picture was at the last look. */
@@ -300,20 +303,29 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
             if (against == Change.TOO_LATE) {
                 // The piece for the new start is asked for all the same: the server may refuse it, and until it comes the film plays what is loaded.
                 change.startsAnew = true
-                change.atUs = startOfThePiece(shownUs())
+                if (change.atUs - shownUs() !in 0..AHEAD_US) change.atUs = startOfThePiece(shownUs())
             }
         }
         val period = StretchPeriod(openPeriod(change.open, change.atUs), change.open.stream.line, 0)
         change.period = period
         change.askedAtMs = SystemClock.elapsedRealtime()
-        period.openAhead(change.atUs) { if (change.startsAnew) callOff(change, Change.TOO_LATE) else cut(change, period) }
+        period.openAhead(change.atUs) {
+            change.isHere = true
+            if (change.startsAnew) startAnew(change) else cut(change, period)
+        }
+    }
+
+    /** With what is loaded the film plays up to where the copy's piece begins. Before that it would need another one, which isn't made yet. */
+    private fun startAnew(change: Coming) {
+        change.startsAnew = true
+        if (shownUs() >= change.atUs) callOff(change, Change.TOO_LATE)
     }
 
     private fun cut(change: Coming, next: StretchPeriod) {
         val old = parts.last()
         // The film's own file starts at a key frame, a copy at each of its pieces.
         val cutUs = if (change.open.isCopy) change.atUs else next.getAdjustedSeekPositionUs(loadedUs(old) - UNEVEN_US, SeekParameters.PREVIOUS_SYNC)
-        hindrance(cutUs)?.let { return callOff(change, it) }
+        hindrance(cutUs)?.let { return if (it == Change.TOO_LATE && change.open.isCopy) startAnew(change) else callOff(change, it) }
         if (!change.open.stream.suits(next.trackGroups)) return callOff(change, Change.REFUSED)
         next.startAt(cutUs)
         coming = null
@@ -363,7 +375,8 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         val stands = shownUs == change.shownUs
         change.shownUs = shownUs
         val old = parts.last()
-        return !isAllHere(old) && loadedUs(old) - shownUs < if (stands) AFTER_A_STALL_MS * 1_000L else AHEAD_US
+        val getsThere = change.isHere && !stands && shownUs < change.atUs && change.atUs <= loadedUs(old)
+        return !isAllHere(old) && !getsThere && loadedUs(old) - shownUs < if (stands) AFTER_A_STALL_MS * 1_000L else AHEAD_US
     }
 
     private fun watch(change: Coming) {
@@ -378,6 +391,7 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         val isStuck = isStuck(change)
         val isAnswered = !mayBeRefused() || now - change.askedAtMs >= ANSWER_MS
         when {
+            change.isHere && shownUs() >= change.atUs -> callOff(change, Change.TOO_LATE)
             // The film would stand still from here on, for as long as the server needs: nothing more is loaded of the old size.
             isStuck && change.open.isCopy && isAnswered -> callOff(change, Change.TOO_LATE)
             now - change.beganAtMs >= patienceMs -> callOff(change, Change.REFUSED)

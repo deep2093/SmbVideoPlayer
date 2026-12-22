@@ -654,6 +654,21 @@ class StretchSourceTest {
     }
 
     /**
+     * The copy's piece has come, and the picture is less than a second before it. The film starts again where that piece begins: for the one
+     * before, the server would have to begin anew (6 s of waiting, seen with the real one).
+     */
+    @Test fun aFilmThatJustMissesItsCutStartsAgainThere() {
+        val source = source(film)
+        play(source, aheadMs = 8_000)
+        server.lateMs["640x360/1.ts"] = onMain { 5_400 - player.currentPosition }
+        assertEquals(Change.TOO_LATE, change(source, p360, startsAgain = true))
+        val at = onMain { player.currentPosition }
+        assertTrue("$at ms", at in 6_000..6_900)
+        assertTrue("$waits", waits.isEmpty())
+        assertFalse("${server.asked}", "640x360/0.ts" in server.asked)
+    }
+
+    /**
      * From one copy to another the device keeps its place on the server: there is no no to wait for (tried with the real server: a line that
      * fell twice in 15 s, and the film stood for 8 s).
      */
