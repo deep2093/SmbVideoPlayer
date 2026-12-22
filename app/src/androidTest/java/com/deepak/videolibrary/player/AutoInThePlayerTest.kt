@@ -75,7 +75,8 @@ class AutoInThePlayerTest {
     private val log = CopyOnWriteArrayList<String>()
     private val changes get() = log.filter { " to " in it }
     private val sounds = SoundPicks()
-    private val auto = AutoPlay(server.client, { calls }, sounds) { log += it }
+    private var network: PlaybackCalls = calls
+    private val auto = AutoPlay(server.client, { network }, sounds) { log += it }
     private val planned = mutableStateMapOf<String, PlannedStream>()
     private var again = 0
 
@@ -272,6 +273,16 @@ class AutoInThePlayerTest {
         assertNull(source(stream(p720), pick = QualityPick.Size("720p")))
         auto.opens(PATH)
         assertEquals(2, heard.size)
+    }
+
+    /** From Wi-Fi to mobile data, say: what the old network could do says nothing about the new one. */
+    @Test fun anotherNetworkIsReadAnew() {
+        play(original)
+        onMain { theLineReads(30.0) }
+        network = object : PlaybackCalls by calls {}
+        auto.opens("Films/two.mkv")
+        assertEquals(emptyList<Long>(), heard)
+        assertNull(auto.meter.bps)
     }
 
     @Test fun afterTheVisitTheNewestReadingCounts() {

@@ -68,6 +68,8 @@ class AutoPlay(
     /** The films whose own file has a sound this device can't play: Auto doesn't go up to it a second time. */
     private val silent: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    @Volatile private var network = calls()
+
     /** The film that was on the screen last with Auto on. */
     @Volatile private var watched: String? = null
 
@@ -93,12 +95,20 @@ class AutoPlay(
 
     /** The next film opens by the newest reading of the line, not by a test of up to ten minutes ago. */
     fun tell() {
-        meter.bps?.let { calls().heard(it) }
+        val here = here()
+        meter.bps?.let(here::heard)
+    }
+
+    /** What was read of the line on another network says nothing about this one. */
+    private fun here(): PlaybackCalls = calls().also {
+        if (it !== network) meter.forget()
+        network = it
     }
 
     /** What watches the film at [path], when it is on the screen and Auto may change it. Main thread. */
     fun watch(player: ExoPlayer, path: String, startAgain: () -> Unit): AutoWatch? {
         if (player.stretchOnScreen() == null) return null
+        here()
         return films[path]?.watch(player, startAgain)?.also { watched = path }
     }
 
@@ -121,7 +131,7 @@ class AutoPlay(
             return AutoWatch(
                 source, now, meter, SystemClock::elapsedRealtime, streamOf = { stream(it, player) },
                 startAgain = { size ->
-                    calls().heard(speedFor(size))
+                    here().heard(speedFor(size))
                     startAgain()
                 },
                 made = { tell() }, log,
