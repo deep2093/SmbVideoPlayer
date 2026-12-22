@@ -8,6 +8,7 @@ import com.deepak.videolibrary.player.useSources
 import com.deepak.videolibrary.ui.SkyWingQueueDialog
 import com.deepak.videolibrary.player.PlaceReports
 import com.deepak.videolibrary.player.PlayerHandover
+import com.deepak.videolibrary.player.ReserveControl
 import com.deepak.videolibrary.R
 
 import android.app.Activity
@@ -68,7 +69,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -356,6 +356,7 @@ fun PlayerScreen(
     var playerGeneration by remember { mutableIntStateOf(0) }
     val handover = remember { PlayerHandover() }
     val effectsUsed = remember { booleanArrayOf(false) }
+    val reserve = remember { arrayOfNulls<ReserveControl>(1) }
     val player = remember(queue, profile, playerGeneration) {
         AppDiagnostics.record(context, "player", "open")
         effectsUsed[0] = false
@@ -370,15 +371,8 @@ fun PlayerScreen(
         }
         // At 28 Mbps, 20 seconds needs about 70 MB. Bound sample memory while
         // allowing a useful buffer for Wi-Fi jitter; do not force software decoding.
-        val loadControl = DefaultLoadControl
-            .Builder()
-            // Playback starts (and carries on after a jump) once 1.5 s is ready instead of 2.5 s, so opening a video
-            // and seeking feel quicker; after a real stall it still waits for 5 s so it does not stall again at once.
-            .setBufferDurationsMs(15_000, 30_000, 1_500, 5_000)
-            .setTargetBufferBytes(bufferBytes)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
-        ExoPlayer.Builder(context, renderers).setLoadControl(loadControl).build().apply {
+        val control = ReserveControl(bufferBytes).also { reserve[0] = it }
+        ExoPlayer.Builder(context, renderers).setLoadControl(control).build().apply {
             // When a video has several audio languages, start with English (a video with no English track plays its default).
             trackSelectionParameters = trackSelectionParameters.buildUpon().setPreferredAudioLanguage("en").build()
             if (smooth60 && nativeAvailable) {
@@ -843,6 +837,7 @@ fun PlayerScreen(
     }
     // Quality (D-151): shown while the film on screen plays from the server.
     val viaOnScreen = (playSources.getOrNull(currentIndex) as? PlaySource.Server)?.via
+    SideEffect { reserve[0]?.away = viaOnScreen == Address.OUTSIDE }
     // At home nothing is asked before a play, so the sizes are asked for when the list is first opened.
     val askedSizes = remember { mutableStateMapOf<String, PlaybackOptions>() }
     val sizesOnScreen = planned[playingPath]?.options ?: askedSizes[playingPath]
