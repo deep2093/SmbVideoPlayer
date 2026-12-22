@@ -140,12 +140,13 @@ internal fun TrackLine(
 ) {
     val studioTouch = rememberStudioHaptics()
     TextButton(enabled = supported, onClick = { studioTouch?.tap(); onClick() }, modifier = Modifier.semantics { this.selected = selected }) {
-        Text(
-            label, color = if (supported) color else Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        if (selected) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = tick, modifier = Modifier.padding(start = 10.dp).size(20.dp))
+        // Material centres a word that is shorter than its button ("Off"): in a row as wide as that it stands under the others.
+        Row(Modifier.widthIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label, color = if (supported) color else Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = tick, modifier = Modifier.padding(start = 10.dp).size(20.dp))
         }
     }
 }

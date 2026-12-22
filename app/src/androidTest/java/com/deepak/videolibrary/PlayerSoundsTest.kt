@@ -88,6 +88,8 @@ class PlayerSoundsTest {
         rule.onNodeWithText("French").performScrollTo().assertIsNotSelected().performClick()
         isOn("French")
         rule.onNodeWithText("English").assertIsNotSelected()
+        fun left(words: String) = rule.onNodeWithText(words, useUnmergedTree = true).getUnclippedBoundsInRoot().left
+        assertEquals("a short word stands under the others", left("French"), left("Off"))
         rule.onNodeWithText("Off").assertIsNotSelected().performScrollTo().performClick()
         isOn("Off")
         rule.onNodeWithText("French").assertIsNotSelected()
