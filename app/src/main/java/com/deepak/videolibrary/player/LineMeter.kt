@@ -75,14 +75,16 @@ class LineMeter(private val nowNs: () -> Long = System::nanoTime) {
 class Growth {
     private val looks = ArrayDeque<Pair<Long, Long>>()
     private var still = 0
+    private var speed = 1f
 
     /** Nothing came in for three looks in a row: what was known about the line is old. */
     val stoodStill: Boolean get() = still >= STILL_LOOKS
 
-    /** Film loaded per film played over the last ten seconds; null without ten seconds of loading in a row. */
+    /** Film loaded per film played over the last ten seconds; null without ten seconds of loading in a row, at one speed. */
     fun look(atMs: Long, loadedToMs: Long, loading: Boolean, speed: Float): Float? {
         val last = looks.lastOrNull()?.second
-        if (!loading || (last != null && loadedToMs < last)) forget()
+        if (!loading || speed != this.speed || (last != null && loadedToMs < last)) forget()
+        this.speed = speed
         if (!loading) return null
         still = if (loadedToMs == last) still + 1 else 0
         if (stoodStill) looks.clear()

@@ -127,6 +127,14 @@ class LineMeterTest {
         assertEquals(0.5f, watch(22, 22, 40.5, 0.0)!!, 0.01f)
     }
 
+    /** A finger held down plays the film faster for a moment: the ten seconds before were played at another speed. */
+    @Test fun anotherSpeedIsLookedAtAnew() {
+        assertEquals(1.5f, watch(0, 10, 30.0, 1.5)!!, 0.01f)
+        assertNull(watch(11, 12, 46.5, 1.5, speed = 2f))
+        assertNull("nor right after it", watch(13, 22, 49.5, 1.5))
+        assertEquals(1.5f, watch(23, 23, 64.5, 0.0)!!, 0.01f)
+    }
+
     /** At 1.5 times the speed 15 s of film are played in 10 s. */
     @Test fun growthCountsAgainstThePlayingSpeed() = assertEquals(1f, watch(0, 10, 30.0, 1.5, speed = 1.5f)!!, 0.01f)
 
