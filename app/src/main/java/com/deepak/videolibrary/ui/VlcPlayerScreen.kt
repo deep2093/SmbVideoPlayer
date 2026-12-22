@@ -605,19 +605,13 @@ internal fun VlcPlayerScreen(
         // Cinema Glass: the same dark glass panel as the main player's menus; every other theme keeps Material's own.
         AlertDialog(onDismissRequest = { tracks = false }, modifier = Modifier.playerDialogRim(), containerColor = playerDialogColor(), title = { Text(stringResource(R.string.ui_audio_and_subtitles_57d12f7)) }, text = {
             Column {
-                player.audioTracks?.sortedBy { vlcTrackOrder(it.id, it.name) }?.forEach { track ->
-                    TextButton(onClick = {
-                        studioTouch?.tap()
-                        player.setAudioTrack(track.id)
-                        tracks = false
-                    }) { Text("Audio: ${track.name}") }
+                VlcTracks("Audio", player.audioTracks.orEmpty().map { it.id to it.name }, on = player.audioTrack) {
+                    player.setAudioTrack(it)
+                    tracks = false
                 }
-                player.spuTracks?.sortedBy { vlcTrackOrder(it.id, it.name) }?.forEach { track ->
-                    TextButton(onClick = {
-                        studioTouch?.tap()
-                        player.setSpuTrack(track.id)
-                        tracks = false
-                    }) { Text("Subtitle: ${track.name}") }
+                VlcTracks("Subtitle", player.spuTracks.orEmpty().map { it.id to it.name }, on = player.spuTrack) {
+                    player.setSpuTrack(it)
+                    tracks = false
                 }
             }
         }, confirmButton = { TextButton(onClick = { studioTouch?.tap(); tracks = false }) { Text(stringResource(R.string.ui_close_bbfa773)) } })
@@ -671,6 +665,14 @@ internal fun VlcPlayerScreen(
 
 /** English to start with, when the film has it, as in the main player. */
 internal val VLC_OPTIONS = listOf("--no-video-title-show", "--no-stats", "--file-caching=1500", "--audio-language=en")
+
+/** VLC's sounds or subtitles, by number and name; [on] is the one with the tick. In the dialog's own colours. */
+@Composable
+internal fun VlcTracks(kind: String, tracks: List<Pair<Int, String?>>, on: Int, onPick: (Int) -> Unit) {
+    tracks.sortedBy { (id, name) -> vlcTrackOrder(id, name) }.forEach { (id, name) ->
+        TrackLine("$kind: $name", selected = id == on, color = Color.Unspecified, tick = MaterialTheme.colorScheme.primary) { onPick(id) }
+    }
+}
 
 /** The list's order: "Disable" (VLC's own first line, -1), then English, then the file's order. */
 internal fun vlcTrackOrder(id: Int, name: String?): Int = when {

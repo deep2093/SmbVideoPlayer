@@ -93,21 +93,20 @@ internal fun PlayerTracks(
                 color = Color.LightGray,
                 style = MaterialTheme.typography.labelLarge,
             )
-            if (trackType == C.TRACK_TYPE_TEXT) {
-                TextButton(onClick = {
-                    studioTouch?.tap()
-                    player.trackSelectionParameters = player.trackSelectionParameters
-                        .buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                        .build()
-                    onPicked()
-                }) { Text(stringResource(R.string.ui_off_e3de5ab), color = Color.White) }
-            }
             if (trackType == C.TRACK_TYPE_AUDIO && otherSounds) {
                 sounds.forEach { sound -> TrackLine(sound.label, sound.selected) { onSound(sound.index) } }
                 return@forEach
             }
             val groups = trackGroups.filter { it.type == trackType }
+            if (trackType == C.TRACK_TYPE_TEXT) {
+                TrackLine(stringResource(R.string.ui_off_e3de5ab), selected = groups.none { it.isSelected }) {
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                    onPicked()
+                }
+            }
             if (groups.isEmpty()) Text(stringResource(R.string.ui_no_available_tracks_d613c90), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
             groups.withIndex().sortedBy { !isEnglish(it.value.getTrackFormat(0).language) }.forEach { (place, group) ->
                 for (index in 0 until group.length) {
@@ -133,17 +132,20 @@ internal fun PlayerTracks(
     }
 }
 
-/** One sound or subtitle; a tick marks the one that is on, as in the Quality list. */
+/** One sound or subtitle, or "Off"; a tick marks the one that is on, as in the Quality list. */
 @Composable
-private fun TrackLine(label: String, selected: Boolean, supported: Boolean = true, onClick: () -> Unit) {
+internal fun TrackLine(
+    label: String, selected: Boolean, supported: Boolean = true, color: Color = Color.White, tick: Color = LocalLibraryTheme.current.playbackAccent,
+    onClick: () -> Unit,
+) {
     val studioTouch = rememberStudioHaptics()
     TextButton(enabled = supported, onClick = { studioTouch?.tap(); onClick() }, modifier = Modifier.semantics { this.selected = selected }) {
         Text(
-            label, color = if (supported) Color.White else Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            label, color = if (supported) color else Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
         if (selected) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = LocalLibraryTheme.current.playbackAccent, modifier = Modifier.padding(start = 10.dp).size(20.dp))
+            Icon(Icons.Filled.Check, contentDescription = null, tint = tick, modifier = Modifier.padding(start = 10.dp).size(20.dp))
         }
     }
 }

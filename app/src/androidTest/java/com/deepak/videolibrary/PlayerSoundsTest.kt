@@ -8,6 +8,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.AssetDataSource
@@ -60,11 +61,11 @@ class PlayerSoundsTest {
     }
 
     /** The clip has French, English and German; the player takes English. */
-    private fun openTheClip() {
+    private fun openTheClip(clip: String = "Sample-three-sounds.mp4") {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage("en").build()
             player.setMediaSource(ProgressiveMediaSource.Factory({ AssetDataSource(InstrumentationRegistry.getInstrumentation().context) })
-                .createMediaSource(MediaItem.fromUri("asset:///sounds/Sample-three-sounds.mp4")))
+                .createMediaSource(MediaItem.fromUri("asset:///sounds/$clip")))
             player.prepare()
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("English · AAC · mono").fetchSemanticsNodes().isNotEmpty() }
@@ -76,6 +77,26 @@ class PlayerSoundsTest {
         openTheClip()
         rule.onNodeWithText("English · AAC · mono").performClick()
         rule.runOnIdle { assertEquals(emptyList<SoundPlace>(), places) }
+    }
+
+    /** The clip has a French and an English subtitle, and none is on by itself (the owner, 2026-12-22). */
+    @Test fun theSubtitleThatIsOnHasTheTickAndOffWhenNoneIs() {
+        panel(emptyList(), smallerCopy = false)
+        openTheClip("Sample-two-subtitles.mkv")
+        fun isOn(words: String) = rule.waitUntil(5_000) { runCatching { rule.onNodeWithText(words).assertIsSelected() }.isSuccess }
+        isOn("Off")
+        rule.onNodeWithText("French").performScrollTo().assertIsNotSelected().performClick()
+        isOn("French")
+        rule.onNodeWithText("English").assertIsNotSelected()
+        rule.onNodeWithText("Off").assertIsNotSelected().performScrollTo().performClick()
+        isOn("Off")
+        rule.onNodeWithText("French").assertIsNotSelected()
+    }
+
+    /** A copy has no subtitles, so none is on. */
+    @Test fun inACopyOffHasTheTick() {
+        panel(sounds)
+        rule.onNodeWithText("Off").assertIsSelected()
     }
 
     @Test fun theFullFilmShowsItsOwnTracks() {
