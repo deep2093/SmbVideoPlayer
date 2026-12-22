@@ -1,0 +1,267 @@
+package com.deepak.videolibrary.player
+
+import android.graphics.SurfaceTexture
+import android.os.SystemClock
+import android.view.Surface
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.annotation.OptIn
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import com.deepak.videolibrary.server.PlannedStream
+import com.deepak.videolibrary.server.PlaybackCalls
+import com.deepak.videolibrary.server.QualityPick
+import com.deepak.videolibrary.server.SoundPicks
+import com.deepak.videolibrary.server.SoundPlace
+import com.deepak.videolibrary.server.StreamPlan
+import com.deepak.videolibrary.server.mayPauseAway
+import com.deepak.videolibrary.server.planWith
+import com.deepak.videolibrary.server.qualityChips
+import com.deepak.videolibrary.server.qualityLabel
+import com.deepak.videolibrary.server.soundOnScreen
+import com.deepak.videolibrary.server.speedFor
+import com.skywing.api.PlaybackSound
+import com.skywing.client.connect.Address
+import com.skywing.client.connect.ApiResult
+import com.skywing.client.skywing.ChoiceReason
+import com.skywing.client.skywing.DeviceVideo
+import com.skywing.client.skywing.PlaybackOption
+import com.skywing.client.skywing.PlaybackOptions
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+
+private const val PATH = "Films/one.mkv"
+
+/** Auto in the player (Phase 5D): what the screen shows, and what is asked, when a film goes on in another size. No network. */
+@OptIn(UnstableApi::class)
+class AutoInThePlayerTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val server = FakeFilms()
+    private val anyScreen = DeviceVideo(hevcMain10 = true, hdr10 = true, hlg = true)
+
+    private fun option(quality: String, path: String, bitrate: Long, width: Int, height: Int) =
+        PlaybackOption(quality, "https://server.test/$path".toHttpUrl(), "h264", width, height, "none", bitrate)
+
+    private val original = option("original", "film.mkv", 14_000_000, 3840, 2160)
+    private val p1080 = option("1080p", "426x240/index.m3u8", 8_160_000, 1920, 1080)
+    private val p720 = option("720p", "640x360/index.m3u8", 4_160_000, 1280, 720)
+
+    /** The film's own three; the emulator can't play the German one. */
+    private val options = PlaybackOptions(
+        original, listOf(p1080, p720), notConverted = null,
+        sounds = listOf(PlaybackSound(1, "aac", "eng", isDefault = true), PlaybackSound(2, "aac", "fre"), PlaybackSound(3, "ac3", "ger")),
+    )
+
+    private val heard = CopyOnWriteArrayList<Long>()
+    private val calls = object : PlaybackCalls {
+        override suspend fun choices(itemId: String, via: Address): ApiResult<PlaybackOptions> = ApiResult.Ok(options)
+        override suspend fun speed(via: Address): ApiResult<Long> = ApiResult.Unreachable
+        override fun heard(bps: Long) { heard += bps }
+    }
+    private val log = CopyOnWriteArrayList<String>()
+    private val changes get() = log.filter { ">" in it }
+    private val sounds = SoundPicks()
+    private val auto = AutoPlay(server.client, { calls }, sounds) { log += it }
+    private val planned = mutableStateMapOf<String, PlannedStream>()
+    private var again = 0
+
+    private lateinit var scenario: ActivityScenario<ComponentActivity>
+    private lateinit var player: ExoPlayer
+    private val texture = SurfaceTexture(0).apply { setDefaultBufferSize(1280, 720) }
+    private val surface = Surface(texture)
+
+    private fun <T> onMain(block: () -> T): T {
+        var result: Result<T>? = null
+        instrumentation.runOnMainSync { result = runCatching(block) }
+        return result!!.getOrThrow()
+    }
+
+    private fun until(what: String, done: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + 15_000
+        while (!onMain(done)) {
+            check(SystemClock.elapsedRealtime() < end) { "Not in time: $what (asked ${server.asked}, log $log, error ${onMain { player.playerError }})" }
+            Thread.sleep(20)
+        }
+    }
+
+    @Before fun start() {
+        // Else the small film is loaded to its end before anything can change.
+        server.bytesPerSecond["film.mkv"] = 90_000
+        scenario = ActivityScenario.launch(ComponentActivity::class.java)
+    }
+
+    @After fun end() {
+        if (::player.isInitialized) onMain { player.release() }
+        scenario.close()
+        surface.release()
+        texture.release()
+    }
+
+    private val film = MediaItem.fromUri(original.url.toString())
+
+    private fun source(stream: PlannedStream, via: Address = Address.OUTSIDE, pick: QualityPick = QualityPick.Auto) =
+        auto.source(PATH, film, stream, via, pick, anyScreen, originalShows = true)
+
+    private fun stream(option: PlaybackOption, sound: Int = 0) = PlannedStream(
+        if (option == original) StreamPlan.Original else options.planWith(option, SoundPlace(sound, of = 3), anyScreen)!!,
+        options, ChoiceReason.NO_SPEED, null, option,
+    )
+
+    /** The film opens in [option], on a screen with Auto's eyes on it; a player that was there before is gone. */
+    private fun play(option: PlaybackOption, sound: Int = 0) {
+        planned[PATH] = stream(option, sound)
+        scenario.onActivity { activity ->
+            if (::player.isInitialized) player.release()
+            player = ExoPlayer.Builder(instrumentation.targetContext)
+                .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(8_000, 10_000, 500, 500).build()).build()
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage("en").build()
+            player.setVideoFrameMetadataListener { _, releaseNs, _, _ -> auto.pictures.shown(releaseNs) }
+            player.setVideoSurface(surface)
+            player.setMediaSource(ChosenSource(film) { checkNotNull(source(stream(option, sound))) })
+            activity.setContent { AutoEyes(player, auto, { PATH }, planned) { again++ } }
+            player.prepare()
+            player.play()
+        }
+        until("it plays, with enough for a cut") { player.currentPosition > 1_000 && player.bufferedPosition > 7_500 }
+    }
+
+    /** Auto is told of a long film on a line of [mbit] Mbit/s, with [leftS] loaded ahead, as if [seconds] had gone by like this. */
+    private fun line(mbit: Double, leftS: Int, grows: Double, seconds: Int = 900) = onMain {
+        auto.meter.forget()
+        val transfer = auto.meter.Transfer()
+        repeat(2_000) { transfer.read((mbit * 1_250).toInt(), it * 10_000_000L, (it + 1) * 10_000_000L) }
+        val watch = checkNotNull(auto.watch(player, PATH) { again++ })
+        val began = SystemClock.elapsedRealtime()
+        repeat(seconds) { watch.look(FilmFacts(began + it * 1_000L, it * 1_000L, (leftS * 1_000 + it * 1_000 * grows).toLong(), 3_600_000, true, true, 1f, null, false)) }
+    }
+
+    private fun slowLine() = line(6.0, leftS = 17, grows = 0.99)
+    private fun goodLine(seconds: Int = 900) = line(30.0, leftS = 40, grows = 1.0, seconds)
+
+    private fun chips() = onMain { qualityChips(options, QualityPick.Auto, anyScreen, Address.OUTSIDE, planned[PATH]) }
+    private fun changedOnScreen() = until("the new size is on the screen") { player.stretchOnScreen()!!.fromUs > 0 }
+
+    @Test fun theListSaysTheSizeOnTheScreen() {
+        play(original)
+        assertEquals("Auto · Original", chips().first().label)
+        slowLine()
+        until("the cut is made") { changes.any { it.startsWith("auto original>720p") && "MADE" in it } }
+        assertEquals("not before it is seen", "Auto · Original", chips().first().label)
+        changedOnScreen()
+        assertEquals("Auto · 720p", chips().first().label)
+        assertEquals("Auto", qualityLabel(chips()))
+        assertTrue("in the sound that was on: ${server.asked}", "640x360/audio/1/index.m3u8" in server.asked)
+        until("the pictures were looked at") { log.any { "gapMs=" in it } }
+        assertEquals("the next film opens by what was heard", 6.0, heard.last() / 1e6, 0.1)
+        assertEquals(0, again)
+    }
+
+    /** Up to a big film, on a line that carries it: there is nothing to say, and its sound stays. */
+    @Test fun noNoteIsShownAtAChange() {
+        fun note() = mayPauseAway(20_000_000_000, 3_600_000, Address.OUTSIDE, onMain { planned[PATH]!!.reason })
+        play(p720, sound = 1)
+        assertTrue("a film that opened at full size would have one", note())
+        goodLine()
+        changedOnScreen()
+        assertEquals(StreamPlan.Original, onMain { planned[PATH]!!.plan })
+        assertFalse(note())
+        until("the French sound") { soundOnScreen(player.currentTracks) == SoundPlace(1, of = 3) }
+        assertEquals("and the screen's own code asks for it too", SoundPlace(1, of = 3), sounds[PATH])
+    }
+
+    @Test fun onlyAutoAwayFromHomeGetsAnotherSource() {
+        assertNotNull(source(stream(original)))
+        assertNull("at home", source(stream(original), via = Address.HOME))
+        assertNull("a picked size", source(stream(p720), pick = QualityPick.Size("720p")))
+        assertNull("a picked Original", source(stream(original), pick = QualityPick.Original))
+    }
+
+    /** The copy is asked for, and the person jumps back: the film opens again, at a speed that leads to that copy. */
+    @Test fun aJumpDuringAChangeOpensTheFilmAgain() {
+        server.lateMs["640x360/1.ts"] = 5_000
+        play(original)
+        slowLine()
+        until("the copy is asked for") { server.calls.containsKey("640x360/1.ts") }
+        onMain { player.seekTo(0) }
+        until("it is opened again") { again == 1 }
+        assertEquals(speedFor(p720), heard.last())
+        Thread.sleep(1_200)
+        assertEquals("once", 1, onMain { again })
+    }
+
+    /** Its own file would be silent here: Auto finds out once, and uses the copies. */
+    @Test fun aFilmWithASoundThisDeviceCantPlayStaysACopy() {
+        play(p720, sound = 2)
+        goodLine()
+        until("the full film is refused") { changes.any { it.startsWith("auto 720p>original") && "REFUSED" in it } }
+        goodLine()
+        until("the larger copy") { changes.any { it.startsWith("auto 720p>1080p") && "MADE" in it } }
+        assertTrue("${server.asked}", "426x240/audio/3/index.m3u8" in server.asked)
+        play(original)
+        slowLine()
+        until("opened at full size it still goes down") { changes.last().startsWith("auto original>720p") }
+    }
+
+    /** The other way round: the full film is silent here, and the copy has the sound a film starts with. */
+    @Test fun aSilentFilmsCopyHasItsUsualSound() {
+        play(original)
+        onMain { player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build() }
+        until("it is silent") { soundOnScreen(player.currentTracks) == null }
+        slowLine()
+        until("the cut is made") { changes.any { "MADE" in it } }
+        assertTrue("${server.asked}", "640x360/audio/1/index.m3u8" in server.asked)
+    }
+
+    /** The line is gone for a moment. */
+    @Test fun afterAnErrorTheFilmGoesOnAtItsPlace() {
+        play(p720)
+        assertTrue(losesItsPiecesAndOpensAgain())
+        until("it goes on") { player.isPlaying && player.currentPosition > 17_000 }
+    }
+
+    /** Without a new player such a film started at its beginning. */
+    @Test fun afterAnErrorAChangedFilmNeedsANewPlayer() {
+        play(original)
+        slowLine()
+        changedOnScreen()
+        assertFalse(losesItsPiecesAndOpensAgain())
+    }
+
+    /** The copy's pieces from 18 s on aren't to be had until the player has stopped there. */
+    private fun losesItsPiecesAndOpensAgain(): Boolean {
+        server.broken += listOf("640x360/3.ts", "640x360/4.ts", "640x360/5.ts")
+        onMain { player.setPlaybackSpeed(3f) }
+        until("it stops") { player.playerError != null }
+        onMain { player.setPlaybackSpeed(1f) }
+        server.broken.clear()
+        return onMain { player.openAgain() }
+    }
+
+    /** Smoothing switched on, another sound, the server's other address: a new player, and the same film on the same line. */
+    @Test fun aPlayerBuiltAgainKeepsTheRules() {
+        play(original)
+        slowLine()
+        changedOnScreen()
+        play(p720)
+        goodLine(seconds = 100)
+        assertEquals("the two minutes' rest goes on", 1, changes.size)
+        play(original)
+        slowLine()
+        until("it knows what it opened in") { changes.size == 2 }
+        assertTrue(changes.last().startsWith("auto original>720p"))
+    }
+}

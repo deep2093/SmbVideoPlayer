@@ -96,12 +96,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.MediaSource
+import com.deepak.videolibrary.player.AutoEyes
+import com.deepak.videolibrary.player.AutoPlay
 import com.deepak.videolibrary.player.COPY_INSTEAD_TEXT
 import com.deepak.videolibrary.player.ChosenSource
 import com.deepak.videolibrary.player.NoPicture
 import com.deepak.videolibrary.player.noPictureText
 import com.deepak.videolibrary.player.convertedSource
 import com.deepak.videolibrary.player.readDeviceVideo
+import com.deepak.videolibrary.player.openAgain
 import com.deepak.videolibrary.server.AWAY_NOTE_TEXT
 import com.deepak.videolibrary.server.AfterServerError
 import com.deepak.videolibrary.server.ErrorRoute
@@ -357,6 +360,8 @@ fun PlayerScreen(
     val handover = remember { PlayerHandover() }
     val effectsUsed = remember { booleanArrayOf(false) }
     val reserve = remember { arrayOfNulls<ReserveControl>(1) }
+    // Away from home Auto changes the size of a film while it plays (Phase 5D).
+    val auto = remember { server?.let { AutoPlay(it.streams.client, { it.playback }, soundPicks) { line -> AppDiagnostics.record(context, "quality", line) } } }
     val player = remember(queue, profile, playerGeneration) {
         AppDiagnostics.record(context, "player", "open")
         effectsUsed[0] = false
@@ -379,7 +384,10 @@ fun PlayerScreen(
                 setVideoEffects(nativeEffects)
                 effectsUsed[0] = true
             }
-            setVideoFrameMetadataListener { _, _, _, _ -> nativeFrames.incrementAndGet() }
+            setVideoFrameMetadataListener { _, releaseNs, _, _ ->
+                nativeFrames.incrementAndGet()
+                auto?.pictures?.shown(releaseNs)
+            }
             // Audio attributes and how calls are handled are set by the effect further down (pausesFor).
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_NETWORK)
@@ -421,6 +429,7 @@ fun PlayerScreen(
         noPicture.startingAgain()
         playerGeneration++
     }
+    if (auto != null) AutoEyes(player, auto, { queue.getOrNull(player.currentMediaItemIndex)?.relativePath }, planned) { rebuildPlayer() }
     LaunchedEffect(player, smooth60, nativeAvailable, nativeEffects) {
         if (smooth60 && nativeAvailable) {
             // Effects only take hold on a player that had them from the start: a player built without smoothing
@@ -772,7 +781,8 @@ fun PlayerScreen(
                         "via=$via plan=${copy?.name ?: "original"} reason=${stream.reason} speedKbps=${stream.speedBps?.div(1_000)} " +
                             "tookMs=${SystemClock.elapsedRealtime() - began}",
                     )
-                    if (copy == null) original else convertedSource(server.streams.client, copy.url)
+                    auto?.source(item.relativePath, original.mediaItem, stream, via, pick, device, noPicture.originalShows(item.relativePath))
+                        ?: if (copy == null) original else convertedSource(server.streams.client, copy.url)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -926,9 +936,7 @@ fun PlayerScreen(
                 val fromServer = playSources.getOrNull(player.currentMediaItemIndex) is PlaySource.Server
                 message = if (fromServer) "Reconnecting… attempt $retry of 4" else "Reconnecting to SMB… attempt $retry of 4"
                 delay(1_000L * retry)
-                val last = player.currentPosition.coerceAtLeast(0)
-                player.prepare()
-                player.seekTo(last)
+                if (!player.openAgain()) rebuildPlayer()
                 retryPending = false
             } else {
                 message = if (serverOnly) {
