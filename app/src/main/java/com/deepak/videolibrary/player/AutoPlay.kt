@@ -38,7 +38,8 @@ import com.skywing.client.skywing.chooseQuality
 import com.skywing.client.skywing.startsWith
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
 
 private const val LOOK_EVERY_MS = 1_000L
@@ -52,12 +53,18 @@ private const val AROUND_MS = 1_500L
  */
 @OptIn(UnstableApi::class)
 class AutoPlay(
-    private val client: Call.Factory,
+    private val client: OkHttpClient,
     /** Asked anew each time: every network has its own. */
     private val calls: () -> PlaybackCalls,
     private val sounds: SoundPicks,
     val log: (String) -> Unit,
 ) {
+    /**
+     * The app's connection to the server, and another one. The next size of a film comes in over the one that its size in use doesn't
+     * have, so that one can be closed ([StretchLine]). A film opens as ever: a new connection takes a device's key its time to sign.
+     */
+    private val connections = listOf(client, client.newBuilder().connectionPool(ConnectionPool()).build())
+
     val meter = LineMeter()
     val pictures = PictureTimes()
 
@@ -80,12 +87,12 @@ class AutoPlay(
     fun source(
         path: String, item: MediaItem, stream: PlannedStream, via: Address, pick: QualityPick, device: DeviceVideo, originalShows: Boolean,
     ): MediaSource? {
-        films.remove(path)
+        val before = films.remove(path)
         if (path == watched) watched = null
         val options = stream.options ?: return null
         val option = stream.option ?: return null
         if (autoSizes(stream, via, pick, device, originalShows)?.contains(option) != true) return null
-        return Film(path, item, stream, options, option, via, device, originalShows).also { films[path] = it }.source
+        return Film(path, item, stream, options, option, via, device, originalShows, before?.newestConnection ?: 0).also { films[path] = it }.source
     }
 
     /** Before the film at [path] is opened. One that starts again has its speed already, that of the size it is to have. */
@@ -120,7 +127,13 @@ class AutoPlay(
     private inner class Film(
         private val path: String, private val item: MediaItem, private val opened: PlannedStream, private val options: PlaybackOptions,
         private val option: PlaybackOption, private val via: Address, private val device: DeviceVideo, private val originalShows: Boolean,
+        /** Which of the two [connections] the size in use has. */
+        private var connection: Int,
     ) {
+        /** Which one the size that was asked for last has. A film that starts again in it finds it open. */
+        @Volatile var newestConnection = connection
+            private set
+
         val source = StretchSource(item, stream(opened.plan))
         private var watch: AutoWatch? = null
 
@@ -139,7 +152,11 @@ class AutoPlay(
                     here().heard(speedFor(size))
                     startAgain()
                 },
-                made = { tell() }, log,
+                made = {
+                    connection = newestConnection
+                    tell()
+                },
+                log,
             ).also { watch = it }
         }
 
@@ -151,13 +168,15 @@ class AutoPlay(
             val sound = options.soundOf(onScreen.plan, soundOnScreen(player.currentTracks))
                 ?: options.sounds.startsWith("en")?.let { options.sounds.placeOf(it.index) }
             val plan = options.planWith(size, sound, device) ?: return null
+            newestConnection = 1 - connection
             if (plan != StreamPlan.Original) return stream(plan)
             val goesOn = player.goesOnInItsFile(sound, sounds.subtitleOf(path))
             return stream(plan) { tracks -> goesOn(tracks).also { if (!it) copiesOnly += path } }
         }
 
         private fun stream(plan: StreamPlan, suits: (TrackGroupArray) -> Boolean = { true }): FilmStream {
-            val line = StretchLine(client, meter)
+            val client = connections[newestConnection]
+            val line = StretchLine(client, meter, client.connectionPool::evictAll)
             return FilmStream(plan, line, suits) {
                 if (plan is StreamPlan.Converted) convertedSource(line, plan.url.toString()) else ProgressiveMediaSource.Factory(line).createMediaSource(item)
             }

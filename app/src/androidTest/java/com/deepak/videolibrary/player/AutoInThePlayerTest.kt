@@ -38,7 +38,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -205,6 +207,35 @@ class AutoInThePlayerTest {
         assertEquals(speedFor(p720), heard.last())
         Thread.sleep(1_200)
         assertEquals("once", 1, onMain { again })
+    }
+
+    /** On the connection of the size in use it would come in behind all that the server has sent ahead. */
+    @Test fun theNextSizeComesOverTheOtherConnection() {
+        val usual = server.client.connectionPool
+        play(original)
+        assertSame("a film opens as ever", usual, server.connections["film.mkv"])
+        slowLine()
+        changedOnScreen()
+        val other = server.connections["640x360/index.m3u8"]
+        assertNotSame(usual, other)
+        assertSame(other, server.connections["640x360/1.ts"])
+        server.connections.clear()
+        goodLine()
+        until("the way back up is made") { changes.any { it.startsWith("auto 720p to original") && "MADE" in it } }
+        assertSame(usual, server.connections["film.mkv"])
+    }
+
+    /** That one is open, and the piece it starts with has been asked for there. */
+    @Test fun aFilmThatStartsAgainGoesOnOverTheConnectionOfItsNewSize() {
+        server.lateMs["640x360/1.ts"] = 5_000
+        play(original)
+        slowLine()
+        until("the copy is asked for") { server.calls.containsKey("640x360/1.ts") }
+        onMain { player.seekTo(0) }
+        until("it is opened again") { again == 1 }
+        play(p720)
+        assertSame(server.connections["640x360/1.ts"], server.connections["640x360/0.ts"])
+        assertNotSame(server.client.connectionPool, server.connections["640x360/0.ts"])
     }
 
     /** Its own file would be silent here: Auto finds out once, and uses the copies. */

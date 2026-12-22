@@ -3,12 +3,14 @@ package com.deepak.videolibrary.player
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.internal.connection.RealCall
 import okio.Buffer
 import okio.Source
 import okio.Timeout
@@ -29,6 +31,9 @@ class FakeFilms {
     val lateMs = ConcurrentHashMap<String, Long>()
     val busy = CopyOnWriteArrayList<String>()
     val broken = CopyOnWriteArrayList<String>()
+
+    /** Over whose connections each of them was asked for last: those of [client], or others. */
+    val connections = ConcurrentHashMap<String, ConnectionPool>()
     private val files = ConcurrentHashMap<String, ByteArray>()
 
     val client = OkHttpClient.Builder().addInterceptor(::answer).build()
@@ -48,6 +53,7 @@ class FakeFilms {
         val name = path.replace(Regex("audio/\\d+/"), "")
         asked += path
         calls[name] = chain.call()
+        connections[name] = (chain.call() as RealCall).client.connectionPool
         val until = SystemClock.elapsedRealtime() + (lateMs[name] ?: 0)
         while (SystemClock.elapsedRealtime() < until) {
             if (chain.call().isCanceled()) throw IOException("Canceled")

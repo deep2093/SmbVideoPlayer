@@ -17,9 +17,12 @@ import kotlin.concurrent.withLock
  * The transfers of one stretch of a film (D-167): counted for [meter], and ended at once when the line is wanted for the
  * next stretch. A held read waits and goes on where it was; it never fails, as the player would take that for an error
  * of the film. Pausing is not enough: the network part goes on taking in up to 16 MiB by itself.
+ *
+ * [cutOff] closes the connection it came over. When a transfer is ended, the server has sent up to 4 MB ahead, and as long as
+ * those come in the line isn't free: for 5 s with 6 Mbit/s.
  */
 @OptIn(UnstableApi::class)
-class StretchLine(private val client: Call.Factory, private val meter: LineMeter) : DataSource.Factory {
+class StretchLine(private val client: Call.Factory, private val meter: LineMeter, private val cutOff: () -> Unit = {}) : DataSource.Factory {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
     private val open = HashSet<Source>()
@@ -87,6 +90,7 @@ class StretchLine(private val client: Call.Factory, private val meter: LineMeter
                 } catch (e: IOException) {
                     if (!isTheHold(e)) throw e
                     http.close()
+                    cutOff()
                     openFrom(checkNotNull(spec).subrange(got))
                 }
             }

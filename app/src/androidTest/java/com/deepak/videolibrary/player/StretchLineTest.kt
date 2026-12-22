@@ -26,6 +26,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** A film's download that can be ended at once, and goes on later where it was (Phase 5D). Made-up bytes, sent slowly, no network. */
@@ -65,7 +66,8 @@ class StretchLineTest {
     }.build()
 
     private val meter = LineMeter()
-    private val line = StretchLine(client, meter)
+    private val cuts = AtomicInteger()
+    private val line = StretchLine(client, meter) { cuts.incrementAndGet() }
     private val got = ByteArrayOutputStream()
     @Volatile private var ended: Throwable? = null
 
@@ -128,6 +130,33 @@ class StretchLineTest {
         until("some of it") { gotSoFar() > 50_000 }
         repeat(3) { line.hold(); line.letGo(); Thread.sleep(40) }
         isWhole()
+    }
+
+    /** What the server has sent ahead would come in all the same, and on a slow line all else would wait behind it. */
+    @Test fun aHeldDownloadGivesUpItsConnection() {
+        reader.start()
+        until("some of it") { gotSoFar() > 100_000 }
+        assertEquals(0, cuts.get())
+        line.hold()
+        until("its connection is closed") { cuts.get() == 1 }
+        line.letGo()
+        isWhole()
+        assertEquals("not at its end", 1, cuts.get())
+    }
+
+    /** A jump, or the film's end: what is asked for next has no new connection to wait for, which a device's key takes its time to sign. */
+    @Test fun aDownloadThatIsLeftKeepsItsConnection() {
+        size = 8L shl 20
+        waitMs = 0
+        val data = line.createDataSource()
+        data.open(DataSpec.Builder().setUri("https://server.test/film").build())
+        val buffer = ByteArray(16_384)
+        var read = 0
+        while (read < 3_000_000) read += data.read(buffer, 0, buffer.size)
+        data.close()
+        reader.start()
+        isWhole()
+        assertEquals(0, cuts.get())
     }
 
     @Test fun aHeldOpenWaitsToo() {
