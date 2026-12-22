@@ -41,6 +41,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * One film that goes on as another stream while it plays (Phase 5D, D-167): a made-up film of 36 s (1280x720, a key frame
@@ -188,9 +189,9 @@ class StretchSourceTest {
 
     private fun jumpTo(ms: Long) = onMain { player.seekTo(ms); lastPlace = null }
 
-    /** Mostly four times as fast, and what must be true of every film that changed: no stop, no jump, the same length, one film. */
-    private fun playsToTheEnd(speed: Float = 4f) {
-        onMain { player.setPlaybackSpeed(speed) }
+    /** Four times as fast, and what must be true of every film that changed: no stop, no jump, the same length, one film. */
+    private fun playsToTheEnd() {
+        onMain { player.setPlaybackSpeed(4f) }
         until("the end", 30_000) { error != null || player.playbackState == Player.STATE_ENDED }
         assertNull(error)
         assertTrue("it stood still: $waits", waits.all { it.ms < 500 })
@@ -201,11 +202,11 @@ class StretchSourceTest {
     }
 
     /** The same from just before the end: what the test is about has been seen already. */
-    private fun jumpsToTheEnd(speed: Float = 4f) {
+    private fun jumpsToTheEnd() {
         jumpTo(33_000)
         until("it plays there") { player.isPlaying && player.currentPosition > 33_000 }
         waits.clear()
-        playsToTheEnd(speed)
+        playsToTheEnd()
     }
 
     @Test fun aFilmGoesOnAsASmallerCopy() {
@@ -277,6 +278,7 @@ class StretchSourceTest {
     @Test fun theSmoothingIsToldOfTheNewSize() {
         val sizes = CopyOnWriteArrayList<Pair<Int, Int>>()
         val untold = CopyOnWriteArrayList<String>()
+        val pictures = AtomicInteger()
         val strict = GlEffect { context, useHdr ->
             val inner = GlMatrixTransformation { GlUtil.create4x4IdentityMatrix() }.toGlShaderProgram(context, useHdr)
             object : GlShaderProgram by inner {
@@ -286,6 +288,7 @@ class StretchSourceTest {
                     if (size != null && size != now) untold += "$size, then $now"
                     if (sizes.lastOrNull() != now) sizes += now
                     size = now
+                    pictures.incrementAndGet()
                     inner.queueInputFrame(glObjectsProvider, inputTexture, presentationTimeUs)
                 }
                 override fun signalEndOfCurrentInputStream() { size = null; inner.signalEndOfCurrentInputStream() }
@@ -299,8 +302,11 @@ class StretchSourceTest {
         assertEquals(Change.MADE, change(source, film))
         playsPast(lastCutMs())
         until("the full picture again") { sizes.size >= 3 }
-        // With an effect on Media3 1.6 never ends a film whose last pictures are late by half a second, as an emulator's are at a higher speed.
-        jumpsToTheEnd(speed = 1f)
+        jumpTo(33_000)
+        val before = pictures.get()
+        // Not to the end: with an effect on Media3 1.6 never ends a film whose last pictures are late by half a second, as an emulator's can be.
+        until("the pictures go on after a jump") { pictures.get() > before + 20 }
+        assertNull(error)
         assertEquals(emptyList<String>(), untold)
         assertEquals(listOf(1280 to 720, 640 to 360, 1280 to 720), sizes)
     }
@@ -647,16 +653,33 @@ class StretchSourceTest {
         assertTrue("3 s after its list has come: $ms ms", ms in 4_000..4_900)
     }
 
-    /** The first cut still lies ahead of the picture, and of the new size hardly anything has come in: it is the picture's place that is wanted. */
+    /**
+     * From one copy to another the device keeps its place on the server: there is no no to wait for (tried with the real server: a line that
+     * fell twice in 15 s, and the film stood for 8 s).
+     */
+    @Test fun fromCopyToCopyAFilmThatIsTooLateStartsAgainAtOnce() {
+        server.lateMs["640x360/1.ts"] = 60_000
+        server.lateMs["426x240/0.ts"] = 2_500
+        val source = source(p360)
+        play(source)
+        until("less than a second is left") { player.currentPosition > 5_200 }
+        val began = SystemClock.elapsedRealtime()
+        assertEquals(Change.TOO_LATE, change(source, p240, startsAgain = true))
+        val ms = SystemClock.elapsedRealtime() - began
+        assertTrue("$ms ms", ms < 1_000)
+        assertFalse("the new start asks for its piece: ${server.asked}", "426x240/0.ts" in server.asked)
+    }
+
+    /** The way up is cut but still ahead of the picture, and hardly anything of the full film has come in: it is the picture's place that is wanted. */
     @Test fun aSecondChangeThatIsTooLateAsksForThePieceOnTheScreen() {
-        server.bytesPerSecond["640x360/2.ts"] = 8_000
-        val source = source(film)
+        server.bytesPerSecond["film.mkv"] = 8_000
+        val source = source(p360)
         play(source, aheadMs = 8_000)
         onMain { player.pause() }
         jumpTo(7_000)
         until("enough for a cut") { player.bufferedPosition > 13_000 }
-        assertEquals(Change.MADE, change(source, p360))
-        assertEquals(12_000, lastCutMs())
+        assertEquals(Change.MADE, change(source, film))
+        assertEquals(Stretch(0, p360), onScreen())
         ask(source, p240)
         fun pieces() = server.asked.filter { it.startsWith("426x240/") && it.endsWith(".ts") }
         until("a piece is asked for") { pieces().isNotEmpty() }

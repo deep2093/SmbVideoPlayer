@@ -296,7 +296,7 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         change.atUs = startOfThePiece(loadedUs(parts.last()))
         if (change.open.isCopy) {
             val against = hindrance(change.atUs)
-            if (against == Change.REFUSED) return callOff(change, against)
+            if (against == Change.REFUSED || (against == Change.TOO_LATE && !mayBeRefused())) return callOff(change, against)
             if (against == Change.TOO_LATE) {
                 // The piece for the new start is asked for all the same: the server may refuse it, and until it comes the film plays what is loaded.
                 change.startsAnew = true
@@ -327,6 +327,9 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
             change.done(Change.MADE)
         }
     }
+
+    /** Not from one copy to another: the device has its place on the server already, and keeps it. */
+    private fun mayBeRefused() = !parts.last().open.isCopy
 
     /** What is against a cut at [cutUs]; null when nothing is. */
     private fun hindrance(cutUs: Long): Change? {
@@ -373,9 +376,10 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         }
         val now = SystemClock.elapsedRealtime()
         val isStuck = isStuck(change)
+        val isAnswered = !mayBeRefused() || now - change.askedAtMs >= ANSWER_MS
         when {
             // The film would stand still from here on, for as long as the server needs: nothing more is loaded of the old size.
-            isStuck && change.open.isCopy && now - change.askedAtMs >= ANSWER_MS -> callOff(change, Change.TOO_LATE)
+            isStuck && change.open.isCopy && isAnswered -> callOff(change, Change.TOO_LATE)
             now - change.beganAtMs >= patienceMs -> callOff(change, Change.REFUSED)
             else -> playback?.postDelayed({ watch(change) }, WATCH_MS)
         }
