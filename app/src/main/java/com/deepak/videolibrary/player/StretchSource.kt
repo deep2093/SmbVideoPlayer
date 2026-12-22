@@ -294,22 +294,32 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
     /** The new stream is open: its period is prepared where the film is loaded to. */
     private fun prepare(change: Coming) {
         if (change.period != null) return
-        val pieces = (change.open.timeline?.getWindow(0, Timeline.Window())?.manifest as? HlsManifest)?.mediaPlaylist?.segments
-        fun startOfThePiece(us: Long) = pieces?.lastOrNull { it.relativeStartTimeUs <= us }?.relativeStartTimeUs ?: us
-        change.atUs = startOfThePiece(loadedUs(parts.last()))
+        change.askedAtMs = SystemClock.elapsedRealtime()
+        var atUs = startOfThePiece(change, loadedUs(parts.last()))
         if (change.open.isCopy) {
-            val against = hindrance(change.atUs)
-            if (against == Change.REFUSED || (against == Change.TOO_LATE && !mayBeRefused())) return callOff(change, against)
+            val against = hindrance(atUs)
+            if (against == Change.REFUSED) return callOff(change, against)
             if (against == Change.TOO_LATE) {
                 // The piece for the new start is asked for all the same: the server may refuse it, and until it comes the film plays what is loaded.
                 change.startsAnew = true
-                if (change.atUs - shownUs() !in 0..AHEAD_US) change.atUs = startOfThePiece(shownUs())
+                if (atUs - shownUs() !in 0..AHEAD_US) atUs = startOfThePiece(change, shownUs())
             }
         }
-        val period = StretchPeriod(openPeriod(change.open, change.atUs), change.open.stream.line, 0)
+        open(change, atUs)
+    }
+
+    /** Where the piece of a copy with [us] in it begins; the film's own file has no pieces. */
+    private fun startOfThePiece(change: Coming, us: Long): Long {
+        val pieces = (change.open.timeline?.getWindow(0, Timeline.Window())?.manifest as? HlsManifest)?.mediaPlaylist?.segments
+        return pieces?.lastOrNull { it.relativeStartTimeUs <= us }?.relativeStartTimeUs ?: us
+    }
+
+    private fun open(change: Coming, atUs: Long) {
+        change.period?.let(::release)
+        change.atUs = atUs
+        val period = StretchPeriod(openPeriod(change.open, atUs), change.open.stream.line, 0)
         change.period = period
-        change.askedAtMs = SystemClock.elapsedRealtime()
-        period.openAhead(change.atUs) {
+        period.openAhead(atUs) {
             change.isHere = true
             if (change.startsAnew) startAnew(change) else cut(change, period)
         }
@@ -375,7 +385,7 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         val stands = shownUs == change.shownUs
         change.shownUs = shownUs
         val old = parts.last()
-        val getsThere = change.isHere && !stands && shownUs < change.atUs && change.atUs <= loadedUs(old)
+        val getsThere = !stands && shownUs < change.atUs && change.atUs <= loadedUs(old)
         return !isAllHere(old) && !getsThere && loadedUs(old) - shownUs < if (stands) AFTER_A_STALL_MS * 1_000L else AHEAD_US
     }
 
@@ -388,15 +398,20 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
             return callOff(change, Change.REFUSED)
         }
         val now = SystemClock.elapsedRealtime()
-        val isStuck = isStuck(change)
-        val isAnswered = !mayBeRefused() || now - change.askedAtMs >= ANSWER_MS
+        val isStuck = change.open.isCopy && isStuck(change)
+        val isAnswered = change.isHere || !mayBeRefused() || now - change.askedAtMs >= ANSWER_MS
         when {
-            change.isHere && shownUs() >= change.atUs -> callOff(change, Change.TOO_LATE)
+            change.isHere && shownUs() >= change.atUs -> return callOff(change, Change.TOO_LATE)
             // The film would stand still from here on, for as long as the server needs: nothing more is loaded of the old size.
-            isStuck && change.open.isCopy && isAnswered -> callOff(change, Change.TOO_LATE)
-            now - change.beganAtMs >= patienceMs -> callOff(change, Change.REFUSED)
-            else -> playback?.postDelayed({ watch(change) }, WATCH_MS)
+            isStuck && isAnswered -> return callOff(change, Change.TOO_LATE)
+            now - change.beganAtMs >= patienceMs -> return callOff(change, Change.REFUSED)
+            // It never comes to where that piece begins, and the new start needs the one before.
+            isStuck && change.period != null && shownUs() < change.atUs -> {
+                change.startsAnew = true
+                open(change, startOfThePiece(change, shownUs()))
+            }
         }
+        playback?.postDelayed({ watch(change) }, WATCH_MS)
     }
 
     /** The film plays on as it was. When it was too late, it may start again instead, and that is for [goOnIn]'s caller to say. */

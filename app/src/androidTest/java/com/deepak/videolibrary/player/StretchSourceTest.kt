@@ -668,6 +668,49 @@ class StretchSourceTest {
         assertFalse("${server.asked}", "640x360/0.ts" in server.asked)
     }
 
+    /** The piece isn't here yet, less than a second is left, and where it begins lies in that second: the film plays up to there first, too. */
+    @Test fun aFilmThatIsAboutToStopGoesOnToWhereThePieceBegins() {
+        server.lateMs["640x360/1.ts"] = 60_000
+        val source = source(film)
+        play(source, aheadMs = 6_200)
+        val loadedTo = onMain { player.bufferedPosition }
+        assertTrue("$loadedTo ms", loadedTo in 6_500..6_700)
+        // It is looked at every half second from now on: also between 5.7 and 6 s.
+        until("it plays a little further") { player.currentPosition > 1_250 }
+        assertEquals(Change.TOO_LATE, change(source, p360, startsAgain = true))
+        val at = position()
+        assertTrue("$at ms, loaded to $loadedTo", at >= 6_000)
+        assertFalse("${server.asked}", "640x360/0.ts" in server.asked)
+    }
+
+    /** The picture stands, and too little is loaded to get it going: it never comes to where that piece begins, and a new start needs the one before. */
+    @Test fun aFilmThatStandsAsksForThePieceOnTheScreen() {
+        server.lateMs["640x360/1.ts"] = 60_000
+        server.lateMs["640x360/0.ts"] = 1_000
+        val source = source(film)
+        play(source, aheadMs = 3_500)
+        until("a piece begins ahead of the picture") { player.bufferedPosition > 6_500 }
+        onMain { player.pause() }
+        val began = SystemClock.elapsedRealtime()
+        assertEquals(Change.TOO_LATE, change(source, p360, startsAgain = true))
+        val ms = SystemClock.elapsedRealtime() - began
+        assertTrue("${server.asked}", "640x360/0.ts" in server.asked)
+        assertTrue("as soon as that one has come: $ms ms", ms < 2_500)
+    }
+
+    /** Also from one copy to another. */
+    @Test fun fromCopyToCopyWhatIsLoadedIsPlayedUntilTheNewStart() {
+        server.bytesPerSecond["640x360/0.ts"] = 25_000
+        server.lateMs["426x240/0.ts"] = 1_000
+        val source = source(p360)
+        play(source)
+        val from = position()
+        assertEquals(Change.TOO_LATE, change(source, p240, startsAgain = true))
+        assertTrue("its piece was asked for: ${server.asked}", "426x240/0.ts" in server.asked)
+        assertTrue("and the film played meanwhile: from $from to ${position()}", position() > from + 700)
+        assertEquals("without a stop", emptyList<Wait>(), waits)
+    }
+
     /**
      * From one copy to another the device keeps its place on the server: there is no no to wait for (tried with the real server: a line that
      * fell twice in 15 s, and the film stood for 8 s).
