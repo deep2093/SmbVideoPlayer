@@ -1,12 +1,17 @@
 package com.deepak.videolibrary.server
 
+import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.source.TrackGroupArray
 import com.skywing.api.PlaybackSound
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -82,6 +87,24 @@ class SoundPicks {
         if (copy == null) soundOnScreen(tracks)?.let { places[path] = it }
         // A copy plays the pick already, when there is one.
         else copy.sound?.let { stream.options?.sounds?.placeOf(it) }?.let { places.putIfAbsent(path, it) }
+    }
+}
+
+/**
+ * For a film that goes on in its own file while it plays (Phase 5D): is the sound at [place] there, and can this device play
+ * it? Then it is chosen, before any other of the file's sounds is heard. Made on the main thread, asked on the playback thread.
+ */
+@OptIn(UnstableApi::class)
+fun ExoPlayer.keepsSound(place: SoundPlace): (TrackGroupArray) -> Boolean {
+    val renderers = (0 until rendererCount).filter { getRendererType(it) == C.TRACK_TYPE_AUDIO }.map { getRenderer(it).capabilities }
+    val main = Handler(applicationLooper)
+    fun plays(sound: TrackGroup) =
+        renderers.any { runCatching { RendererCapabilities.isFormatSupported(it.supportsFormat(sound.getFormat(0)), false) }.getOrDefault(false) }
+    return { groups ->
+        val sounds = (0 until groups.length).map { groups[it] }.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val sound = sounds.getOrNull(place.place)?.takeIf { sounds.size == place.of && plays(it) }
+        if (sound != null) main.post { trackSelectionParameters = trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(sound, 0)).build() }
+        sound != null
     }
 }
 
