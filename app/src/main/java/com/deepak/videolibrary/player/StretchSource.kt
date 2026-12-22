@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.player
 
+import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -30,6 +31,7 @@ private const val AHEAD_US = 1_000_000L
 private const val WATCH_MS = 500L
 
 /** One stream a film can go on as. [suits] sees its tracks before the film goes on in it (playback thread); false, and it doesn't. */
+@OptIn(UnstableApi::class)
 class FilmStream(val plan: StreamPlan, val line: StretchLine, val suits: (TrackGroupArray) -> Boolean = { true }, val open: () -> MediaSource)
 
 /** The film from [fromUs] on, as [plan]. */
@@ -149,7 +151,8 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         super.releaseSourceInternal()
     }
 
-    /** Only the stream in use may report an error; one that is being prepared never stops the film. */
+    /** Only the stream in use may report an error; one that is being prepared never stops the film. The super class asks them all. */
+    @SuppressLint("MissingSuperCall")
     override fun maybeThrowSourceInfoRefreshError() = parts.last().open.source.maybeThrowSourceInfoRefreshError()
 
     override fun getMediaPeriodIdForChildMediaPeriodId(childSourceId: Int, mediaPeriodId: MediaPeriodId): MediaPeriodId? =
