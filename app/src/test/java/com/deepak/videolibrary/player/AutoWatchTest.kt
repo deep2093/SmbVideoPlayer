@@ -11,6 +11,7 @@ import com.skywing.client.skywing.chooseQuality
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,16 +31,17 @@ class AutoWatchTest {
         var stays = 0
         override var goingTo: StreamPlan? = null
         private var cutAhead: StreamPlan? = null
-        private var done: (Change) -> Unit = {}
-        override fun goOnIn(stream: FilmStream, done: (Change) -> Unit) {
+        private var done: (Change) -> Boolean = { false }
+        override fun goOnIn(stream: FilmStream, done: (Change) -> Boolean) {
             asked += stream.plan
             goingTo = stream.plan
             this.done = done
         }
         override fun stay() { stays++ }
-        fun answers(change: Change) {
+        /** True: the film starts again. */
+        fun answers(change: Change): Boolean {
             if (change == Change.MADE) cutAhead = goingTo else goingTo = cutAhead
-            done(change)
+            return done(change)
         }
 
         /** The last cut has come on the screen. */
@@ -160,7 +162,7 @@ class AutoWatchTest {
         val watch = watch(original)
         line(6.0)
         watch.slow(26)
-        film.answers(Change.TOO_LATE)
+        assertTrue("and no more of the old size has to come in", film.answers(Change.TOO_LATE))
         assertEquals(listOf(p720), again)
     }
 
@@ -168,7 +170,7 @@ class AutoWatchTest {
         val watch = watch(p720)
         line(30.0)
         watch.good(70)
-        film.answers(Change.TOO_LATE)
+        assertFalse("and loads on", film.answers(Change.TOO_LATE))
         assertTrue(again.isEmpty())
         watch.good(20, from = 70.0)
         assertEquals("and it is asked again later", 1, film.asked.size)

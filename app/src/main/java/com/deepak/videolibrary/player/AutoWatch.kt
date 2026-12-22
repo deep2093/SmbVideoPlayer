@@ -79,16 +79,22 @@ class AutoWatch(
         }
     }
 
-    private fun ended(to: PlaybackOption, change: Change) {
-        if (asked !== to) return        // the film was started again meanwhile
+    /** True when the film starts again. */
+    private fun ended(to: PlaybackOption, change: Change): Boolean {
+        if (asked !== to) return true        // meanwhile already
         asked = null
         val pick = wanted
         val down = rules.sizes.indexOf(to) > rules.sizes.indexOf(rules.inUse)
-        when {
-            // The change was called off for the pick, and is asked for with it now; or a cut is there already.
-            pick != null -> if (film.goingTo != null) again(pick) else if (pick == to) ask(to, now(), "picked")
+        val startsAgainIn = when {
+            // The change was called off for the pick, or a cut is there already.
+            pick != null -> pick.takeIf { film.goingTo != null }
             // The film is about to stop, and this size is being made already.
-            change == Change.TOO_LATE && down -> again(to)
+            else -> to.takeIf { change == Change.TOO_LATE && down }
+        }
+        when {
+            startsAgainIn != null -> again(startsAgainIn)
+            // Asked for with the pick now.
+            pick != null -> if (pick == to) ask(to, now(), "picked")
             change != Change.MADE -> rules.refused(now())
             else -> {
                 rules.changed(to, now())
@@ -96,6 +102,7 @@ class AutoWatch(
                 made(to)
             }
         }
+        return startsAgainIn != null
     }
 
     private fun again(to: PlaybackOption) {

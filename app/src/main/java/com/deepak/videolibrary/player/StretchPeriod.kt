@@ -36,8 +36,11 @@ internal class StretchPeriod(val inner: MediaPeriod, val line: StretchLine, from
     private var callback: MediaPeriod.Callback? = null
     private var openedAhead: (() -> Unit)? = null
     private var aheadUs = 0L
-    private var isPrepared = false
     private var cutUs: Long? = null
+
+    /** Before that nobody can say how much of it is loaded. */
+    var isPrepared = false
+        private set
 
     /** Opens the stream at [atUs] of the film before the player asks for this period. */
     fun openAhead(atUs: Long, opened: () -> Unit) {

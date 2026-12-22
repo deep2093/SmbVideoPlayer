@@ -107,6 +107,11 @@ class SoundPicks {
         if (stream?.plan !is StreamPlan.Converted) subtitleOnScreen(tracks)?.let { subtitles[path] = it }
     }
 
+    /** The film at [path] goes on as a copy, with no other player: no subtitle was on, else it would have stayed in its own file (D-168). */
+    fun goesOnAsACopy(path: String) {
+        subtitles[path] = SoundPlace(-1, 0)
+    }
+
     /** The film at [path] plays its own file. A subtitle handed over is taken up once: what is tapped after that counts. */
     fun takeUp(path: String, player: Player) {
         player.keepSound(places[path])

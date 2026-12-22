@@ -1,8 +1,6 @@
 package com.deepak.videolibrary.player
 
-import android.graphics.SurfaceTexture
 import android.os.SystemClock
-import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
@@ -84,8 +82,7 @@ class AutoInThePlayerTest {
 
     private lateinit var scenario: ActivityScenario<ComponentActivity>
     private lateinit var player: ExoPlayer
-    private val texture = SurfaceTexture(0).apply { setDefaultBufferSize(1280, 720) }
-    private val surface = Surface(texture)
+    private val screen = TestScreen()
 
     private fun <T> onMain(block: () -> T): T {
         var result: Result<T>? = null
@@ -110,8 +107,7 @@ class AutoInThePlayerTest {
     @After fun end() {
         if (::player.isInitialized) onMain { player.release() }
         scenario.close()
-        surface.release()
-        texture.release()
+        screen.close()
     }
 
     private val film = MediaItem.fromUri(original.url.toString())
@@ -133,7 +129,7 @@ class AutoInThePlayerTest {
                 .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(8_000, 10_000, 500, 500).build()).build()
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage("en").build()
             player.setVideoFrameMetadataListener { _, releaseNs, _, _ -> auto.pictures.shown(releaseNs) }
-            player.setVideoSurface(surface)
+            player.setVideoSurface(screen.surface)
             player.setMediaSource(ChosenSource(film) { checkNotNull(source(stream(option, sound))) })
             activity.setContent { AutoEyes(player, auto, { PATH }, planned) { again++ } }
             player.prepare()
@@ -288,6 +284,33 @@ class AutoInThePlayerTest {
         onMain { player.stop(); Util.handlePlayButtonAction(inTheSession) }
         until("stopped without an error, it goes on by itself") { player.isPlaying }
         assertEquals(1, retries)
+    }
+
+    /** The car sends "stop", and "play" later. Without an error, too, a film in one of its later stretches would start at 0. */
+    @Test fun stopAndPlayInTheCarKeepThePlaceOfAChangedFilm() {
+        var retries = 0
+        play(original)
+        val inTheSession = onMain { player.forSession { retries++ } }
+        slowLine()
+        changedOnScreen()
+        onMain { inTheSession.prepare() }
+        assertEquals("it plays: there is nothing to prepare", 0, retries)
+        onMain { player.stop(); Util.handlePlayButtonAction(inTheSession) }
+        assertEquals(1, retries)
+        assertEquals("the player is left to it", Player.STATE_IDLE, onMain { player.playbackState })
+    }
+
+    /**
+     * A copy has no subtitles, and with one on the film would have stayed as it is. Back in its own file with a new player, one that
+     * comes on by itself and was switched off would be there again.
+     */
+    @Test fun afterTheWayDownNoSubtitleComesOnByItself() {
+        play(original)
+        slowLine()
+        until("the cut is made") { changes.any { "MADE" in it } }
+        assertNull("until it is on the screen one can still be tapped", sounds.subtitleOf(PATH))
+        changedOnScreen()
+        assertEquals(-1, sounds.subtitleOf(PATH)?.place)
     }
 
     /** The copy's pieces from 18 s on aren't to be had until the player has stopped there. */
