@@ -19,9 +19,11 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-22-every-hdr"
+    const val RELEASE = "2026-12-22-auto-size"
 
     val notes: List<Pair<String, String>> = listOf(
+        "Auto follows your connection" to "Away from home, a video on Auto goes on in a smaller size when the connection gets slow, before it has to stop. When the connection is good again, it goes back up. Open Quality to see the size it has now. A size you pick yourself stays, and while subtitles are on the full size stays. It needs SkyWing Server 0.7.",
+        "A tick for subtitles too" to "Audio and subtitles, in the player's menu, marks the subtitle that is on, or Off. WMV videos have the ticks as well.",
         "Every kind of HDR" to "With SkyWing Server 0.8, covers and the small pictures above the seek bar of HDR films have their real colours, and Dolby Vision films can play as a smaller copy too. More Dolby Vision films show their picture on a device without Dolby Vision.",
         "Choose the sound in a smaller copy" to "A smaller copy starts in English when the film has it. Audio and subtitles, in the player's menu, lists the film's other sounds: pick one, and the copy goes on from the same moment with it. The sound you hear stays when you change the quality. Subtitles still need Original. It needs SkyWing Server 0.8.",
         "English first" to "When a video has several languages, English stands at the top of the list and is the sound the video starts with. A tick shows the sound that is on. WMV videos do the same.",
