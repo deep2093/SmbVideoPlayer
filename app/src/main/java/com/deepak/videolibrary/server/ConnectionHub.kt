@@ -121,8 +121,12 @@ class ConnectionHub internal constructor(
     }
 
     /** The server, while a film showed within [FRESH_MS] that it is there; where a check found it counts more. */
-    private fun shownByAFilm(): ConnectionState.Server? =
-        seen?.takeIf { (at, _) -> now() - at <= FRESH_MS }?.let { (_, server) -> state.value as? ConnectionState.Server ?: server }
+    private fun shownByAFilm(): ConnectionState.Server? {
+        val (_, server) = seen?.takeIf { (at, _) -> now() - at <= FRESH_MS } ?: return null
+        // That the server can be had nearer by now, at home, a film from outside doesn't show.
+        if (isOld()) checkInBackground()
+        return state.value as? ConnectionState.Server ?: server
+    }
 
     /** A server call or the player got no answer: the watch checks at once. */
     fun reportUnreachable() = report()

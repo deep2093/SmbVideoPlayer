@@ -154,12 +154,13 @@ class ConnectionHubTest {
         now = 100_000
         hub.filmComesIn(Address.OUTSIDE)
         now = 130_000
+        // Another one on that line takes as long.
+        hang = true
         val there = ConnectionState.Server(Address.OUTSIDE, serverTooOld = false)
         assertEquals(there, hub.beforeServerOnlyPlay())
         assertEquals(there, hub.beforePlay())
-        assertEquals(there, hub.checkedState())
         settle()
-        assertEquals("nobody asked again", 1, checks)
+        assertEquals("nobody waits for it", there, hub.checkedState())
     }
 
     @Test fun itKeepsWhatIsKnownOfTheServer() = hubTest { hub ->
@@ -177,6 +178,19 @@ class ConnectionHubTest {
         hub.filmComesIn(Address.OUTSIDE)
         assertEquals(home, hub.beforePlay())
         assertEquals(home, hub.beforeServerOnlyPlay())
+    }
+
+    /** The one check on coming home missed the home address. The next film is asked for while this one still comes in from outside. */
+    @Test fun aFilmThatComesInDoesNotKeepAnOldAddress() = hubTest { hub ->
+        val outside = ConnectionState.Server(Address.OUTSIDE, serverTooOld = false)
+        checkedAt(hub, outside, at = 0)
+        next = home
+        now = 40_000
+        hub.filmComesIn(Address.OUTSIDE)
+        assertEquals("it isn't waited for", outside, hub.beforePlay())
+        settle()
+        assertEquals("the film after that plays at home", home, hub.beforePlay())
+        assertEquals("and that is known now", 2, checks)
     }
 
     @Test fun halfAMinuteAfterItTheServerIsAskedAgain() = hubTest { hub ->
