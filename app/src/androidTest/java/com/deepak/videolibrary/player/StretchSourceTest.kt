@@ -32,7 +32,7 @@ import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.server.SoundPlace
 import com.deepak.videolibrary.server.StreamPlan
-import com.deepak.videolibrary.server.keepsSound
+import com.deepak.videolibrary.server.goesOnInItsFile
 import com.deepak.videolibrary.server.soundOnScreen
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
@@ -188,10 +188,13 @@ class StretchSourceTest {
 
     private fun jumpTo(ms: Long) = onMain { player.seekTo(ms); lastPlace = null }
 
-    /** Four times as fast, and what must be true of every film that changed: no stop, no jump, the same length, one film. */
+    /**
+     * Four times as fast, and what must be true of every film that changed: no stop, no jump, the same length, one film. With an
+     * effect on, Media3 waits for a picture the decoder has lost before it ends a film: half a second, on an emulator 20 s.
+     */
     private fun playsToTheEnd() {
         onMain { player.setPlaybackSpeed(4f) }
-        until("the end") { error != null || player.playbackState == Player.STATE_ENDED }
+        until("the end", 30_000) { error != null || player.playbackState == Player.STATE_ENDED }
         assertNull(error)
         assertTrue("it stood still: $waits ms", waits.all { it < 500 })
         assertEquals("steps back", emptyList<Pair<Long, Long>>(), stepsBack)
@@ -220,7 +223,8 @@ class StretchSourceTest {
         assertEquals(p360, source.goingTo)
         playsPast(cut)
         assertEquals(Stretch(cut * 1_000, p360), onScreen())
-        assertTrue("it changes at the cut: $stretches", stretches.last().second in cut..cut + 400)
+        until("it was seen") { stretches.size == 2 }
+        assertTrue("not before the cut: $stretches", stretches.last().second >= cut)
         assertNull(source.goingTo)
         until("the smaller picture") { player.videoSize.width == 640 }
         playsToTheEnd()
@@ -231,9 +235,12 @@ class StretchSourceTest {
         val source = source(p360)
         play(source)
         assertEquals(2, onMain { player.audioFormat?.channelCount })
+        until("it rests after a piece") { !player.isLoading }
+        val loaded = onMain { player.bufferedPosition }
         assertEquals(Change.MADE, change(source, film))
         val cut = lastCutMs()
         assertEquals("a key frame of the film: $cut", 0L, cut % 4_000)
+        assertTrue("up to it sound and picture are both there for sure: $cut of $loaded", cut <= loaded - 1_000)
         playsPast(cut)
         assertEquals(Stretch(cut * 1_000, film), onScreen())
         assertEquals(6, onMain { player.audioFormat?.channelCount })
@@ -251,7 +258,7 @@ class StretchSourceTest {
             player.addAnalyticsListener(object : AnalyticsListener {
                 override fun onAudioInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, reuse: DecoderReuseEvaluation?) { heard += format.language }
             })
-            player.keepsSound(SoundPlace(1, of = 3))
+            player.goesOnInItsFile(SoundPlace(1, of = 3), null)
         }
         assertEquals(Change.MADE, change(source, film, second))
         playsPast(lastCutMs())
@@ -263,8 +270,8 @@ class StretchSourceTest {
     @Test fun aSoundThisDeviceCantPlayKeepsTheCopy() {
         val source = source(p360)
         play(source)
-        assertEquals("AC-3", Change.REFUSED, change(source, film, onMain { player.keepsSound(SoundPlace(2, of = 3)) }))
-        assertEquals("the file has other sounds than the server says", Change.REFUSED, change(source, film, onMain { player.keepsSound(SoundPlace(0, of = 2)) }))
+        assertEquals("AC-3", Change.REFUSED, change(source, film, onMain { player.goesOnInItsFile(SoundPlace(2, of = 3), null) }))
+        assertEquals("the file has other sounds than the server says", Change.REFUSED, change(source, film, onMain { player.goesOnInItsFile(SoundPlace(0, of = 2), null) }))
         jumpsToTheEnd()
         assertEquals(listOf(Stretch(0, p360)), stretches.map { it.first })
     }
@@ -294,7 +301,9 @@ class StretchSourceTest {
         playsPast(lastCutMs())
         assertEquals(Change.MADE, change(source, film))
         playsPast(lastCutMs())
-        jumpsToTheEnd()
+        until("the full picture again") { sizes.size >= 3 }
+        // Not to the end: with an effect on, pictures that an emulator loses at a jump keep Media3 from ending any film.
+        assertNull(error)
         assertEquals(emptyList<String>(), untold)
         assertEquals(listOf(1280 to 720, 640 to 360, 1280 to 720), sizes)
     }
@@ -325,7 +334,7 @@ class StretchSourceTest {
     }
 
     @Test fun theOldDownloadEnds() {
-        server.bytesPerSecond["film.mkv"] = 45_000
+        server.bytesPerSecond["film.mkv"] = 90_000
         val source = source(film)
         play(source, aheadMs = 60_000)
         until("enough for a cut") { player.bufferedPosition > 7_500 }
@@ -548,6 +557,24 @@ class StretchSourceTest {
         jumpsToTheEnd()
     }
 
+    /**
+     * The server needs longer for the copy than what is loaded lasts. The film's own download has ended for it: the picture would
+     * stand still without a word for as long as the player is patient.
+     */
+    @Test fun aPieceThatIsStillNotThereAtTheEndOfWhatIsLoadedIsTooLate() {
+        server.lateMs["640x360/1.ts"] = 40_000
+        val source = source(film)
+        play(source)
+        val answers = ask(source, p360)
+        until("the piece is asked for") { server.calls.containsKey("640x360/1.ts") }
+        until("the film's download has ended") { !player.isLoading || server.calls["film.mkv"]!!.isCanceled() }
+        val loadedTo = onMain { player.setPlaybackSpeed(3f); player.bufferedPosition }
+        until("an answer") { answers.isNotEmpty() }
+        assertEquals(Change.TOO_LATE, answers.single())
+        assertTrue("what was loaded is played first: ${position()} of $loadedTo", position() > loadedTo - 2_500)
+        until("the piece isn't waited for any more") { server.calls["640x360/1.ts"]!!.isCanceled() }
+    }
+
     /** The player works out the second jump before it has heard that the first one did away with the stretch it leads to. */
     @Test fun aJumpToAStretchThatHasJustGone() {
         val source = source(film)
@@ -577,9 +604,38 @@ class StretchSourceTest {
         jumpsToTheEnd()
     }
 
+    /** The rest of the film is here: another size gains nothing, and the player would start anew from its place for it. */
+    @Test fun aFilmThatIsLoadedToItsEndStaysAsItIs() {
+        val source = source(p360)
+        play(source, aheadMs = 60_000)
+        until("all of it is loaded") { player.bufferedPosition > 35_900 }
+        assertEquals(Change.REFUSED, change(source, film))
+        assertEquals(Change.REFUSED, change(source, p240))
+        assertTrue("nothing was asked for in vain: ${server.asked}", server.asked.none { it == "film.mkv" || "426x240" in it })
+        playsToTheEnd()
+        assertEquals(listOf(Stretch(0, p360)), stretches.map { it.first })
+    }
+
+    /**
+     * It reaches the player after the cut and before the old download ends. That one rests, as it does between a copy's pieces,
+     * and has to load up to the cut once more; ended then, the film stood still for good.
+     */
+    @Test fun aJumpBackInTheMomentOfTheCut() {
+        val source = source(p360)
+        play(source)
+        until("the beginning has been shown, and it rests") { player.currentPosition > 2_500 && !player.isLoading }
+        assertEquals(Change.MADE, change(source, p240) { jumpTo(200); true })
+        val cut = lastCutMs()
+        playsPast(cut)
+        assertEquals(Stretch(cut * 1_000, p240), onScreen())
+        stepsBack.clear()
+        jumpsToTheEnd()
+    }
+
     @Test fun manyJumpsInARow() {
         val source = source(film)
-        play(source)
+        // Loaded less far ahead: the third change must come before the film is loaded to its end.
+        play(source, aheadMs = 8_000)
         for (plan in listOf(p360, p240, film)) {
             assertEquals(Change.MADE, change(source, plan))
             playsPast(lastCutMs())

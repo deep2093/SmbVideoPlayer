@@ -147,15 +147,12 @@ fun PlaybackOptions.soundOf(plan: StreamPlan, heard: SoundPlace?): SoundPlace? =
 
 /**
  * [option] as a stream for a film that plays with the sound at [sound], which goes along (D-160). Null when it can't: the
- * player counts other sounds than the server, or an older server names none and the film may have several.
+ * player counts other sounds than the server, or an older server names none and the film has several. How many it has
+ * nobody knows while a copy from such a server plays ([sound] is null then): the film's own file says so ([goesOnInItsFile]).
  */
 fun PlaybackOptions.planWith(option: PlaybackOption, sound: SoundPlace?, device: DeviceVideo): StreamPlan? {
     val number = sounds.numberAt(sound)
-    val known = when {
-        sounds.isNotEmpty() -> number != null
-        option == original -> sound?.of == 1
-        else -> sound == null || sound.of == 1
-    }
+    val known = if (sounds.isNotEmpty()) number != null else sound == null || sound.of == 1
     return if (known) streamOf(option, number, device) else null
 }
 

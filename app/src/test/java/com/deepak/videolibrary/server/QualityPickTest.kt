@@ -359,10 +359,11 @@ class QualityPickTest {
         assertEquals("a film without a sound", StreamPlan.Converted(p720.url, "720p"), film.planWith(p720, null, anyScreen))
     }
 
-    /** From a copy: what sounds the film's own file has, an older server doesn't say. */
-    @Test fun anOlderServersCopyStaysACopy() {
+    /** From a copy: what sounds the film's own file has, an older server doesn't say. The file itself does, once it is open. */
+    @Test fun fromAnOlderServersCopyTheFilmsOwnFileIsTried() {
         val copy = StreamPlan.Converted(p720.url, "720p")
         assertNull(film.soundOf(copy, null))
+        assertEquals(StreamPlan.Original, film.planWith(original, null, anyScreen))
         assertEquals(SoundPlace(1, of = 3), film.copy(sounds = sounds).soundOf(StreamPlan.Converted(p720.url, "720p", 2), null))
         assertEquals("of the film's own file the player knows", SoundPlace(0, of = 2), film.soundOf(StreamPlan.Original, SoundPlace(0, of = 2)))
     }

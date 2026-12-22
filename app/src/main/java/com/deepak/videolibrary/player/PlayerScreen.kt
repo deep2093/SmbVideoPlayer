@@ -104,6 +104,7 @@ import com.deepak.videolibrary.player.NoPicture
 import com.deepak.videolibrary.player.noPictureText
 import com.deepak.videolibrary.player.convertedSource
 import com.deepak.videolibrary.player.readDeviceVideo
+import com.deepak.videolibrary.player.forSession
 import com.deepak.videolibrary.player.openAgain
 import com.deepak.videolibrary.server.AWAY_NOTE_TEXT
 import com.deepak.videolibrary.server.AfterServerError
@@ -122,7 +123,6 @@ import com.deepak.videolibrary.server.planStream
 import com.deepak.videolibrary.server.qualityChips
 import com.deepak.videolibrary.server.qualityLabel
 import com.deepak.videolibrary.server.SoundPicks
-import com.deepak.videolibrary.server.keepSound
 import com.deepak.videolibrary.server.placeOf
 import com.deepak.videolibrary.server.qualityNote
 import com.deepak.videolibrary.server.soundRows
@@ -424,7 +424,7 @@ fun PlayerScreen(
     fun rebuildPlayer(keepPause: Boolean = true) {
         val at = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0)
         val path = queue.getOrNull(at.first)?.relativePath
-        if (path != null) soundPicks.keep(path, planned[path], player.currentTracks)
+        if (path != null) soundPicks.handOver(path, planned[path], player.currentTracks)
         if (handover.giveWay(reports.placed, at, player.playWhenReady, keepPause)) transitionSerial++
         noPicture.startingAgain()
         playerGeneration++
@@ -905,6 +905,20 @@ fun PlayerScreen(
         message = null
         rebuildPlayer()
     }
+    /** What Retry does: on the screen, and "play" on a headset after an error. */
+    fun retryNow() {
+        retry = 0
+        if (rebuildOnRetry) {
+            // Its smaller copy may work again too: chosen anew, not at full size for good.
+            fellBack.remove(playingPath)
+            // Server-only (D-132): a new player asks the server again, from the same film and moment.
+            rebuildOnRetry = false
+            message = null
+            rebuildPlayer(keepPause = false)
+        } else {
+            retryPending = true
+        }
+    }
     // The away note (D-084): once per video, when it streams through the outside address at a high average bit rate.
     // A film that is chosen when it opens waits for that; a smaller copy needs no note.
     val planOnScreen = queue.getOrNull(currentIndex)?.let { planned[it.relativePath] }
@@ -1030,7 +1044,7 @@ fun PlayerScreen(
                     gestureScope.launch { if (generation == playerGeneration) rebuildPlayer() }
                     return
                 }
-                if (stream?.plan !is StreamPlan.Converted) player.keepSound(soundPicks[path])
+                if (stream?.plan !is StreamPlan.Converted) soundPicks.takeUp(path, player)
                 // The track list carries the file's colour info; player.videoFormat is still empty at this point.
                 val format = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
                     .firstNotNullOfOrNull { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
@@ -1256,8 +1270,9 @@ fun PlayerScreen(
     }
     // Bluetooth and wired headset buttons (play, pause, next, previous) control this player while it is open.
     // Declared after the effect that releases the player, so the session is let go first.
+    val sessionRetry by rememberUpdatedState { retryNow() }
     DisposableEffect(player) {
-        val session = runCatching { androidx.media3.session.MediaSession.Builder(context, player).build() }.getOrNull()
+        val session = runCatching { androidx.media3.session.MediaSession.Builder(context, player.forSession { sessionRetry() }).build() }.getOrNull()
         onDispose { runCatching { session?.release() } }
     }
     DisposableEffect(lifecycleOwner, activity, pipEnabled, player) {
@@ -1663,19 +1678,7 @@ fun PlayerScreen(
             }
         }
         message?.let { warning ->
-            PlayerWarning(warning, Modifier.align(Alignment.BottomCenter)) {
-                retry = 0
-                if (rebuildOnRetry) {
-                    // Its smaller copy may work again too: chosen anew, not at full size for good.
-                    fellBack.remove(playingPath)
-                    // Server-only (D-132): a new player asks the server again, from the same film and moment.
-                    rebuildOnRetry = false
-                    message = null
-                    rebuildPlayer(keepPause = false)
-                } else {
-                    retryPending = true
-                }
-            }
+            PlayerWarning(warning, Modifier.align(Alignment.BottomCenter)) { retryNow() }
         }
     }
 }

@@ -68,7 +68,7 @@ class StretchLine(private val client: Call.Factory, private val meter: LineMeter
                 try {
                     return http.open(dataSpec).also { transfer = meter.Transfer() }
                 } catch (e: IOException) {
-                    if (!wasHeld()) throw e
+                    if (!isTheHold(e)) throw e
                     http.close()
                 }
             }
@@ -85,7 +85,7 @@ class StretchLine(private val client: Call.Factory, private val meter: LineMeter
                     }
                     return count
                 } catch (e: IOException) {
-                    if (!wasHeld()) throw e
+                    if (!isTheHold(e)) throw e
                     http.close()
                     openFrom(checkNotNull(spec).subrange(got))
                 }
@@ -103,8 +103,11 @@ class StretchLine(private val client: Call.Factory, private val meter: LineMeter
             holdsBefore = holds
         }
 
-        /** Held since this transfer began: its error is the end [hold] gave it. */
+        /** Held since this transfer began. */
         private fun wasHeld() = lock.withLock { holds != holdsBefore }
+
+        /** The error is the end [hold] gave the transfer, and not the player's loader being ended at the same time. */
+        private fun isTheHold(e: IOException) = wasHeld() && e !is InterruptedIOException && e.cause !is InterruptedIOException
 
         override fun close() {
             lock.withLock { open -= this }

@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -70,10 +71,21 @@ fun soundOnScreen(tracks: Tracks): SoundPlace? {
     return sounds.indexOfFirst { it.isSelected }.takeIf { it >= 0 }?.let { SoundPlace(it, sounds.size) }
 }
 
+@OptIn(UnstableApi::class)
+private fun Tracks.subtitles(): List<Tracks.Group> = groups.filter { it.type == C.TRACK_TYPE_TEXT }
+
+/** The subtitle on the screen, by its place among the file's; place -1 when none is on. Null for a file (or a copy) without any. */
+@OptIn(UnstableApi::class)
+fun subtitleOnScreen(tracks: Tracks): SoundPlace? =
+    tracks.subtitles().takeIf { it.isNotEmpty() }?.let { all -> SoundPlace(all.indexOfFirst { it.isSelected }, all.size) }
+
 /** The sound of each film (by path), picked or last heard, for one visit to the player; kept over a rebuilt player (D-160). */
 class SoundPicks {
     /** Read off the main thread too, when a copy is chosen. */
     private val places = ConcurrentHashMap<String, SoundPlace>()
+
+    /** The subtitle, or none, that was on in the film's own file when another player took over. */
+    private val subtitles = ConcurrentHashMap<String, SoundPlace>()
 
     operator fun get(path: String): SoundPlace? = places[path]
 
@@ -88,24 +100,67 @@ class SoundPicks {
         // A copy plays the pick already, when there is one.
         else copy.sound?.let { stream.options?.sounds?.placeOf(it) }?.let { places.putIfAbsent(path, it) }
     }
+
+    /** Another player takes over: the sound as in [keep], and the subtitle, which only the film's own file has. */
+    fun handOver(path: String, stream: PlannedStream?, tracks: Tracks) {
+        keep(path, stream, tracks)
+        if (stream?.plan !is StreamPlan.Converted) subtitleOnScreen(tracks)?.let { subtitles[path] = it }
+    }
+
+    /** The film at [path] plays its own file. A subtitle handed over is taken up once: what is tapped after that counts. */
+    fun takeUp(path: String, player: Player) {
+        player.keepSound(places[path])
+        if (subtitleOnScreen(player.currentTracks) != null) subtitles.remove(path)?.let(player::keepSubtitle)
+    }
+
+    /** The subtitle handed over and not taken up yet, as a copy has none. */
+    fun subtitleOf(path: String): SoundPlace? = subtitles[path]
 }
 
 /**
- * For a film that goes on in its own file while it plays (Phase 5D): is the sound at [place] there, and can this device play
- * it? Then it is chosen, before any other of the file's sounds is heard. Made on the main thread, asked on the playback thread.
+ * For a film that goes on in its own file while it plays (Phase 5D): does it go on as it was? This device must show its picture
+ * and play the sound at [sound]; without a place (an older server names no sounds) the file may have one at most. Then that
+ * sound is chosen before any other is heard, and [subtitle] or none: nothing comes on by itself in the middle of a film. Made
+ * on the main thread, asked on the playback thread.
  */
 @OptIn(UnstableApi::class)
-fun ExoPlayer.keepsSound(place: SoundPlace): (TrackGroupArray) -> Boolean {
-    val renderers = (0 until rendererCount).filter { getRendererType(it) == C.TRACK_TYPE_AUDIO }.map { getRenderer(it).capabilities }
+fun ExoPlayer.goesOnInItsFile(sound: SoundPlace?, subtitle: SoundPlace?): (TrackGroupArray) -> Boolean {
+    fun of(type: Int) = (0 until rendererCount).filter { getRendererType(it) == type }.map { getRenderer(it).capabilities }
+    val forPictures = of(C.TRACK_TYPE_VIDEO)
+    val forSounds = of(C.TRACK_TYPE_AUDIO)
     val main = Handler(applicationLooper)
-    fun plays(sound: TrackGroup) =
-        renderers.any { runCatching { RendererCapabilities.isFormatSupported(it.supportsFormat(sound.getFormat(0)), false) }.getOrDefault(false) }
+    /** [atALimit]: also what may be more than the device can do; at home the film would be tried too. */
+    fun List<RendererCapabilities>.play(track: TrackGroup, atALimit: Boolean) =
+        any { runCatching { RendererCapabilities.isFormatSupported(it.supportsFormat(track.getFormat(0)), atALimit) }.getOrDefault(false) }
     return { groups ->
-        val sounds = (0 until groups.length).map { groups[it] }.filter { it.type == C.TRACK_TYPE_AUDIO }
-        val sound = sounds.getOrNull(place.place)?.takeIf { sounds.size == place.of && plays(it) }
-        if (sound != null) main.post { trackSelectionParameters = trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(sound, 0)).build() }
-        sound != null
+        val tracks = (0 until groups.length).map { groups[it] }
+        val pictures = tracks.filter { it.type == C.TRACK_TYPE_VIDEO }
+        val sounds = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val same = if (sound == null) sounds.singleOrNull() else sounds.getOrNull(sound.place)?.takeIf { sounds.size == sound.of }
+        val isHeard = if (same == null) sound == null && sounds.isEmpty() else forSounds.play(same, atALimit = false)
+        val goesOn = isHeard && (pictures.isEmpty() || pictures.any { forPictures.play(it, atALimit = true) })
+        if (goesOn) {
+            main.post {
+                val choice = trackSelectionParameters.withSubtitle(tracks.filter { it.type == C.TRACK_TYPE_TEXT }, subtitle)
+                trackSelectionParameters = if (same == null) choice else choice.buildUpon().setOverrideForType(TrackSelectionOverride(same, 0)).build()
+            }
+        }
+        goesOn
     }
+}
+
+/** The one at [pick] of a file's subtitles is on, else none. A choice without a track holds for this file only: the next film shows its own. */
+@OptIn(UnstableApi::class)
+private fun TrackSelectionParameters.withSubtitle(all: List<TrackGroup>, pick: SoundPlace?): TrackSelectionParameters {
+    val first = all.firstOrNull() ?: return this
+    val on = pick?.takeIf { it.of == all.size }?.let { all.getOrNull(it.place) }
+    return buildUpon().setOverrideForType(if (on == null) TrackSelectionOverride(first, emptyList()) else TrackSelectionOverride(on, 0)).build()
+}
+
+/** Goes on with the subtitle at [pick] of the film's own file, or with none. */
+@OptIn(UnstableApi::class)
+fun Player.keepSubtitle(pick: SoundPlace) {
+    trackSelectionParameters = trackSelectionParameters.withSubtitle(currentTracks.subtitles().map { it.mediaTrackGroup }, pick)
 }
 
 /** Goes on with the sound at [pick] in the film's own file, when it is there and this device can play it. */

@@ -33,6 +33,16 @@ class FakeFilms {
 
     val client = OkHttpClient.Builder().addInterceptor(::answer).build()
 
+    private fun asset(name: String) = InstrumentationRegistry.getInstrumentation().context.assets.open("stretches/$name").use { it.readBytes() }
+
+    /** The film with its first sound only: the player leaves out what it doesn't know, and the others get a codec it never heard of. */
+    fun withOneSound() {
+        val film = asset("film.mkv")
+        val text = String(film, Charsets.ISO_8859_1)
+        for (at in listOf(text.indexOf("A_AAC", text.indexOf("A_AAC") + 1), text.indexOf("A_AC3"))) film[at] = 'X'.code.toByte()
+        files["film.mkv"] = film
+    }
+
     private fun answer(chain: Interceptor.Chain): Response {
         val path = chain.request().url.encodedPath.removePrefix("/")
         val name = path.replace(Regex("audio/\\d+/"), "")
@@ -46,7 +56,7 @@ class FakeFilms {
         val answer = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_2)
         if (name in broken) return answer.code(500).message("").body(ByteArray(0).toResponseBody()).build()
         if (name in busy) return answer.code(503).message("").header("Retry-After", "15").body(ByteArray(0).toResponseBody()).build()
-        val file = files.getOrPut(name) { InstrumentationRegistry.getInstrumentation().context.assets.open("stretches/" + name.replace("next.mkv", "film.mkv")).use { it.readBytes() } }
+        val file = files.getOrPut(name) { asset(name.replace("next.mkv", "film.mkv")) }
         val from = chain.request().header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
         return answer.code(if (from > 0) 206 else 200).message("")
             .body(Sent(chain.call(), name, file, from).buffer().asResponseBody(null, (file.size - from).toLong())).build()

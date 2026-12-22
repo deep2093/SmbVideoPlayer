@@ -52,10 +52,12 @@ internal class StretchPeriod(val inner: MediaPeriod, val line: StretchLine, from
         openedAhead = null
     }
 
-    /** The next stretch begins at [cutUs] of the film, and this one is loaded up to there: its download ends. */
+    /** The next stretch begins at [cutUs] of the film. This one is loaded up to there, and its download ends. */
     fun cutAt(cutUs: Long) {
         this.cutUs = cutUs
-        line.hold()
+        // After a jump in the same moment it isn't: then it loads up to the cut first.
+        val loadedUs = inner.bufferedPositionUs
+        if (loadedUs == C.TIME_END_OF_SOURCE || loadedUs >= cutUs) line.hold()
         forPlayer.updateClipping(0, cutUs - fromUs)
     }
 

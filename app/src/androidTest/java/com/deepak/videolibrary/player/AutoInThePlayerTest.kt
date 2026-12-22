@@ -9,7 +9,9 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ActivityScenario
@@ -61,7 +63,7 @@ class AutoInThePlayerTest {
     private val p720 = option("720p", "640x360/index.m3u8", 4_160_000, 1280, 720)
 
     /** The film's own three; the emulator can't play the German one. */
-    private val options = PlaybackOptions(
+    private var options = PlaybackOptions(
         original, listOf(p1080, p720), notConverted = null,
         sounds = listOf(PlaybackSound(1, "aac", "eng", isDefault = true), PlaybackSound(2, "aac", "fre"), PlaybackSound(3, "ac3", "ger")),
     )
@@ -118,7 +120,7 @@ class AutoInThePlayerTest {
         auto.source(PATH, film, stream, via, pick, anyScreen, originalShows = true)
 
     private fun stream(option: PlaybackOption, sound: Int = 0) = PlannedStream(
-        if (option == original) StreamPlan.Original else options.planWith(option, SoundPlace(sound, of = 3), anyScreen)!!,
+        if (option == original) StreamPlan.Original else options.planWith(option, SoundPlace(sound, of = 3).takeIf { options.sounds.isNotEmpty() }, anyScreen)!!,
         options, ChoiceReason.NO_SPEED, null, option,
     )
 
@@ -232,10 +234,33 @@ class AutoInThePlayerTest {
         assertTrue("${server.asked}", "640x360/audio/1/index.m3u8" in server.asked)
     }
 
+    /** A server before 0.8.0 names no sounds. The file has one: that is what the copy played. */
+    @Test fun withAnOlderServerAFilmWithOneSoundComesBackUp() {
+        options = options.copy(sounds = emptyList())
+        server.withOneSound()
+        play(p720)
+        goodLine()
+        until("the full film") { changes.any { it.startsWith("auto 720p to original") && "MADE" in it } }
+        changedOnScreen()
+        until("its sound") { soundOnScreen(player.currentTracks) == SoundPlace(0, of = 1) }
+    }
+
+    /** The file has three, and which of them the copy played nobody knows: it isn't tried again, and the larger copy has the same one. */
+    @Test fun withAnOlderServerAFilmWithSeveralSoundsStaysWithItsCopies() {
+        options = options.copy(sounds = emptyList())
+        play(p720)
+        goodLine()
+        until("the full film is refused") { changes.any { it.startsWith("auto 720p to original") && "REFUSED" in it } }
+        goodLine()
+        until("the larger copy") { changes.any { it.startsWith("auto 720p to 1080p") && "MADE" in it } }
+        assertEquals("${changes.toList()}", 2, changes.size)
+    }
+
     /** The line is gone for a moment. */
     @Test fun afterAnErrorTheFilmGoesOnAtItsPlace() {
         play(p720)
-        assertTrue(losesItsPiecesAndOpensAgain())
+        losesItsPieces()
+        assertTrue(onMain { player.openAgain() })
         until("it goes on") { player.isPlaying && player.currentPosition > 17_000 }
     }
 
@@ -244,17 +269,34 @@ class AutoInThePlayerTest {
         play(original)
         slowLine()
         changedOnScreen()
-        assertFalse(losesItsPiecesAndOpensAgain())
+        losesItsPieces()
+        assertFalse(onMain { player.openAgain() })
+    }
+
+    /** "Play" on a headset or in the car: the session prepares a player that has stopped by itself, and that film began at 0, which was its saved place then. */
+    @Test fun playOnAHeadsetAfterAnErrorDoesWhatRetryDoes() {
+        var retries = 0
+        play(p720)
+        val inTheSession = onMain { player.forSession { retries++ } }
+        losesItsPieces()
+        onMain { Util.handlePlayButtonAction(inTheSession) }
+        assertEquals(1, retries)
+        assertEquals("the player is left to it", Player.STATE_IDLE, onMain { player.playbackState })
+
+        assertTrue(onMain { player.openAgain() })
+        until("it goes on") { player.isPlaying }
+        onMain { player.stop(); Util.handlePlayButtonAction(inTheSession) }
+        until("stopped without an error, it goes on by itself") { player.isPlaying }
+        assertEquals(1, retries)
     }
 
     /** The copy's pieces from 18 s on aren't to be had until the player has stopped there. */
-    private fun losesItsPiecesAndOpensAgain(): Boolean {
+    private fun losesItsPieces() {
         server.broken += listOf("640x360/3.ts", "640x360/4.ts", "640x360/5.ts")
         onMain { player.setPlaybackSpeed(3f) }
         until("it stops") { player.playerError != null }
         onMain { player.setPlaybackSpeed(1f) }
         server.broken.clear()
-        return onMain { player.openAgain() }
     }
 
     /**

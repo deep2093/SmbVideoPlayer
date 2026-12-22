@@ -4,6 +4,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -15,6 +17,7 @@ import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,6 +25,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicLong
 
 /** A film's download that can be ended at once, and goes on later where it was (Phase 5D). Made-up bytes, sent slowly, no network. */
@@ -144,6 +148,28 @@ class StretchLineTest {
         reader.interrupt()
         until("the end", 1_000) { !reader.isAlive }
         assertTrue("$ended", ended is InterruptedIOException)
+    }
+
+    /** The same in the very moment of the hold, before the server has answered: the interruption is not taken for the end that [StretchLine.hold] gave. */
+    @Test fun leavingWhileItIsBeingHeldEndsTheLoader() {
+        val isAsked = CountDownLatch(1)
+        val silent = Call.Factory { request ->
+            object : Call by client.newCall(request) {
+                override fun enqueue(responseCallback: Callback) = isAsked.countDown()
+                override fun cancel() = Unit
+            }
+        }
+        val line = StretchLine(silent, meter)
+        val loader = Thread { ended = runCatching { line.createDataSource().open(DataSpec.Builder().setUri("https://server.test/film").build()) }.exceptionOrNull() }
+        loader.start()
+        isAsked.await()
+        line.hold()
+        loader.interrupt()
+        loader.join(1_000)
+        val waitsForEver = loader.isAlive
+        loader.interrupt()
+        assertFalse(waitsForEver)
+        assertNotNull(ended)
     }
 
     @Test fun anErrorWithoutAHoldStaysAnError() {

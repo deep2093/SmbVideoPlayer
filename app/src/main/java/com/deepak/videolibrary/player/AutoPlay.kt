@@ -23,7 +23,7 @@ import com.deepak.videolibrary.server.QualityPick
 import com.deepak.videolibrary.server.SoundPicks
 import com.deepak.videolibrary.server.StreamPlan
 import com.deepak.videolibrary.server.autoSizes
-import com.deepak.videolibrary.server.keepsSound
+import com.deepak.videolibrary.server.goesOnInItsFile
 import com.deepak.videolibrary.server.placeOf
 import com.deepak.videolibrary.server.planWith
 import com.deepak.videolibrary.server.soundOf
@@ -65,8 +65,8 @@ class AutoPlay(
     private val films = ConcurrentHashMap<String, Film>()
     private val rules = HashMap<String, AutoRules>()
 
-    /** The films whose own file has a sound this device can't play: Auto doesn't go up to it a second time. */
-    private val silent: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** The films that wouldn't go on as they are in their own file, by its picture or its sound: Auto isn't to go up to it a second time. */
+    private val copiesOnly: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     @Volatile private var network = calls()
 
@@ -122,7 +122,7 @@ class AutoPlay(
         fun watch(player: ExoPlayer, startAgain: () -> Unit): AutoWatch? {
             val before = rules[path]
             val inUse = if (watch == null || before == null) option else before.inUse
-            val withOriginal = originalShows && (path !in silent || inUse == options.original)
+            val withOriginal = originalShows && (path !in copiesOnly || inUse == options.original)
             val sizes = autoSizes(opened, via, QualityPick.Auto, device, withOriginal) ?: return null
             if (watch != null && before?.sizes == sizes) return watch
             val now = before?.takeIf { it.sizes == sizes } ?: AutoRules(sizes, inUse) { chooseQuality(options, via, it, device, null, withOriginal).option }
@@ -146,8 +146,9 @@ class AutoPlay(
             val sound = options.soundOf(onScreen.plan, soundOnScreen(player.currentTracks))
                 ?: options.sounds.startsWith("en")?.let { options.sounds.placeOf(it.index) }
             val plan = options.planWith(size, sound, device) ?: return null
-            val keeps = if (plan == StreamPlan.Original && sound != null) player.keepsSound(sound) else return stream(plan)
-            return stream(plan) { tracks -> keeps(tracks).also { if (!it) silent += path } }
+            if (plan != StreamPlan.Original) return stream(plan)
+            val goesOn = player.goesOnInItsFile(sound, sounds.subtitleOf(path))
+            return stream(plan) { tracks -> goesOn(tracks).also { if (!it) copiesOnly += path } }
         }
 
         private fun stream(plan: StreamPlan, suits: (TrackGroupArray) -> Boolean = { true }): FilmStream {
