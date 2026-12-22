@@ -68,6 +68,9 @@ class AutoPlay(
     /** The films whose own file has a sound this device can't play: Auto doesn't go up to it a second time. */
     private val silent: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** The film that was on the screen last with Auto on. */
+    @Volatile private var watched: String? = null
+
     /**
      * The film at [path], opened as [stream], as a source that can go on in another size; null when Auto may not change this
      * film, and then it plays as before. Off the main thread.
@@ -76,15 +79,28 @@ class AutoPlay(
         path: String, item: MediaItem, stream: PlannedStream, via: Address, pick: QualityPick, device: DeviceVideo, originalShows: Boolean,
     ): MediaSource? {
         films.remove(path)
+        if (path == watched) watched = null
         val options = stream.options ?: return null
         val option = stream.option ?: return null
         if (autoSizes(stream, via, pick, device, originalShows)?.contains(option) != true) return null
         return Film(path, item, stream, options, option, via, device, originalShows).also { films[path] = it }.source
     }
 
+    /** Before the film at [path] is opened. One that starts again has its speed already, that of the size it is to have. */
+    fun opens(path: String) {
+        if (path != watched) tell()
+    }
+
+    /** The next film opens by the newest reading of the line, not by a test of up to ten minutes ago. */
+    fun tell() {
+        meter.bps?.let { calls().heard(it) }
+    }
+
     /** What watches the film at [path], when it is on the screen and Auto may change it. Main thread. */
-    fun watch(player: ExoPlayer, path: String, startAgain: () -> Unit): AutoWatch? =
-        if (player.stretchOnScreen() == null) null else films[path]?.watch(player, startAgain)
+    fun watch(player: ExoPlayer, path: String, startAgain: () -> Unit): AutoWatch? {
+        if (player.stretchOnScreen() == null) return null
+        return films[path]?.watch(player, startAgain)?.also { watched = path }
+    }
 
     private inner class Film(
         private val path: String, private val item: MediaItem, private val opened: PlannedStream, private val options: PlaybackOptions,
@@ -108,7 +124,7 @@ class AutoPlay(
                     calls().heard(speedFor(size))
                     startAgain()
                 },
-                made = { meter.bps?.let { calls().heard(it) } }, log,
+                made = { tell() }, log,
             ).also { watch = it }
         }
 
@@ -148,6 +164,7 @@ fun AutoEyes(player: ExoPlayer, auto: AutoPlay, path: () -> String?, planned: Mu
             delay(LOOK_EVERY_MS)
         }
     }
+    DisposableEffect(auto) { onDispose { auto.tell() } }
     DisposableEffect(player, auto) {
         val listener = object : Player.Listener {
             private fun sizeOnScreen() {

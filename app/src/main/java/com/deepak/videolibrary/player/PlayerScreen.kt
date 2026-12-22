@@ -760,6 +760,7 @@ fun PlayerScreen(
                     withContext(Dispatchers.Main) { opening[item.relativePath] = true }
                     val began = SystemClock.elapsedRealtime()
                     val device = deviceVideo ?: withContext(Dispatchers.IO) { readDeviceVideo(context) }
+                    auto?.opens(item.relativePath)
                     val stream = planStream(id, via, pick, device, server.playback, originalShows = noPicture.originalShows(item.relativePath), sound = soundPicks[item.relativePath])
                     withContext(Dispatchers.Main) {
                         deviceVideo = device

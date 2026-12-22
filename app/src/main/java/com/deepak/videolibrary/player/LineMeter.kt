@@ -15,6 +15,9 @@ private const val READING_BYTES = 4L shl 20
 private const val READINGS = 8
 private const val LEAST_READINGS = 3
 
+/** So long a reading says something about the line: as long as the kit keeps a speed. */
+private const val OLD_NS = 600_000_000_000L
+
 private const val GROWTH_MS = 10_000L
 private const val STILL_LOOKS = 3
 
@@ -22,15 +25,16 @@ private const val STILL_LOOKS = 3
  * How fast the line is, by the film's own transfers: only the time spent waiting for data counts, and the middle one of
  * the last readings, so one that is far off changes nothing. Written on the loading threads, read on the main thread.
  */
-class LineMeter {
+class LineMeter(private val nowNs: () -> Long = System::nanoTime) {
     private val readings = ArrayDeque<Long>()
+    private var readAtNs = 0L
     private var bytes = 0L
     private var waitedNs = 0L
 
-    /** Bit/s; null before three readings. */
+    /** Bit/s; null before three readings, and when the newest is old. */
     val bps: Long?
         @Synchronized get() {
-            if (readings.size < LEAST_READINGS) return null
+            if (readings.size < LEAST_READINGS || nowNs() - readAtNs > OLD_NS) return null
             val sorted = readings.sorted()
             return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2
         }
@@ -42,10 +46,12 @@ class LineMeter {
         waitedNs = 0
     }
 
-    @Synchronized private fun add(count: Int, ns: Long) {
+    @Synchronized private fun add(count: Int, beganNs: Long, endedNs: Long) {
         bytes += count
-        waitedNs += ns
+        waitedNs += endedNs - beganNs
         if (waitedNs < READING_NS && bytes < READING_BYTES) return
+        if (endedNs - readAtNs > OLD_NS) readings.clear()
+        readAtNs = endedNs
         readings += (bytes * 8 * 1_000_000_000.0 / maxOf(waitedNs, 1)).toLong()
         if (readings.size > READINGS) readings.removeFirst()
         bytes = 0
@@ -60,7 +66,7 @@ class LineMeter {
         fun read(count: Int, beganNs: Long, endedNs: Long) {
             if (lastNs?.let { beganNs - it > PAUSE_NS } == true) leftOut = TAKEN_IN_BYTES + FIRST_BYTES
             lastNs = endedNs
-            if (leftOut > 0) leftOut -= count else add(count, endedNs - beganNs)
+            if (leftOut > 0) leftOut -= count else add(count, beganNs, endedNs)
         }
     }
 }

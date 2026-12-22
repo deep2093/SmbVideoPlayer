@@ -50,7 +50,8 @@ class AutoWatchTest {
     }
 
     private val film = Film()
-    private val meter = LineMeter()
+    private var nowNs = 0L
+    private val meter = LineMeter { nowNs }
     private val again = ArrayList<PlaybackOption>()
     private val made = ArrayList<PlaybackOption>()
     private val log = ArrayList<String>()
@@ -72,7 +73,7 @@ class AutoWatchTest {
     private fun line(mbit: Double) {
         meter.forget()
         val transfer = meter.Transfer()
-        var nowNs = 0L
+        nowNs = 0
         repeat(2_000) {
             transfer.read((mbit * 1_250).toInt(), nowNs, nowNs + 10_000_000)
             nowNs += 10_000_000

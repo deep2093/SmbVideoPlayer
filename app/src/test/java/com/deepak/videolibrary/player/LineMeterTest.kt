@@ -11,7 +11,7 @@ private const val MIB = 1 shl 20
 
 /** How fast the line is, and how fast the loaded part of a film grows (Phase 5D, D-168). */
 class LineMeterTest {
-    private val meter = LineMeter()
+    private val meter = LineMeter { nowNs }
     private var nowNs = 0L
 
     /** [transfer] reads for [seconds] on a line of [mbit] Mbit/s: each read waits for what comes in within 10 ms. */
@@ -97,6 +97,19 @@ class LineMeterTest {
         meter.forget()
         assertNull(meter.bps)
         comesIn(transfer, 6.0, 3.1)
+        assertEquals(6.0, mbit()!!, 0.1)
+    }
+
+    /** As long as the kit keeps a speed: a film paused over night, or the next one, starts with no idea of the line. */
+    @Test fun aReadingIsOldAfterTenMinutes() {
+        val transfer = meter.Transfer()
+        comesIn(transfer, 30.0, 10.0)
+        nowNs += 599_000 * MS
+        assertEquals(30.0, mbit()!!, 0.1)
+        nowNs += 1_000 * MS
+        assertNull(meter.bps)
+        // 17 MiB are left out after a pause; then the line is judged by what comes in now alone.
+        comesIn(transfer, 6.0, 17 * MIB * 8 / 6_000_000.0 + 3.3)
         assertEquals(6.0, mbit()!!, 0.1)
     }
 

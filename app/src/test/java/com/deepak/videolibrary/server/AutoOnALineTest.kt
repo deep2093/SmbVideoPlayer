@@ -20,7 +20,7 @@ private const val STEP = 0.1
 private const val PIECE = 6.0
 private const val FIRST_PIECE_AFTER = 7.0
 
-/** What is still on its way for the film when a copy begins to answer on a slow line, and what the copy needs to open (spike S10). */
+/** What is on its way of the film when a copy is asked for on a slow line, and what the copy needs to open (spike S10). */
 private const val ON_ITS_WAY_MBIT = 14.0
 private const val TO_OPEN_MBIT = 2.4
 
@@ -37,7 +37,7 @@ class AutoOnALineTest {
     private val p720 = option("720p", 4_160_000)
 
     private inner class Play(private val lineMbit: (Double) -> Double) {
-        private val meter = LineMeter()
+        private val meter = LineMeter { (now * 1e9).toLong() }
         private val growth = Growth()
         private val rules = AutoRules(listOf(original, p1080, p720), original) {
             chooseQuality(PlaybackOptions(original, listOf(p1080, p720), null), Address.OUTSIDE, it, DeviceVideo(true, true, true)).option
@@ -57,8 +57,12 @@ class AutoOnALineTest {
         private var pieceFrom = 0
         private var madeSince = -1_000.0
 
-        /** The size being prepared: where it would go on, when the server answers, and what must still come in first. */
-        private inner class Coming(val to: PlaybackOption, val at: Double, val answers: Double, var missingMbit: Double, val held: Boolean)
+        /** The size being prepared: what must come in before the list of its pieces, where it would go on, and when the server answers. */
+        private inner class Coming(val to: PlaybackOption, var listMbit: Double, var held: Boolean) {
+            var at = 0.0
+            var answers = if (to === original) now + 1 else Double.MAX_VALUE
+            var missingMbit = if (to === original) 0.0 else TO_OPEN_MBIT
+        }
         private var coming: Coming? = null
 
         private fun mbit(option: PlaybackOption) = option.bitrate!! / 1_000_000.0
@@ -78,24 +82,30 @@ class AutoOnALineTest {
         private fun load() {
             val left = loadedTo - shown
             loading = if (left < 30) true else if (left >= 45) false else loading
-            val change = coming
-            if (!loading || change?.held == true) return
+            if (!loading || coming?.held == true) return
             if (rules.inUse !== original) {
                 val piece = floor(loadedTo / PIECE + 1e-6).toInt()
                 if (now < madeSince + FIRST_PIECE_AFTER + (piece - pieceFrom) * PIECE / 2.1) return
                 if (piece != pieceUnderWay) transfer = meter.Transfer()
                 pieceUnderWay = piece
             }
-            val share = if (change != null && now >= change.answers && change.to !== original) 0.5 else 1.0
-            val came = lineMbit(now) * STEP * share
+            val came = lineMbit(now) * STEP
             loadedTo += came / mbit(rules.inUse)
             transfer.read((came * 125_000).toInt(), (now * 1e9).toLong(), ((now + STEP) * 1e9).toLong())
         }
 
         private fun arrive() {
             val change = coming ?: return
+            if (change.answers == Double.MAX_VALUE) {
+                change.listMbit -= lineMbit(now) * STEP
+                if (change.listMbit > 0) return
+                // From here on nothing more is needed of the old stream, and its download ends.
+                change.at = floor(loadedTo / PIECE + 1e-6) * PIECE
+                change.answers = now + FIRST_PIECE_AFTER
+                change.held = true
+            }
             if (now < change.answers) return
-            change.missingMbit -= lineMbit(now) * STEP * if (change.held) 1.0 else 0.5
+            change.missingMbit -= lineMbit(now) * STEP
             if (change.missingMbit > 0) return
             val at = if (change.to === original) floor(loadedTo / 5) * 5 else change.at
             coming = null
@@ -117,15 +127,14 @@ class AutoOnALineTest {
 
         private fun look(): Long {
             val at = (now * 1_000).toLong()
-            val gain = growth.look(at, (loadedTo * 1_000).toLong(), loading && coming?.held != true, 1f)
+            val gain = growth.look(at, (loadedTo * 1_000).toLong(), loading && coming == null, 1f)
             if (growth.stoodStill) meter.forget()
             if (coming != null) return at
             val left = ((loadedTo - shown) * 1_000).toLong()
             val to = rules.look(AutoLook(at, left, gain, meter.bps, 3_600_000 - (loadedTo * 1_000).toLong(), 1f, playing = true, subtitles = false)) ?: return at
             changes += now.toInt() to to.quality
             val held = rules.inUse !== original && to !== original
-            coming = if (to === original) Coming(to, 0.0, now + 1, 0.0, false)
-                else Coming(to, floor(loadedTo / PIECE + 1e-6) * PIECE, now + FIRST_PIECE_AFTER, TO_OPEN_MBIT + if (held) 0.0 else ON_ITS_WAY_MBIT / 2, held)
+            coming = Coming(to, if (held) 0.0 else ON_ITS_WAY_MBIT, held)
             return at
         }
     }

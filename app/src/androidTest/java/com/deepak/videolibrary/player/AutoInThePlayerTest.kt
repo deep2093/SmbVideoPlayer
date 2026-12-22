@@ -141,12 +141,17 @@ class AutoInThePlayerTest {
 
     /** Auto is told of a long film on a line of [mbit] Mbit/s, with [leftS] loaded ahead, as if [seconds] had gone by like this. */
     private fun line(mbit: Double, leftS: Int, grows: Double, seconds: Int = 900) = onMain {
-        auto.meter.forget()
-        val transfer = auto.meter.Transfer()
-        repeat(2_000) { transfer.read((mbit * 1_250).toInt(), it * 10_000_000L, (it + 1) * 10_000_000L) }
+        theLineReads(mbit)
         val watch = checkNotNull(auto.watch(player, PATH) { again++ })
         val began = SystemClock.elapsedRealtime()
         repeat(seconds) { watch.look(FilmFacts(began + it * 1_000L, it * 1_000L, (leftS * 1_000 + it * 1_000 * grows).toLong(), 3_600_000, true, true, 1f, null, false)) }
+    }
+
+    private fun theLineReads(mbit: Double) {
+        auto.meter.forget()
+        val transfer = auto.meter.Transfer()
+        val began = System.nanoTime() - 20_000_000_000
+        repeat(2_000) { transfer.read((mbit * 1_250).toInt(), began + it * 10_000_000L, began + (it + 1) * 10_000_000L) }
     }
 
     private fun slowLine() = line(6.0, leftS = 17, grows = 0.99)
@@ -249,6 +254,32 @@ class AutoInThePlayerTest {
         onMain { player.setPlaybackSpeed(1f) }
         server.broken.clear()
         return onMain { player.openAgain() }
+    }
+
+    /**
+     * Tried with the real server: "Next" called off a change to 720p on a line that had become slow, and the next film opened by
+     * the speed of the beginning, at full size: 12 s of waiting. One that starts again in a size of its own keeps that one's speed.
+     */
+    @Test fun anotherFilmOpensByTheNewestReading() {
+        play(original)
+        onMain { theLineReads(6.0) }
+        until("the film is watched") { auto.watch(player, PATH) {} != null }
+        auto.opens(PATH)
+        assertEquals(emptyList<Long>(), heard)
+        auto.opens("Films/two.mkv")
+        assertEquals(6.0, heard.single() / 1_000_000.0, 0.1)
+        // Picked by hand meanwhile: Auto no longer watches it, and comes back to it like to any other film.
+        assertNull(source(stream(p720), pick = QualityPick.Size("720p")))
+        auto.opens(PATH)
+        assertEquals(2, heard.size)
+    }
+
+    @Test fun afterTheVisitTheNewestReadingCounts() {
+        play(original)
+        onMain { theLineReads(6.0) }
+        scenario.onActivity { it.setContent {} }
+        until("the player is left") { heard.isNotEmpty() }
+        assertEquals(6.0, heard.single() / 1_000_000.0, 0.1)
     }
 
     /** Smoothing switched on, another sound, the server's other address: a new player, and the same film on the same line. */
