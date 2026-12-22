@@ -5,20 +5,28 @@ package com.deepak.videolibrary.player
 /** A new connection starts slowly: its first bytes say little about the line. */
 private const val FIRST_BYTES = 1L shl 20
 
-/** After a pause of the reader this much may lie ready: the network part takes it in by itself (OkHttp's window). */
+/**
+ * After a pause of the reader this much may lie ready: the network part takes it in by itself (OkHttp's window). A big film fills
+ * the player's memory, and then the reader pauses again and again, for as long as it takes to play what it loads at once.
+ */
 private const val TAKEN_IN_BYTES = 16L shl 20
-private const val PAUSE_NS = 500_000_000L
+private const val PAUSE_NS = 50_000_000L
+
+/** What lies ready is read in less time than this. A reader that has waited for longer since its pause waits for the line. */
+private const val READY_NS = 200_000_000L
 
 /** One reading: a second of waiting for data, or as many bytes as the kit's own speed test loads. */
 private const val READING_NS = 1_000_000_000L
 private const val READING_BYTES = 4L shl 20
-private const val READINGS = 8
+private const val READINGS = 5
 private const val LEAST_READINGS = 3
 
 /** So long a reading says something about the line: as long as the kit keeps a speed. */
 private const val OLD_NS = 600_000_000_000L
 
+/** The growth is that of the last ten seconds, and known after five: of a big film little more than ten are loaded. */
 private const val GROWTH_MS = 10_000L
+private const val LEAST_GROWTH_MS = 5_000L
 private const val STILL_LOOKS = 3
 
 /**
@@ -60,13 +68,26 @@ class LineMeter(private val nowNs: () -> Long = System::nanoTime) {
 
     /** One request: its reads, one after the other. */
     inner class Transfer {
-        private var leftOut = FIRST_BYTES
+        private var first = FIRST_BYTES
+
+        /** What may lie ready, and how long the reader has waited since its pause. */
+        private var ready = 0L
+        private var waitedNs = 0L
         private var lastNs: Long? = null
 
         fun read(count: Int, beganNs: Long, endedNs: Long) {
-            if (lastNs?.let { beganNs - it > PAUSE_NS } == true) leftOut = TAKEN_IN_BYTES + FIRST_BYTES
+            if (lastNs?.let { beganNs - it > PAUSE_NS } == true) {
+                ready = TAKEN_IN_BYTES
+                waitedNs = 0
+            }
             lastNs = endedNs
-            if (leftOut > 0) leftOut -= count else add(count, beganNs, endedNs)
+            waitedNs += endedNs - beganNs
+            if (waitedNs >= READY_NS) ready = 0
+            when {
+                ready > 0 -> ready -= count
+                first > 0 -> first -= count
+                else -> add(count, beganNs, endedNs)
+            }
         }
     }
 }
@@ -80,7 +101,7 @@ class Growth {
     /** Nothing came in for three looks in a row: what was known about the line is old. */
     val stoodStill: Boolean get() = still >= STILL_LOOKS
 
-    /** Film loaded per film played over the last ten seconds; null without ten seconds of loading in a row, at one speed. */
+    /** Film loaded per film played over the last ten seconds; null without five seconds of loading in a row, at one speed. */
     fun look(atMs: Long, loadedToMs: Long, loading: Boolean, speed: Float): Float? {
         val last = looks.lastOrNull()?.second
         if (!loading || speed != this.speed || (last != null && loadedToMs < last)) forget()
@@ -91,7 +112,7 @@ class Growth {
         looks += atMs to loadedToMs
         while (looks.size > 2 && atMs - looks[1].first >= GROWTH_MS) looks.removeFirst()
         val (since, from) = looks.first()
-        return if (atMs - since < GROWTH_MS) null else (loadedToMs - from) / ((atMs - since) * speed)
+        return if (atMs - since < LEAST_GROWTH_MS) null else (loadedToMs - from) / ((atMs - since) * speed)
     }
 
     fun forget() {

@@ -109,6 +109,15 @@ class AutoWatchTest {
         assertTrue(again.isEmpty())
     }
 
+    /** Until its first data has come in nothing of a film is loaded, after a jump as well: that says nothing about the line. */
+    @Test fun theTimeAFilmTakesToOpenDoesNotCount() {
+        val watch = watch(original)
+        line(60.0)
+        repeat(3) { watch.second(20.0, 20.0) }
+        repeat(12) { watch.second(20.0 + it, 20.5 + it * 1.5) }
+        assertEquals(0, film.asked.size)
+    }
+
     /** The app's log drops every other sign, and what is longer. */
     @Test fun theAppsLogKeepsEveryWord() {
         val watch = watch(original)

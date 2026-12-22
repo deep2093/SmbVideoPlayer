@@ -54,8 +54,9 @@ class AutoWatch(
     fun look(facts: FilmFacts) {
         seen?.let { picks(it, facts) }
         seen = facts
-        // While a change is prepared the download may be held: that says nothing about the line.
-        val gain = growth.look(facts.atMs, facts.loadedToMs, facts.loading && asked == null, facts.speed)
+        // While a change is prepared the download may be held, and while a film opens nothing has come in: that says nothing about the line.
+        val comesIn = facts.loading && asked == null && facts.loadedToMs > facts.positionMs
+        val gain = growth.look(facts.atMs, facts.loadedToMs, comesIn, facts.speed)
         if (growth.stoodStill) meter.forget()
         if (asked != null) return
         val leftMs = ((facts.loadedToMs - facts.positionMs) / facts.speed).toLong()

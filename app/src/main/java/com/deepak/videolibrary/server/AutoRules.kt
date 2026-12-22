@@ -29,7 +29,7 @@ data class AutoLook(
     val atMs: Long,
     /** Loaded and not played yet, in the time it lasts at this [speed]. */
     val leftMs: Long,
-    /** Film loaded per film played over the last ten seconds; null without ten seconds of loading in a row. */
+    /** Film loaded per film played over the last ten seconds; null without five seconds of loading in a row. */
     val gain: Float?,
     /** How fast the line is; null when that isn't known (yet, or after nothing came in). */
     val lineBps: Long?,

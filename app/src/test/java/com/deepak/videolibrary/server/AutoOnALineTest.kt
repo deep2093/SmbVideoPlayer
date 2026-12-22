@@ -24,19 +24,25 @@ private const val FIRST_PIECE_AFTER = 7.0
 private const val ON_ITS_WAY_MBIT = 14.0
 private const val TO_OPEN_MBIT = 2.4
 
+/** The player's memory for a film (96 MiB), what it loads at once, and what the network takes in by itself while the player has enough (16 MiB). */
+private const val MEMORY_MBIT = 805.0
+private const val SIP_MBIT = 8.4
+private const val TAKEN_IN_MBIT = 134.0
+
 /**
- * Auto on made-up lines (Phase 5D, D-168): its rules with its own measuring, against a small model of a player that keeps
- * 30 to 45 s loaded and of a server that sends 6 s pieces. The film needs 14 Mbit/s; the copies 8.16 and 4.16.
+ * Auto on made-up lines (Phase 5D, D-168): its rules with its own measuring, against a small model of a player that keeps 30 to
+ * 45 s loaded, as far as its memory goes, and of a server that sends 6 s pieces. The film needs 14 Mbit/s; the copies 8.16 and 4.16.
  */
 class AutoOnALineTest {
     private fun option(quality: String, bitrate: Long) =
         PlaybackOption(quality, "https://server.test/$quality".toHttpUrl(), "h264", null, null, "none", bitrate)
 
-    private val original = option("original", 14_000_000)
+    private val film = option("original", 14_000_000)
+    private val bigFilm = option("original", 40_000_000)
     private val p1080 = option("1080p", 8_160_000)
     private val p720 = option("720p", 4_160_000)
 
-    private inner class Play(private val lineMbit: (Double) -> Double) {
+    private inner class Play(private val original: PlaybackOption = film, private val lineMbit: (Double) -> Double) {
         private val meter = LineMeter { (now * 1e9).toLong() }
         private val growth = Growth()
         private val rules = AutoRules(listOf(original, p1080, p720), original) {
@@ -51,6 +57,7 @@ class AutoOnALineTest {
         private var transfer = meter.Transfer()
         private var standing = true
         private var loading = true
+        private var readyMbit = 0.0
 
         /** The copy being loaded: each piece is a request of its own; from where its pieces are made, and since when. */
         private var pieceUnderWay = -1
@@ -82,18 +89,33 @@ class AutoOnALineTest {
         }
 
         private fun load() {
-            val left = loadedTo - shown
-            loading = if (left < 30) true else if (left >= 45) false else loading
-            if (!loading || coming?.held == true) return
-            if (rules.inUse !== original) {
+            loading = if (isFull() || loadedTo - shown >= 45) false else if (loadedTo - shown < 30) true else loading
+            if (coming?.held == true) return
+            val came = lineMbit(now) * STEP
+            if (rules.inUse === original) {
+                if (!loading || readyMbit >= SIP_MBIT) readyMbit = minOf(TAKEN_IN_MBIT, readyMbit + came)
+                if (!loading) return
+                if (readyMbit >= SIP_MBIT) return sip()
+            } else {
+                if (!loading) return
                 val piece = floor(loadedTo / PIECE + 1e-6).toInt()
                 if (now < madeSince + FIRST_PIECE_AFTER + (piece - pieceFrom) * PIECE / 2.1) return
                 if (piece != pieceUnderWay) transfer = meter.Transfer()
                 pieceUnderWay = piece
             }
-            val came = lineMbit(now) * STEP
             loadedTo += came / mbit(rules.inUse)
             transfer.read((came * 125_000).toInt(), (now * 1e9).toLong(), ((now + STEP) * 1e9).toLong())
+        }
+
+        private fun isFull() = (loadedTo - shown) * mbit(rules.inUse) >= MEMORY_MBIT
+
+        /** What lies ready is read without waiting, until the player has enough. */
+        private fun sip() {
+            while (readyMbit >= SIP_MBIT && !isFull() && loadedTo - shown < 45) {
+                readyMbit -= SIP_MBIT
+                loadedTo += SIP_MBIT / mbit(rules.inUse)
+                transfer.read((SIP_MBIT * 125_000).toInt(), (now * 1e9).toLong(), (now * 1e9).toLong())
+            }
         }
 
         private fun arrive() {
@@ -116,6 +138,7 @@ class AutoOnALineTest {
             }
             if (change.to !== original) { pieceFrom = (change.at / PIECE).toInt(); madeSince = change.answers - FIRST_PIECE_AFTER }
             loadedTo = at
+            readyMbit = 0.0
             transfer = meter.Transfer()
             rules.changed(change.to, (now * 1_000).toLong())
         }
@@ -143,14 +166,25 @@ class AutoOnALineTest {
 
     @Test fun aLineThatFallsCostsOneChangeAndNoStop() {
         for ((mbit, size) in listOf(6.0 to "720p", 5.0 to "720p", 12.5 to "1080p")) {
-            val play = Play(line(0 to 30.0, 120 to mbit)).on(1_200)
+            val play = Play(lineMbit = line(0 to 30.0, 120 to mbit)).on(1_200)
             assertEquals("$mbit Mbit/s: ${play.changes}", listOf(size), play.changes.map { it.second })
             assertEquals("$mbit Mbit/s", 0, play.stops)
         }
     }
 
+    /** 20 s of it fill the memory, so there is less time; and what the network has taken in ahead must not pass for a fast line. */
+    @Test fun aBigFilmOnAFastLineThatDropsGoesOnWithoutAStopToo() {
+        for ((mbit, size) in listOf(6.0 to "720p", 12.5 to "1080p")) {
+            val play = Play(bigFilm, line(0 to 100.0, 120 to mbit)).on(300)
+            assertEquals("$mbit Mbit/s: ${play.changes}", listOf(size), play.changes.map { it.second })
+            assertEquals("$mbit Mbit/s", 0, play.stops)
+        }
+    }
+
+    @Test fun aBigFilmOnAFastLineStays() = assertEquals(emptyList<Pair<Int, String>>(), Play(bigFilm, line(0 to 100.0)).on(1_200).changes)
+
     @Test fun itComesBackUp() {
-        val play = Play(line(0 to 30.0, 120 to 6.0, 420 to 30.0)).on(1_200)
+        val play = Play(lineMbit = line(0 to 30.0, 120 to 6.0, 420 to 30.0)).on(1_200)
         assertEquals("${play.changes}", listOf("720p", "original"), play.changes.map { it.second })
         assertTrue("within three minutes of the line's return: ${play.changes}", play.changes.last().first in 420..600)
         assertEquals(0, play.stops)
@@ -164,15 +198,15 @@ class AutoOnALineTest {
 
     @Test fun aTunnelChangesNothing() {
         for (seconds in listOf(15, 40)) {
-            val play = Play(line(0 to 30.0, 120 to 0.0, 120 + seconds to 30.0)).on(600)
+            val play = Play(lineMbit = line(0 to 30.0, 120 to 0.0, 120 + seconds to 30.0)).on(600)
             assertEquals("$seconds s", emptyList<Pair<Int, String>>(), play.changes)
         }
     }
 
     @Test fun aLineTooSlowForAnySizeEndsAtTheSmallest() {
-        val play = Play(line(0 to 30.0, 120 to 3.0)).on(1_200)
+        val play = Play(lineMbit = line(0 to 30.0, 120 to 3.0)).on(1_200)
         assertEquals("${play.changes}", listOf("720p"), play.changes.map { it.second })
     }
 
-    @Test fun aGoodLineChangesNothing() = assertEquals(emptyList<Pair<Int, String>>(), Play(line(0 to 30.0)).on(1_800).changes)
+    @Test fun aGoodLineChangesNothing() = assertEquals(emptyList<Pair<Int, String>>(), Play(lineMbit = line(0 to 30.0)).on(1_800).changes)
 }
