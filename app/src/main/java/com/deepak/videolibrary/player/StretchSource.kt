@@ -35,10 +35,10 @@ private const val UNEVEN_US = 1_000_000L
 private const val WATCH_MS = 500L
 
 /**
- * So long the server has at least to refuse a copy: a film that starts again for one that isn't to be had loses what is loaded for
- * nothing. A standing film doesn't stand longer for it, as the copy's piece is asked for already.
+ * So long the server has to refuse a copy: a film that starts again for one that isn't to be had loses what is loaded for nothing.
+ * A no comes at once, and with the copy's list the line has shown that it is free; without one the piece is being made.
  */
-private const val ANSWER_MS = 5_000L
+private const val ANSWER_MS = 3_000L
 
 /** One stream a film can go on as. [suits] sees its tracks before the film goes on in it (playback thread); false, and it doesn't. */
 @OptIn(UnstableApi::class)
@@ -121,7 +121,10 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
     }
 
     private class Coming(val open: Open, val done: (Change) -> Unit) {
-        val askedAtMs = SystemClock.elapsedRealtime()
+        val beganAtMs = SystemClock.elapsedRealtime()
+
+        /** When the server was asked last, for the copy's list and then for its first piece. */
+        var askedAtMs = beganAtMs
         var atUs = 0L
         var period: StretchPeriod? = null
 
@@ -302,6 +305,7 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         }
         val period = StretchPeriod(openPeriod(change.open, change.atUs), change.open.stream.line, 0)
         change.period = period
+        change.askedAtMs = SystemClock.elapsedRealtime()
         period.openAhead(change.atUs) { if (change.startsAnew) callOff(change, Change.TOO_LATE) else cut(change, period) }
     }
 
@@ -367,12 +371,12 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         } catch (_: IOException) {
             return callOff(change, Change.REFUSED)
         }
-        val sinceMs = SystemClock.elapsedRealtime() - change.askedAtMs
+        val now = SystemClock.elapsedRealtime()
         val isStuck = isStuck(change)
         when {
             // The film would stand still from here on, for as long as the server needs: nothing more is loaded of the old size.
-            isStuck && change.open.isCopy && sinceMs >= ANSWER_MS -> callOff(change, Change.TOO_LATE)
-            sinceMs >= patienceMs -> callOff(change, Change.REFUSED)
+            isStuck && change.open.isCopy && now - change.askedAtMs >= ANSWER_MS -> callOff(change, Change.TOO_LATE)
+            now - change.beganAtMs >= patienceMs -> callOff(change, Change.REFUSED)
             else -> playback?.postDelayed({ watch(change) }, WATCH_MS)
         }
     }

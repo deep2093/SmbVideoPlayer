@@ -604,7 +604,8 @@ class StretchSourceTest {
     /** The server's no takes a while on a slow line, and all that was loaded is played by then. */
     @Test fun aNoIsHeardAlsoWhenNothingIsLeft() {
         server.busy += "640x360/0.ts"
-        server.lateMs["640x360/0.ts"] = 4_000
+        server.lateMs["640x360/index.m3u8"] = 2_000
+        server.lateMs["640x360/0.ts"] = 2_400
         val source = source(film)
         play(source, aheadMs = 3_500)
         onMain { player.setPlaybackSpeed(3f) }
@@ -627,7 +628,8 @@ class StretchSourceTest {
 
     /**
      * After a stop the app's player wants 5 s before it goes on. With less than that loaded, and its download ended for the copy,
-     * the picture would stand there for as long as the server needs.
+     * the picture would stand there for as long as the server needs. A server that hasn't said no in 3 s is making the piece, and
+     * a new start waits for the same one, with a word about it (tried with the real server: 5 s less than after the whole piece).
      */
     @Test fun aFilmThatStandsStillStartsAgainSoon() {
         for (piece in 0..5) server.lateMs["640x360/$piece.ts"] = 60_000
@@ -638,7 +640,11 @@ class StretchSourceTest {
         until("it stands still, half as much comes in as it needs") { player.playbackState == Player.STATE_BUFFERING }
         onMain { player.setPlaybackSpeed(1f) }
         until("a little is loaded again") { player.bufferedPosition > player.currentPosition + 2_500 }
+        server.lateMs["640x360/index.m3u8"] = 1_000
+        val began = SystemClock.elapsedRealtime()
         assertEquals(Change.TOO_LATE, change(source, p360))
+        val ms = SystemClock.elapsedRealtime() - began
+        assertTrue("3 s after its list has come: $ms ms", ms in 4_000..4_900)
     }
 
     /** The first cut still lies ahead of the picture, and of the new size hardly anything has come in: it is the picture's place that is wanted. */
