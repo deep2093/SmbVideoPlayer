@@ -1,5 +1,9 @@
 package com.deepak.videolibrary.server
 
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,6 +36,20 @@ class ServerReplyTest {
         assertEquals(15L, reply.retryAfterS)
         assertEquals(503, reply.status)
         assertNull(serverReply(404, emptyMap(), ByteArray(0)).code)
+    }
+
+    private fun answer(status: Int, type: String?, body: String = "") =
+        Response.Builder().request(Request.Builder().url("https://server.test/film").build()).protocol(Protocol.HTTP_1_1).code(status).message("")
+            .apply { if (type != null) header("Content-Type", type) }.body(body.toResponseBody()).build()
+
+    /** What reads a film piece by piece goes by the same rule: a refusal is over, no answer is tried again. */
+    @Test fun aStreamThatIsntServed() {
+        val restarting = notServed(answer(502, null))
+        assertFalse("$restarting", restarting is NotFromServer)
+        val refused = notServed(answer(404, "application/problem+json", """{"title":"Sample","status":404,"code":"not_found"}"""))
+        assertEquals(404, (refused as NotFromServer).status)
+        assertTrue(notServed(answer(503, "application/problem+json")) is NotFromServer)
+        assertTrue("a whole film where a piece was asked for", notServed(answer(200, "video/x-ms-wmv")) is NotFromServer)
     }
 
     /** A server that stops says "unavailable" to those who wait for a piece. That is no word about the copy. */

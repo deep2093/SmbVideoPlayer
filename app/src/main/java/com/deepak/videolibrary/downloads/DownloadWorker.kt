@@ -24,6 +24,7 @@ import com.deepak.videolibrary.server.PlaySource
 import com.deepak.videolibrary.server.ServerDownloadSource
 import com.deepak.videolibrary.server.ServerServices
 import com.deepak.videolibrary.server.choosePlaySource
+import com.deepak.videolibrary.server.notServed
 import com.deepak.videolibrary.server.safeErrorText
 import com.deepak.videolibrary.settings.LibraryIdentity
 import com.deepak.videolibrary.smb.SmbErrors
@@ -309,7 +310,7 @@ class DownloadWorker internal constructor(
             val total = when (response.code) {
                 200 -> body.contentLength()
                 206 -> response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
-                else -> -1L
+                else -> response.use { throw notServed(it) }
             }
             if (total >= 0 && total != size) {
                 response.close()

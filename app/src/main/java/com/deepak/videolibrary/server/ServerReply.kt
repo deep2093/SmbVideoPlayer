@@ -5,6 +5,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import com.skywing.api.Problem
 import kotlinx.serialization.json.Json
+import okhttp3.Response
+import java.io.IOException
 
 /**
  * What came back instead of a stream: the [status], the seconds after which to ask again, and the server's own word for it
@@ -27,6 +29,11 @@ internal fun serverReply(status: Int, headers: Map<String, List<String>>, body: 
     val code = if (isProblem) runCatching { PROBLEM.decodeFromString(Problem.serializer(), body.decodeToString()).code }.getOrDefault("") else null
     return ServerReply(status, header("Retry-After")?.toLongOrNull(), code)
 }
+
+/** Why no bytes of a film came: the server refused them, or only the front door answered, which is as if nobody had (D-173). */
+internal fun notServed(response: Response): IOException =
+    if (serverReply(response.code, response.headers.toMultimap(), ByteArray(0)).isFrontDoorOnly) IOException("The server is starting again")
+    else NotFromServer(response.code, "Not served: ${response.code}")
 
 private val PROBLEM = Json { ignoreUnknownKeys = true }
 
