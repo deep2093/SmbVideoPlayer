@@ -125,10 +125,14 @@ internal abstract class UserFolderDao {
     @Query("SELECT * FROM shared_state WHERE person=:person")
     abstract suspend fun state(person: String): SharedStateEntity?
     @Insert abstract suspend fun putState(state: SharedStateEntity)
+    @Query("UPDATE shared_state SET cursor=:cursor WHERE person=:person")
+    abstract suspend fun setCursor(person: String, cursor: String?)
 
     @Query("SELECT * FROM shared_queue WHERE person=:person ORDER BY number")
     abstract suspend fun queue(person: String): List<SharedQueueEntity>
     @Insert abstract suspend fun enqueue(entry: SharedQueueEntity)
+    @Query("UPDATE shared_queue SET edits=:edits WHERE number=:number")
+    abstract suspend fun setQueued(number: Long, edits: String)
     @Query("DELETE FROM shared_queue WHERE number=:number")
     abstract suspend fun removeQueued(number: Long)
 
@@ -138,6 +142,9 @@ internal abstract class UserFolderDao {
     abstract suspend fun putWaiting(filings: List<WaitingFilingEntity>)
     @Delete abstract suspend fun removeWaiting(filings: List<WaitingFilingEntity>)
 
+    @Query("UPDATE videos SET customGroup=:name WHERE relativePath=:path")
+    abstract suspend fun setFilmsName(path: String, name: String?)
+    @Update abstract suspend fun updateMatch(folder: MatchFolderEntity)
     @Query("UPDATE match_folders SET sharedId=:sharedId WHERE id=:id")
     abstract suspend fun setMatchSharedId(id: Long, sharedId: String)
 }

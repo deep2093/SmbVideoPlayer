@@ -127,7 +127,7 @@ class FolderLists(
         return dao.all(person).map { it.shared() } + rules
     }
 
-    private suspend fun hiddenGroups(): Set<String> =
+    internal suspend fun hiddenGroups(): Set<String> =
         db.libraryState().savedHidden(connectionKey).filter { it.kind == "GROUP" }.mapTo(LinkedHashSet()) { it.target }
 
     /** Changes the Virtual folders as they are by now. A folder that is left out goes with everything in it. */
@@ -211,6 +211,91 @@ class FolderLists(
         }
     }
 
+    // ---- What comes from the server (D-207): nothing of it is written down to go back ----
+
+    /** The folders [before], as [shared] gave them, become [after]; only what differs is written. */
+    internal suspend fun write(before: List<LocalFolder>, after: List<LocalFolder>) = db.withTransaction {
+        val state = db.libraryState()
+        val was = before.associateBy { it.id }
+        val now = after.associateBy { it.id }
+        val rows = dao.all(person).associateBy { it.folder.sharedId }
+        val rules = state.savedCollections(connectionKey).associateBy { it.sharedId }
+        for (id in was.keys - now.keys) {
+            rows[id]?.let { dao.remove(it) }
+            rules[id]?.let {
+                state.unhide(HiddenItem(connectionKey, "MATCH", it.id.toString(), it.name))
+                state.deleteMatch(it.id)
+            }
+        }
+        for (folder in after) {
+            if (was[folder.id] == folder) continue
+            if (folder.kind == MATCH) {
+                val old = rules[folder.id]
+                val row = (old ?: MatchFolderEntity(connectionKey = connectionKey, name = "", term = "", sharedId = folder.id))
+                    .copy(name = folder.name, term = folder.text.orEmpty(), sourcePath = folder.source, includeSubfolders = folder.subfolders)
+                val id = if (old == null) state.createMatch(row) else old.id.also { if (row != old) dao.updateMatch(row) }
+                val hide = HiddenItem(connectionKey, "MATCH", id.toString(), folder.name)
+                if (folder.hidden) state.hide(hide) else state.unhide(hide)
+            } else {
+                val old = rows[folder.id]
+                val row = UserFolderEntity(old?.folder?.place ?: 0, person, folder.kind, old?.folder?.id ?: folder.id, folder.id, folder.parentId, folder.name, folder.grouped)
+                val place = if (old == null) dao.add(row) else old.folder.place.also { if (row != old.folder) dao.update(row) }
+                val here = old ?: UserFolder(row.copy(place = place), emptyList())
+                val members = FolderMembers(folder.folders, folder.files)
+                entries(members, folder.titles, folder.takenOut).forEach { (what, entries) -> putEntries(here, what, entries) }
+            }
+        }
+    }
+
+    /**
+     * The folders that turned out to be another device's have its [ids] now, and those in [removed] go. The covers here
+     * go by this device's own ids, which stay.
+     */
+    internal suspend fun giveIds(ids: Map<String, String>, removed: Collection<String>) = db.withTransaction {
+        val mine = shared()
+        val gone = removed.toSet()
+        // One that is here already under the new id has everything of both: the next page brings it.
+        val taken = mine.mapTo(HashSet()) { it.id } - ids.keys
+        write(mine, mine.filterNot { it.id in gone || ids[it.id] in taken })
+        val rows = dao.all(person).map { it.folder }
+        val rules = db.libraryState().savedCollections(connectionKey).filter { it.sharedId in ids }
+        // First out of the way, so that two that change places don't meet.
+        rows.filter { it.sharedId in ids }.forEach { dao.update(it.copy(sharedId = PARKED + it.sharedId)) }
+        rules.forEach { dao.setMatchSharedId(it.id, PARKED + it.sharedId) }
+        for (row in rows) {
+            val now = row.copy(sharedId = ids[row.sharedId] ?: row.sharedId, parentSharedId = row.parentSharedId?.let { ids[it] ?: it })
+            if (now != row) dao.update(now)
+        }
+        rules.forEach { dao.setMatchSharedId(it.id, ids.getValue(it.sharedId)) }
+    }
+
+    /** The names that wait for a film, read once for a page of films, inside its transaction. */
+    internal suspend fun waitingNames(): WaitingNames = WaitingNames(dao.waitingFilings(person))
+
+    internal inner class WaitingNames(waiting: List<WaitingFilingEntity>) {
+        private val theirs = waiting.filter { it.fromServer }.associateBy { it.film }
+        private val mine = waiting.filterNot { it.fromServer }.associateBy { it.film }
+
+        /**
+         * The film at [path] has the id [itemId] now. A name from the server that waited goes on it, also "not filed any
+         * more". One given here is written down for the server with its own time, and then the server decides: true.
+         */
+        suspend fun filmIs(itemId: String, path: String): Boolean {
+            val named = mine[path]
+            theirs[itemId]?.let { waited ->
+                if (named == null) dao.setFilmsName(path, waited.name)
+                dao.removeWaiting(listOf(waited))
+            }
+            if (named == null) return false
+            dao.removeWaiting(listOf(named))
+            dao.enqueue(SharedQueueEntity(person = person, edits = SharedEdits(filed = listOf(FiledFilmEdit(itemId, named.name, named.at))).toJson()))
+            return true
+        }
+    }
+
+    /** Something was written down for the server outside [change]. */
+    internal fun askForSync() = onQueued()
+
     /** Saves what [change] made of [shown], the folders of [kind] among [mine]; only what differs is written. */
     private suspend fun <T> write(kind: String, mine: List<UserFolder>, shown: List<T>, change: (List<T>) -> List<T>, made: T.() -> Made) {
         val before = shown.map { it.made() }.associateBy { it.id }
@@ -273,6 +358,9 @@ class FolderLists(
 /** The server's limit for the filed films of one entry (D-196). */
 private const val MAX_FILED = 5_000
 
+/** Before a shared id that is about to change; no id has a space. */
+private const val PARKED = "parked "
+
 /** How the path of a film that is stored on the phone starts. */
 internal const val ON_THE_PHONE = "content://"
 
@@ -286,12 +374,14 @@ private data class Made(
     val titles: Map<String, String> = emptyMap(),
     val out: Set<String> = emptySet(),
 ) {
-    /** Everything in it, by its sort. */
-    fun entries(): Map<String, List<Pair<String, String?>>> = mapOf(
-        FOLDER to members.folders.map { it to null }, FILE to members.files.map { it to null },
-        TITLE to titles.toList(), OUT to out.map { it to null },
-    )
+    fun entries() = entries(members, titles, out)
 }
+
+/** Everything in a folder, by its sort. */
+private fun entries(members: FolderMembers, titles: Map<String, String>, out: Collection<String>): Map<String, List<Pair<String, String?>>> = mapOf(
+    FOLDER to members.folders.map { it to null }, FILE to members.files.map { it to null },
+    TITLE to titles.toList(), OUT to out.map { it to null },
+)
 
 private fun VirtualSet.made() = Made(id, parentId, name, true, members(), renames, hidden)
 private fun OwnFolder.made() = Made(id, parentId, name, grouped, members())

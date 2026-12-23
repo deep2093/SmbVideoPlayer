@@ -1,0 +1,288 @@
+package com.deepak.videolibrary.server
+
+import androidx.room.Room
+import androidx.room.withTransaction
+import androidx.test.platform.app.InstrumentationRegistry
+import com.deepak.videolibrary.data.*
+import com.deepak.videolibrary.scan.GroupingRule
+import com.deepak.videolibrary.scan.scanRoots
+import com.skywing.api.*
+import com.skywing.client.skywing.LocalFiling
+import com.skywing.client.skywing.PathMapping
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+
+/** Phase 6C (D-207): folders, hidden groups and films' names of the other devices, over the same tables as the app's own. */
+class RoomSharedFoldersTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val key = "nas/share"
+    private val db = Room.inMemoryDatabaseBuilder(context, LibraryDatabase::class.java).build()
+    private val state = db.libraryState()
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var mapping = PathMapping("", "")
+    /** The library's start folder as a person typed it; the server and the drive have "Films". */
+    private var start = "films"
+    private var now = 1_000L
+    private val lists = FolderLists(db, key, OldFolderLists(context, "shared-folders-test/none"), background, { mapping }, clock = { now })
+    private val copyFile = File(context.cacheDir, "copy-${UUID.randomUUID()}.json")
+    private val copy = FoldersCopy(copyFile) { LibraryBackup(db, "library", key, lists).export() }
+    private var keepCopy: suspend () -> Unit = { copy.keep() }
+    private val sink get() = RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() })
+
+    private suspend fun scope() = ServerScope(mapping, scanRoots(start, state.savedCollections(key).mapNotNull { it.sourcePath }, lists.roots()), GroupingRule.COMMA_OR_HYPHEN)
+
+    @After fun close() {
+        background.cancel()
+        db.close()
+        copyFile.delete()
+    }
+
+    private suspend fun film(path: String, serverId: String? = null, group: String? = null) =
+        db.dao().insertVideo(VideoEntity(relativePath = path, name = path.substringAfterLast('/'), parentDir = path.substringBeforeLast('/', ""), size = 5, modified = 1, groupKey = "x", customGroup = group, lastSeenSession = 1, addedAt = 1, serverId = serverId))
+    private suspend fun groupOf(path: String) = db.dao().findVideo(path)!!.customGroup
+
+    private fun folder(id: String, name: String = "Sample", kind: String = "virtual", parentId: String? = null, folders: List<String> = emptyList(), files: List<String> = emptyList(), text: String? = null, source: String? = null, hidden: Boolean = false, removed: Boolean = false) =
+        SharedFolder(id, kind, name, parentId, folders, files, text = text, source = source, hidden = hidden, removed = removed, updatedAt = 1, changeSeq = 1)
+    private fun page(vararg folders: SharedFolder, groups: List<HiddenGroup> = emptyList(), filed: List<FiledFilm> = emptyList(), cursor: String = "e:5") =
+        SharedFolderChanges(folders.toList(), groups, filed, cursor, hasMore = false)
+    private fun filed(id: String, name: String?, at: Long = 1) = FiledFilm(id, "Films/$id.mp4", name, at, 1)
+
+    private suspend fun queued() = sink.all().map { it.edits }
+    private suspend fun forgetQueue() = sink.all().forEach { sink.remove(it.key) }
+    private fun rows(sql: String) = db.query(sql, null).use { c -> buildList { while (c.moveToNext()) add((0 until c.columnCount).joinToString("|") { c.getString(it) ?: "null" }) } }
+
+    // ---- Folders ----
+
+    @Test fun aFolderThatComesShowsItsFilms() = runBlocking {
+        film("films/A/One - 1.mp4")
+        film("films/B/Two - 2.mp4")
+        film("films/C/Three - 3.mp4")
+        sink.applyPage(page(folder("s1", folders = listOf("Films/A"), files = listOf("Films/B/Two - 2.mp4"))))
+        val set = lists.virtualNow().single()
+        assertEquals("its shared id is its own id, too", "s1", set.id)
+        assertEquals(listOf("films/A") to listOf("films/B/Two - 2.mp4"), set.folders to set.files)
+        assertEquals(setOf("films/A/One - 1.mp4", "films/B/Two - 2.mp4"), state.videosIn(LibraryScope(key, members = set.members())).map { it.relativePath }.toSet())
+    }
+
+    @Test fun aMemberThatWasHereIsSpelledAsTheLibraryToo() = runBlocking {
+        lists.changeCustom { listOf(OwnFolder("c1", "Sample", listOf("FILMS/a"))) }
+        val id = rows("SELECT sharedId FROM user_folders").single()
+        forgetQueue()
+        sink.applyPage(page(folder(id, kind = "custom", folders = listOf("Films/A", "Films/B"))))
+        assertEquals(listOf(OwnFolder("c1", "Sample", listOf("films/A", "films/B"))), lists.customNow())
+    }
+
+    /** A folder can lie outside what this device's library covers: its path is the server's, and the library covers it from now on. */
+    @Test fun aFolderFromOutsideTheLibraryWidensIt() = runBlocking {
+        assertNull(scope().appPathOf("Shows/A/1.mp4"))
+        sink.applyPage(page(folder("s1", folders = listOf("Shows/A"))))
+        assertEquals("Shows/A/1.mp4", scope().appPathOf("Shows/A/1.mp4"))
+    }
+
+    @Test fun aPageThatChangesNothingWritesNothing() = runBlocking {
+        val same = arrayOf(folder("s1", folders = listOf("Films/A", "Films/B"), files = listOf("Films/x.mp4")), folder("s2", "Rule", "match", text = "Rule", hidden = true))
+        sink.applyPage(page(*same, groups = listOf(HiddenGroup("g", true, 1, 1))))
+        val tables = listOf("user_folders", "user_folder_entries", "match_folders", "hidden_items", "shared_queue")
+        val before = tables.map { rows("SELECT * FROM $it") }
+        val changes = rows("SELECT total_changes()").single().toInt()
+        sink.applyPage(page(*same, groups = listOf(HiddenGroup("g", true, 1, 1)), cursor = "e:6"))
+        assertEquals("only the cursor", changes + 1, rows("SELECT total_changes()").single().toInt())
+        assertEquals(before, tables.map { rows("SELECT * FROM $it") })
+    }
+
+    @Test fun aFolderWaitsForTheOneAroundIt() = runBlocking {
+        lists.changeVirtual { listOf(VirtualSet("v1", "Mine")) }
+        sink.applyPage(page(folder("in", "Inside", parentId = "out", folders = listOf("Films/A"))))
+        assertEquals(listOf("Mine"), lists.virtualNow().map { it.name })
+        lists.changeVirtual { sets -> sets.map { it.copy(name = "Mine 2") } }
+        sink.applyPage(page(folder("out", "Outside")))
+        val sets = lists.virtualNow()
+        assertEquals(setOf("Mine 2", "Inside", "Outside"), sets.map { it.name }.toSet())
+        assertEquals("out", sets.first { it.name == "Inside" }.parentId)
+        assertEquals(listOf("films/A"), sets.first { it.name == "Inside" }.folders)
+    }
+
+    @Test fun whatWaitsIsLeftAlone() = runBlocking {
+        film("films/1.mp4", "itm_1")
+        sink.applyPage(page(folder("s1", "Theirs")))
+        lists.changeVirtual { sets -> sets.map { it.copy(name = "Mine") } }
+        lists.change { state.hide(HiddenItem(key, "GROUP", "g", "g")) }
+        lists.file(listOf("films/1.mp4"), "Mine")
+        sink.applyPage(page(folder("s1", "Theirs 2"), groups = listOf(HiddenGroup("g", false, 1, 1)), filed = listOf(filed("itm_1", "Theirs"))))
+        assertEquals("Mine", lists.virtualNow().single().name)
+        assertEquals(1, state.savedHidden(key).size)
+        assertEquals("Mine", groupOf("films/1.mp4"))
+        // Once the change went, what the server says counts.
+        forgetQueue()
+        sink.applyPage(page(folder("s1", "Theirs 2"), groups = listOf(HiddenGroup("g", false, 1, 1)), filed = listOf(filed("itm_1", "Theirs"))))
+        assertEquals("Theirs 2", lists.virtualNow().single().name)
+        assertEquals(0, state.savedHidden(key).size)
+        assertEquals("Theirs", groupOf("films/1.mp4"))
+        assertEquals("nothing of a page goes back", 0, queued().size)
+    }
+
+    @Test fun aRemovedFolderGoes() = runBlocking {
+        sink.applyPage(page(folder("s1"), folder("s2", "Inside", parentId = "s1", files = listOf("Films/x.mp4")), folder("s3", "Other"), folder("m1", "Rule", "match", text = "Rule", hidden = true)))
+        sink.applyPage(page(folder("s1", removed = true), folder("m1", "Rule", "match", removed = true)))
+        assertEquals(listOf("s3"), rows("SELECT id FROM user_folders"))
+        assertEquals(emptyList<String>(), rows("SELECT * FROM user_folder_entries"))
+        assertEquals(0 to 0, state.savedCollections(key).size to state.savedHidden(key).size)
+        // One that isn't here is no trouble.
+        sink.applyPage(page(folder("never", removed = true)))
+        assertEquals(0, queued().size)
+    }
+
+    @Test fun aHiddenCustomFolderIsHiddenHere() = runBlocking {
+        sink.applyPage(page(folder("m1", "Rule", "match", text = "Rule", hidden = true)))
+        val id = state.savedCollections(key).single().run { assertEquals("Rule" to "Rule", name to term); id }
+        assertEquals(listOf(HiddenItem(key, "MATCH", "$id", "Rule")), state.savedHidden(key))
+        sink.applyPage(page(folder("m1", "Rule 2", "match", text = "Rule", hidden = true)))
+        assertEquals("the label follows the name", listOf(HiddenItem(key, "MATCH", "$id", "Rule 2")), state.savedHidden(key))
+        sink.applyPage(page(folder("m1", "Rule 2", "match", text = "Rule")))
+        assertEquals(emptyList<HiddenItem>(), state.savedHidden(key))
+        assertEquals(id, state.savedCollections(key).single().id)
+    }
+
+    @Test fun groupsHideAndShow() = runBlocking {
+        sink.applyPage(page(groups = listOf(HiddenGroup("a", true, 1, 1), HiddenGroup("b", true, 1, 2))))
+        assertEquals(listOf(HiddenItem(key, "GROUP", "a", "a"), HiddenItem(key, "GROUP", "b", "b")), state.savedHidden(key))
+        sink.applyPage(page(groups = listOf(HiddenGroup("a", false, 2, 3), HiddenGroup("c", false, 2, 4))))
+        assertEquals(listOf("b"), state.savedHidden(key).map { it.target })
+    }
+
+    /** Two devices each made one of the same name: both show. */
+    @Test fun twoFoldersOfOneName() = runBlocking {
+        lists.change { state.createMatch(MatchFolderEntity(connectionKey = key, name = "Sample", term = "Sample")) }
+        sink.applyPage(page(folder("m1", "Sample", "match", source = "Films/A"), folder("s1", "Twice"), folder("s2", "Twice")))
+        assertEquals(listOf(null, "films/A"), state.savedCollections(key).map { it.sourcePath })
+        assertEquals(2, lists.virtualNow().size)
+    }
+
+    // ---- The one-time import ----
+
+    @Test fun theImportsIdsGoIntoListsAndQueue() = runBlocking {
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample"), VirtualSet("v2", "Inside", parentId = "v1"), VirtualSet("v3", "Gone elsewhere")) }
+        val rule = lists.change { state.createMatch(MatchFolderEntity(connectionKey = key, name = "Rule", term = "Rule", sharedId = "rule")) }
+        val mine = rows("SELECT id,sharedId FROM user_folders").associate { it.substringBefore('|') to it.substringAfter('|') }
+        forgetQueue()
+        lists.changeVirtual { sets -> sets.map { if (it.id == "v2") it.copy(name = "Inside 2") else it } }
+        sink.applyImport(SharedImportResult(ids = mapOf(mine.getValue("v1") to "theirs", mine.getValue("v2") to "theirs2", "rule" to "theirs3"), removed = listOf(mine.getValue("v3")), left = emptyList()))
+        assertEquals("0", sink.cursor())
+        assertEquals("the covers go by these ids: unchanged", listOf(VirtualSet("v1", "Sample"), VirtualSet("v2", "Inside 2", parentId = "v1")), lists.virtualNow())
+        assertEquals(listOf("v1|theirs|null", "v2|theirs2|theirs"), rows("SELECT id,sharedId,parentSharedId FROM user_folders"))
+        assertEquals(rule to "theirs3", state.savedCollections(key).single().let { it.id to it.sharedId })
+        assertEquals(listOf("theirs2"), queued().flatMap { it.folders }.map { it.id })
+    }
+
+    /** Ids that go round, and one that is here already: no unique index stands in the way. */
+    @Test fun idsMayChangePlaces() = runBlocking {
+        sink.applyPage(page(folder("a", "A"), folder("b", "B"), folder("c", "C"), folder("d", "D")))
+        sink.applyImport(SharedImportResult(mapOf("a" to "b", "b" to "a", "c" to "d"), emptyList(), emptyList()))
+        assertEquals(setOf("a|b", "b|a", "d|d"), rows("SELECT id,sharedId FROM user_folders").toSet())
+    }
+
+    @Test fun everythingOfTheDeviceGoesIn() = runBlocking {
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample", listOf("films/A"))) }
+        lists.change { state.hide(HiddenItem(key, "GROUP", "g", "g")); state.hide(HiddenItem(key, "FILE", "films/1.mp4", "1")) }
+        film("films/1.mp4", group = "Filed")
+        film("films/2.mp4")
+        val local = sink.local()
+        assertEquals(listOf("Sample"), local.folders.map { it.name })
+        assertEquals(listOf("g"), local.hiddenGroups)
+        assertEquals(listOf(LocalFiling("films/1.mp4", 5, "Filed")), local.filed)
+    }
+
+    @Test fun theCopyComesBeforeTheImport() = runBlocking {
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample")) }
+        keepCopy = { throw IOException("no room") }
+        assertThrows(IOException::class.java) { runBlocking { sink.local() } }
+        keepCopy = { copy.keep() }
+        sink.local()
+        assertTrue(copyFile.readText().contains("Sample"))
+    }
+
+    @Test fun noSecondCopy() = runBlocking {
+        copyFile.writeText("the first one")
+        sink.local()
+        assertEquals("one that is there stays, whoever attaches again", "the first one", copyFile.readText())
+        copyFile.delete()
+        sink.applyImport(SharedImportResult(emptyMap(), emptyList(), emptyList()))
+        sink.local()
+        assertFalse("with a cursor the first time is over", copyFile.exists())
+    }
+
+    @Test fun theCursorAndItsPageAreOneStep() = runBlocking {
+        sink.applyPage(page(folder("s1"), cursor = "e:1"))
+        db.query("CREATE TRIGGER broken BEFORE INSERT ON hidden_items BEGIN SELECT RAISE(ABORT, 'broken'); END", null).use { it.moveToFirst() }
+        assertTrue(runCatching { sink.applyPage(page(folder("s2"), groups = listOf(HiddenGroup("g", true, 1, 1)), cursor = "e:2")) }.isFailure)
+        assertEquals("e:1", sink.cursor())
+        assertEquals(listOf("s1"), lists.virtualNow().map { it.id })
+    }
+
+    // ---- Films filed by hand ----
+
+    /** What the library's sync does once a film has its id; true when a name given here goes to the server now. */
+    private suspend fun filmsAre(vararg films: Pair<String, String>): Boolean = db.withTransaction { lists.waitingNames().run { films.count { (id, path) -> filmIs(id, path) } > 0 } }
+
+    @Test fun aNameBeforeItsFilm() = runBlocking {
+        sink.applyPage(page(filed = listOf(filed("itm_1", "Theirs"), filed("itm_2", "Theirs"))))
+        film("films/1.mp4", "itm_1", group = "Kept by a scan")
+        filmsAre("itm_1" to "films/1.mp4")
+        assertEquals("Theirs", groupOf("films/1.mp4"))
+        assertEquals("the other one waits on", listOf("itm_2"), rows("SELECT film FROM waiting_filings"))
+        assertEquals("a name from the server doesn't go back", 0, queued().size)
+    }
+
+    @Test fun notFiledAnyMoreCounts() = runBlocking {
+        film("films/1.mp4", "itm_1", group = "Old")
+        sink.applyPage(page(filed = listOf(filed("itm_1", null), filed("itm_2", null))))
+        assertNull(groupOf("films/1.mp4"))
+        film("films/2.mp4", "itm_2", group = "Kept by a scan")
+        filmsAre("itm_2" to "films/2.mp4")
+        assertNull(groupOf("films/2.mp4"))
+    }
+
+    @Test fun aFilmFiledBeforeItsId() = runBlocking {
+        film("films/1.mp4")
+        now = 7_000
+        lists.file(listOf("films/1.mp4"), "Mine")
+        sink.applyPage(page(filed = listOf(filed("itm_1", "Theirs", at = 9_000))))
+        now = 20_000
+        assertTrue(filmsAre("itm_1" to "films/1.mp4"))
+        assertEquals("said with the time it was done; the server decides", listOf(FiledFilmEdit("itm_1", "Mine", 7_000)), queued().single().filed)
+        assertEquals("Mine", groupOf("films/1.mp4"))
+        assertEquals(emptyList<String>(), rows("SELECT * FROM waiting_filings"))
+    }
+
+    @Test fun filesOnThePhoneStayHere() = runBlocking {
+        film("content://media/7", group = "Filed")
+        assertEquals(emptyList<LocalFiling>(), sink.local().filed)
+    }
+
+    /** A folder another device renamed: this one tells the server nothing of it. */
+    @Test fun aNameFromTheServerIsNoMove() = runBlocking {
+        sink.applyPage(page(folder("m1", "Rule", "match", text = "Rule"), folder("c1", "By hand", "custom")))
+        sink.applyPage(page(folder("m1", "Rule 2", "match", text = "Rule"), folder("c1", "By hand 2", "custom")))
+        assertEquals("By hand 2", lists.customNow().single().name)
+        assertEquals("Rule 2", state.savedCollections(key).single().name)
+        assertEquals(0, queued().size)
+    }
+
+    @Test fun anEntryThatCannotBeReadIsNoTrouble() = runBlocking {
+        db.userFolders().enqueue(SharedQueueEntity(person = ME, edits = "{broken"))
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample")) }
+        assertEquals(1, sink.all().size)
+        assertEquals(1, db.userFolders().queue(ME).size)
+        assertEquals(listOf("Sample"), lists.virtual.first().map { it.name })
+    }
+}

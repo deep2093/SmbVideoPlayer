@@ -441,4 +441,27 @@ class RoomLibrarySinkTest {
         change(page(listOf(item("i1", "Films/a.mkv")), cursor = "e:3"))
         assertEquals(40_000L, progress("USB/Films/a.mkv"))
     }
+
+    // ---- Names of films that waited for them (Phase 6C, D-207) ----
+
+    @Test fun aFilmThatComesTakesTheNameThatWaited() = test {
+        val asked = mutableListOf<Unit>()
+        val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val lists = com.deepak.videolibrary.data.FolderLists(
+            db, key, com.deepak.videolibrary.data.OldFolderLists(context, "library-sink-test/none"), background, { PathMapping("USB", "") }, { asked += Unit }, { 7_000 },
+        )
+        sink = RoomLibrarySink(db, { scope }, kept, key, lists)
+        val waiting = com.deepak.videolibrary.data.WaitingFilingEntity("me", true, "itm_1", "Theirs", 1)
+        db.userFolders().putWaiting(listOf(waiting, waiting.copy(film = "itm_2", name = null)))
+        // A name a scan kept for the file counts less; "not filed any more" too is what the other device said.
+        kept.remember(listOf("1", "2", "3").map { com.deepak.videolibrary.data.AssignmentRow("USB/Films/$it.mkv", "$it.mkv", 100, "Kept") })
+        db.dao().insertVideo(VideoEntity(relativePath = "USB/Films/4.mkv", name = "4.mkv", parentDir = "USB/Films", size = 100, modified = 1, groupKey = "x", lastSeenSession = 1, addedAt = 1))
+        lists.file(listOf("USB/Films/4.mkv"), "Mine")
+        sink.syncPoint()
+        sink.applyPage(page((1..4).map { item("itm_$it", "Films/$it.mkv") }), resyncing = true)
+        assertEquals(listOf("Theirs", null, "Kept", "Mine"), (1..4).map { db.dao().findVideo("USB/Films/$it.mkv")!!.customGroup })
+        assertEquals(1, db.userFolders().queue("me").size)
+        assertEquals("the sync job is asked to send it", 1, asked.size)
+        assertEquals(0, db.userFolders().waitingFilings("me").size)
+    }
 }
