@@ -47,8 +47,13 @@ class LineMeter(private val nowNs: () -> Long = System::nanoTime) {
             return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2
         }
 
-    /** What was known is old: nothing came in for a while. */
+    /** How often it has forgotten: whatever else was seen of the line before the last time is old, too. */
+    @Volatile var forgotten = 0
+        private set
+
+    /** What was known is old: nothing came in for a while, or it is another network. */
     @Synchronized fun forget() {
+        forgotten++
         readings.clear()
         bytes = 0
         waitedNs = 0
@@ -98,8 +103,11 @@ class Growth {
     private var still = 0
     private var speed = 1f
 
-    /** Nothing came in for three looks in a row: what was known about the line is old. */
-    val stoodStill: Boolean get() = still >= STILL_LOOKS
+    /** When something came in last, it was less than what was played. A slow line may hang, too: then it is still the same slow line. */
+    private var slow = false
+
+    /** Nothing came in for three looks in a row on a line that wasn't slow before: it is gone, and what was known about it is old. */
+    val stoodStill: Boolean get() = still >= STILL_LOOKS && !slow
 
     /** Film loaded per film played over the last ten seconds; null without five seconds of loading in a row, at one speed. */
     fun look(atMs: Long, loadedToMs: Long, loading: Boolean, speed: Float): Float? {
@@ -112,11 +120,14 @@ class Growth {
         looks += atMs to loadedToMs
         while (looks.size > 2 && atMs - looks[1].first >= GROWTH_MS) looks.removeFirst()
         val (since, from) = looks.first()
-        return if (atMs - since < LEAST_GROWTH_MS) null else (loadedToMs - from) / ((atMs - since) * speed)
+        val gain = if (atMs - since < LEAST_GROWTH_MS) null else (loadedToMs - from) / ((atMs - since) * speed)
+        if (still == 0) slow = gain != null && gain < 1f
+        return gain
     }
 
     fun forget() {
         looks.clear()
         still = 0
+        slow = false
     }
 }

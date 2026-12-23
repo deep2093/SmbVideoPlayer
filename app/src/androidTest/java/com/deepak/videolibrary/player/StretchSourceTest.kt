@@ -33,12 +33,14 @@ import com.deepak.videolibrary.server.StreamPlan
 import com.deepak.videolibrary.server.goesOnInItsFile
 import com.deepak.videolibrary.server.soundOnScreen
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.ConnectException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -104,8 +106,12 @@ class StretchSourceTest {
     private fun fileSource(data: DataSource.Factory, name: String): MediaSource =
         ProgressiveMediaSource.Factory(data).setContinueLoadingCheckIntervalBytes(16_384).createMediaSource(MediaItem.fromUri("https://server.test/$name"))
 
+    /** For what is asked for next, not for the film's own download. */
+    @Volatile private var noNetwork = false
+    private val offline = OkHttpClient.Builder().addInterceptor { throw ConnectException("Network is unreachable") }.build()
+
     private fun stream(plan: StreamPlan, suits: (TrackGroupArray) -> Boolean = { true }): FilmStream {
-        val line = StretchLine(server.client, LineMeter())
+        val line = StretchLine({ (if (noNetwork && plan != film) offline else server.client).newCall(it) }, LineMeter())
         return FilmStream(plan, line, suits) {
             when (plan) {
                 is StreamPlan.Converted -> convertedSource(line, plan.url.toString())
@@ -114,7 +120,8 @@ class StretchSourceTest {
         }
     }
 
-    private fun source(plan: StreamPlan, patienceMs: Long = 45_000) = StretchSource(MediaItem.fromUri("https://server.test/film"), stream(plan), patienceMs)
+    private fun source(plan: StreamPlan, patienceMs: Long = 45_000, silenceMs: Long = 10_000) =
+        StretchSource(MediaItem.fromUri("https://server.test/film"), stream(plan), patienceMs, silenceMs)
     private fun nextFilm() = fileSource(StretchLine(server.client, LineMeter()), "next.mkv")
 
     private fun play(vararg sources: MediaSource, aheadMs: Int = 10_000, afterAStopMs: Int = 500, effects: List<Effect> = emptyList()) {
@@ -619,6 +626,44 @@ class StretchSourceTest {
         until("it goes on") { player.isPlaying }
         waits.clear()
         playsToTheEnd()
+    }
+
+    /** A tunnel: started again, the film would find no line either, and after the tunnel it would have to wait for the copy as well. */
+    @Test fun withoutAnyAnswerTheFilmGoesOnWithItsOwnDownload() {
+        server.lateMs["640x360/index.m3u8"] = 60_000
+        val source = source(film, silenceMs = 5_000)
+        play(source, aheadMs = 3_500)
+        onMain { player.setPlaybackSpeed(3f) }
+        val began = SystemClock.elapsedRealtime()
+        assertEquals("all that was loaded is long played", Change.NO_ANSWER, change(source, p360))
+        val ms = SystemClock.elapsedRealtime() - began
+        assertTrue("$ms ms", ms in 5_000..6_500)
+        assertNull(source.goingTo)
+        until("it goes on") { player.isPlaying }
+        waits.clear()
+        playsToTheEnd()
+        assertEquals(listOf(Stretch(0, film)), stretches.map { it.first })
+    }
+
+    /** Also from one copy to another, when more is loaded than is played until then. */
+    @Test fun fromCopyToCopyWithoutAnyAnswerItGoesOnToo() {
+        server.lateMs["640x360/2.ts"] = 3_000
+        server.lateMs["426x240/index.m3u8"] = 60_000
+        val source = source(p360, silenceMs = 1_500)
+        play(source, aheadMs = 8_000)
+        assertEquals(Change.NO_ANSWER, change(source, p240))
+        jumpsToTheEnd()
+        assertEquals(listOf(Stretch(0, p360)), stretches.map { it.first })
+    }
+
+    /** The same when each try fails at once, as without any network: nobody has said no. */
+    @Test fun withoutANetworkItIsNoAnswerEither() {
+        val source = source(film)
+        play(source)
+        noNetwork = true
+        assertEquals(Change.NO_ANSWER, change(source, p360))
+        jumpsToTheEnd()
+        assertEquals(1280, width())
     }
 
     /** Of no use any more, and the new start would have to wait behind it: with the real server for 16 s on a slow line. */

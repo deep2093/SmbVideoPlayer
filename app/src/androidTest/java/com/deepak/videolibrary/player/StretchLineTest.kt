@@ -4,12 +4,14 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.asResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.Source
 import okio.Timeout
@@ -24,6 +26,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -36,6 +39,9 @@ class StretchLineTest {
     private var waitMs = 5L
     @Volatile private var broken = false
 
+    /** What comes instead of an answer; null: the file. */
+    @Volatile private var instead: (() -> Response.Builder)? = null
+
     /** From which byte the file was asked for, each time; how many bytes were sent in all. */
     private val asked = CopyOnWriteArrayList<Long>()
     private val sent = AtomicLong()
@@ -45,6 +51,7 @@ class StretchLineTest {
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
         val from = chain.request().header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toLong() ?: 0L
         asked += from
+        instead?.let { return@addInterceptor it().request(chain.request()).protocol(Protocol.HTTP_1_1).message("").body(ByteArray(0).toResponseBody()).build() }
         val slow = object : Source {
             private var at = from
             override fun read(sink: Buffer, byteCount: Long): Long {
@@ -67,7 +74,8 @@ class StretchLineTest {
 
     private val meter = LineMeter()
     private val cuts = AtomicInteger()
-    private val line = StretchLine(client, meter) { cuts.incrementAndGet() }
+    private var patienceMs = 30_000L
+    private val line by lazy { StretchLine(client, meter, { cuts.incrementAndGet() }, patienceMs) }
     private val got = ByteArrayOutputStream()
     @Volatile private var ended: Throwable? = null
 
@@ -199,6 +207,61 @@ class StretchLineTest {
         loader.interrupt()
         assertFalse(waitsForEver)
         assertNotNull(ended)
+    }
+
+    /**
+     * A tunnel: Auto has ended a download that hung, and got no answer. Left alone it would have hung on for up to 30 s before the player counted
+     * a failure, and at the fourth of them there is an error on the screen.
+     */
+    @Test fun aDownloadThatWasEndedWaitsForTheLine() {
+        reader.start()
+        until("some of it") { gotSoFar() > 100_000 }
+        line.hold()
+        instead = { throw SocketTimeoutException("no connection") }
+        line.letGo()
+        until("it has tried more than once") { asked.size >= 4 }
+        assertTrue("$ended", reader.isAlive)
+        instead = null
+        isWhole()
+    }
+
+    @Test fun butNotForEver() {
+        patienceMs = 1_500
+        reader.start()
+        until("some of it") { gotSoFar() > 100_000 }
+        line.hold()
+        instead = { throw SocketTimeoutException("no connection") }
+        Thread.sleep(2_000)
+        val letGoAt = System.currentTimeMillis()
+        line.letGo()
+        until("the end") { !reader.isAlive }
+        val ms = System.currentTimeMillis() - letGoAt
+        assertTrue("from when it was let go: $ms ms", ms in 1_500..3_500)
+        assertTrue("$ended", ended is IOException)
+    }
+
+    /** The server is there, and says no. */
+    @Test fun anAnswerAfterAHoldIsAnErrorAtOnce() {
+        reader.start()
+        until("some of it") { gotSoFar() > 100_000 }
+        line.hold()
+        instead = { Response.Builder().code(404) }
+        line.letGo()
+        until("the end", 1_000) { !reader.isAlive }
+        assertTrue("$ended", ended is HttpDataSource.InvalidResponseCodeException)
+    }
+
+    @Test fun leavingEndsTheWaitForTheLine() {
+        reader.start()
+        until("some of it") { gotSoFar() > 100_000 }
+        line.hold()
+        instead = { throw SocketTimeoutException("no connection") }
+        line.letGo()
+        until("it waits") { asked.size >= 2 }
+        Thread.sleep(100)
+        reader.interrupt()
+        until("the end", 500) { !reader.isAlive }
+        assertTrue("$ended", ended is InterruptedIOException)
     }
 
     @Test fun anErrorWithoutAHoldStaysAnError() {

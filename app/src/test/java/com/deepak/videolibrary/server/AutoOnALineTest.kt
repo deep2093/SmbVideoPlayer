@@ -51,6 +51,9 @@ class AutoOnALineTest {
         val changes = ArrayList<Pair<Int, String>>()
         var stops = 0
 
+        /** The seconds in which nothing comes in of the film's own download, while a new connection has the line for itself. */
+        var hangs = -1.0..-1.0
+
         private var now = 0.0
         private var shown = 0.0
         private var loadedTo = 0.0
@@ -91,7 +94,7 @@ class AutoOnALineTest {
         private fun load() {
             loading = if (isFull() || loadedTo - shown >= 45) false else if (loadedTo - shown < 30) true else loading
             if (coming?.held == true) return
-            val came = lineMbit(now) * STEP
+            val came = if (rules.inUse === original && now in hangs) 0.0 else lineMbit(now) * STEP
             if (rules.inUse === original) {
                 if (!loading || readyMbit >= SIP_MBIT) readyMbit = minOf(TAKEN_IN_MBIT, readyMbit + came)
                 if (!loading) return
@@ -193,6 +196,21 @@ class AutoOnALineTest {
     @Test fun itDoesNotSwing() {
         val play = Play { t -> if ((t / 60).toInt() % 2 == 0) 30.0 else 6.0 }.on(1_200)
         assertTrue("${play.changes}", play.changes.size <= 2)
+        assertEquals(0, play.stops)
+    }
+
+    /** The first check on a phone: the film's download stood still for 13 s, and Auto asked too late. */
+    @Test fun aSlowLineThatHangsCostsOneChangeAndNoStop() {
+        for (seconds in listOf(5, 13, 18)) {
+            val play = Play(lineMbit = line(0 to 30.0, 120 to 6.0)).apply { hangs = 140.0..140.0 + seconds }.on(1_200)
+            assertEquals("$seconds s: ${play.changes}", listOf("720p"), play.changes.map { it.second })
+            assertEquals("$seconds s: ${play.changes}", 0, play.stops)
+        }
+    }
+
+    @Test fun aSlowLineThatHangsAndComesBackGoodChangesNothing() {
+        val play = Play(lineMbit = line(0 to 30.0, 120 to 6.0, 130 to 30.0)).apply { hangs = 130.0..136.0 }.on(600)
+        assertEquals(emptyList<Pair<Int, String>>(), play.changes)
         assertEquals(0, play.stops)
     }
 

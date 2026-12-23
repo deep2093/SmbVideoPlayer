@@ -118,6 +118,36 @@ class AutoWatchTest {
         assertEquals(0, film.asked.size)
     }
 
+    /** No answer says nothing about the size, the line is gone. When it is back it is judged anew, and then there is nothing to wait for. */
+    @Test fun withoutAnAnswerItAsksAgainAsSoonAsTheLineIsKnown() {
+        val watch = watch(original)
+        line(6.0)
+        watch.slow(26)
+        assertEquals(1, film.asked.size)
+        film.answers(Change.NO_ANSWER)
+        assertEquals(null, meter.bps)
+        assertTrue(again.isEmpty())
+        line(6.0)
+        watch.slow(5, from = 26)
+        assertEquals(1, film.asked.size)
+        watch.slow(2, from = 31)
+        assertEquals(2, film.asked.size)
+    }
+
+    /** Each request ends the film's own download, and with it goes what is on its way. */
+    @Test fun aLineThatStaysDeadIsAskedOnce() {
+        val watch = watch(original)
+        line(6.0)
+        watch.slow(16)
+        for (second in 16..106) {
+            watch.second(minOf(second.toDouble(), 37.5), 37.5)
+            if (film.goingTo != null && second == 30) film.answers(Change.NO_ANSWER)
+        }
+        assertEquals(1, film.asked.size)
+        assertTrue(again.isEmpty())
+        assertTrue("$log", log.single().endsWith("NO_ANSWER tookMs=10000"))
+    }
+
     /** The app's log drops every other sign, and what is longer. */
     @Test fun theAppsLogKeepsEveryWord() {
         val watch = watch(original)
@@ -345,6 +375,39 @@ class AutoWatchTest {
         assertEquals(1, film.asked.size)
         repeat(7) { watch.second(26.0 + it, 42.5) }
         assertEquals(5.0, meter.bps!! / 1_000_000.0, 0.1)
+    }
+
+    /**
+     * The first check on a phone, 23 December 2026, a film in 4K on 6 Mbit/s: every two seconds its place and up to where it was loaded.
+     * For 13 s nothing came in. Auto took the line for dead, asked with 7 s left, and the film stopped.
+     */
+    @Test fun aSlowLineThatHangsAsksInTime() {
+        val watch = watch(original)
+        line(6.0)
+        val course = listOf(
+            391.2 to 422.1, 393.3 to 422.4, 395.5 to 422.7, 397.6 to 422.8, 399.7 to 423.3, 401.9 to 423.4, 404.0 to 423.4, 406.2 to 423.4,
+            408.3 to 423.4, 410.5 to 423.4, 412.7 to 423.4, 414.8 to 423.4, 417.0 to 424.7, 419.2 to 424.8, 421.3 to 425.4, 423.4 to 425.4,
+        )
+        for ((at, to) in course) {
+            watch.second(at, to)
+            watch.second(at + 1, to)
+        }
+        assertEquals(listOf("720p"), names(film.asked))
+        film.answers(Change.MADE)
+        val leftMs = Regex("leftMs=(\\d+)").find(log.single())!!.groupValues[1].toInt()
+        assertTrue("asked with $leftMs ms left", leftMs in 16_900..18_000)
+    }
+
+    /** The phone goes from one network to another while the old one hangs: what was slow says nothing about the new one. */
+    @Test fun aSlowLineThatHangsSaysNothingAboutAnotherNetwork() {
+        val watch = watch(original)
+        line(6.0)
+        watch.slow(16)
+        repeat(3) { watch.second(16.0 + it, 37.5) }
+        assertEquals("more than 18 s are left", 0, film.asked.size)
+        line(30.0)
+        repeat(12) { watch.second(20.0 + it, 37.5 + it * 1.2) }
+        assertEquals(0, film.asked.size)
     }
 
     @Test fun aDeadLineIsForgotten() {
