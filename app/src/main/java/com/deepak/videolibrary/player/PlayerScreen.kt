@@ -74,7 +74,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.deepak.videolibrary.player.SmoothVideoView
 import com.deepak.videolibrary.player.NativeSvpEffect
 import com.deepak.videolibrary.player.NativeSvpScale
@@ -89,6 +88,7 @@ import com.deepak.videolibrary.player.SmbPlaybackDataSource
 import com.deepak.videolibrary.player.GONE_FROM_THE_DRIVE
 import com.deepak.videolibrary.player.driveSourceFactory
 import com.deepak.videolibrary.player.pickedAfterAnError
+import com.deepak.videolibrary.player.playbackView
 import com.deepak.videolibrary.player.saysOnlyAtHome
 import com.deepak.videolibrary.player.unlessOnlyAtHome
 import com.deepak.videolibrary.settings.SmbSettings
@@ -1402,11 +1402,7 @@ fun PlayerScreen(
                 onRelease = {
                     it.player = null
                 },
-                factory = {
-                    android.view.LayoutInflater
-                        .from(it)
-                        .inflate(com.deepak.videolibrary.R.layout.playback_view_hdr, null) as PlayerView
-                },
+                factory = { playbackView(it) },
                 update = { view ->
                     view.player = player
                     view.useController = false

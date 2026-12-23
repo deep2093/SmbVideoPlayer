@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-23-repairs"
+    const val RELEASE = "2026-12-23-subtitles"
 
     val notes: List<Pair<String, String>> = listOf(
         "SkyWing follows your server" to "When SkyWing Server gets another address in your home, this device learns it by itself and doesn't have to be paired again. The server needs its address for outside your home for that.",
@@ -29,6 +29,7 @@ internal object WhatsNew {
         "WMV videos" to "WMV videos from the drive play to their end, and go on by themselves after a short drop of the connection.",
         "When a video is over" to "The player closes by itself and you are back in the library. When the list has another video, that one starts, as before.",
         "Stills that keep up" to "On a slow connection too, the small picture above the seek bar is the one for the place your finger is at now.",
+        "Subtitles without the black box" to "Subtitles are white with a thin dark edge, and you see the film behind them. When captions are switched on in Android's settings, the look you set there stays.",
         "Auto follows your connection" to "Away from home, a video on Auto goes on in a smaller size when the connection gets slow, before it has to stop. When the connection is good again, it goes back up. Open Quality to see the size it has now. A size you pick yourself stays, and while subtitles are on the full size stays. It needs SkyWing Server 0.7.",
         "A tick for subtitles too" to "Audio and subtitles, in the player's menu, marks the subtitle that is on, or Off. WMV videos have the ticks as well.",
         "Every kind of HDR" to "With SkyWing Server 0.8, covers and the small pictures above the seek bar of HDR films have their real colours, and Dolby Vision films can play as a smaller copy too. More Dolby Vision films show their picture on a device without Dolby Vision.",
