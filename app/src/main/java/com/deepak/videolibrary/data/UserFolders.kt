@@ -14,6 +14,10 @@ import kotlinx.coroutines.flow.Flow
 /** The one person whose folders these are, until there are profiles (D-208). */
 const val ME = "me"
 
+/** How many drive folders and single videos a person can put into one folder, and what one query reads. */
+const val MAX_FOLDERS = 100
+const val MAX_FILES = 500
+
 /** A Virtual folder, or a Custom folder filled by hand (D-203). */
 @Entity(
     tableName = "user_folders",
