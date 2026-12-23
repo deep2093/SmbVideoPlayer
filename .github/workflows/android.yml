@@ -210,7 +210,8 @@ jobs:
     needs: [select-build, build, legacy-build]
     if: ${{ always() && needs['select-build'].result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && needs['legacy-build'].result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The tests alone take about half an hour, and the screen checks follow.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
