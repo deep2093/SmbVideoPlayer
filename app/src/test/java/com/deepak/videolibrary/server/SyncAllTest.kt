@@ -3,6 +3,7 @@ package com.deepak.videolibrary.server
 import com.skywing.client.connect.ApiResult
 import com.skywing.client.skywing.ImportSummary
 import com.skywing.client.skywing.ProgressSyncResult
+import com.skywing.client.skywing.SharedFolderSyncResult
 import com.skywing.client.skywing.SyncResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -21,7 +22,7 @@ class SyncAllTest {
     private var importDone = false
     private var library: suspend () -> SyncResult = { calls += "library"; synced }
 
-    private fun steps(lock: Mutex = Mutex(), whereNow: suspend () -> Unit = {}) = SyncAll(
+    private fun steps(lock: Mutex = Mutex(), whereNow: suspend () -> Unit = {}, folders: suspend () -> SharedFolderSyncResult? = { null }) = SyncAll(
         lock = lock,
         library = { library() },
         importNeeded = { !importDone },
@@ -32,7 +33,26 @@ class SyncAllTest {
         },
         userData = { calls += "userData"; synced },
         whereNow = whereNow,
+        folders = folders,
+        foldersLeft = { 2 },
     )
+
+    /** Phase 6C (D-207): what is in the folders belongs to what the library covers, so they are there before its films are asked for. */
+    @Test fun foldersGoBeforeTheLibrary() = runBlocking {
+        val result = SharedFolderSyncResult.Synced(sent = 1, changed = 3, left = emptyList(), imported = true)
+        val run = steps(whereNow = { calls += "where" }, folders = { calls += "folders"; result }).run()
+        assertEquals(listOf("where", "folders", "library", "import", "userData"), calls)
+        assertEquals(result to 2, run.folders to run.foldersLeft)
+        assertNull(run.foldersStopped)
+    }
+
+    @Test fun aFolderFaultDoesNotStopTheLibrary() = runBlocking {
+        val run = steps(folders = { throw IllegalStateException("Films/secret.mkv") }).run()
+        assertEquals(listOf("library", "import", "userData"), calls)
+        assertEquals("the class only, never its message", "IllegalStateException", run.foldersStopped)
+        assertNull(run.folders)
+        assertNull(run.stopped)
+    }
 
     /** A server that moved to another home address answers from outside: the devices learn the new one by asking. */
     @Test fun eachSyncAsksWhereTheServerIsNow() = runBlocking {

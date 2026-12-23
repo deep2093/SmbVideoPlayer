@@ -285,4 +285,38 @@ class RoomSharedFoldersTest {
         assertEquals(1, db.userFolders().queue(ME).size)
         assertEquals(listOf("Sample"), lists.virtual.first().map { it.name })
     }
+
+    // ---- In a sync run ----
+
+    /** The library covers only "films"; a folder of "Shows" comes from another device: its films are there after the same run. */
+    @Test fun aFolderFromOutsideTheLibraryBringsItsFilms() = runBlocking {
+        val library = RoomLibrarySink(db, ::scope, KeptAssignments(File(context.cacheDir, "kept-${UUID.randomUUID()}.json")), key, lists)
+        var syncs = 0
+        val everything = LibraryChanges(
+            emptyList(), listOf("Films/1.mkv", "Shows/A/Two - 2.mkv", "Else/3.mkv").mapIndexed { i, path -> ItemEntry(id = "itm_$i", folderId = "f", sharePath = path, name = path.substringAfterLast('/'), size = 9, modifiedAt = 1, addedAt = 1, durationMs = 60_000, changeSeq = 1) },
+            RemovedIds(emptyList(), emptyList()), "e:9", hasMore = false,
+        )
+        suspend fun syncLibrary(): com.skywing.client.skywing.SyncResult {
+            val point = library.syncPoint()
+            if (point.resyncing) {
+                syncs++
+                library.applyPage(everything, resyncing = true)
+                library.finishResync()
+            }
+            return com.skywing.client.skywing.SyncResult.Synced(1, 0, 0, point.resyncing)
+        }
+        syncLibrary()
+        assertEquals(listOf("films/1.mkv"), db.dao().allIdPaths().map { it.relativePath })
+        val run = SyncAll(
+            lock = kotlinx.coroutines.sync.Mutex(), library = ::syncLibrary, importNeeded = { false }, import = { com.skywing.client.connect.ApiResult.NotFound }, userData = ::syncLibrary,
+            folders = {
+                sink.applyPage(page(folder("s1", folders = listOf("Shows/A"))))
+                com.skywing.client.skywing.SharedFolderSyncResult.Synced(0, 1, emptyList(), imported = false)
+            },
+        )
+        run.run()
+        assertEquals(setOf("films/1.mkv", "Shows/A/Two - 2.mkv"), db.dao().allIdPaths().map { it.relativePath }.toSet())
+        assertEquals(1, state.videosIn(LibraryScope(key, members = lists.virtualNow().single().members())).size)
+        assertEquals("once for it, not again", 2, syncs)
+    }
 }

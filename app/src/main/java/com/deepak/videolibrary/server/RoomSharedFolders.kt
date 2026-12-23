@@ -76,6 +76,7 @@ class RoomSharedFolders(
     }
 
     override suspend fun applyImport(result: SharedImportResult) = db.withTransaction {
+        lists.takeOver()
         lists.giveIds(result.ids, result.removed)
         for (waiting in all()) {
             val edits = waiting.edits.withIds(result.ids)
@@ -91,6 +92,7 @@ class RoomSharedFolders(
     override suspend fun applyPage(page: SharedFolderChanges) {
         val library = scope()
         db.withTransaction {
+            lists.takeOver()
             // What the queue has a change for goes to the server first, and then the server sends it again.
             val waiting = all().map { it.edits }
             folders(page, library, waiting.flatMap { it.folders }.mapTo(HashSet()) { it.id })

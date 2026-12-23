@@ -67,6 +67,11 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         onQueued = { com.deepak.videolibrary.server.ServerSyncWorker.enqueue(appContext, libraryId) },
     )
 
+    /** This device's folders from before all devices shared them (Phase 6C, D-206); made right before they first go. */
+    val foldersCopy = FoldersCopy(File(artworkContext.filesDir, "folders-before-sharing.json")) {
+        LibraryBackup(db, libraryId, connectionKey, folders).export()
+    }
+
     init {
         // The lists of an earlier version come over before anybody opens a page; every way in asks for it again.
         settingsScope.launch {
@@ -203,6 +208,8 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         },
         nameFolders = { nameFolders?.invoke() },
         onServerSettings = { attachedSettings?.refresh() },
+        folders = folders,
+        keepFoldersCopy = foldersCopy::keep,
     ).also { built ->
         attachedSettings = com.deepak.videolibrary.server.AttachedSettings(
             artwork.preferences,

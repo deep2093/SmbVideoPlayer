@@ -43,6 +43,7 @@ class ServerSyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val run = server.syncAll()
         if (server.librarySink.takeNewRows() > 0 && server.smbAnswers.answers()) ThumbnailWorker.enqueue(applicationContext, libraryId)
         val action = syncOutcome(run, queueEmpty = server.nothingWaiting(started), attempt = runAttemptCount + 1)
+        run.foldersStopped?.let { Log.w(TAG, "Folders step stopped: $it") }
         run.artworkStopped?.let { Log.w(TAG, "Artwork step stopped: $it") }
         server.record(SyncStatus(System.currentTimeMillis(), action, removed = action == SyncAction.REMOVED, stopped = run.stopped))
         run.stopped?.let { Log.w(TAG, it) }

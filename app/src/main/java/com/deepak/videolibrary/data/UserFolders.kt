@@ -130,6 +130,8 @@ internal abstract class UserFolderDao {
 
     @Query("SELECT * FROM shared_queue WHERE person=:person ORDER BY number")
     abstract suspend fun queue(person: String): List<SharedQueueEntity>
+    @Query("SELECT COUNT(*) FROM shared_queue WHERE person=:person")
+    abstract suspend fun queued(person: String): Int
     @Insert abstract suspend fun enqueue(entry: SharedQueueEntity)
     @Query("UPDATE shared_queue SET edits=:edits WHERE number=:number")
     abstract suspend fun setQueued(number: Long, edits: String)
