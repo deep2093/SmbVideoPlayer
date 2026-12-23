@@ -242,21 +242,27 @@ internal fun FillBar(progress: Float, modifier: Modifier = Modifier) {
     )
 }
 
+/** The line under a file's name; [size] writes out a number of bytes. */
+internal fun downloadStatus(item: DownloadItem, otherServer: Boolean, bytesPerSecond: Double?, size: (Long) -> String): String = when (item.status) {
+    DownloadItem.QUEUED -> when {
+        otherServer -> "Waiting for its server"
+        item.error != null -> "Stopped: ${item.error}"
+        item.bytesDone > 0 -> "Paused at ${(item.fraction * 100).toInt()}%"
+        else -> "Queued"
+    }
+    DownloadItem.RUNNING -> buildString {
+        if (item.size > 0) append("${(item.fraction * 100).toInt()}% · ${size(item.bytesDone)} of ${size(item.size)}") else append("Starting…")
+        if (bytesPerSecond != null) append(" · ${DownloadSpeed.format(bytesPerSecond)}")
+    }
+    DownloadItem.DONE -> "Done · ${size(maxOf(item.size, item.bytesDone))}"
+    DownloadItem.FAILED -> "Failed: ${item.error ?: "unknown problem"}"
+    else -> "Cancelled"
+}
+
 @Composable
 private fun DownloadRow(vm: LibraryViewModel, item: DownloadItem, bytesPerSecond: Double?) {
     val context = LocalContext.current
-    fun size(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
-    val otherServer = item.active && item.libraryId != vm.currentLibraryId
-    val status = when (item.status) {
-        DownloadItem.QUEUED -> if (otherServer) "Waiting for its server" else if (item.bytesDone > 0) "Paused at ${(item.fraction * 100).toInt()}%" else "Queued"
-        DownloadItem.RUNNING -> buildString {
-            if (item.size > 0) append("${(item.fraction * 100).toInt()}% · ${size(item.bytesDone)} of ${size(item.size)}") else append("Starting…")
-            if (bytesPerSecond != null) append(" · ${DownloadSpeed.format(bytesPerSecond)}")
-        }
-        DownloadItem.DONE -> "Done · ${size(maxOf(item.size, item.bytesDone))}"
-        DownloadItem.FAILED -> "Failed: ${item.error ?: "unknown problem"}"
-        else -> "Cancelled"
-    }
+    val status = downloadStatus(item, otherServer = item.active && item.libraryId != vm.currentLibraryId, bytesPerSecond) { Formatter.formatShortFileSize(context, it) }
     val studio = LocalLibraryTheme.current.studio != null
     Row(
         Modifier.fillMaxWidth().padding(vertical = if (studio) 5.dp else 0.dp)
@@ -278,7 +284,7 @@ private fun DownloadRow(vm: LibraryViewModel, item: DownloadItem, bytesPerSecond
             Text(
                 status,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (item.status == DownloadItem.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (item.status == DownloadItem.FAILED || item.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

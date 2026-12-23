@@ -2631,14 +2631,16 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
-    fun cancelDownload(id: Long) { viewModelScope.launch { downloadDao.cancel(listOf(id)) } }
-    fun cancelAllDownloads() { viewModelScope.launch { downloadDao.cancelAll() } }
+    private val downloadQueue = com.deepak.videolibrary.downloads.DownloadQueue(downloadDao, app.contentResolver)
+
+    fun cancelDownload(id: Long) { viewModelScope.launch { downloadQueue.cancel(id) } }
+    fun cancelAllDownloads() { viewModelScope.launch { downloadQueue.cancelAll() } }
     fun retryDownload(id: Long) {
         viewModelScope.launch {
-            if (downloadDao.retry(id) > 0) com.deepak.videolibrary.downloads.DownloadWorker.enqueue(getApplication())
+            if (downloadQueue.retry(id)) com.deepak.videolibrary.downloads.DownloadWorker.enqueue(getApplication())
         }
     }
-    fun removeDownload(id: Long) { viewModelScope.launch { downloadDao.remove(id) } }
+    fun removeDownload(id: Long) { viewModelScope.launch { downloadQueue.remove(id) } }
     fun clearCompletedDownloads() { viewModelScope.launch { downloadDao.clearCompleted() } }
 
     /** The Downloads page is open (kept for the session, so leaving and coming back returns to it). */
