@@ -69,17 +69,18 @@ class FakeFilms {
             restarts[name] = left - 1
             return answer.code(502).message("").body(ByteArray(0).toResponseBody()).build()
         }
-        if (name in broken) return answer.code(502).message("").body(problem(502, "unreadable")).build()
-        if (name in busy) return answer.code(503).message("").header("Retry-After", "15").body(problem(503, "conversion_busy")).build()
+        if (name in broken) return answer.problem(502, "unreadable")
+        if (name in busy) return answer.header("Retry-After", "15").problem(503, "conversion_busy")
         val file = files.getOrPut(name) { asset(name.replace("next.mkv", "film.mkv")) }
         val from = chain.request().header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
         return answer.code(if (from > 0) 206 else 200).message("")
             .body(Sent(chain.call(), name, file, from).buffer().asResponseBody(null, (file.size - from).toLong())).build()
     }
 
-    /** The server's own errors. */
-    private fun problem(status: Int, code: String) =
-        """{"title":"Sample","status":$status,"code":"$code"}""".toResponseBody("application/problem+json".toMediaType())
+    /** An error of the server's own. */
+    private fun Response.Builder.problem(status: Int, code: String): Response =
+        code(status).message("").header("Content-Type", "application/problem+json")
+            .body("""{"title":"Sample","status":$status,"code":"$code"}""".toResponseBody("application/problem+json".toMediaType())).build()
 
     private inner class Sent(private val call: Call, private val name: String, private val file: ByteArray, private var at: Int) : Source {
         override fun read(sink: Buffer, byteCount: Long): Long {
