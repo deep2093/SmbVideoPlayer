@@ -42,7 +42,7 @@ class FilmEnd(private val player: ExoPlayer, private val pictures: () -> Int, pr
     /** Twice a second while the player is open. */
     fun look() {
         val past = player.isPlaying && player.duration > 0 && player.currentPosition >= player.duration
-        val decoded = listOfNotNull(player.videoDecoderCounters, player.audioDecoderCounters).sumOf { it.renderedOutputBufferCount }
+        val decoded = listOfNotNull(player.videoDecoderCounters, player.audioDecoderCounters).onEach { it.ensureUpdated() }.sumOf { it.renderedOutputBufferCount }
         if (!pastItsEnd.look(SystemClock.elapsedRealtime(), past, pictures() + decoded)) return
         if (player.hasNextMediaItem()) player.seekToNextMediaItem() else listOver()
     }
