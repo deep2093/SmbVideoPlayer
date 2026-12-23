@@ -1432,6 +1432,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             term = "",
             sourcePath = path,
             includeSubfolders = true,
+            // No folder of its own, so the same drive folder opened twice is the same.
+            sharedId = "",
         )
     }
 

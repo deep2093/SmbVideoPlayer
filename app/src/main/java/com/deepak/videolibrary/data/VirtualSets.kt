@@ -2,7 +2,6 @@ package com.deepak.videolibrary.data
 
 import android.content.Context
 import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * A Virtual folder you made and named yourself (for example "Hollywood Movies"). It holds the drive folders you
@@ -44,45 +43,8 @@ class VirtualSetStore(context: Context) {
         const val MAX_FOLDERS = 100
         const val MAX_FILES = 500
 
-        internal fun encode(sets: List<VirtualSet>): String = JSONArray().apply {
-            sets.forEach { s ->
-                put(
-                    JSONObject()
-                        .put("id", s.id)
-                        .put("name", s.name)
-                        .put("folders", JSONArray(s.folders))
-                        .put("renames", JSONObject().apply { s.renames.forEach { (k, v) -> put(k, v) } })
-                        .put("hidden", JSONArray(s.hidden.toList()))
-                        .put("files", JSONArray(s.files))
-                        .put("parent", s.parentId ?: JSONObject.NULL),
-                )
-            }
-        }.toString()
-
-        internal fun decode(text: String?): List<VirtualSet> {
-            if (text.isNullOrBlank()) return emptyList()
-            return try {
-                val array = JSONArray(text)
-                (0 until array.length()).mapNotNull { i ->
-                    val o = array.optJSONObject(i) ?: return@mapNotNull null
-                    val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val name = o.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val renames = LinkedHashMap<String, String>()
-                    o.optJSONObject("renames")?.let { r -> r.keys().forEach { k -> r.optString(k).takeIf { it.isNotBlank() }?.let { renames[k] = it } } }
-                    VirtualSet(
-                        id, name, strings(o.optJSONArray("folders")), renames, strings(o.optJSONArray("hidden")).toSet(),
-                        strings(o.optJSONArray("files")).filter { it.isNotEmpty() },
-                        o.optString("parent").takeIf { it.isNotBlank() && it != "null" },
-                    )
-                }
-            } catch (e: Exception) {
-                emptyList()
-            }
-        }
-
-        // A folder may be "" (the whole share).
-        private fun strings(array: JSONArray?): List<String> =
-            if (array == null) emptyList() else (0 until array.length()).map { array.optString(it).trim('/') }.distinct()
+        internal fun encode(sets: List<VirtualSet>): String = JSONArray(sets.map { it.toJson() }).toString()
+        internal fun decode(text: String?): List<VirtualSet> = OldFolderLists.virtualOf(text).orEmpty()
     }
 }
 

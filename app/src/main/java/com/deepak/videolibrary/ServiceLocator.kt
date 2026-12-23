@@ -8,6 +8,7 @@ import com.deepak.videolibrary.scan.ScanRepository
 import com.deepak.videolibrary.settings.*
 import com.deepak.videolibrary.thumbs.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
@@ -20,7 +21,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     }
     val db: LibraryDatabase = Room.databaseBuilder(context, LibraryDatabase::class.java,
         if (legacy) "library.db" else "library-$libraryId.db")
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
     val virtualSets = VirtualSetStore(context)
     /** Custom folders of videos a scan removed, given back when the file returns (renamed, moved back, re-cased). */
     val keptAssignments = KeptAssignments(File(artworkContext.filesDir, "kept-assignments.json"))
@@ -61,6 +62,20 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     )
     /** Where attached settings changes are sent from (they outlive a screen). Declared before [server]. */
     private val settingsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** The Virtual and Custom folders of this library (Phase 6C, D-203). */
+    val folders = FolderLists(db, OldFolderLists(context, connectionKey))
+
+    init {
+        // The lists of an earlier version come over before anybody opens a page; every way in asks for it again.
+        settingsScope.launch {
+            try {
+                folders.takeOver()
+            } catch (e: Exception) {
+                android.util.Log.w("ServiceLocator", "The folder lists did not move: ${e.javaClass.simpleName}")
+            }
+        }
+    }
 
     /** The artwork settings while attached (Phase 3B, D-107); null while not attached. Declared before [server]. */
     @Volatile var attachedSettings: com.deepak.videolibrary.server.AttachedSettings? = null

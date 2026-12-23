@@ -2,7 +2,6 @@ package com.deepak.videolibrary.data
 
 import android.content.Context
 import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * A custom folder the user named and filled by hand: chosen drive folders (each with everything inside it) and
@@ -15,6 +14,8 @@ data class OwnFolder(
     val files: List<String> = emptyList(),
     /** The Custom folder this one sits inside, or null for one on the Custom folders page. */
     val parentId: String? = null,
+    /** Whether its single videos are shown grouped into name folders, or one by one. */
+    val grouped: Boolean = true,
 ) {
     val isEmpty: Boolean get() = folders.isEmpty() && files.isEmpty()
 
@@ -40,39 +41,7 @@ class OwnFolderStore(context: Context) {
     companion object {
         const val MAX_MEMBERS = 500
 
-        internal fun encode(folders: List<OwnFolder>): String = JSONArray().apply {
-            folders.forEach { f ->
-                put(
-                    JSONObject()
-                        .put("id", f.id)
-                        .put("name", f.name)
-                        .put("folders", JSONArray(f.folders))
-                        .put("files", JSONArray(f.files))
-                        .put("parent", f.parentId ?: JSONObject.NULL),
-                )
-            }
-        }.toString()
-
-        internal fun decode(text: String?): List<OwnFolder> {
-            if (text.isNullOrBlank()) return emptyList()
-            return try {
-                val array = JSONArray(text)
-                (0 until array.length()).mapNotNull { i ->
-                    val o = array.optJSONObject(i) ?: return@mapNotNull null
-                    val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val name = o.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    // A folder may be "" (the whole share); a file never is.
-                    OwnFolder(
-                        id, name, strings(o.optJSONArray("folders")), strings(o.optJSONArray("files")).filter { it.isNotEmpty() },
-                        o.optString("parent").takeIf { it.isNotBlank() && it != "null" },
-                    )
-                }
-            } catch (e: Exception) {
-                emptyList()
-            }
-        }
-
-        private fun strings(array: JSONArray?): List<String> =
-            if (array == null) emptyList() else (0 until array.length()).map { array.optString(it).trim('/') }.distinct()
+        internal fun encode(folders: List<OwnFolder>): String = JSONArray(folders.map { it.toJson() }).toString()
+        internal fun decode(text: String?): List<OwnFolder> = OldFolderLists.customOf(text) { true }.orEmpty()
     }
 }

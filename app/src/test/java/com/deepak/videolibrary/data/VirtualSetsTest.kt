@@ -1,7 +1,8 @@
 package com.deepak.videolibrary.data
 
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class VirtualSetsTest {
@@ -47,11 +48,19 @@ class VirtualSetsTest {
         assertEquals("A", VirtualGroups.sorted(groups, "SIZE", true).first().title)
     }
 
-    @Test fun storeKeepsEverythingThroughJson() {
+    @Test fun theOldListIsReadWithEverythingInIt() {
         val original = listOf(VirtualSet("a", "Hollywood", listOf("Movies/Action", ""), mapOf("tom cruise" to "Tommy"), setOf("brad pitt"), listOf("Downloads/Tom Cruise - x.mp4")), VirtualSet("b", "Empty"))
-        val back = VirtualSetStore.decode(VirtualSetStore.encode(original))
-        assertEquals(original, back)
-        assertTrue(VirtualSetStore.decode("not json").isEmpty())
-        assertTrue(VirtualSetStore.decode(null).isEmpty())
+        assertEquals(original, OldFolderLists.virtualOf(JSONArray(original.map { it.toJson() }).toString()))
+    }
+
+    @Test fun aListThatCannotBeReadIsNoEmptyList() {
+        assertNull(OldFolderLists.virtualOf("not json"))
+        assertEquals(emptyList<VirtualSet>(), OldFolderLists.virtualOf(null))
+        assertEquals(emptyList<VirtualSet>(), OldFolderLists.virtualOf(" "))
+    }
+
+    @Test fun oneBrokenEntryIsLeftOut() {
+        val read = OldFolderLists.virtualOf("""[{"id":"x","name":""},7,{"name":"No id"},{"id":"y","name":"Ok","folders":["/A/","A"],"renames":{"a":"","b":"B"}}]""")
+        assertEquals(listOf(VirtualSet("y", "Ok", listOf("A"), mapOf("b" to "B"))), read)
     }
 }
