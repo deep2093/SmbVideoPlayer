@@ -22,7 +22,6 @@ import com.deepak.videolibrary.ServiceLocator
 import com.deepak.videolibrary.server.NotFromServer
 import com.deepak.videolibrary.server.PlaySource
 import com.deepak.videolibrary.server.ServerDownloadSource
-import com.deepak.videolibrary.server.ServerServices
 import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.server.notServed
 import com.deepak.videolibrary.server.safeErrorText
@@ -42,13 +41,40 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+/** A film as the server sends it: its [size] there, and its bytes [from] a place on. [noAnswer] is told when none came. */
+internal class ServerFilm(val size: Long, val noAnswer: () -> Unit = {}, val from: (Long) -> Response)
+
+/**
+ * The server's film for [item] when its video is linked and a fresh check says the server is there (D-083); null downloads over SMB as
+ * before. The check runs here: in the background the hub's own timed checks stop.
+ */
+internal suspend fun serverFilm(services: ServiceLocator, item: DownloadItem): ServerFilm? {
+    val server = services.server ?: return null
+    // A device the server removed downloads over SMB.
+    if (server.status.value.removed) return null
+    val video = withContext(Dispatchers.IO) { services.db.dao().findVideo(item.sourcePath) } ?: return null
+    val id = video.serverId ?: return null
+    val state = try {
+        server.hub.checkedState()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        return null
+    }
+    val via = (choosePlaySource(item.sourcePath, id, state) as? PlaySource.Server)?.via ?: return null
+    val url = server.streams.url(id, via) ?: return null
+    return ServerFilm(video.size, server.hub::reportUnreachable) { from ->
+        server.streams.client.newCall(Request.Builder().url(url).apply { if (from > 0) header("Range", "bytes=$from-") }.build()).execute()
+    }
+}
 
 /**
  * Copies queued files from the server into the device's Download/SkyWing folder, keeping folder structure.
@@ -61,6 +87,7 @@ class DownloadWorker internal constructor(
     params: WorkerParameters,
     private val library: () -> ServiceLocator,
     private val driveOf: (SmbProfile) -> Drive,
+    private val fromServer: suspend (ServiceLocator, DownloadItem) -> ServerFilm? = ::serverFilm,
 ) : CoroutineWorker(context, params) {
     /** As WorkManager makes it. */
     constructor(context: Context, params: WorkerParameters) : this(context, params, { ServiceLocator.get(context) }, ::SmbDrive)
@@ -168,11 +195,14 @@ class DownloadWorker internal constructor(
     ): Outcome {
         var current = item
         var answered = false
-        serverStream(item)?.let { stream ->
-            runFromServer(stream, item, running)?.let { return it }
-            // The server answered but this file can't come from it: SMB, with the item as the server copy left it.
-            current = dao.get(item.id) ?: item
-            answered = true
+        fromServer(library(), item)?.let { film ->
+            try {
+                return runFromServer(film, item, running)
+            } catch (e: NotFromServer) {
+                // The server answered but this file can't come from it: SMB, with the item as the server copy left it.
+                current = dao.get(item.id) ?: item
+                answered = !e.forNow
+            }
         }
         // Phase 4C (D-132): a server-only library has no drive to take the file from.
         when (val next = com.deepak.videolibrary.server.withoutServer(serverOnly, answered, runAttemptCount, MAX_ATTEMPTS)) {
@@ -235,49 +265,23 @@ class DownloadWorker internal constructor(
         if (mine != null) files.delete(mine) else files.deleteUnfinished(item.uri)
     }
 
-    /** A linked video's stream on the server, and its size. */
-    private class ServerStream(val server: ServerServices, val url: HttpUrl, val size: Long)
-
     /**
-     * The server's stream for [item] when its video is linked and a fresh check says the server is there (D-083);
-     * null downloads over SMB as before. The check runs here: in the background the hub's own timed checks stop.
+     * Like [runOne] over SMB, from the server; [NotFromServer] when the server answered but the file can't come from it (a status
+     * such as 404, or another size): the caller uses SMB, and the device copy starts again, unless the server only can't send it now.
+     * Its failure texts keep only the error's class (they can name the outside address).
      */
-    private suspend fun serverStream(item: DownloadItem): ServerStream? {
-        val services = library()
-        val server = services.server ?: return null
-        // A device the server removed downloads over SMB.
-        if (server.status.value.removed) return null
-        val video = withContext(Dispatchers.IO) { services.db.dao().findVideo(item.sourcePath) } ?: return null
-        val id = video.serverId ?: return null
-        val state = try {
-            server.hub.checkedState()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return null
-        }
-        val via = (choosePlaySource(item.sourcePath, id, state) as? PlaySource.Server)?.via ?: return null
-        val url = server.streams.url(id, via) ?: return null
-        return ServerStream(server, url, video.size)
-    }
-
-    /**
-     * Like [runOne] over SMB, from the server; null when the server answered but the file can't come from it (a status
-     * such as 404, or another size): the device copy starts again and the caller uses SMB. Its failure texts keep only
-     * the error's class (they can name the outside address).
-     */
-    private suspend fun runFromServer(stream: ServerStream, item: DownloadItem, running: MutableMap<Long, LongArray>): Outcome? {
+    private suspend fun runFromServer(film: ServerFilm, item: DownloadItem, running: MutableMap<Long, LongArray>): Outcome {
         try {
-            copyFromServer(stream, item) { done, size -> running[item.id] = longArrayOf(done, size) }
+            copyFromServer(film, item) { done, size -> running[item.id] = longArrayOf(done, size) }
         } catch (e: NotFromServer) {
             // A 401 or 403 may mean this device was removed: the sync job finds out.
-            if (e.status == 401 || e.status == 403) com.deepak.videolibrary.server.ServerSyncWorker.enqueue(applicationContext, stream.server.libraryId)
-            withContext(NonCancellable) {
+            if (e.status == 401 || e.status == 403) com.deepak.videolibrary.server.ServerSyncWorker.enqueue(applicationContext, item.libraryId)
+            if (!e.forNow) withContext(NonCancellable) {
                 dropFile(item)
                 dao.setTarget(item.id, 0, null)
                 dao.setProgress(item.id, 0)
             }
-            return null
+            throw e
         } catch (e: CancellationException) {
             settle(item, DownloadItem.QUEUED)
             throw e
@@ -289,7 +293,7 @@ class DownloadWorker internal constructor(
             if (e is IOException && runAttemptCount < MAX_ATTEMPTS) {
                 // No answer: the watch checks at once, and the next try goes on from where it stopped (over SMB if
                 // the server has gone).
-                stream.server.hub.reportUnreachable()
+                film.noAnswer()
                 settle(item, DownloadItem.QUEUED)
                 return Outcome.RETRY_LATER
             }
@@ -298,13 +302,12 @@ class DownloadWorker internal constructor(
         return Outcome.DONE
     }
 
-    private suspend fun copyFromServer(stream: ServerStream, item: DownloadItem, onProgress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+    private suspend fun copyFromServer(film: ServerFilm, item: DownloadItem, onProgress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
         val resolver = applicationContext.contentResolver
-        val size = stream.size
+        val size = film.size
         val (target, start) = deviceFile(item, size)
         val source = ServerDownloadSource { from ->
-            val request = Request.Builder().url(stream.url).apply { if (from > 0) header("Range", "bytes=$from-") }.build()
-            val response = stream.server.streams.client.newCall(request).execute()
+            val response = film.from(from)
             val body = response.body ?: run {
                 response.close()
                 throw IOException("No body")

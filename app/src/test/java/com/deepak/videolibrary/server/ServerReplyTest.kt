@@ -52,6 +52,15 @@ class ServerReplyTest {
         assertTrue("a whole film where a piece was asked for", notServed(answer(200, "video/x-ms-wmv")) is NotFromServer)
     }
 
+    /** "Not now" is no "no": what was sent so far still counts, and it may be asked for again. */
+    @Test fun aStreamThatIsntServedNow() {
+        fun forNow(status: Int, code: String) =
+            (notServed(answer(status, "application/problem+json", """{"title":"Sample","status":$status,"code":"$code"}""")) as NotFromServer).forNow
+        assertTrue("it is stopping, or its drive isn't ready", forNow(503, "unavailable"))
+        assertFalse(forNow(404, "not_found"))
+        assertFalse(forNow(502, "unreadable"))
+    }
+
     /** A server that stops says "unavailable" to those who wait for a piece. That is no word about the copy. */
     @Test fun unavailableIsForNow() {
         assertTrue(problem(503, "unavailable", "Retry-After" to "30").isForNow)

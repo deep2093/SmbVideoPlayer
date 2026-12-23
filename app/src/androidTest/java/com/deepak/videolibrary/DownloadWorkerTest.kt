@@ -21,6 +21,7 @@ import com.deepak.videolibrary.downloads.DownloadPrefs
 import com.deepak.videolibrary.downloads.DownloadQueue
 import com.deepak.videolibrary.downloads.DownloadStore
 import com.deepak.videolibrary.downloads.DownloadWorker
+import com.deepak.videolibrary.downloads.ServerFilm
 import com.deepak.videolibrary.settings.LibraryIdentity
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.settings.SmbSettings
@@ -37,6 +38,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -75,6 +85,9 @@ class DownloadWorkerTest {
     private val dao = DownloadStore.dao(app)
     private val queue = DownloadQueue(dao, app.contentResolver)
     private val drive = MadeUpDrive()
+
+    /** The film as the server has it; null: this library has no server. */
+    @Volatile private var server: ServerFilm? = null
     private val atOnce = DownloadPrefs.parallel(app)
 
     /** Twelve pieces. */
@@ -135,7 +148,8 @@ class DownloadWorkerTest {
 
     private fun job(attempt: Int = 0) = TestListenableWorkerBuilder<DownloadWorker>(app).setRunAttemptCount(attempt)
         .setWorkerFactory(object : WorkerFactory() {
-            override fun createWorker(context: Context, name: String, params: WorkerParameters) = DownloadWorker(context, params, { services }, { drive })
+            override fun createWorker(context: Context, name: String, params: WorkerParameters) = 
+                DownloadWorker(context, params, { services }, { drive }, { _, _ -> server })
         }).build()
 
     /** One run of the job, as WorkManager starts it. */
@@ -178,6 +192,35 @@ class DownloadWorkerTest {
         }
     }
 
+    private fun answer(status: Int, type: String?, body: ResponseBody): Response =
+        Response.Builder().request(Request.Builder().url("https://server.test/film").build()).protocol(Protocol.HTTP_1_1).code(status).message("")
+            .apply { if (type != null) header("Content-Type", type) }.body(body).build()
+
+    private fun problem(status: Int, code: String) = answer(status, "application/problem+json", """{"title":"Sample","status":$status,"code":"$code"}""".toResponseBody())
+
+    /** The film from [from] on, as the server sends it; with [upTo] the line drops there. */
+    private fun sends(from: Long, upTo: Int = film.size): Response {
+        val bytes = Buffer().write(film, from.toInt(), upTo - from.toInt())
+        val source = object : ForwardingSource(bytes) {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                val n = super.read(sink, byteCount)
+                if (n == -1L && upTo < film.size) throw IOException("The line dropped")
+                return n
+            }
+        }
+        return answer(206, null, source.buffer().asResponseBody(null, film.size - from)).newBuilder()
+            .header("Content-Range", "bytes $from-${film.size - 1}/${film.size}").build()
+    }
+
+    /** The server's film, and the places it was asked for. [answers] gives one answer after the other; the last one stays. */
+    private class MadeUpServer(size: Int, vararg answers: (Long) -> Response) {
+        val asked = CopyOnWriteArrayList<Long>()
+        val film = ServerFilm(size.toLong()) { from ->
+            asked += from
+            answers[minOf(asked.size, answers.size) - 1](from)
+        }
+    }
+
     /** What an app that was closed in the middle leaves behind: a hidden file and its entry. */
     private fun unfinished(status: String): Long = runBlocking {
         val uri = app.contentResolver.insert(
@@ -216,6 +259,47 @@ class DownloadWorkerTest {
     }
 
     /** The line drops right after the place was saved, and meanwhile the film is replaced on the drive. */
+    /** The server drops the line, then starts again: nothing that came in is lost (D-173). */
+    @Test fun fromTheServerItGoesOnWhenTheServerIsBack() {
+        val restarts = MadeUpServer(film.size, { sends(it, upTo = 5 * PIECE.toInt()) }, { answer(502, null, "".toResponseBody()) }, { sends(it) })
+        server = restarts.film
+        val one = waiting()
+        assertEquals(Result.retry(), run())
+        val saved = row(one)!!.bytesDone
+        assertTrue("some of it: $saved", saved in 1..5 * PIECE)
+        assertEquals("only the front door answers", Result.retry(), run())
+        assertEquals(saved, row(one)!!.bytesDone)
+        assertEquals(Result.success(), run())
+        assertEquals(listOf(0L, saved, saved), restarts.asked.toList())
+        assertEquals("the drive isn't needed", 0, drive.opened.get())
+        isThere(film)
+    }
+
+    /** The server's own drive isn't ready, say: it can't give the film now, and the rest comes over the app's way to the drive. */
+    @Test fun whatTheServerCantGiveNowComesFromTheDrive() {
+        drive.films[PATH] = film
+        server = MadeUpServer(film.size, { sends(it, upTo = 5 * PIECE.toInt()) }, { problem(503, "unavailable") }).film
+        val one = waiting()
+        assertEquals(Result.retry(), run())
+        val saved = row(one)!!.bytesDone
+        assertTrue("some of it: $saved", saved in 1..5 * PIECE)
+        assertEquals(Result.success(), run())
+        assertEquals("on from what the server had sent", saved, drive.reads.first())
+        assertEquals(DownloadItem.DONE, row(one)!!.status)
+        isThere(film)
+    }
+
+    /** The server says that this film can't come from it, for good: what it sent before doesn't count any more. */
+    @Test fun aRefusalOfTheServerStartsAgainOverTheDrive() {
+        drive.films[PATH] = film
+        server = MadeUpServer(film.size, { sends(it, upTo = 5 * PIECE.toInt()) }, { problem(404, "not_found") }).film
+        waiting()
+        assertEquals(Result.retry(), run())
+        assertEquals(Result.success(), run())
+        assertEquals(0L, drive.reads.first())
+        isThere(film)
+    }
+
     @Test fun anotherFilmByNowStartsAgain() {
         dropsBefore(piece = 4)
         val one = waiting()

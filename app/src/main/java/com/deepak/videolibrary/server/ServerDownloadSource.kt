@@ -4,8 +4,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
-/** The server answered, but not with this file as the library knows it (a status, or another size): use SMB. */
-class NotFromServer(val status: Int, message: String) : IOException(message)
+/**
+ * The server answered, but not with this file as the library knows it (a status, or another size): use SMB. [forNow]: only at the
+ * moment, as the server is stopping or its own drive isn't ready.
+ */
+class NotFromServer(val status: Int, message: String, val forNow: Boolean = false) : IOException(message)
 
 /**
  * Copies one file from the server to the device. [open] asks the server from a byte on (a `Range` request past 0)

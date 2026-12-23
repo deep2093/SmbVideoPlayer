@@ -30,12 +30,19 @@ internal fun serverReply(status: Int, headers: Map<String, List<String>>, body: 
     return ServerReply(status, header("Retry-After")?.toLongOrNull(), code)
 }
 
-/** Why no bytes of a film came: the server refused them, or only the front door answered, which is as if nobody had (D-173). */
-internal fun notServed(response: Response): IOException =
-    if (serverReply(response.code, response.headers.toMultimap(), ByteArray(0)).isFrontDoorOnly) IOException("The server is starting again")
-    else NotFromServer(response.code, "Not served: ${response.code}")
+/**
+ * Why no bytes of a film came: the server refused them, for good or for now, or only the front door answered, which is as if nobody
+ * had (D-173).
+ */
+internal fun notServed(response: Response): IOException {
+    val words = if (response.isSuccessful) ByteArray(0) else response.peekBody(PROBLEM_BYTES).bytes()
+    val reply = serverReply(response.code, response.headers.toMultimap(), words)
+    if (reply.isFrontDoorOnly) return IOException("The server is starting again")
+    return NotFromServer(response.code, "Not served: ${response.code}", reply.isForNow)
+}
 
 private val PROBLEM = Json { ignoreUnknownKeys = true }
+private const val PROBLEM_BYTES = 16_384L
 
 /** The reply in an error of the player; null when nothing answered. */
 @OptIn(UnstableApi::class)

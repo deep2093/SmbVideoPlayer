@@ -26,7 +26,7 @@ internal class ServerProxyFile private constructor(
     private val handler = Handler(thread.looper)
     private val closing = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
-    private val overDrops = OverDrops(staysSo = { it is NotFromServer })
+    private val overDrops = OverDrops(staysSo = { it is NotFromServer && !it.forNow })
     private val reader = RangeReadAhead(size, { offset, length -> overDrops.read { fetch(offset, length) } })
 
     /** The last read's error, class only (safe to log). */
