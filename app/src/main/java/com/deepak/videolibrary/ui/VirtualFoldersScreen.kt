@@ -195,7 +195,7 @@ private fun VirtualSetList(
                 contentPadding = PaddingValues(top = 12.dp, bottom = if (floatingPadding(vm)) 112.dp else 24.dp),
                 modifier = Modifier.fillMaxSize().folderReorderGrid(reorder).testTag("virtual-folder-grid"),
             ) {
-                if (shown.isEmpty()) {
+                if (shown.isEmpty() && vm.foldersRead) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(Modifier.padding(vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(if (query.isBlank()) "Make your own virtual folders" else "No matching folders.", style = MaterialTheme.typography.titleMedium)
@@ -259,6 +259,8 @@ private fun VirtualMenu(vm: LibraryViewModel, showSort: Boolean, extra: @Composa
 /** Choosing the drive folders and single videos a Virtual folder reads. Folders include everything inside them. */
 @Composable
 internal fun VirtualFolderPicker(vm: LibraryViewModel, set: VirtualSet, onClose: () -> Unit) {
+    // As in OwnFolderContentsPicker.
+    val opened = remember { set.members() }
     DrivePicker(
         vm = vm,
         title = "Choose for ${set.name}",
@@ -269,7 +271,7 @@ internal fun VirtualFolderPicker(vm: LibraryViewModel, set: VirtualSet, onClose:
         initialFiles = set.files.toSet(),
         onDismiss = onClose,
     ) { folders, files ->
-        vm.setVirtualSetMembers(set.id, folders, files)
+        vm.setVirtualSetMembers(set.id, opened, com.deepak.videolibrary.data.FolderMembers(folders.toList(), files.toList()))
         onClose()
     }
 }
@@ -293,7 +295,7 @@ private fun VirtualSetCard(vm: LibraryViewModel, set: VirtualSet, aspect: Float,
         FolderTile(
             sleeveKey = key,
             sideCovers = {
-                vm.folderSleeves(vm.virtualSetKey(set.id), com.deepak.videolibrary.data.LibraryScope(vm.namespace.value, members = set.members()))
+                vm.folderSleeves(vm.virtualSetKey(set.id), vm.virtualSetScope(set))
             },
             title = set.name,
             detail = if (set.isEmpty) "Empty · tap to choose" else "$count videos",

@@ -21,6 +21,7 @@ import com.deepak.videolibrary.metadata.SceneMetadataSettings
 import com.deepak.videolibrary.artwork.online.TpdbMovies
 import com.deepak.videolibrary.data.LibraryQueries
 import com.deepak.videolibrary.data.LibraryScope
+import com.deepak.videolibrary.data.videosIn
 import com.deepak.videolibrary.metadata.FolderCoverChoice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -93,9 +94,9 @@ class MoviePosterWorker(context: Context, params: WorkerParameters) : CoroutineW
         // Original folder ("scope") leaves them alone.
         if (scope.isEmpty() && options.movieSections.contains(SceneMetadataSettings.SECTION_VIRTUAL)) {
             val rules = com.deepak.videolibrary.scan.GroupingPrefs.load(services.artworkContext, com.deepak.videolibrary.scan.GroupingPrefs.VIRTUAL)
-            for (set in services.virtualSets.load(serverKey)) {
+            for (set in services.folders.virtualNow()) {
                 if (set.isEmpty) continue
-                val videos = state.videoList(LibraryQueries.videos(LibraryScope(serverKey, members = set.members())))
+                val videos = state.videosIn(LibraryScope(serverKey, members = set.members()))
                 com.deepak.videolibrary.data.VirtualGroups.build(set, videos, rules).forEach { group ->
                     val identity = ArtworkKeys.virtualSub(set.id, group.identity)
                     if (wanted(identity)) targets += Target(identity, group.title, { group.videos }, { group.videos })
@@ -104,7 +105,7 @@ class MoviePosterWorker(context: Context, params: WorkerParameters) : CoroutineW
         }
         if (scope.isEmpty() && options.movieSections.contains(SceneMetadataSettings.SECTION_CUSTOM)) {
             val rules = com.deepak.videolibrary.scan.GroupingPrefs.load(services.artworkContext, com.deepak.videolibrary.scan.GroupingPrefs.CUSTOM)
-            for (own in com.deepak.videolibrary.data.OwnFolderStore(services.artworkContext).load(serverKey)) {
+            for (own in services.folders.customNow()) {
                 if (own.files.isEmpty()) continue
                 val videos = own.files.chunked(500).flatMap { services.db.dao().videosByPaths(it) }
                 val ownKey = "own:${own.id}"

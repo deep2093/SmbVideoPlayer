@@ -63,7 +63,7 @@ private fun isSkipped(name: String): Boolean =
     name.startsWith(".") || name.isBlank() || '/' in name || '\\' in name || SKIPPED_NAMES.any { it.equals(name, ignoreCase = true) }
 
 /**
- * The folders a library covers: its start folder, its match folders' source folders and its Virtual folders' folders,
+ * The folders a library covers: its start folder, its match folders' source folders and what its Virtual and Custom folders hold,
  * without any that lie inside another ("" covers everything). The scan starts from these; while the library is attached
  * to a SkyWing Server they also say which server items belong to it.
  */
@@ -79,8 +79,8 @@ fun scanRoots(startFolder: String, matchSources: List<String>, virtualRoots: Lis
 class ScanRepository(
     private val db: LibraryDatabase,
     private val owners: android.content.SharedPreferences? = null,
-    /** Drive folders chosen for Virtual folders (given the server key); they are scanned even outside the library root. */
-    private val extraRoots: (String) -> List<String> = { emptyList() },
+    /** What Virtual and Custom folders hold (given the server key) is scanned even outside the library root. */
+    private val extraRoots: suspend (String) -> List<String> = { emptyList() },
     /** Custom folders of removed videos, given back when the same file is found again. */
     private val kept: com.deepak.videolibrary.data.KeptAssignments? = null,
 ) {

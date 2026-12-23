@@ -234,3 +234,26 @@ object LibraryQueries {
         )
     }
 }
+
+/** The videos of [scope]; a folder that holds more than one query can take is read in parts, then by name (Phase 6C, D-204). */
+suspend fun LibraryStateDao.videosIn(scope: LibraryScope): List<VideoEntity> {
+    val parts = scope.parts()
+    if (parts.size == 1) return videoList(LibraryQueries.videos(scope))
+    return together(parts.map { videoList(LibraryQueries.videos(it)) })
+}
+
+/** As [videosIn], kept up to date. */
+fun LibraryStateDao.watchVideosIn(scope: LibraryScope): kotlinx.coroutines.flow.Flow<List<VideoEntity>> {
+    val parts = scope.parts().map { videosFlow(LibraryQueries.videos(it)) }
+    return parts.singleOrNull() ?: kotlinx.coroutines.flow.combine(parts) { together(it.toList()) }
+}
+
+fun LibraryStateDao.countIn(scope: LibraryScope): kotlinx.coroutines.flow.Flow<Int> {
+    val parts = scope.parts().map { count(LibraryQueries.count(it)) }
+    return parts.singleOrNull() ?: kotlinx.coroutines.flow.combine(parts) { it.sum() }
+}
+
+private fun LibraryScope.parts(): List<LibraryScope> = members?.parts()?.map { copy(members = it) } ?: listOf(this)
+
+private fun together(parts: List<List<VideoEntity>>): List<VideoEntity> =
+    parts.flatten().distinctBy { it.relativePath }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }

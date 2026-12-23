@@ -22,15 +22,12 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     val db: LibraryDatabase = Room.databaseBuilder(context, LibraryDatabase::class.java,
         if (legacy) "library.db" else "library-$libraryId.db")
         .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
-    val virtualSets = VirtualSetStore(context)
     /** Custom folders of videos a scan removed, given back when the file returns (renamed, moved back, re-cased). */
     val keptAssignments = KeptAssignments(File(artworkContext.filesDir, "kept-assignments.json"))
-    private fun virtualRoots(key: String): List<String> =
-        virtualSets.load(key).flatMap { set -> set.folders + set.files.map { it.substringBeforeLast('/', "") } }.distinct()
     val scanRepository = ScanRepository(
         db,
         context.getSharedPreferences("scan-owners-$libraryId", Context.MODE_PRIVATE),
-        ::virtualRoots,
+        { folders.roots() },
         keptAssignments,
     )
     val thumbnails = ThumbnailGenerator(artworkContext, db) { server != null }
@@ -64,7 +61,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     private val settingsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     /** The Virtual and Custom folders of this library (Phase 6C, D-203). */
-    val folders = FolderLists(db, OldFolderLists(context, connectionKey))
+    val folders = FolderLists(db, connectionKey, OldFolderLists(context, connectionKey), settingsScope)
 
     init {
         // The lists of an earlier version come over before anybody opens a page; every way in asks for it again.
@@ -106,21 +103,17 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         null
     }
 
-    /** Counts the moves on the drive that [moveInFolderLists] wrote down, so an open Folders page reads its lists again. */
+    /** Counts the moves on the drive that [moveInFolderLists] wrote down, so an open Folders page reads its list again. */
     val folderListsMoved = MutableStateFlow(0)
 
     /**
-     * [from] became [to] on the drive: the Virtual, Custom and Original folders that list it by its path follow it.
-     * On the main thread, where the app's own changes to these lists are made, so neither writes over the other.
+     * [from] became [to] on the drive: the Original folders that list it by its path follow it. On the main thread, where
+     * the app's own changes to that list are made, so neither writes over the other. The other folders: [FolderLists.moved].
      */
     @androidx.annotation.MainThread
     fun moveInFolderLists(key: String, from: String, to: String) {
-        fun List<String>.moved() = map { movedPath(it, from, to) }
-        virtualSets.save(key, virtualSets.load(key).map { it.copy(folders = it.folders.moved(), files = it.files.moved()) })
-        val own = OwnFolderStore(artworkContext)
-        own.save(key, own.load(key).map { it.copy(folders = it.folders.moved(), files = it.files.moved()) })
         val originals = OriginalRootStore(artworkContext)
-        originals.save(key, OriginalRootStore.normalize(originals.load(key).moved()))
+        originals.save(key, OriginalRootStore.normalize(originals.load(key).map { movedPath(it, from, to) }))
         folderListsMoved.value++
     }
 
@@ -180,7 +173,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         val roots = com.deepak.videolibrary.scan.scanRoots(
             SettingsStore.normalizeRoot(identity.rootPath),
             db.libraryState().savedCollections(connectionKey).mapNotNull { it.sourcePath },
-            virtualRoots(connectionKey),
+            folders.roots(),
         )
         return com.deepak.videolibrary.server.ServerScope(mapping, roots, settings.groupingRule(identity))
     }

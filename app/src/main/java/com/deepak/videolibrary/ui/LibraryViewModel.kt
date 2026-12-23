@@ -352,7 +352,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         organizerError = null
         viewModelScope.launch {
             try {
-                folderCollections.add(paths,recursive,namespace.value)
+                services.folders.change { folderCollections.add(paths,recursive,namespace.value) }
                 onSaved(); refreshAfterChange()
             } catch(e: CancellationException) { throw e }
             catch(_: Exception) { organizerError = "Could not add folders. Check the connection and try again." }
@@ -361,24 +361,37 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun createMatchingFolder(name: String) = organize {
         val clean =
             cleanFolderName(name) ?: return@organize
-        stateDao.createMatch(MatchFolderEntity(connectionKey = namespace.value, name = clean, term = clean))
+        services.folders.change {
+            requireNewMatchName(clean)
+            stateDao.createMatch(MatchFolderEntity(connectionKey = namespace.value, name = clean, term = clean))
+        }
         restoreSavedMatchCovers()
     }
+
+    /** Two folders of one name can come from two devices (Phase 6C); here a person makes no second one. */
+    private suspend fun requireNewMatchName(name: String) =
+        check(!stateDao.matchNameExists(namespace.value, name)) { "There is already a Custom folder with this name." }
     fun renameMatchingFolder(folder: MatchFolderEntity, name: String) = organize {
         val clean =
             cleanFolderName(name) ?: return@organize
-        stateDao.renameMatch(folder.id, clean)
+        if (clean == folder.name) return@organize
+        services.folders.change {
+            requireNewMatchName(clean)
+            stateDao.renameMatch(folder.id, clean)
+        }
         queueNameMove(com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(folder.id), clean)
         coverRevision++
     }
     fun deleteMatchingFolder(folder: MatchFolderEntity) = organize {
-        stateDao.deleteMatch(folder.id)
+        services.folders.change { stateDao.deleteMatch(folder.id) }
         keepCover(com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(folder.id), savedCoverKey("match", folder.name))
     }
     fun hideMatchingFolder(
         folder: MatchFolderEntity,
     ) {
-        viewModelScope.launch { stateDao.hide(HiddenItem(namespace.value, "MATCH", folder.id.toString(), folder.name)) }
+        viewModelScope.launch {
+            services.folders.change { stateDao.hide(HiddenItem(namespace.value, "MATCH", folder.id.toString(), folder.name)) }
+        }
     }
     fun stageMatchingFolder(folder: MatchFolderEntity, cut: Boolean) {
         viewModelScope.launch {
@@ -394,9 +407,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun mergeMatchingFolder(folder: MatchFolderEntity, targetName: String) = organize {
         val target = cleanFolderName(targetName) ?: return@organize
         val rows = stateDao.videoList(LibraryQueries.videos(LibraryScope(namespace.value, match = folder.takeIf { it.sourcePath == null }?.term, sourcePath = folder.sourcePath, includeSubfolders = folder.includeSubfolders)))
-        services.db.withTransaction {
+        services.folders.change {
             dao.createFolder(CustomFolderEntity(target))
-            rows.map { it.relativePath }.chunked(500).forEach { dao.assignPaths(it, target) }
+            services.folders.file(rows.map { it.relativePath }, target)
         }
     }
     suspend fun matchingCover(folder: MatchFolderEntity, key: String): File? = artwork.cover("match:${folder.id}",key,
@@ -443,7 +456,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         originalRootStore.save(namespace.value, clean)
         originalRootsRevision.value++
         coverRevision++
-        scanVirtualMembersIfNeeded(clean, emptyList())
+        scanMembersIfNeeded(FolderMembers(clean, emptyList()))
         viewModelScope.launch(Dispatchers.IO) { com.deepak.videolibrary.metadata.MissingArtworkLookup.start(getApplication(), services, recheck = false) }
     }
 
@@ -798,17 +811,18 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         group: String,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            stateDao.hide(HiddenItem(namespace.value, "GROUP", group, group))
+            services.folders.change { stateDao.hide(HiddenItem(namespace.value, "GROUP", group, group)) }
             coverRevision++
         }
     }
     fun unhide(item: HiddenItem) {
         viewModelScope.launch(Dispatchers.IO) {
             val server = services.server
+            // A whole group or a Custom folder can be shown again here, too: that goes with the folders (Phase 6C).
             if (server != null) {
-                if (server.hideWriter.unhide(item)) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+                if (services.folders.change { server.hideWriter.unhide(item) }) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
             } else {
-                stateDao.unhide(item)
+                services.folders.change { stateDao.unhide(item) }
             }
             coverRevision++
         }
@@ -817,9 +831,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         viewModelScope.launch(Dispatchers.IO) {
             val server = services.server
             if (server != null) {
-                if (server.hideWriter.unhideAll() > 0) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
+                if (services.folders.change { server.hideWriter.unhideAll() } > 0) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
             } else {
-                stateDao.unhideAll(namespace.value)
+                services.folders.change { stateDao.unhideAll(namespace.value) }
             }
             coverRevision++
         }
@@ -1080,36 +1094,58 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun mergeSelection(): FolderMembers = selectionMembers(selectedPaths, selectedDirectories)
 
     /** Adds the selection to the Virtual folder [id], or files it under [group], a name folder inside it. Nothing moves on the drive. */
-    fun mergeIntoVirtual(id: String, group: String? = null) {
-        val set = virtualStore.load(namespace.value).firstOrNull { it.id == id } ?: return
-        merge(set.name, group, { virtualStore.load(namespace.value).firstOrNull { it.id == id }?.members() }) { setVirtualSetMembers(id, it.folders, it.files) }
+    fun mergeIntoVirtual(id: String, group: String? = null) = merge(group) { picked ->
+        val set = services.folders.virtualNow().firstOrNull { it.id == id } ?: return@merge null
+        val all = set.members() + picked
+        if (!fits(set.name, set.members(), all)) return@merge null
+        services.folders.changeVirtual { sets -> sets.map { if (it.id == id) it.copy(folders = all.folders, files = all.files) else it } }
+        set.name to all
     }
 
     /**
      * Adds the selection to the Custom folder [id], or files it under [group], a name folder inside it. Those are made
      * of the folder's single videos, so a ticked folder's videos go in one by one there. Nothing moves on the drive.
      */
-    fun mergeIntoCustom(id: String, group: String? = null) {
-        val folder = ownStore.load(namespace.value).firstOrNull { it.id == id } ?: return
-        merge(folder.name, group, { ownStore.load(namespace.value).firstOrNull { it.id == id }?.members() }, singles = group != null) { all ->
-            editOwn { list -> list.map { if (it.id == id) it.copy(folders = all.folders, files = all.files) else it } }
-            coverRevision++
-            scanVirtualMembersIfNeeded(all.folders, all.files)
-        }
+    fun mergeIntoCustom(id: String, group: String? = null) = merge(group, singles = group != null) { picked ->
+        val folder = services.folders.customNow().firstOrNull { it.id == id } ?: return@merge null
+        val all = if (group != null) FolderMembers(folder.folders, (folder.files + picked.files).distinct()) else folder.members() + picked
+        if (!fits(folder.name, folder.members(), all)) return@merge null
+        services.folders.changeCustom { list -> list.map { if (it.id == id) it.copy(folders = all.folders, files = all.files) else it } }
+        folder.name to all
     }
 
     /** Makes a folder in [section] (0 Custom, 1 Virtual), inside [parentId] when given, for the selection; a name already there is that folder. */
     fun mergeIntoNewFolder(section: Int, name: String, parentId: String? = null) {
         val clean = cleanFolderName(name) ?: return run { notice = organizerError }
-        // Checked before it is made, so no empty folder is left behind.
-        if (!fits(clean, mergeSelection())) return
-        val key = namespace.value
-        if (section == 1) {
-            val there = virtualStore.load(key).firstOrNull { it.parentId == parentId && it.name.equals(clean, ignoreCase = true) }?.id
-            mergeIntoVirtual(there ?: createVirtualSet(clean, parentId) ?: return)
-        } else {
-            val there = ownStore.load(key).firstOrNull { it.parentId == parentId && it.name.equals(clean, ignoreCase = true) }?.id
-            mergeIntoCustom(there ?: createOwnFolder(clean, parentId) ?: return)
+        val id = java.util.UUID.randomUUID().toString()
+        val none = FolderMembers(emptyList(), emptyList())
+        var made = false
+        merge(group = null, onDone = {
+            // A folder made again with an earlier name gets back its cover; one that was there has its own.
+            if (!made) Unit else if (section == 1) restoreCover(savedCoverKey("vset", clean), virtualSetKey(id)) else restoreCover(savedCoverKey("own", clean), ownFolderKey(id))
+        }) { picked ->
+            if (section == 1) {
+                val there = services.folders.virtualNow().firstOrNull { it.parentId == parentId && it.name.equals(clean, ignoreCase = true) }
+                val all = (there?.members() ?: none) + picked
+                // Checked before it is made, so no empty folder is left behind.
+                if (!fits(there?.name ?: clean, there?.members() ?: none, all)) return@merge null
+                services.folders.changeVirtual { sets ->
+                    made = there == null
+                    if (there == null) sets + VirtualSet(id, clean, all.folders, files = all.files, parentId = parentId)
+                    else sets.map { if (it.id == there.id) it.copy(folders = all.folders, files = all.files) else it }
+                }
+                (there?.name ?: clean) to all
+            } else {
+                val there = services.folders.customNow().firstOrNull { it.parentId == parentId && it.name.equals(clean, ignoreCase = true) }
+                val all = (there?.members() ?: none) + picked
+                if (!fits(there?.name ?: clean, there?.members() ?: none, all)) return@merge null
+                services.folders.changeCustom { list ->
+                    made = there == null
+                    if (there == null) list + OwnFolder(id, clean, all.folders, all.files, parentId)
+                    else list.map { if (it.id == there.id) it.copy(folders = all.folders, files = all.files) else it }
+                }
+                (there?.name ?: clean) to all
+            }
         }
     }
 
@@ -1119,33 +1155,44 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         if (transfer(picked.folders.map { Triple(it, true, move) } + picked.files.map { Triple(it, false, move) }, directory)) clearSelection()
     }
 
-    /** Whether a folder can hold [all]; false with a notice. A Virtual and a Custom folder hold as many. */
-    private fun fits(name: String, all: FolderMembers): Boolean {
-        if (all.folders.size <= MAX_OWN_FOLDERS && all.files.size <= MAX_OWN_FILES) return true
-        notice = "$name can hold up to $MAX_OWN_FOLDERS folders and $MAX_OWN_FILES single videos, so nothing was added. Select the folder the videos are in instead."
+    /** Whether a folder that holds [had] can hold [all]; false with a notice. A Virtual and a Custom folder hold as many. */
+    private fun fits(name: String, had: FolderMembers, all: FolderMembers): Boolean {
+        if (all.withinLimits(had) == all) return true
+        notice = "$name can hold up to $MAX_FOLDERS folders and $MAX_FILES single videos, so nothing was added. Select the folder the videos are in instead."
         return false
     }
 
-    /** [has] is read when it is added to, so a change made meanwhile (a move on the drive) isn't written over. */
-    private fun merge(name: String, group: String?, has: () -> FolderMembers?, singles: Boolean = false, save: (FolderMembers) -> Unit) {
+    /**
+     * Puts what is ticked into a folder and files it under [group], as one change. [into] gets what is ticked (with
+     * [singles] its videos one by one) and gives the folder's name and what it holds now, or null when it can't.
+     */
+    private fun merge(
+        group: String?,
+        singles: Boolean = false,
+        onDone: suspend () -> Unit = {},
+        into: suspend (FolderMembers) -> Pair<String, FolderMembers>?,
+    ) {
         val picked = mergeSelection()
-        viewModelScope.launch {
+        val merged = services.folders.later {
             // The videos a name folder gets, the selected folders' own included: the ones the library knows.
-            val filed = if (group == null) emptyList() else withContext(Dispatchers.IO) {
+            val filed = if (group == null) emptyList() else {
                 (indexedVideos(picked.files).keys + picked.folders.flatMap { stateDao.under(it) }.map { it.relativePath }).distinct()
             }
             if (group != null && filed.isEmpty()) {
                 notice = "No videos are known in there yet. Refresh the library, then try again."
-                return@launch
+                return@later null
             }
-            val before = has() ?: return@launch
-            val all = if (singles) FolderMembers(before.folders, (before.files + filed).distinct()) else before + picked
-            if (!fits(name, all)) return@launch
-            save(all)
-            if (group != null) services.db.withTransaction { filed.chunked(500).forEach { dao.assignPaths(it, group) } }
+            services.folders.change {
+                into(if (singles) FolderMembers(emptyList(), filed) else picked)?.also { if (group != null) services.folders.file(filed, group) }
+            }?.let { (name, all) -> Triple(name, all, filed.size) }
+        }
+        viewModelScope.launch {
+            val (name, all, filed) = merged.await() ?: return@launch
             clearSelection()
             // A video is filed under one name, wherever it is shown.
-            notice = "Added ${countLabel(picked)} to $name" + if (group == null) "." else " › $group. Your other folders file ${if (filed.size == 1) "it" else "them"} under $group too."
+            notice = "Added ${countLabel(picked)} to $name" + if (group == null) "." else " › $group. Your other folders file ${if (filed == 1) "it" else "them"} under $group too."
+            onDone()
+            scanMembersIfNeeded(all)
         }
     }
 
@@ -1158,7 +1205,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** The name folders inside a Custom folder: of its single videos, when its page groups them. */
     suspend fun customNameFolders(folder: OwnFolder): List<String> {
-        if (!ownFolderGroupsFiles(folder.id)) return emptyList()
+        if (!folder.grouped) return emptyList()
         val videos = ownFolderFiles(folder)
         val rules = customGrouping
         return withContext(Dispatchers.Default) { groupByNames(videos, rules).keys.map(::groupTitle) }
@@ -1232,9 +1279,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     private suspend fun moveVisibleGroupAssignments(from: String, target: String) {
         val paths = stateDao.videoList(LibraryQueries.videos(LibraryScope(namespace.value, group = from))).map { it.relativePath }
-        services.db.withTransaction {
+        services.folders.change {
             dao.createFolder(CustomFolderEntity(target))
-            paths.chunked(500).forEach { dao.assignPaths(it, target) }
+            services.folders.file(paths, target)
             dao.deleteFolderRow(from)
         }
         coverRevision++
@@ -1259,8 +1306,11 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     fun assignVideo(id: Long, folder: String) = organize {
         val target = cleanFolderName(folder) ?: return@organize
-        dao.createFolder(CustomFolderEntity(target))
-        dao.assignVideo(id, target)
+        services.folders.change {
+            val video = dao.findVideoById(id) ?: return@change
+            dao.createFolder(CustomFolderEntity(target))
+            services.folders.file(listOf(video.relativePath), target)
+        }
     }
 
     fun findVideosToAdd(folder: String, query: String) {
@@ -1314,20 +1364,29 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
 
     // ---- Own custom folders (named by the user, filled with chosen drive folders and files) ----
-    private val ownStore = OwnFolderStore(app)
-    private val ownRevision = MutableStateFlow(0)
-    val ownFolders: StateFlow<List<OwnFolder>> = combine(namespace, ownRevision, services.folderListsMoved) { key, _, _ ->
-        withContext(Dispatchers.IO) { ownStore.load(key) }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
-    }.state(emptyList())
+    private val shownOwn = MutableStateFlow(emptyList<OwnFolder>())
+    val ownFolders: StateFlow<List<OwnFolder>> = shownOwn
+    private val shownVirtual = MutableStateFlow(emptyList<VirtualSet>())
+
+    /** False until both lists were read once: a page doesn't say that there is nothing before that. */
+    var foldersRead by mutableStateOf(false)
+        private set
+    init {
+        // Kept up to date from the start, whichever page is open. Another list means other covers.
+        viewModelScope.launch {
+            combine(services.folders.virtual, services.folders.custom) { virtual, custom -> virtual to custom }.collect { (virtual, custom) ->
+                shownVirtual.value = virtual.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
+                shownOwn.value = custom.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
+                if (foldersRead) coverRevision++
+                foldersRead = true
+            }
+        }
+    }
 
     /** The own folder whose page is open in Custom folders, or null for the list. */
     var openOwnFolderId by mutableStateOf<String?>(null)
 
-    private fun editOwn(change: (List<OwnFolder>) -> List<OwnFolder>) {
-        val key = namespace.value
-        ownStore.save(key, change(ownStore.load(key)))
-        ownRevision.value++
-    }
+    private fun editOwn(change: (List<OwnFolder>) -> List<OwnFolder>) = services.folders.later { services.folders.changeCustom(change) }
 
     /**
      * Single videos ticked in "Add drive folders" stay with the folder they are in: videos from Folder 1 make (or
@@ -1354,6 +1413,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             }
             result
         }
+        scanMembersIfNeeded(FolderMembers(emptyList(), byFolder.values.flatten()))
         notice = "${paths.size} ${if (paths.size == 1) "video" else "videos"} added to Custom folders."
     }
 
@@ -1374,44 +1434,62 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
 
     fun deleteOwnFolder(id: String) {
-        val all = ownStore.load(namespace.value)
-        val name = all.firstOrNull { it.id == id }?.name
         // Folders inside it go with it.
-        all.filter { it.parentId == id }.forEach { deleteOwnFolder(it.id) }
+        val gone = ownFolders.value.withInside(id, OwnFolder::id, OwnFolder::parentId)
+        if (gone.any { it.id == openOwnFolderId }) openOwnFolderId = gone.first().parentId
         editOwn { list -> list.filterNot { it.id == id } }
-        if (openOwnFolderId == id) openOwnFolderId = all.firstOrNull { it.id == id }?.parentId
-        // The cover is kept, so a folder made again with this name gets it back.
-        if (name != null) viewModelScope.launch { keepCover(ownFolderKey(id), savedCoverKey("own", name)) }
+        // The covers are kept, so a folder made again with this name gets its own back.
+        viewModelScope.launch { gone.forEach { keepCover(ownFolderKey(it.id), savedCoverKey("own", it.name)) } }
     }
 
-    /** Replaces what an own folder shows. Folders include everything inside them. */
-    fun setOwnFolderMembers(id: String, folders: Collection<String>, files: Collection<String>) {
-        val cleanFolders = folders.map { it.trim('/') }.distinct().sorted().take(MAX_OWN_FOLDERS)
-        // A file inside a chosen folder is already shown.
-        val cleanFiles = files.map { it.trim('/') }.filter { it.isNotEmpty() }.distinct()
-            .filterNot { file -> cleanFolders.any { dir -> dir.isEmpty() || file.startsWith("$dir/") } }
-            .sorted().take(MAX_OWN_FILES)
-        if (folders.size > MAX_OWN_FOLDERS || files.size > MAX_OWN_FILES) {
-            notice = "An own folder can hold up to $MAX_OWN_FOLDERS folders and $MAX_OWN_FILES single files; the rest were left out."
+    /** The folder [id] and all folders inside it, the outer ones first. */
+    private fun <T> List<T>.withInside(id: String, idOf: (T) -> String, parentOf: (T) -> String?): List<T> {
+        val found = filterTo(ArrayList()) { idOf(it) == id }
+        var next = 0
+        while (next < found.size) found += filter { parentOf(it) == idOf(found[next]) }.also { next++ }
+        return found
+    }
+
+    /**
+     * Changes what an own folder shows from [was] to [now]; [was] is what a list of ticks showed when it opened, so what
+     * another device put in or took out meanwhile stays as it is (Phase 6C, D-204). Folders include everything inside them.
+     */
+    fun setOwnFolderMembers(id: String, was: FolderMembers, now: FolderMembers) = setMembers(now) { fitted ->
+        services.folders.changeCustom { list ->
+            list.map { folder -> if (folder.id == id) fitted(folder.members(), was).let { folder.copy(folders = it.folders, files = it.files) } else folder }
         }
-        editOwn { list -> list.map { if (it.id == id) it.copy(folders = cleanFolders, files = cleanFiles) else it } }
-        coverRevision++
+    }
+
+    /** [change] gets what makes a folder's new members out of its own and the ticked ones at the start; tells when the limits left some out. */
+    private fun setMembers(now: FolderMembers, change: suspend ((FolderMembers, FolderMembers) -> FolderMembers) -> Unit) {
+        val ticked = FolderMembers(now.folders.map { it.trim('/') }, now.files.map { it.trim('/') }.filter { it.isNotEmpty() })
+        val changed = services.folders.later {
+            var leftOut = false
+            change { has, was ->
+                val wanted = has.changed(was, ticked)
+                wanted.withinLimits(has).also { leftOut = it != wanted }
+            }
+            leftOut
+        }
+        viewModelScope.launch {
+            if (changed.await()) notice = "A folder can hold up to $MAX_FOLDERS drive folders and $MAX_FILES single videos; the rest were left out."
+            scanMembersIfNeeded(ticked)
+        }
     }
 
     fun ownFolderKey(id: String) = "own:$id"
 
-    // Whether an own folder shows its single videos grouped into virtual folders (on by default) or one by one.
-    private val ownGroupingPrefs = app.getSharedPreferences("own_folder_grouping", android.content.Context.MODE_PRIVATE)
-    private val ownGroupingChanged = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
-    fun ownFolderGroupsFiles(id: String): Boolean = ownGroupingChanged[id] ?: ownGroupingPrefs.getBoolean(id, true)
+    /** Whether an own folder shows its single videos grouped into virtual folders (on by default) or one by one. */
     fun setOwnFolderGroupsFiles(id: String, grouped: Boolean) {
-        ownGroupingChanged[id] = grouped
-        ownGroupingPrefs.edit().putBoolean(id, grouped).apply()
+        editOwn { list -> list.map { if (it.id == id) it.copy(grouped = grouped) else it } }
     }
 
-    fun ownFolderScope(folder: OwnFolder) = LibraryScope(namespace.value, members = folder.members(), sort = videoSort.name, descending = sortDescending)
+    private fun ownFolderVideos(folder: OwnFolder) = LibraryScope(namespace.value, members = folder.members(), sort = videoSort.name, descending = sortDescending)
 
-    fun ownFolderCount(folder: OwnFolder): Flow<Int> = stateDao.count(LibraryQueries.count(ownFolderScope(folder)))
+    /** For a cover and "Play all": of a folder too long for one query, the first part. */
+    fun ownFolderScope(folder: OwnFolder) = ownFolderVideos(folder).copy(members = folder.members().parts().first())
+
+    fun ownFolderCount(folder: OwnFolder): Flow<Int> = stateDao.countIn(ownFolderVideos(folder))
 
     suspend fun ownFolderCover(folder: OwnFolder, key: String): File? = artwork.cover(ownFolderKey(folder.id), key, ownFolderScope(folder))
 
@@ -1467,12 +1545,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                         if (ownVideos > 0) direct += root
                     }
                 }
-                remove.forEach { folder ->
-                    stateDao.deleteMatch(folder.id)
-                    keepCover(com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(folder.id), savedCoverKey("match", folder.name))
+                services.folders.change {
+                    remove.forEach { stateDao.deleteMatch(it.id) }
+                    if (recursive.isNotEmpty()) folderCollections.add(recursive, true, namespace.value)
+                    if (direct.isNotEmpty()) folderCollections.add(direct, false, namespace.value)
                 }
-                if (recursive.isNotEmpty()) folderCollections.add(recursive, true, namespace.value)
-                if (direct.isNotEmpty()) folderCollections.add(direct, false, namespace.value)
+                remove.forEach { folder -> keepCover(com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(folder.id), savedCoverKey("match", folder.name)) }
                 restoreSavedMatchCovers()
                 onDone()
                 // Only scan when a chosen folder has nothing indexed yet. A refresh rewrites the library while the
@@ -1498,11 +1576,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         private set
 
     // ---- Virtual folders: folders you make and name, filled with chosen drive folders; the subfolders are generated ----
-    private val virtualStore get() = services.virtualSets
-    private val virtualRevision = MutableStateFlow(0)
-    val virtualSets: StateFlow<List<VirtualSet>> = combine(namespace, virtualRevision, services.folderListsMoved) { key, _, _ ->
-        withContext(Dispatchers.IO) { virtualStore.load(key) }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
-    }.state(emptyList())
+    val virtualSets: StateFlow<List<VirtualSet>> = shownVirtual
 
     /** The Virtual folder whose page is open, or null for the list. */
     var openVirtualSetId by mutableStateOf<String?>(null)
@@ -1511,11 +1585,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     val virtualOpenGroup = HashMap<String, String>()
     val virtualScroll = HashMap<String, Pair<Int, Int>>()
 
-    private fun editVirtual(change: (List<VirtualSet>) -> List<VirtualSet>) {
-        val key = namespace.value
-        virtualStore.save(key, change(virtualStore.load(key)))
-        virtualRevision.value++
-    }
+    private fun editVirtual(change: (List<VirtualSet>) -> List<VirtualSet>) = services.folders.later { services.folders.changeVirtual(change) }
 
     /** Creates an empty Virtual folder (inside [parentId] when given) and returns its id, or null when the name is not usable. */
     fun createVirtualSet(name: String, parentId: String? = null): String? {
@@ -1534,37 +1604,25 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
 
     /** Removes the folder from the app only. Nothing on the drive is touched. */
     fun deleteVirtualSet(id: String) {
-        val all = virtualStore.load(namespace.value)
-        val name = all.firstOrNull { it.id == id }?.name
         // Folders inside it go with it (their covers are kept the same way).
-        all.filter { it.parentId == id }.forEach { deleteVirtualSet(it.id) }
+        val gone = virtualSets.value.withInside(id, VirtualSet::id, VirtualSet::parentId)
+        if (gone.any { it.id == openVirtualSetId }) openVirtualSetId = gone.first().parentId
         editVirtual { list -> list.filterNot { it.id == id } }
-        if (openVirtualSetId == id) openVirtualSetId = all.firstOrNull { it.id == id }?.parentId
         // Covers are kept, so a folder made again with this name gets them back.
-        if (name != null) viewModelScope.launch {
-            keepCover(virtualSetKey(id), savedCoverKey("vset", name))
+        viewModelScope.launch {
+            gone.forEach { keepCover(virtualSetKey(it.id), savedCoverKey("vset", it.name)) }
             coverRevision++
         }
     }
 
     /**
-     * Replaces the drive folders and single videos a Virtual folder reads. Anything not indexed yet is scanned
-     * straight away; the subfolders are generated from what the scan finds.
+     * Changes the drive folders and single videos a Virtual folder reads, as [setOwnFolderMembers] does. Anything not
+     * indexed yet is scanned straight away; the subfolders are generated from what the scan finds.
      */
-    fun setVirtualSetMembers(id: String, folders: Collection<String>, files: Collection<String>) {
-        val clean = folders.map { it.trim('/') }.distinct().sorted()
-            .let { list -> list.filter { path -> list.none { other -> other != path && (other.isEmpty() || path.startsWith("$other/")) } } }
-            .take(VirtualSetStore.MAX_FOLDERS)
-        // A video inside a chosen folder is already included.
-        val cleanFiles = files.map { it.trim('/') }.filter { it.isNotEmpty() }.distinct()
-            .filterNot { file -> clean.any { dir -> dir.isEmpty() || file.startsWith("$dir/") } }
-            .sorted().take(VirtualSetStore.MAX_FILES)
-        if (folders.size > VirtualSetStore.MAX_FOLDERS || files.size > VirtualSetStore.MAX_FILES) {
-            notice = "A Virtual folder can read up to ${VirtualSetStore.MAX_FOLDERS} drive folders and ${VirtualSetStore.MAX_FILES} single videos; the rest were left out."
+    fun setVirtualSetMembers(id: String, was: FolderMembers, now: FolderMembers) = setMembers(now) { fitted ->
+        services.folders.changeVirtual { list ->
+            list.map { set -> if (set.id == id) fitted(set.members(), was).let { set.copy(folders = it.folders, files = it.files) } else set }
         }
-        editVirtual { list -> list.map { if (it.id == id) it.copy(folders = clean, files = cleanFiles) else it } }
-        coverRevision++
-        scanVirtualMembersIfNeeded(clean, cleanFiles)
     }
 
     /** A manual refresh of the folders this Virtual folder reads (it scans the whole library like Refresh library). */
@@ -1573,7 +1631,9 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         notice = "Scanning your Virtual folders…"
     }
 
-    private fun scanVirtualMembersIfNeeded(folders: List<String>, files: List<String>) {
+    /** What a folder shows has to be in the library: a scan (or a sync) when some of it isn't yet. */
+    private fun scanMembersIfNeeded(members: FolderMembers) {
+        val (folders, files) = members
         if (folders.isEmpty() && files.isEmpty()) return
         viewModelScope.launch {
             val unindexed = withContext(Dispatchers.IO) {
@@ -1646,12 +1706,14 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun virtualSetKey(id: String) = com.deepak.videolibrary.artwork.ArtworkKeys.virtualSet(id)
     fun virtualSubKey(setId: String, identity: String) = com.deepak.videolibrary.artwork.ArtworkKeys.virtualSub(setId, identity)
 
-    private fun virtualSetScope(set: VirtualSet) =
-        LibraryScope(namespace.value, members = set.members(), sort = "NAME")
+    private fun virtualSetVideoScope(set: VirtualSet) = LibraryScope(namespace.value, members = set.members(), sort = "NAME")
+
+    /** For a cover: of a folder too long for one query, the first part. */
+    fun virtualSetScope(set: VirtualSet) = virtualSetVideoScope(set).copy(members = set.members().parts().first())
 
     /** Every indexed video inside the drive folders of [set], kept up to date as scans find more. */
     fun virtualSetVideos(set: VirtualSet): Flow<List<VideoEntity>> =
-        if (set.isEmpty) flowOf(emptyList()) else stateDao.videosFlow(LibraryQueries.videos(virtualSetScope(set)))
+        if (set.isEmpty) flowOf(emptyList()) else stateDao.watchVideosIn(virtualSetVideoScope(set))
 
     // The last page shown for each Virtual folder, so reopening it is instant (refreshed in the background).
     private val virtualContentCache = HashMap<String, Pair<VirtualSet, VirtualContent>>()
@@ -1660,7 +1722,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun rememberVirtualContent(set: VirtualSet, content: VirtualContent) { virtualContentCache[set.id] = set to content }
 
     fun virtualSetCount(set: VirtualSet): Flow<Int> =
-        if (set.isEmpty) flowOf(0) else stateDao.count(LibraryQueries.count(virtualSetScope(set)))
+        if (set.isEmpty) flowOf(0) else stateDao.countIn(virtualSetVideoScope(set))
 
     suspend fun virtualSetCover(set: VirtualSet, key: String): File? =
         artwork.cover(virtualSetKey(set.id), key, virtualSetScope(set))
@@ -1681,7 +1743,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     /** Saves every video of a Virtual folder to this device, in a folder of its name. */
     fun downloadVirtualSet(set: VirtualSet) {
         viewModelScope.launch {
-            val rows = withContext(Dispatchers.IO) { stateDao.videoList(LibraryQueries.videos(virtualSetScope(set))) }
+            val rows = withContext(Dispatchers.IO) { stateDao.videosIn(virtualSetVideoScope(set)) }
             queueDownloads(
                 rows.map { downloadItem(it.relativePath, com.deepak.videolibrary.downloads.DownloadPaths.cleanFolder(set.name), it.size) },
                 set.name,
@@ -2094,17 +2156,17 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                 stateDao.videoList(LibraryQueries.videos(LibraryScope(ns, directory = key.removePrefix("original:"), subtree = true)))
             key.startsWith("vset:") -> {
                 val rest = key.removePrefix("vset:")
-                val set = virtualStore.load(ns).firstOrNull { rest == it.id || rest.startsWith(it.id + ":") }
+                val set = services.folders.virtualNow().firstOrNull { rest == it.id || rest.startsWith(it.id + ":") }
                 if (set == null || set.isEmpty) {
                     emptyList()
                 } else {
-                    val all = stateDao.videoList(LibraryQueries.videos(virtualSetScope(set)))
+                    val all = stateDao.videosIn(virtualSetVideoScope(set))
                     val identity = rest.removePrefix(set.id).removePrefix(":")
                     if (identity.isEmpty()) all else VirtualGroups.build(set, all, virtualGrouping).firstOrNull { it.identity == identity }?.videos.orEmpty()
                 }
             }
             key.startsWith("own:") ->
-                ownStore.load(ns).firstOrNull { ownFolderKey(it.id) == key }?.let { stateDao.videoList(LibraryQueries.videos(ownFolderScope(it))) }.orEmpty()
+                services.folders.customNow().firstOrNull { ownFolderKey(it.id) == key }?.let { stateDao.videosIn(ownFolderVideos(it)) }.orEmpty()
             key.startsWith("match:") ->
                 stateDao.savedCollections(ns).firstOrNull { com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(it.id) == key }?.let { folder ->
                     stateDao.videoList(
@@ -2118,7 +2180,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                 val identity = key.removePrefix("virtual:")
                 val legacy = stateDao.videoList(LibraryQueries.videos(LibraryScope(ns, group = identity)))
                 legacy.ifEmpty {
-                    ownStore.load(ns).flatMap { own -> groupByNames(indexedVideos(own.files).values.toList(), customGrouping)[identity].orEmpty() }
+                    services.folders.customNow().flatMap { own -> groupByNames(indexedVideos(own.files).values.toList(), customGrouping)[identity].orEmpty() }
                         .distinctBy { it.relativePath }
                 }
             }
@@ -2134,15 +2196,15 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     internal suspend fun nameFolders(): List<com.deepak.videolibrary.server.AppNameFolder> = withContext(Dispatchers.IO) {
         val ns = namespace.value
         val out = ArrayList<com.deepak.videolibrary.server.AppNameFolder>()
-        for (own in ownStore.load(ns)) {
+        for (own in services.folders.customNow()) {
             out += com.deepak.videolibrary.server.AppNameFolder(ownFolderKey(own.id), own.name, videosForCoverKey(ownFolderKey(own.id)))
         }
         for (folder in stateDao.savedCollections(ns)) {
             val key = com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(folder.id)
             out += com.deepak.videolibrary.server.AppNameFolder(key, folder.name, videosForCoverKey(key))
         }
-        for (set in virtualStore.load(ns).filterNot { it.isEmpty }) {
-            val all = stateDao.videoList(LibraryQueries.videos(virtualSetScope(set)))
+        for (set in services.folders.virtualNow().filterNot { it.isEmpty }) {
+            val all = stateDao.videosIn(virtualSetVideoScope(set))
             for (group in VirtualGroups.build(set, all, virtualGrouping)) {
                 out += com.deepak.videolibrary.server.AppNameFolder(virtualSubKey(set.id, group.identity), group.title, group.videos)
             }
@@ -2398,7 +2460,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         val saved = services.settings.load()
         val serverKey = saved.host.trim().lowercase(java.util.Locale.ROOT) + "/" + saved.share.trim().lowercase(java.util.Locale.ROOT)
         val matches = dao.allMatchFolders().associateBy { com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(it.id) }
-        val sets by lazy { services.virtualSets.load(serverKey).associateBy { it.id } }
+        val sets = if (keys.any { it.startsWith("vset:") }) services.folders.virtualNow().associateBy { it.id } else emptyMap()
         val rules by lazy { com.deepak.videolibrary.scan.GroupingPrefs.load(services.artworkContext, com.deepak.videolibrary.scan.GroupingPrefs.VIRTUAL) }
         val groups = HashMap<String, List<com.deepak.videolibrary.data.VirtualGroup>>()
         val out = HashMap<String, PortraitSource>()
@@ -2428,11 +2490,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                             groups.getOrPut(setId) {
                                 com.deepak.videolibrary.data.VirtualGroups.build(
                                     s,
-                                    state.videoList(
-                                        com.deepak.videolibrary.data.LibraryQueries.videos(
-                                            com.deepak.videolibrary.data.LibraryScope(serverKey, members = s.members()),
-                                        ),
-                                    ),
+                                    state.videosIn(com.deepak.videolibrary.data.LibraryScope(serverKey, members = s.members())),
                                     rules,
                                 )
                             }
@@ -2645,7 +2703,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     /** An own custom folder: every video in its folders and its single files, saved into a folder of its name. */
     fun downloadOwnFolder(folder: OwnFolder) {
         viewModelScope.launch {
-            val rows = stateDao.videoList(LibraryQueries.videos(ownFolderScope(folder)))
+            val rows = stateDao.videosIn(ownFolderVideos(folder))
             queueDownloads(rows.map { downloadItem(it.relativePath, com.deepak.videolibrary.downloads.DownloadPaths.cleanFolder(folder.name), it.size) }, folder.name)
         }
     }
@@ -3136,12 +3194,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
 }
 
-/** Limits for own folders, so the library query stays within SQLite's parameter limit. */
-private const val MAX_OWN_FOLDERS = VirtualSetStore.MAX_FOLDERS
-
 /** How long a save on the server's side waits for the one-time import of an old version's history. */
 private const val STORAGE_WAIT_MS = 10_000L
-private const val MAX_OWN_FILES = VirtualSetStore.MAX_FILES
 
 /** A cover is built from a few thumbnails, so a long subfolder is sampled to stay within SQLite's parameter limit. */
 private const val COVER_SAMPLE = 300

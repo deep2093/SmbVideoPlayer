@@ -1,8 +1,5 @@
 package com.deepak.videolibrary.data
 
-import android.content.Context
-import org.json.JSONArray
-
 /**
  * A Virtual folder you made and named yourself (for example "Hollywood Movies"). It holds the drive folders you
  * chose; the subfolders inside it (one per name found in the file names) are generated from those folders.
@@ -25,27 +22,6 @@ data class VirtualSet(
 
     /** Everything the set reads, for the library queries. */
     fun members(): FolderMembers = FolderMembers(folders, files)
-}
-
-/** The Virtual folders of each server, kept as JSON in a small preferences file. */
-class VirtualSetStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("virtual_sets", Context.MODE_PRIVATE)
-
-    @Synchronized
-    fun load(key: String): List<VirtualSet> = decode(prefs.getString(key, null))
-
-    @Synchronized
-    fun save(key: String, sets: List<VirtualSet>) {
-        prefs.edit().putString(key, encode(sets)).apply()
-    }
-
-    companion object {
-        const val MAX_FOLDERS = 100
-        const val MAX_FILES = 500
-
-        internal fun encode(sets: List<VirtualSet>): String = JSONArray(sets.map { it.toJson() }).toString()
-        internal fun decode(text: String?): List<VirtualSet> = OldFolderLists.virtualOf(text).orEmpty()
-    }
 }
 
 /** One generated subfolder of a [VirtualSet]: every video whose file name has this name before the first hyphen. */

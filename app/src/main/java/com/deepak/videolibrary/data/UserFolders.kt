@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.data
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
@@ -9,6 +10,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Relation
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 /** The one person whose folders these are, until there are profiles (D-208). */
@@ -104,6 +106,17 @@ internal abstract class UserFolderDao {
 
     @Insert abstract suspend fun add(folder: UserFolderEntity): Long
     @Insert abstract suspend fun addEntries(entries: List<UserFolderEntryEntity>)
+    @Update abstract suspend fun update(folder: UserFolderEntity)
+    @Update abstract suspend fun updateEntries(entries: List<UserFolderEntryEntity>)
+    @Delete abstract suspend fun removeEntries(entries: List<UserFolderEntryEntity>)
+
+    /** The folder with everything in it. */
+    @Transaction open suspend fun remove(folder: UserFolder) {
+        removeEntriesOf(folder.folder.place)
+        removeFolder(folder.folder.place)
+    }
+    @Query("DELETE FROM user_folder_entries WHERE folder=:place") protected abstract suspend fun removeEntriesOf(place: Long)
+    @Query("DELETE FROM user_folders WHERE place=:place") protected abstract suspend fun removeFolder(place: Long)
 
     @Query("SELECT * FROM shared_state WHERE person=:person")
     abstract suspend fun state(person: String): SharedStateEntity?

@@ -3,7 +3,13 @@ package com.deepak.videolibrary.data
 import android.content.Context
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.junit.After
@@ -16,6 +22,7 @@ class FolderListsTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val drive = "folder-lists-test/share"
     private lateinit var db: LibraryDatabase
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Before fun open() {
         forgetPreferences()
@@ -23,6 +30,7 @@ class FolderListsTest {
     }
 
     @After fun close() {
+        scope.cancel()
         db.close()
         forgetPreferences()
     }
@@ -39,7 +47,7 @@ class FolderListsTest {
         prefs("own_folder_grouping").edit().apply { custom.filterNot { it.grouped }.forEach { putBoolean(it.id, false) } }.commit()
     }
 
-    private fun lists(old: OldFolderLists = OldFolderLists(context, drive)) = FolderLists(db, old)
+    private fun lists(old: OldFolderLists = OldFolderLists(context, drive)) = FolderLists(db, drive, old, scope)
 
     private val virtual = listOf(
         VirtualSet("v1", "Sample", listOf("B", "A", ""), linkedMapOf("z" to "Zed", "a" to "Ay"), linkedSetOf("q", "c"), listOf("X/2.mp4", "X/1.mp4")),
@@ -114,5 +122,125 @@ class FolderListsTest {
         val films = (3_000 downTo 1).map { "Many/film $it.mp4" }
         saveOld(listOf(VirtualSet("v1", "Sample", files = films)))
         assertEquals(films, lists().virtualNow().single().files)
+    }
+
+    // ---- One place changes them (D-204) ----
+
+    private fun moved(virtual: List<VirtualSet> = this.virtual, custom: List<OwnFolder> = this.custom): FolderLists {
+        saveOld(virtual, custom)
+        return lists().also { runBlocking { it.virtualNow() } }
+    }
+
+    private fun rows(sql: String): List<String> = db.query(sql, null).use { c -> buildList { while (c.moveToNext()) add((0 until c.columnCount).joinToString("|") { c.getString(it) ?: "null" }) } }
+
+    @Test fun aChangeWritesOnlyWhatDiffers() = runBlocking {
+        val lists = moved()
+        val before = rows("SELECT * FROM user_folder_entries ORDER BY place")
+        lists.changeVirtual { sets ->
+            sets.map { if (it.id == "v1") it.copy(name = "Renamed", folders = it.folders - "A" + "New", renames = it.renames + ("a" to "Bee"), hidden = it.hidden + "x") else it }
+        }
+        val expected = virtual[0].copy(name = "Renamed", folders = listOf("B", "", "New"), renames = mapOf("z" to "Zed", "a" to "Bee"), hidden = setOf("q", "c", "x"))
+        assertEquals(listOf(expected, virtual[1]), lists.virtualNow())
+        assertEquals("the Custom folders are not touched", custom, lists.customNow())
+        val after = rows("SELECT * FROM user_folder_entries ORDER BY place")
+        assertEquals("one went and one got another title, the others are the same rows", before.size - 2, after.count { it in before })
+    }
+
+    /** The order counts, too: after a change in the middle it is as the change left it. */
+    @Test fun aChangeKeepsTheOrderItGives() = runBlocking {
+        val lists = moved()
+        lists.changeCustom { list -> list.map { it.copy(files = it.files.reversed(), folders = listOf("0") + it.folders) } }
+        assertEquals(custom.map { it.copy(files = it.files.reversed(), folders = listOf("0") + it.folders) }, lists.customNow())
+    }
+
+    @Test fun aNewFolderGoesIntoAnother() = runBlocking {
+        val lists = moved()
+        lists.changeVirtual { it + VirtualSet("v3", "New", files = listOf("n.mp4"), parentId = "v2") }
+        assertEquals(virtual + VirtualSet("v3", "New", files = listOf("n.mp4"), parentId = "v2"), lists.virtualNow())
+    }
+
+    @Test fun deletingAFolderTakesWhatIsInIt() = runBlocking {
+        val deep = VirtualSet("v3", "Deeper", listOf("D"), parentId = "v2")
+        val other = VirtualSet("v4", "Other", listOf("E"))
+        val lists = moved(virtual + deep + other)
+        lists.changeVirtual { sets -> sets.filterNot { it.id == "v1" } }
+        assertEquals(listOf(other), lists.virtualNow())
+        assertEquals(custom, lists.customNow())
+        assertEquals("nothing is left of them", listOf("0"), rows("SELECT COUNT(*) FROM user_folder_entries WHERE folder NOT IN (SELECT place FROM user_folders)"))
+    }
+
+    @Test fun changesRunInTheOrderTheyWereAskedFor() = runBlocking {
+        val lists = moved(listOf(VirtualSet("v1", "Sample")), emptyList())
+        val all = (1..50).flatMap { n ->
+            listOf(
+                lists.later { lists.changeVirtual { sets -> sets.map { it.copy(name = "$n a", files = it.files + "$n.mp4") } } },
+                lists.later { lists.changeVirtual { sets -> sets.map { it.copy(name = it.name.replace("a", "b")) } } },
+            )
+        }
+        all.forEach { it.await() }
+        assertEquals(listOf(VirtualSet("v1", "50 b", files = (1..50).map { "$it.mp4" })), lists.virtualNow())
+    }
+
+    @Test fun aChangeOutlivesTheScreen() = runBlocking {
+        val lists = moved()
+        val go = CompletableDeferred<Unit>()
+        val screen = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val asked = CompletableDeferred<Unit>()
+        screen.launch {
+            val change = lists.later { go.await(); lists.changeVirtual { sets -> sets.map { it.copy(name = "Late") } } }
+            asked.complete(Unit)
+            change.await()
+        }
+        asked.await()
+        screen.cancel()
+        go.complete(Unit)
+        lists.later { }.await()
+        assertEquals(listOf("Late", "Late"), lists.virtualNow().map { it.name })
+    }
+
+    @Test fun aChangeThatFailsChangesNothing() = runBlocking {
+        val lists = moved()
+        val failing = lists.later {
+            lists.change {
+                lists.changeVirtual { emptyList() }
+                db.dao().createFolder(CustomFolderEntity("Sample"))
+                error("broken off")
+            }
+        }
+        assertThrows(IllegalStateException::class.java) { runBlocking { failing.await() } }
+        assertEquals(virtual, lists.virtualNow())
+        assertEquals(listOf("0"), rows("SELECT COUNT(*) FROM custom_folders"))
+        // The next one runs.
+        lists.later { lists.changeVirtual { it.take(1) } }.await()
+        assertEquals(virtual.take(1), lists.virtualNow())
+    }
+
+    @Test fun aMovedDriveFolderIsFollowedInOneStep() = runBlocking {
+        val lists = moved(
+            listOf(VirtualSet("v1", "Sample", listOf("X", "A", "A/In"), files = listOf("A/1.mp4", "B/2.mp4"))),
+            listOf(OwnFolder("c1", "Sample", listOf("A/In", "C/A/In"), listOf("AB/3.mp4"))),
+        )
+        db.libraryState().createMatch(MatchFolderEntity(connectionKey = drive, name = "A", term = "", sourcePath = "A"))
+        lists.change {
+            lists.moved("A", "C/A")
+            db.libraryState().moveSourceFolders(drive, "A", "C/A")
+        }
+        assertEquals(listOf(VirtualSet("v1", "Sample", listOf("X", "C/A", "C/A/In"), files = listOf("C/A/1.mp4", "B/2.mp4"))), lists.virtualNow())
+        assertEquals("both are one now", listOf(OwnFolder("c1", "Sample", listOf("C/A/In"), listOf("AB/3.mp4"))), lists.customNow())
+        assertEquals("C/A", db.libraryState().savedCollections(drive).single().sourcePath)
+    }
+
+    /** A folder is of no use while the library doesn't have what is in it: Custom folders' drive folders are scanned as well. */
+    @Test fun theLibraryCoversTheFoldersMembers() = runBlocking {
+        val lists = moved(listOf(VirtualSet("v1", "Sample", listOf("A"), files = listOf("Y/1.mp4"))), custom)
+        assertEquals(setOf("A", "D", "Y"), lists.roots().toSet())
+    }
+
+    @Test fun filmsAreFiledByHandInAnyNumber() = runBlocking {
+        val lists = moved()
+        val paths = (1..1_200).map { "Many/$it.mp4" }
+        paths.forEach { db.dao().insertVideo(VideoEntity(relativePath = it, name = it.substringAfter('/'), parentDir = "Many", size = 1, modified = 1, groupKey = "x", lastSeenSession = 1, addedAt = 1)) }
+        lists.file(paths.drop(1), "Sample")
+        assertEquals(listOf("1199"), rows("SELECT COUNT(*) FROM videos WHERE customGroup='Sample'"))
     }
 }

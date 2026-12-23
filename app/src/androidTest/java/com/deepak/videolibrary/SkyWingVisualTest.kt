@@ -71,7 +71,7 @@ class SkyWingVisualTest {
                 bitmap.recycle()
             }
             val set = vm.createVirtualSet("Demo library")!!
-            vm.setVirtualSetMembers(set, listOf("Demo"), emptyList())
+            vm.setVirtualSetMembers(set, com.deepak.videolibrary.data.FolderMembers(emptyList(), emptyList()), com.deepak.videolibrary.data.FolderMembers(listOf("Demo"), emptyList()))
             vm.openVirtualSetId = set
             // The release notes would sit on top of every screen.
             com.deepak.videolibrary.ui.WhatsNew.markSeen(app)

@@ -95,7 +95,7 @@ class FolderNavigationTest {
             }
             val id = vm.createVirtualSet("Movies")!!
             made = id
-            vm.setVirtualSetMembers(id, listOf("Test"), emptyList())
+            vm.setVirtualSetMembers(id, com.deepak.videolibrary.data.FolderMembers(emptyList(), emptyList()), com.deepak.videolibrary.data.FolderMembers(listOf("Test"), emptyList()))
             vm.openVirtualSetId = id
             rule.setContent { if(visible.value) MaterialTheme { AppRoot(vm) } }
             openFolders()
