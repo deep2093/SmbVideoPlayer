@@ -221,7 +221,8 @@ class FolderLists(
                 dao.putState(SharedStateEntity(person, cursor = null))
             }
         }
-        earlier?.opened()
+        // Not inside a transaction: it could still break off, and then nothing was taken.
+        if (!db.inTransaction()) earlier?.opened()
     }
 
     // ---- What comes from the server (D-207): nothing of it is written down to go back ----

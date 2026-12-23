@@ -2,6 +2,7 @@ package com.deepak.videolibrary.data
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -95,6 +96,13 @@ class FolderListsTest {
             assertEquals(first.virtualNow(), second.virtualNow())
             assertEquals("a deleted one is not back", emptyList<OwnFolder>(), second.customNow())
             assertEquals("the same folders for the server, too", first.shared(), second.shared())
+
+            // A third one's first look breaks off with the scan it was part of: the next one still knows whose folders to take.
+            val seconds = second.virtualNow()
+            val third = FolderLists(c, drive, OldFolderLists(context, drive), scope, earlier = earlier(names[2]))
+            assertTrue(runCatching { c.withTransaction { third.virtualNow(); error("broken off") } }.isFailure)
+            assertEquals(seconds, third.virtualNow())
+            c.clearAllTables()
 
             // From then on each has its own; a third one goes on with the one that was open last.
             second.changeVirtual { emptyList() }

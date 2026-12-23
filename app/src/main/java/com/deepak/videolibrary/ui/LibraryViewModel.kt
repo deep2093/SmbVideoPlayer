@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1375,7 +1377,12 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     init {
         // Kept up to date from the start, whichever page is open. Another list means other covers.
         viewModelScope.launch {
-            combine(services.folders.virtual, services.folders.custom) { virtual, custom -> virtual to custom }.collect { (virtual, custom) ->
+            combine(services.folders.virtual, services.folders.custom) { virtual, custom -> virtual to custom }.retryWhen { cause, _ ->
+                // Tried again until it can be read; meanwhile no page says that there is nothing. The class only: no names.
+                android.util.Log.w("LibraryViewModel", "The folder lists could not be read: ${cause.javaClass.simpleName}")
+                delay(1_000)
+                true
+            }.collect { (virtual, custom) ->
                 shownVirtual.value = virtual.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
                 shownOwn.value = custom.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
                 if (foldersRead) coverRevision++

@@ -112,6 +112,19 @@ class FolderPagesTest {
         waitForText("Make your own virtual folders")
     }
 
+    /** The lists can't be read at the start (a file that is locked, say): the app stays open and reads them as soon as it can. */
+    @Test fun listsThatCannotBeReadAtOnceComeLater() {
+        fun sql(text: String) = services.db.openHelper.writableDatabase.execSQL(text)
+        runBlocking { services.folders.changeVirtual { listOf(VirtualSet("v1", "Sample")) } }
+        sql("DELETE FROM shared_state")
+        sql("CREATE TRIGGER broken BEFORE INSERT ON shared_state BEGIN SELECT RAISE(ABORT, 'broken'); END")
+        virtualPage()
+        Thread.sleep(1_500)
+        assertEquals("nothing was read", false, onMain { vm.foldersRead })
+        sql("DROP TRIGGER broken")
+        waitForText("Sample")
+    }
+
     /** Another device deletes the folder whose page is open here: the page goes back to the list. */
     @Test fun aFolderDeletedElsewhereClosesItsPage() {
         runBlocking { services.folders.changeCustom { listOf(OwnFolder("c1", "Sample", files = listOf("Films/Mine.mp4")), OwnFolder("c2", "Other")) } }
