@@ -291,6 +291,18 @@ class AutoInThePlayerTest {
         until("it goes on") { player.isPlaying && player.currentPosition > 17_000 }
     }
 
+    /** D-173: the server starts again behind its front door. The film plays what is loaded and goes on in the same copy, with Auto on it. */
+    @Test fun aServerThatStartsAgainIsNoErrorOfTheCopy() {
+        play(p720)
+        server.restarts["640x360/3.ts"] = 2
+        onMain { player.setPlaybackSpeed(3f) }
+        until("it plays past that piece") { player.currentPosition > 19_000 }
+        assertEquals("${server.asked}", 3, server.asked.count { it.endsWith("/3.ts") })
+        assertNull(onMain { player.playerError })
+        assertEquals("Auto · 720p", chips().first().label)
+        assertEquals("nothing had to start again", 0, again)
+    }
+
     /** Without a new player such a film started at its beginning. */
     @Test fun afterAnErrorAChangedFilmNeedsANewPlayer() {
         play(original)

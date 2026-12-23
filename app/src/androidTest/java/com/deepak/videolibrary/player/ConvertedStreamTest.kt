@@ -44,6 +44,9 @@ class ConvertedStreamTest {
     /** How often each piece is answered with "not ready" or "busy" first, and the seconds that answer names. */
     private val refusals = ConcurrentHashMap<String, Pair<Int, String>>()
 
+    /** How often only the front door answers first. */
+    private val restarts = ConcurrentHashMap<String, Int>()
+
     @Volatile private var error: PlaybackException? = null
     private var player: ExoPlayer? = null
 
@@ -114,6 +117,16 @@ class ConvertedStreamTest {
         assertTrue("it played to the end", onMain { player.currentPosition } >= 11_900)
     }
 
+    /** The server starts again behind its front door (D-173): the list and the piece are asked for until it is back. */
+    @Test fun theFrontDoorAloneIsNoAnswer() {
+        restarts["index.m3u8"] = 1
+        restarts["0.ts"] = 2
+        open(0)
+        until("ready") { ready() }
+        assertNull(error)
+        assertEquals("$asked", 3, asked.count { it == "0.ts" })
+    }
+
     @Test fun busyIsAnErrorAtOnce() {
         refusals["0.ts"] = 99 to "15"
         open(0)
@@ -131,10 +144,18 @@ class ConvertedStreamTest {
             uri = dataSpec.uri
             val name = dataSpec.uri.lastPathSegment!!
             asked += name
+            val restarting = restarts[name] ?: 0
+            if (restarting > 0) {
+                restarts[name] = restarting - 1
+                throw HttpDataSource.InvalidResponseCodeException(502, null, null, emptyMap(), dataSpec, ByteArray(0))
+            }
             refusals[name]?.let { (left, seconds) ->
                 if (left > 0) {
                     refusals[name] = left - 1 to seconds
-                    throw HttpDataSource.InvalidResponseCodeException(503, null, null, mapOf("retry-after" to listOf(seconds)), dataSpec, ByteArray(0))
+                    throw HttpDataSource.InvalidResponseCodeException(
+                        503, null, null, mapOf("retry-after" to listOf(seconds), "content-type" to listOf("application/problem+json")), dataSpec,
+                        """{"title":"Sample","status":503,"code":"unavailable"}""".toByteArray(),
+                    )
                 }
             }
             data = if (name.endsWith(".m3u8")) playlist.toByteArray() else if (name == "2.ts") ByteArray(0) else instrumentation.context.assets.open("converted/$name").use { it.readBytes() }

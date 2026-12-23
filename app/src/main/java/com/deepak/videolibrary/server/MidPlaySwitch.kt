@@ -11,6 +11,13 @@ import com.skywing.client.connect.ConnectionState
 sealed interface AfterServerError {
     /** Rebuild the queue over SMB at the same film and moment, with no message. */
     data object SwitchToSmb : AfterServerError
+
+    /**
+     * Neither the server nor the drive was found: on over SMB all the same, as a VPN may reach it, but not for the rest of this
+     * play. The server may be the one that comes back first, and Retry asks it again (D-173).
+     */
+    data object TryTheDrive : AfterServerError
+
     /** The player's existing retry, worded for the server. */
     data object RetryServer : AfterServerError
 
@@ -28,13 +35,13 @@ sealed interface AfterServerError {
 private const val MOST_MOVES = 2
 
 /**
- * After a server stream failed. An HTTP reply ([httpStatus]) is an answer, not "no answer": the film goes on over SMB,
- * which plays it or says why as today; so does a device the server [removed]. Otherwise the check decides.
+ * After a server stream failed. An HTTP reply of the server ([httpStatus]) is an answer, not "no answer": the film goes on
+ * over SMB, which plays it or says why as today; so does a device the server [removed]. Otherwise the check decides.
  * A [serverOnly] library never switches to SMB: it stops instead (Phase 4C).
  *
  * Phase 5B (D-153) comes first: [playedVia] is the address the film played from, [moves] how often it has followed the
  * server already, [converted] whether it was a smaller copy, and [retries] how often it has been tried again since the
- * last picture. A copy that is refused, or that drops twice, gives way to the original.
+ * last picture. A copy that is refused gives way to the original, and so does one that drops, or can't be had now ([forNow]), twice.
  */
 fun afterServerError(
     stateAfterCheck: ConnectionState?,
@@ -45,15 +52,25 @@ fun afterServerError(
     converted: Boolean = false,
     retries: Int = 0,
     moves: Int = 0,
+    forNow: Boolean = false,
 ): AfterServerError = when {
     httpStatus == null && !removed && playedVia != null && moves < MOST_MOVES &&
         stateAfterCheck is ConnectionState.Server && stateAfterCheck.address != playedVia -> AfterServerError.AskAgain
+    converted && !removed && forNow && retries == 0 -> AfterServerError.RetryServer
     converted && !removed && httpStatus != null && httpStatus != 401 && httpStatus != 403 -> AfterServerError.BackToOriginal
     converted && !removed && httpStatus == null && stateAfterCheck.isUsableServer() && retries >= 1 -> AfterServerError.BackToOriginal
     httpStatus == null && !removed && stateAfterCheck.isUsableServer() -> AfterServerError.RetryServer
     serverOnly -> AfterServerError.Stop
+    httpStatus == null && !removed && stateAfterCheck is ConnectionState.Offline -> AfterServerError.TryTheDrive
     else -> AfterServerError.SwitchToSmb
 }
+
+/**
+ * Whether Retry asks the server anew (D-173): the film is one of its own and plays over the drive only because the server was
+ * away when it was opened. Not after a switch to the drive for the rest of this play ([serverOff]).
+ */
+fun retryAsksTheServer(source: PlaySource?, serverId: String?, serverOff: Boolean): Boolean =
+    source is PlaySource.Smb && serverId != null && !serverOff
 
 /** The last moments of a film. One that hasn't said its length yet ([C.TIME_UNSET]) is only starting. */
 fun atItsEnd(positionMs: Long, durationMs: Long): Boolean = durationMs != C.TIME_UNSET && durationMs - positionMs <= 2_000

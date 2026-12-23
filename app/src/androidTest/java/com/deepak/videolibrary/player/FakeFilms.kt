@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -31,6 +32,9 @@ class FakeFilms {
     val lateMs = ConcurrentHashMap<String, Long>()
     val busy = CopyOnWriteArrayList<String>()
     val broken = CopyOnWriteArrayList<String>()
+
+    /** How often only the front door answers first, as the server behind it is starting again. */
+    val restarts = ConcurrentHashMap<String, Int>()
 
     /** Over whose connections each of them was asked for last: those of [client], or others. */
     val connections = ConcurrentHashMap<String, ConnectionPool>()
@@ -60,13 +64,22 @@ class FakeFilms {
             Thread.sleep(10)
         }
         val answer = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_2)
-        if (name in broken) return answer.code(500).message("").body(ByteArray(0).toResponseBody()).build()
-        if (name in busy) return answer.code(503).message("").header("Retry-After", "15").body(ByteArray(0).toResponseBody()).build()
+        val left = restarts[name] ?: 0
+        if (left > 0) {
+            restarts[name] = left - 1
+            return answer.code(502).message("").body(ByteArray(0).toResponseBody()).build()
+        }
+        if (name in broken) return answer.code(502).message("").body(problem(502, "unreadable")).build()
+        if (name in busy) return answer.code(503).message("").header("Retry-After", "15").body(problem(503, "conversion_busy")).build()
         val file = files.getOrPut(name) { asset(name.replace("next.mkv", "film.mkv")) }
         val from = chain.request().header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
         return answer.code(if (from > 0) 206 else 200).message("")
             .body(Sent(chain.call(), name, file, from).buffer().asResponseBody(null, (file.size - from).toLong())).build()
     }
+
+    /** The server's own errors. */
+    private fun problem(status: Int, code: String) =
+        """{"title":"Sample","status":$status,"code":"$code"}""".toResponseBody("application/problem+json".toMediaType())
 
     private inner class Sent(private val call: Call, private val name: String, private val file: ByteArray, private var at: Int) : Source {
         override fun read(sink: Buffer, byteCount: Long): Long {

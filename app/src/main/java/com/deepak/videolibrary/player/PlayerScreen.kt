@@ -127,7 +127,9 @@ import com.deepak.videolibrary.server.placeOf
 import com.deepak.videolibrary.server.qualityNote
 import com.deepak.videolibrary.server.soundRows
 import com.deepak.videolibrary.server.playsOriginalAtOnce
+import com.deepak.videolibrary.server.retryAsksTheServer
 import com.deepak.videolibrary.server.safeErrorText
+import com.deepak.videolibrary.server.serverReply
 import com.deepak.videolibrary.server.waitingLine
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ApiResult
@@ -347,6 +349,8 @@ fun PlayerScreen(
     fun sayFullSize() = android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
     // Server-only and the server could not be used: Retry builds the player again, which asks the server again.
     var rebuildOnRetry by remember { mutableStateOf(false) }
+    // Retry was tapped: the next player waits for a check of the server, as it may have come back just now (D-173).
+    var checksFirst by remember { mutableStateOf(false) }
     // A virtual folder is a real ExoPlayer playlist: video N advances to N+1 automatically.
     val queue = remember(video.relativePath, playlist) {
         val entries = playlist.ifEmpty { listOf(video) }
@@ -737,7 +741,7 @@ fun PlayerScreen(
                 // Server-only (D-132): no drive to start on while a check runs, so the check is waited for (6 s at most).
                 val state = when {
                     serverOff -> null
-                    serverOnly -> server.hub.beforeServerOnlyPlay()
+                    serverOnly || checksFirst -> server.hub.beforeServerOnlyPlay()
                     else -> server.hub.beforePlay()
                 }
                 queue.map { item ->
@@ -752,6 +756,7 @@ fun PlayerScreen(
                     }
                 }
             }
+            checksFirst = false
             if (chosen.any { it.second != null }) {
                 val serverFactory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(server.streams.client))
                 val pick = vm.qualityPick
@@ -907,13 +912,17 @@ fun PlayerScreen(
     }
     /** What Retry does: on the screen, and "play" on a headset after an error. */
     fun retryNow() {
+        if (checksFirst) return
         retry = 0
-        if (rebuildOnRetry) {
+        val index = player.currentMediaItemIndex
+        val serverWasAway = server != null && retryAsksTheServer(playSources.getOrNull(index), queue.getOrNull(index)?.serverId, serverOff)
+        if (rebuildOnRetry || serverWasAway) {
             // Its smaller copy may work again too: chosen anew, not at full size for good.
             fellBack.remove(playingPath)
-            // Server-only (D-132): a new player asks the server again, from the same film and moment.
+            // Server-only (D-132), or the server was away (D-173): a new player asks it again, from the same film and moment.
             rebuildOnRetry = false
-            message = null
+            checksFirst = true
+            message = "Reconnecting…"
             rebuildPlayer(keepPause = false)
         } else {
             retryPending = true
@@ -1117,11 +1126,11 @@ fun PlayerScreen(
                 // was removed: the sync job finds out). No reply: the watch is told and checks at once, and then the
                 // film either carries on over SMB from the same moment with no message (the server has gone, D-083)
                 // or the server is retried as SMB is today. A smaller copy that is refused goes on at full size, and a
-                // server that has moved to its other address is followed there (D-153).
+                // server that has moved to its other address is followed there (D-153). The front door without the server behind
+                // it is no reply (D-173).
                 if (route == ErrorRoute.SERVER && server != null) {
-                    val httpStatus = generateSequence(error as Throwable?) { it.cause }
-                        .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-                        .firstOrNull()?.responseCode
+                    val reply = error.serverReply()?.takeUnless { it.isFrontDoorOnly }
+                    val httpStatus = reply?.status
                     if (httpStatus == 401 || httpStatus == 403) {
                         com.deepak.videolibrary.server.ServerSyncWorker.enqueue(context, server.libraryId)
                     }
@@ -1136,11 +1145,12 @@ fun PlayerScreen(
                         } catch (e: Exception) {
                             null
                         }
-                        when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly, via, converted, retry, moves)) {
+                        when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly, via, converted, retry, moves, reply?.isForNow == true)) {
                             AfterServerError.SwitchToSmb -> {
                                 serverOff = true
                                 rebuildPlayer(keepPause = false)
                             }
+                            AfterServerError.TryTheDrive -> rebuildPlayer(keepPause = false)
                             AfterServerError.RetryServer -> retryPending = true
                             AfterServerError.Stop -> {
                                 message = if (httpStatus != null) {
