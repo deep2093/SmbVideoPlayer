@@ -224,18 +224,7 @@ class ServerServices(
         streams.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
             val body = response.body ?: return@use false
             if (!response.isSuccessful || body.contentLength() > PICTURE_BYTES) return@use false
-            body.byteStream().use { input ->
-                val buffer = ByteArray(BUFFER)
-                var total = 0L
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read == -1) break
-                    total += read
-                    if (total > PICTURE_BYTES) return@use false
-                    output.write(buffer, 0, read)
-                }
-            }
-            true
+            body.byteStream().use { input -> copyAtMost(input, output, PICTURE_BYTES) }
         }
 
     /** The address in use, or null while the server is away. */
@@ -440,6 +429,5 @@ class ServerServices(
 
 /** The largest picture copied from the server: its moving-cover limit, which the app takes too (final review I3). */
 internal const val PICTURE_BYTES = 20_000_000L
-private const val BUFFER = 64 * 1024
 private val SETTINGS_JSON = Json { ignoreUnknownKeys = true }
 private const val VIDEO_CHUNK = 500
