@@ -18,8 +18,9 @@ class ServerDownloadSource(private val open: (fromByte: Long) -> Pair<Int, Input
      * after each write. A body shorter than [size] is an [IOException], with the bytes so far kept on disk.
      */
     fun copyTo(existing: Long, size: Long, out: (offset: Long) -> OutputStream, onProgress: (Long, Long) -> Unit): Long {
-        // Every byte is already on the device (stopped just before it was marked done): nothing to ask for.
-        if (existing >= size) return existing
+        // Every byte is already on the device (stopped just before it was marked done): nothing to ask for. The library may know a
+        // film with 0 bytes, listed while it was still being put on the drive: then the server says what it has by now.
+        if (size > 0 && existing >= size) return existing
         val (status, body) = open(existing)
         body.use { input ->
             val start = when (status) {
