@@ -9,10 +9,22 @@ object DownloadPaths {
 
     private val illegal = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
 
+    private const val MAX_NAME = 120
+
+    /** With its dot. What is longer is no file type but words after a dot. */
+    private const val MAX_ENDING = 9
+
+    private fun allowed(name: String) = name.replace(illegal, "_").trim().trim('.')
+
     /** A single file or folder name that every Android file system accepts. */
-    fun cleanSegment(name: String): String {
-        val cleaned = name.replace(illegal, "_").trim().trim('.').take(120)
-        return cleaned.ifBlank { "_" }
+    fun cleanSegment(name: String): String = allowed(name).take(MAX_NAME).ifBlank { "_" }
+
+    /** [cleanSegment] for a file: one that is too long is cut before its ending, by which the device knows what it is. */
+    fun cleanFile(name: String): String {
+        val whole = allowed(name)
+        if (whole.length <= MAX_NAME) return cleanSegment(name)
+        val ending = whole.substring(whole.lastIndexOf('.').coerceAtLeast(0)).takeIf { it.length <= MAX_ENDING }.orEmpty()
+        return whole.take(MAX_NAME - ending.length) + ending
     }
 
     /** A sub-folder path made of clean segments (empty parts dropped). */

@@ -351,7 +351,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     /** A new, still hidden file for [item] in Download/SkyWing. */
     private fun newDeviceFile(item: DownloadItem): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, DownloadPaths.cleanSegment(item.name))
+            put(MediaStore.MediaColumns.DISPLAY_NAME, DownloadPaths.cleanFile(item.name))
             put(MediaStore.MediaColumns.MIME_TYPE, DownloadPaths.mimeType(item.name))
             put(MediaStore.MediaColumns.RELATIVE_PATH, DownloadPaths.relativePath(item.targetFolder))
             put(MediaStore.MediaColumns.IS_PENDING, 1)
