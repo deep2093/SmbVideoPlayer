@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.server
 
 import android.content.SharedPreferences
+import com.skywing.api.LeftOut
 import com.skywing.api.ReviewCounts
 import com.skywing.client.connect.ServerProfile
 import com.skywing.client.connect.ServerProfileStore
@@ -63,6 +64,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         reviewCountsState.value = ReviewCounts()
         importNoticeState.value = null
         historyNoticeState.value = null
+        foldersNoticeState.value = null
     }
 
     /** The kit's profile store over the same file, keys `profile.*`. */
@@ -167,6 +169,26 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         historyNoticeState.value = null
     }
 
+    private val foldersNoticeState = MutableStateFlow(prefs.getString(FOLDERS_NOTICE, null))
+
+    /** The note about the shared folders (Phase 6C), until it was read, also across restarts; null otherwise. */
+    val foldersNotice: StateFlow<String?> = foldersNoticeState.asStateFlow()
+
+    /** Keeps what there is to say; below a note nobody has read yet. */
+    fun noteFolders(first: FirstShare?, left: List<LeftOut>) {
+        val news = foldersNotice(first, left) ?: return
+        val unread = foldersNoticeState.value
+        if (unread != null && news in unread) return
+        val note = listOfNotNull(unread, news).joinToString("\n\n")
+        prefs.edit().putString(FOLDERS_NOTICE, note).apply()
+        foldersNoticeState.value = note
+    }
+
+    fun foldersNoticeSeen() {
+        prefs.edit().remove(FOLDERS_NOTICE).apply()
+        foldersNoticeState.value = null
+    }
+
     fun saveReviewCounts(counts: ReviewCounts) {
         prefs.edit()
             .putInt(REVIEW_SCENES, counts.scenes)
@@ -223,6 +245,7 @@ class AttachmentStore(private val prefs: SharedPreferences) {
         const val ARTWORK_NOTICE_SEEN = "artwork.import.noticeSeen"
         const val HISTORY_SENT = "history.sent"
         const val HISTORY_NOTICE = "history.notice"
+        const val FOLDERS_NOTICE = "folders.notice"
         const val NAMES_HASH = "names.hash"
         const val NAMES_AT = "names.reportedAt"
         const val NAME_MOVES = "names.moves"

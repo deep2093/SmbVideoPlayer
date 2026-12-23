@@ -125,14 +125,21 @@ class ServerServices(
     /** The folders all devices share (Phase 6C); one for the library, and only once it is attached: it needs the path mapping. */
     private val sharedFolders by lazy {
         val mapping = checkNotNull(attachment.read()).mapping
-        val rows = RoomSharedFolders(db, folders, connectionKey, mapping, scope, keepFoldersCopy)
+        val rows = RoomSharedFolders(db, folders, connectionKey, mapping, scope, keepFoldersCopy, onFirstShare = { attachment.noteFolders(it, emptyList()) })
         rows to SharedFolderSync(SharedFoldersApi(session), rows, rows, mapping)
     }
 
     /** The server's last answer: it is from before the shared folders, so their changes wait for its update. */
     @Volatile private var foldersTooOld = false
 
-    private suspend fun syncFolders(): SharedFolderSyncResult = sharedFolders.second.sync().also { foldersTooOld = it.serverTooOld() }
+    private suspend fun syncFolders(): SharedFolderSyncResult {
+        val (rows, sync) = sharedFolders
+        return sync.sync().also {
+            foldersTooOld = it.serverTooOld()
+            // Also when it failed on the way: the next sync doesn't name them again.
+            attachment.noteFolders(null, rows.named(it.left))
+        }
+    }
 
     /** Changes of folders that wait to be sent. */
     suspend fun foldersWaiting(): Int = db.userFolders().queued(com.deepak.videolibrary.data.ME)

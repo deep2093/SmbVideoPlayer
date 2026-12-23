@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -486,12 +488,24 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
                         },
                     )
                 }
-                val historyNotice by vm.historyNotice.collectAsState()
-                LaunchedEffect(historyNotice, playing == null, whatsNewShowing, importNoticeShowing) {
-                    if (historyNotice != null && playing == null && !whatsNewShowing && !importNoticeShowing) vm.showHistoryNotice()
+                // Once, when the folders of all devices came together, and for what of them stayed on this one (Phase 6C).
+                val foldersNotice by vm.foldersNotice.collectAsState()
+                val foldersNoticeShowing = foldersNotice != null && !whatsNewShowing && !importNoticeShowing
+                if (foldersNoticeShowing && playing == null) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = vm::closeFoldersNotice,
+                        title = { Text("Your folders") },
+                        text = { Text(foldersNotice.orEmpty(), Modifier.verticalScroll(rememberScrollState())) },
+                        confirmButton = { androidx.compose.material3.TextButton(onClick = vm::closeFoldersNotice) { Text("OK") } },
+                    )
                 }
-                LookupConditionPrompt(canShow = playing == null && !whatsNewShowing && !importNoticeShowing)
-                MatchReviewPrompt(vm, canShow = playing == null && !whatsNewShowing && !importNoticeShowing, onPreviewVideo = { video ->
+                val windowShowing = whatsNewShowing || importNoticeShowing || foldersNoticeShowing
+                val historyNotice by vm.historyNotice.collectAsState()
+                LaunchedEffect(historyNotice, playing == null, windowShowing) {
+                    if (historyNotice != null && playing == null && !windowShowing) vm.showHistoryNotice()
+                }
+                LookupConditionPrompt(canShow = playing == null && !windowShowing)
+                MatchReviewPrompt(vm, canShow = playing == null && !windowShowing, onPreviewVideo = { video ->
                     vm.resetPlaybackQueue()
                     playQueue = listOf(video)
                     closing = false

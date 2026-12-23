@@ -35,6 +35,7 @@ import kotlin.coroutines.CoroutineContext
  * @param scope where [later] runs: a change outlives the screen it was asked for on.
  * @param mapping how the library's paths are on its server; null without one, and then nothing is written down for it.
  * @param onQueued something waits for the server now.
+ * @param earlier the library of the same share whose folders a new one goes on with.
  */
 class FolderLists(
     private val db: LibraryDatabase,
@@ -45,6 +46,7 @@ class FolderLists(
     private val onQueued: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val person: String = ME,
+    private val earlier: EarlierLibrary? = null,
 ) {
     private val dao get() = db.userFolders()
 
@@ -198,17 +200,28 @@ class FolderLists(
     }
 
     /**
-     * The lists of an earlier version come over from the preferences, once and in one step: when it breaks off, nothing
-     * is there and the next call does it again. No lock of its own: a scan asks for the folders inside its transaction.
+     * A library that is opened for the first time gets the folders of the last one of its share, or else the lists of an
+     * earlier version from the preferences: once and in one step. When it breaks off, nothing is there and the next call
+     * does it again. No lock of its own: a scan asks for the folders inside its transaction.
      */
     internal suspend fun takeOver() {
-        if (dao.state(person) != null) return
-        db.withTransaction {
-            if (dao.state(person) != null) return@withTransaction
-            old.virtual()?.let { sets -> add(VIRTUAL, sets.map { it.made() }) }
-            old.custom()?.let { folders -> add(CUSTOM, folders.map { it.made() }) }
-            dao.putState(SharedStateEntity(person, cursor = null))
+        if (dao.state(person) == null) {
+            db.withTransaction {
+                if (dao.state(person) != null) return@withTransaction
+                val last = earlier?.folders(person)
+                if (last != null) {
+                    for ((folder, entries) in last) {
+                        val place = dao.add(folder.copy(place = 0))
+                        dao.addEntries(entries.map { it.copy(folder = place) })
+                    }
+                } else {
+                    old.virtual()?.let { sets -> add(VIRTUAL, sets.map { it.made() }) }
+                    old.custom()?.let { folders -> add(CUSTOM, folders.map { it.made() }) }
+                }
+                dao.putState(SharedStateEntity(person, cursor = null))
+            }
         }
+        earlier?.opened()
     }
 
     // ---- What comes from the server (D-207): nothing of it is written down to go back ----

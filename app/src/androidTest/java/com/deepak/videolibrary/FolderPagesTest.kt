@@ -15,7 +15,9 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.room.withTransaction
 import androidx.test.platform.app.InstrumentationRegistry
+import com.deepak.videolibrary.data.FolderMembers
 import com.deepak.videolibrary.data.OwnFolder
+import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.data.VirtualSet
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.settings.SmbSettings
@@ -108,6 +110,43 @@ class FolderPagesTest {
         waitForText("Sample")
         runBlocking { services.folders.changeVirtual { emptyList() } }
         waitForText("Make your own virtual folders")
+    }
+
+    /** Another device deletes the folder whose page is open here: the page goes back to the list. */
+    @Test fun aFolderDeletedElsewhereClosesItsPage() {
+        runBlocking { services.folders.changeCustom { listOf(OwnFolder("c1", "Sample", files = listOf("Films/Mine.mp4")), OwnFolder("c2", "Other")) } }
+        onMain { vm.openOwnFolderId = "c1" }
+        customPage()
+        rule.waitUntil("its page is open", 10_000) { rule.onAllNodesWithContentDescription("Back to Custom folders").fetchSemanticsNodes().isNotEmpty() }
+        runBlocking { val now = services.folders.shared(); services.folders.write(now, now.filter { it.name == "Other" }) }
+        waitForText("Other")
+        assertEquals(0, rule.onAllNodesWithContentDescription("Back to Custom folders").fetchSemanticsNodes().size)
+    }
+
+    /** No room on the device, say: the app stays open and says so. */
+    @Test fun aChangeThatIsNotSavedIsSaid() {
+        runBlocking { services.folders.changeVirtual { listOf(VirtualSet("v1", "Sample")) } }
+        services.db.query("CREATE TRIGGER broken BEFORE INSERT ON user_folder_entries BEGIN SELECT RAISE(ABORT, 'broken'); END", null).use { it.moveToFirst() }
+        val none = FolderMembers(emptyList(), emptyList())
+        onMain { vm.setVirtualSetMembers("v1", none, FolderMembers(listOf("Films"), emptyList())) }
+        rule.waitUntil("it is said", 10_000) { vm.notice == "Could not save the change." }
+        onMain { vm.dismissNotice() }
+        services.db.query("CREATE TRIGGER broken2 BEFORE UPDATE ON user_folders BEGIN SELECT RAISE(ABORT, 'broken'); END", null).use { it.moveToFirst() }
+        onMain { vm.renameVirtualSet("v1", "Other") }
+        rule.waitUntil("for a rename, too", 10_000) { vm.notice == "Could not save the change." }
+    }
+
+    /** A film that another device puts into a folder counts on its card at once. */
+    @Test fun aCardCountsASingleFilmThatComes() {
+        runBlocking {
+            services.db.dao().insertVideo(VideoEntity(relativePath = "Films/A.mp4", name = "A.mp4", parentDir = "Films", size = 1, modified = 1, groupKey = "A", lastSeenSession = 1, addedAt = 1))
+            services.db.dao().insertVideo(VideoEntity(relativePath = "Films/B.mp4", name = "B.mp4", parentDir = "Films", size = 1, modified = 1, groupKey = "B", lastSeenSession = 1, addedAt = 1))
+            services.folders.changeVirtual { listOf(VirtualSet("v1", "Sample", files = listOf("Films/A.mp4"))) }
+        }
+        virtualPage()
+        waitForText("1 videos")
+        runBlocking { services.folders.changeVirtual { l -> l.map { it.copy(files = it.files + "Films/B.mp4") } } }
+        waitForText("2 videos")
     }
 
     /** Two Custom folders may have one name now, as two devices can each make one. A person still can't make a second one here. */

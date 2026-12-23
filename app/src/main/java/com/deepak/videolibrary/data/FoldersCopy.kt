@@ -6,12 +6,16 @@ import java.io.IOException
 
 /**
  * The library's folders as they were before all devices shared them (Phase 6C, D-206): the app's own backup, which holds
- * both kinds of folders, in [file]. Settings > Backup can bring them back.
+ * both kinds of folders, in [first]. Settings > Backup can bring them back. Who stops using the server and attaches again
+ * later has a second one beside it, from right before the last time; the first always stays.
  */
-class FoldersCopy(private val file: File, private val write: suspend () -> String) {
-    /** Makes the copy, or fails. One that is there stays: who attaches again because something looks wrong keeps the first. */
-    suspend fun keep() {
-        if (file.isFile) return
+class FoldersCopy(private val first: File, private val write: suspend () -> String) {
+    private val again = File(first.parentFile, first.nameWithoutExtension + "-again.json")
+
+    /** Makes the copy for the library attached at [attachedAt], once, or fails. */
+    suspend fun keep(attachedAt: Long) {
+        if (madeAt().any { it >= attachedAt }) return
+        val file = if (first.isFile) again else first
         val text = write()
         val temporary = File(file.parentFile, file.name + ".tmp")
         FileOutputStream(temporary).use { out ->
@@ -24,8 +28,9 @@ class FoldersCopy(private val file: File, private val write: suspend () -> Strin
         }
     }
 
-    /** When it was made, or null when there is none. */
-    fun madeAt(): Long? = file.lastModified().takeIf { it > 0 && file.isFile }
+    /** When each copy was made, the first one first. */
+    fun madeAt(): List<Long> = listOf(first, again).filter { it.isFile }.map { it.lastModified() }
 
-    fun text(): String = file.readText(Charsets.UTF_8)
+    /** The copy that was made at [madeAt]. */
+    fun text(madeAt: Long): String = listOf(first, again).first { it.isFile && it.lastModified() == madeAt }.readText(Charsets.UTF_8)
 }

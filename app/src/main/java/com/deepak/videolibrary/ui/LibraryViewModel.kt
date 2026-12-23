@@ -31,6 +31,7 @@ import com.deepak.videolibrary.smb.SmbErrors
 import com.deepak.videolibrary.thumbs.ThumbStore
 import com.deepak.videolibrary.thumbs.ThumbnailWorker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -1187,7 +1188,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             }?.let { (name, all) -> Triple(name, all, filed.size) }
         }
         viewModelScope.launch {
-            val (name, all, filed) = merged.await() ?: return@launch
+            val (name, all, filed) = saved(merged) ?: return@launch
             clearSelection()
             // A video is filed under one name, wherever it is shown.
             notice = "Added ${countLabel(picked)} to $name" + if (group == null) "." else " › $group. Your other folders file ${if (filed == 1) "it" else "them"} under $group too."
@@ -1386,7 +1387,20 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     /** The own folder whose page is open in Custom folders, or null for the list. */
     var openOwnFolderId by mutableStateOf<String?>(null)
 
-    private fun editOwn(change: (List<OwnFolder>) -> List<OwnFolder>) = services.folders.later { services.folders.changeCustom(change) }
+    private fun editOwn(change: (List<OwnFolder>) -> List<OwnFolder>) = tellIfLost(services.folders.later { services.folders.changeCustom(change) })
+
+    /** What [change] gave, or null with a notice when it could not be saved (no room on the device, say). */
+    private suspend fun <T> saved(change: Deferred<T>): T? = try {
+        change.await()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        notice = "Could not save the change."
+        null
+    }
+    private fun tellIfLost(change: Deferred<Unit>) {
+        viewModelScope.launch { saved(change) }
+    }
 
     /**
      * Single videos ticked in "Add drive folders" stay with the folder they are in: videos from Folder 1 make (or
@@ -1472,7 +1486,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             leftOut
         }
         viewModelScope.launch {
-            if (changed.await()) notice = "A folder can hold up to $MAX_FOLDERS drive folders and $MAX_FILES single videos; the rest were left out."
+            if (saved(changed) ?: return@launch) notice = "A folder can hold up to $MAX_FOLDERS drive folders and $MAX_FILES single videos; the rest were left out."
             scanMembersIfNeeded(ticked)
         }
     }
@@ -1585,7 +1599,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     val virtualOpenGroup = HashMap<String, String>()
     val virtualScroll = HashMap<String, Pair<Int, Int>>()
 
-    private fun editVirtual(change: (List<VirtualSet>) -> List<VirtualSet>) = services.folders.later { services.folders.changeVirtual(change) }
+    private fun editVirtual(change: (List<VirtualSet>) -> List<VirtualSet>) = tellIfLost(services.folders.later { services.folders.changeVirtual(change) })
 
     /** Creates an empty Virtual folder (inside [parentId] when given) and returns its id, or null when the name is not usable. */
     fun createVirtualSet(name: String, parentId: String? = null): String? {
@@ -2900,6 +2914,10 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         services.serverAttachment.historyNoticeSeen()
     }
 
+    /** What to say about the folders all devices share (Phase 6C), until it was read. */
+    val foldersNotice: StateFlow<String?> get() = services.serverAttachment.foldersNotice
+    fun closeFoldersNotice() = services.serverAttachment.foldersNoticeSeen()
+
     /** A saved password that this phone can no longer read (see [SettingsStore.savedPasswordUnreadable]). */
     val savedPasswordUnreadable: Boolean get() = settingsStore.savedPasswordUnreadable
 
@@ -3060,6 +3078,27 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                 artwork.invalidate()
                 notice = if(skipped==0) "Library restored." else "Library restored. $skipped assignments need their videos scanned before restoring again."
             } catch(e: CancellationException) { throw e } catch (_: Exception) { notice = "Could not restore. Use a valid backup for this server, account and starting folder." }
+        }
+    }
+
+    /** When the folders were put aside before all devices shared them (Phase 6C), the first time first. */
+    fun foldersCopiesMadeAt(): List<Long> = services.foldersCopy.madeAt()
+
+    /** Whether the library's folders are other devices' too. */
+    val foldersShared: Boolean get() = services.server != null
+
+    /** Brings the folders back as they were then; nothing that is there now goes. */
+    fun putFoldersBack(madeAt: Long) {
+        viewModelScope.launch {
+            notice = try {
+                withContext(Dispatchers.IO) { restoreFolders { backup().restore(services.foldersCopy.text(madeAt), foldersOnly = true) } }
+                artwork.invalidate()
+                "The folders from before sharing are back."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                "Could not bring the folders back."
+            }
         }
     }
     fun dismissNotice() {

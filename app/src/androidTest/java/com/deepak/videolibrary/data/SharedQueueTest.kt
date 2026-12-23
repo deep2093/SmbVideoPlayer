@@ -50,8 +50,8 @@ class SharedQueueTest {
         db.close()
     }
 
-    private suspend fun queue(): List<SharedEdits> = db.userFolders().queue(ME).map { sharedEditsOf(it.edits)!! }
-    private suspend fun forgetQueue() = db.userFolders().queue(ME).forEach { db.userFolders().removeQueued(it.number) }
+    private suspend fun queue(): List<SharedEdits> = db.userFolders().run { queue(ME).map { sharedEditsOf(queuedEdits(it)!!)!! } }
+    private suspend fun forgetQueue() = db.userFolders().queue(ME).forEach { db.userFolders().removeQueued(it) }
     private fun one(edit: SharedFolderEdit) = SharedEdits(folders = listOf(edit))
     private fun sharedId(id: String) = db.query("SELECT sharedId FROM user_folders WHERE id=?", arrayOf(id)).use { it.moveToFirst(); it.getString(0) }
     private suspend fun film(path: String, serverId: String? = null) =
@@ -285,7 +285,7 @@ class SharedQueueTest {
 
     private class Steps(private val services: ServiceLocator) {
         private var last = 0L
-        private fun rows() = runBlocking { services.db.userFolders().queue(ME) }.filter { it.number > last }
+        private fun rows() = runBlocking { services.db.userFolders().run { queue(ME).filter { it > last }.map { it to queuedEdits(it)!! } } }
 
         fun says(what: String, act: () -> Unit, entries: Int = 1, right: (SharedEdits) -> Boolean) {
             InstrumentationRegistry.getInstrumentation().runOnMainSync(act)
@@ -293,10 +293,10 @@ class SharedQueueTest {
             while (rows().size < entries && System.currentTimeMillis() < until) Thread.sleep(20)
             runBlocking { services.folders.later { }.await() }
             val said = rows()
-            val edits = said.map { sharedEditsOf(it.edits)!! }
+            val edits = said.map { sharedEditsOf(it.second)!! }
             assertEquals("$what: $edits", entries, said.size)
             assertTrue("$what: $edits", edits.all(right))
-            last = said.last().number
+            last = said.last().first
         }
     }
 }

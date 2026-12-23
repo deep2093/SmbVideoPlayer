@@ -65,6 +65,9 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         db, connectionKey, OldFolderLists(context, connectionKey), settingsScope,
         mapping = { serverAttachment.read()?.mapping },
         onQueued = { com.deepak.videolibrary.server.ServerSyncWorker.enqueue(appContext, libraryId) },
+        earlier = EarlierLibrary(context, connectionKey, libraryId) { id ->
+            context.getDatabasePath(if (registry.getString("legacy_library", null) == id) "library.db" else "library-$id.db")
+        },
     )
 
     /** This device's folders from before all devices shared them (Phase 6C, D-206); made right before they first go. */
@@ -209,7 +212,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         nameFolders = { nameFolders?.invoke() },
         onServerSettings = { attachedSettings?.refresh() },
         folders = folders,
-        keepFoldersCopy = foldersCopy::keep,
+        keepFoldersCopy = { foldersCopy.keep(serverAttachment.read()?.attachedAt ?: 0) },
     ).also { built ->
         attachedSettings = com.deepak.videolibrary.server.AttachedSettings(
             artwork.preferences,

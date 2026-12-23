@@ -75,6 +75,38 @@ class FolderListsTest {
         assertEquals(custom, lists().customNow())
     }
 
+    // ---- Another library of the same share: another start folder, or another user ----
+
+    private val names = listOf("folders-test-a.db", "folders-test-b.db", "folders-test-c.db")
+    private fun library(name: String) = Room.databaseBuilder(context, LibraryDatabase::class.java, name).build()
+    private fun earlier(name: String) = EarlierLibrary(context, drive, name) { context.getDatabasePath(it) }
+
+    /** The preferences stay as they were on the day of the update, so the new library doesn't start from them. */
+    @Test fun aNewLibraryGoesOnWithTheFoldersOfTheLastOne() = runBlocking {
+        names.forEach { context.deleteDatabase(it) }
+        saveOld(virtual, custom)
+        val (a, b, c) = names.map(::library)
+        try {
+            val first = FolderLists(a, drive, OldFolderLists(context, drive), scope, earlier = earlier(names[0]))
+            assertEquals("the first one starts from the preferences", virtual, first.virtualNow())
+            first.changeVirtual { sets -> sets.filter { it.id == "v1" }.map { it.copy(name = "Renamed") } + VirtualSet("v3", "Made since", parentId = "v1") }
+            first.changeCustom { emptyList() }
+            val second = FolderLists(b, drive, OldFolderLists(context, drive), scope, earlier = earlier(names[1]))
+            assertEquals(first.virtualNow(), second.virtualNow())
+            assertEquals("a deleted one is not back", emptyList<OwnFolder>(), second.customNow())
+            assertEquals("the same folders for the server, too", first.shared(), second.shared())
+
+            // From then on each has its own; a third one goes on with the one that was open last.
+            second.changeVirtual { emptyList() }
+            assertEquals(2, first.virtualNow().size)
+            assertEquals(first.virtualNow(), FolderLists(c, drive, OldFolderLists(context, drive), scope, earlier = earlier(names[2])).virtualNow())
+        } finally {
+            listOf(a, b, c).forEach { it.close() }
+            names.forEach { context.deleteDatabase(it) }
+            prefs("folders_last_open").edit().remove(drive).commit()
+        }
+    }
+
     @Test fun aMoveThatBreaksOffStartsAgain() = runBlocking {
         saveOld(virtual, custom)
         var fails = true

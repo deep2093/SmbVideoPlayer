@@ -67,6 +67,22 @@ class LibraryBackupTest {
         } finally { db.close() }
     }
 
+    /** "Put back the folders" doesn't use the places, so a strange one, or very many, must not stop it (Phase 6C). */
+    @Test fun theFoldersComeBackWhateverThePlacesAre() = runBlocking {
+        val db=Room.inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext,LibraryDatabase::class.java).build()
+        try {
+            val lists=lists(db); val backup=LibraryBackup(db,"library-one","nas/share",lists)
+            lists.changeVirtual { listOf(VirtualSet("v1","Sample")) }
+            db.libraryState().putProgress(PlaybackStateEntity("nas/share","A//B.mp4",10000,90000))
+            val text=backup.export()+" ".repeat(10*1024*1024)
+            lists.changeVirtual { emptyList() }
+            backup.restore(text,foldersOnly=true)
+            assertEquals(listOf("Sample"),lists.virtualNow().map { it.name })
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { backup.restore(text) } }
+        } finally { db.close() }
+        Unit
+    }
+
     // ---- The folders you make (Phase 6C, R-29) ----
 
     private val virtual = listOf(

@@ -32,7 +32,8 @@ class LibraryBackup(private val db: LibraryDatabase, private val libraryId: Stri
      * [foldersOnly] leaves the places in films and the hides of single films and drive folders as they are.
      */
     suspend fun restore(text: String, foldersOnly: Boolean = false): Int {
-        require(text.length <= 10 * 1024 * 1024) { "Backup too large" }
+        // The app's own copy of the folders is as large as the library makes it (Phase 6C).
+        require(foldersOnly || text.length <= 10 * 1024 * 1024) { "Backup too large" }
         val root = JSONObject(text)
         require(root.getInt("format") == 1 && root.getString("libraryId") == libraryId) { "Choose a backup for this server, account and starting folder" }
         fun path(value: String): String {
@@ -44,7 +45,7 @@ class LibraryBackup(private val db: LibraryDatabase, private val libraryId: Stri
         // Validate before entering the transaction; failed input never partially restores data.
         rows("assignments") { path(it.getString("path")); name(it.getString("group")) }
         rows("collections") { name(it.getString("name")); if (!it.isNull("sourcePath")) path(it.getString("sourcePath")) }
-        rows("progress") { path(it.getString("path")) }
+        if (!foldersOnly) rows("progress") { path(it.getString("path")) }
         rows("hidden") { require(it.getString("kind") in setOf("FILE","DIRECTORY","GROUP","MATCH")) }
         fun <T> made(field: String, read: (JSONObject) -> T?): List<T> {
             if (!root.has(field)) return emptyList()

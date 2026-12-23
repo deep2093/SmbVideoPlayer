@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.server
 
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.util.Log
 import androidx.room.withTransaction
 import com.deepak.videolibrary.data.FolderLists
@@ -10,6 +11,7 @@ import com.deepak.videolibrary.data.ON_THE_PHONE
 import com.deepak.videolibrary.data.WaitingFilingEntity
 import com.skywing.api.FiledFilm
 import com.skywing.api.HiddenGroup
+import com.skywing.api.LeftOut
 import com.skywing.api.SharedEdits
 import com.skywing.api.SharedFolderChanges
 import com.skywing.api.SharedImportResult
@@ -28,7 +30,8 @@ import com.skywing.client.skywing.withIds
 /**
  * The library's side of the shared folders (Phase 6C, D-203, D-207): the kit's queue and sink over the app's own tables.
  * The rules are the kit's; this loads, spells paths as the library's rows are, and saves. Each call is one transaction.
- * [keepCopy] puts this device's folders aside before they first go; when it fails, nothing goes.
+ * [keepCopy] puts this device's folders aside before they first go, when there are any; when it fails, nothing goes. [onFirstShare] is told once
+ * they went, when there were any.
  */
 class RoomSharedFolders(
     private val db: LibraryDatabase,
@@ -37,6 +40,7 @@ class RoomSharedFolders(
     private val mapping: PathMapping,
     private val scope: suspend () -> ServerScope,
     private val keepCopy: suspend () -> Unit,
+    private val onFirstShare: (FirstShare) -> Unit = {},
     private val person: String = ME,
 ) : SharedFolderSink,
     PendingSharedEdits {
@@ -45,13 +49,18 @@ class RoomSharedFolders(
 
     // ---- The queue ----
 
-    override suspend fun all(): List<PendingShared> = dao.queue(person).mapNotNull { row ->
-        val edits = sharedEditsOf(row.edits)
+    /** Each entry by itself: one that Android can't read any more, as it is too large, must not hold up the others for good. */
+    override suspend fun all(): List<PendingShared> = dao.queue(person).mapNotNull { number ->
+        val edits = try {
+            dao.queuedEdits(number)?.let(::sharedEditsOf)
+        } catch (e: SQLiteBlobTooBigException) {
+            null
+        }
         if (edits == null) {
             Log.w("SharedFolders", "An entry of the queue could not be read")
-            dao.removeQueued(row.number)
+            dao.removeQueued(number)
         }
-        edits?.let { PendingShared(row.number, it) }
+        edits?.let { PendingShared(number, it) }
     }
 
     override suspend fun remove(key: Long) = dao.removeQueued(key)
@@ -63,8 +72,11 @@ class RoomSharedFolders(
         return dao.state(person)?.cursor
     }
 
+    /** This device's folders, groups or names go for the first time. */
+    private var firstShare = false
+
     override suspend fun local(): LocalShared {
-        if (cursor() == null) keepCopy()
+        val first = cursor() == null
         return db.withTransaction {
             LocalShared(
                 folders = lists.shared(),
@@ -72,21 +84,41 @@ class RoomSharedFolders(
                 filed = db.dao().manuallyGroupedVideos().filterNot { it.relativePath.startsWith(ON_THE_PHONE) }
                     .mapNotNull { video -> video.customGroup?.takeIf { it.isNotBlank() }?.let { LocalFiling(video.relativePath, video.size, it) } },
             )
+        }.also {
+            firstShare = first && (it.folders.isNotEmpty() || it.hiddenGroups.isNotEmpty() || it.filed.isNotEmpty())
+            if (firstShare) keepCopy()
         }
     }
 
-    override suspend fun applyImport(result: SharedImportResult) = db.withTransaction {
-        lists.takeOver()
-        lists.giveIds(result.ids, result.removed)
-        for (waiting in all()) {
-            val edits = waiting.edits.withIds(result.ids)
-            when (edits) {
-                waiting.edits -> Unit
-                SharedEdits() -> remove(waiting.key)
-                else -> dao.setQueued(waiting.key, edits.toJson())
+    override suspend fun applyImport(result: SharedImportResult) {
+        db.withTransaction {
+            lists.takeOver()
+            lists.giveIds(result.ids, result.removed)
+            for (waiting in all()) {
+                val edits = waiting.edits.withIds(result.ids)
+                when (edits) {
+                    waiting.edits -> Unit
+                    SharedEdits() -> remove(waiting.key)
+                    else -> dao.setQueued(waiting.key, edits.toJson())
+                }
+            }
+            dao.setCursor(person, "0")
+        }
+        if (firstShare) onFirstShare(FirstShare(result.ids.size))
+        firstShare = false
+    }
+
+    /** [left] with the names this device knows them by, for the note: the server sends a folder's id, and a film's. */
+    suspend fun named(left: List<LeftOut>): List<LeftOut> {
+        if (left.isEmpty()) return left
+        val folders = db.withTransaction { lists.shared() }.associate { it.id to it.name }
+        return left.map { item ->
+            when {
+                item.what == "folder" && item.name == null -> item.copy(name = folders[item.id])
+                item.what == "film" && item.path == null -> item.copy(path = item.id?.let { db.serverDao().videoByServerId(it) }?.relativePath)
+                else -> item
             }
         }
-        dao.setCursor(person, "0")
     }
 
     override suspend fun applyPage(page: SharedFolderChanges) {

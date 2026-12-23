@@ -278,9 +278,9 @@ internal fun VirtualFolderPicker(vm: LibraryViewModel, set: VirtualSet, onClose:
 
 @Composable
 private fun VirtualSetCard(vm: LibraryViewModel, set: VirtualSet, aspect: Float, selected: Boolean?) {
-    val countFlow = remember(set.folders) { vm.virtualSetCount(set) }
+    val countFlow = remember(set.folders, set.files) { vm.virtualSetCount(set) }
     val count by countFlow.collectAsStateWithLifecycle(initialValue = 0)
-    val key = vm.coverKey("vset:${set.id}:${set.folders.hashCode()}", count, count)
+    val key = vm.coverKey("vset:${set.id}:${set.folders.hashCode()}" + if (set.files.isEmpty()) "" else ":${set.files.hashCode()}", count, count)
     // Keeps showing the current cover while a new one is prepared, so cards never blink empty.
     var cover by remember { mutableStateOf<File?>(vm.cachedCover(key)) }
     LaunchedEffect(key) { cover = vm.virtualSetCover(set, key) }

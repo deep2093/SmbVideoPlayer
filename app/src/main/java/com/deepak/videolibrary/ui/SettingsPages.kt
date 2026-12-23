@@ -67,7 +67,7 @@ internal val SETTINGS_SEARCH: List<SettingsSearchEntry> =
     rows("Theme", "Appearance", "Haptic feedback", "Glass effect", "Glass style", "Tint", "Clear", "Blur", "Bar position", "Shrink bar while scrolling") +
     rows("Banner", "Show banner", "Title and details", "Bigger banner", "Smart framing", "Turn by itself", "Folders", "Order") +
     rows("Layout", "Folder tabs", "Show folders as a list", "Show videos as a list", "Columns when held upright", "Columns when turned sideways") +
-    rows("Backup", "Export library", "Restore from a backup") +
+    rows("Backup", "Export library", "Restore from a backup", "Put back the folders from before sharing") +
     rows("Diagnostics", "Record diagnostics", "Export report", "Clear recorded data", "Re-run GPU quality check", "GPU lab", "Share GPU playback report") +
     rows("WhatsNew", "Changes in this version")
 

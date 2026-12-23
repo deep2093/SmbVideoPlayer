@@ -36,7 +36,8 @@ class RoomSharedFoldersTest {
     private val lists = FolderLists(db, key, OldFolderLists(context, "shared-folders-test/none"), background, { mapping }, clock = { now })
     private val copyFile = File(context.cacheDir, "copy-${UUID.randomUUID()}.json")
     private val copy = FoldersCopy(copyFile) { LibraryBackup(db, "library", key, lists).export() }
-    private var keepCopy: suspend () -> Unit = { copy.keep() }
+    private var attachedAt = 0L
+    private var keepCopy: suspend () -> Unit = { copy.keep(attachedAt) }
     private val sink get() = RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() })
 
     private suspend fun scope() = ServerScope(mapping, scanRoots(start, state.savedCollections(key).mapNotNull { it.sourcePath }, lists.roots()), GroupingRule.COMMA_OR_HYPHEN)
@@ -45,6 +46,7 @@ class RoomSharedFoldersTest {
         background.cancel()
         db.close()
         copyFile.delete()
+        File(copyFile.parentFile, copyFile.nameWithoutExtension + "-again.json").delete()
     }
 
     private suspend fun film(path: String, serverId: String? = null, group: String? = null) =
@@ -60,6 +62,38 @@ class RoomSharedFoldersTest {
     private suspend fun queued() = sink.all().map { it.edits }
     private suspend fun forgetQueue() = sink.all().forEach { sink.remove(it.key) }
     private fun rows(sql: String) = db.query(sql, null).use { c -> buildList { while (c.moveToNext()) add((0 until c.columnCount).joinToString("|") { c.getString(it) ?: "null" }) } }
+
+    // ---- The note (D-206) ----
+
+    @Test fun onlyTheFirstShareIsNews() = runBlocking {
+        val told = ArrayList<FirstShare>()
+        fun telling() = RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() }, onFirstShare = { told += it })
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample"), VirtualSet("v2", "Other")) }
+        val mine = rows("SELECT sharedId FROM user_folders WHERE id='v1'").single()
+        telling().run {
+            local()
+            assertEquals("not before it went", 0, told.size)
+            applyImport(SharedImportResult(mapOf(mine to "theirs"), emptyList(), emptyList()))
+        }
+        assertEquals(listOf(FirstShare(1)), told)
+        // Everything goes once more, for example after the server was put back from a backup.
+        telling().run { local(); applyImport(SharedImportResult(emptyMap(), emptyList(), emptyList())) }
+        assertEquals(1, told.size)
+    }
+
+    @Test fun withNothingToShareThereIsNoNews() = runBlocking {
+        val told = ArrayList<FirstShare>()
+        RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() }, onFirstShare = { told += it })
+            .run { local(); applyImport(SharedImportResult(emptyMap(), emptyList(), emptyList())) }
+        assertEquals(0, told.size)
+    }
+
+    @Test fun whatStayedHereHasItsOwnName() = runBlocking {
+        film("films/A/One.mp4", "itm_1", "Mine")
+        sink.applyPage(page(folder("s1", "Sample")))
+        val left = listOf(LeftOut("folder", "full", "s1"), LeftOut("folder", "full", "gone"), LeftOut("film", "not_valid", "itm_1", "Mine"), LeftOut("member", "full", "s1", path = "films/B"))
+        assertEquals("Only on this device: Sample and One.mp4.\nLeft out of their folder: B.", foldersNotice(null, sink.named(left)))
+    }
 
     // ---- Folders ----
 
@@ -206,19 +240,50 @@ class RoomSharedFoldersTest {
         lists.changeVirtual { listOf(VirtualSet("v1", "Sample")) }
         keepCopy = { throw IOException("no room") }
         assertThrows(IOException::class.java) { runBlocking { sink.local() } }
-        keepCopy = { copy.keep() }
+        keepCopy = { copy.keep(attachedAt) }
         sink.local()
         assertTrue(copyFile.readText().contains("Sample"))
     }
 
-    @Test fun noSecondCopy() = runBlocking {
-        copyFile.writeText("the first one")
+    @Test fun oneCopyForEachTimeItIsAttached() = runBlocking {
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample")) }
         sink.local()
-        assertEquals("one that is there stays, whoever attaches again", "the first one", copyFile.readText())
-        copyFile.delete()
+        val first = copy.madeAt().single()
+        val text = copyFile.readText()
+        lists.changeVirtual { it + VirtualSet("v2", "Later") }
+        sink.local()
+        assertEquals("the server did not answer, and it is tried again", listOf(first), copy.madeAt())
         sink.applyImport(SharedImportResult(emptyMap(), emptyList(), emptyList()))
+        copyFile.delete()
         sink.local()
-        assertFalse("with a cursor the first time is over", copyFile.exists())
+        assertEquals("with a cursor the first time is over", emptyList<Long>(), copy.madeAt())
+
+        // Stopped, went on by itself, and attached again: what was added since is in a copy of its own.
+        copyFile.writeText(text)
+        copyFile.setLastModified(first)
+        attachedAt = first + 1
+        db.userFolders().setCursor(ME, null)
+        sink.local()
+        assertEquals("the first one stays", text, copyFile.readText())
+        val again = copy.madeAt().last()
+        assertEquals(2, copy.madeAt().size)
+        assertTrue(copy.text(again).contains("Later"))
+        assertFalse(copy.text(first).contains("Later"))
+    }
+
+    /** A new device has nothing to put aside, and Settings > Backup nothing to offer. */
+    @Test fun noCopyOfNothing() = runBlocking {
+        sink.local()
+        assertEquals(emptyList<Long>(), copy.madeAt())
+    }
+
+    /** Android reads about 2 MB of a row at most. */
+    @Test fun anEntryTooLargeToReadDoesNotHoldUpTheOthers() = runBlocking {
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample")) }
+        db.userFolders().enqueue(SharedQueueEntity(person = ME, edits = "x".repeat(3_000_000)))
+        lists.changeVirtual { it + VirtualSet("v2", "Other") }
+        assertEquals(listOf("Sample", "Other"), queued().map { it.folders.single().name })
+        assertEquals("it is gone", 2, db.userFolders().queued(ME))
     }
 
     @Test fun theCursorAndItsPageAreOneStep() = runBlocking {
