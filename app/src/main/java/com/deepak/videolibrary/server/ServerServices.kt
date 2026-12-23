@@ -6,6 +6,8 @@ import com.deepak.videolibrary.data.KeptAssignments
 import com.deepak.videolibrary.data.LibraryDatabase
 import com.deepak.videolibrary.ui.AppDiagnostics
 import com.deepak.videolibrary.vpn.SmbReachability
+import com.deepak.videolibrary.vpn.VpnState
+import com.deepak.videolibrary.vpn.WireGuardManager
 import com.skywing.client.android.KeystoreDeviceKey
 import com.skywing.client.android.KeystoreSecretStore
 import com.skywing.client.connect.AppIdentity
@@ -31,6 +33,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
 import com.skywing.api.ArtworkSettingsReply
@@ -43,6 +47,7 @@ import com.skywing.client.skywing.ArtworkSync
 import com.skywing.client.skywing.FlushResult
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.Request
@@ -114,6 +119,9 @@ class ServerServices(
 
     /** This library has no drive: it was set up with the pairing code only (D-131). Read each time: attaching sets it. */
     val serverOnly: Boolean get() = attachment.read()?.serverOnly == true
+
+    /** The server's list has come over at least once: a film without a number isn't in it. */
+    val listed: Boolean get() = attachment.read()?.importDone == true
 
     /** Watch progress: the same place and the same Continue watching on every device (Phase 4B). */
     val progress: ServerProgress = ServerProgress(
@@ -285,6 +293,18 @@ class ServerServices(
         ServerSyncWorker.enqueue(app, libraryId)
     }
 
+    /**
+     * Whether a film that only the drive has can't be had here (D-174, [asksTheDriveFirst]). The drive is asked over the way this device
+     * goes now, a VPN included: a TCP connect only, as above. The app's own VPN may just be coming up: that is waited for.
+     */
+    suspend fun playsOnlyAtHome(): Boolean {
+        val vpn = WireGuardManager.get(app)
+        withTimeoutOrNull(VPN_WAIT_MS) { combine(vpn.state, vpn.launchBusy) { state, busy -> busy || state == VpnState.Connecting }.first { !it } }
+        if (SmbReachability(app).isReachableViaDefaultRoute(smbHosts())) return false
+        val state = withTimeoutOrNull(ConnectionHub.SERVER_ONLY_WAIT_MS) { hub.checkedState() } ?: hub.state.value
+        return playsOnlyAtHome(state, status.value.removed, listed)
+    }
+
     /** Every sync, import and resync of this library, the attach screen's too. */
     val syncLock = Mutex()
 
@@ -422,6 +442,7 @@ class ServerServices(
 
     companion object {
         const val SMB_PROBE_MS = 1_500
+        private const val VPN_WAIT_MS = 10_000L
 
         /** The device key, the same one across restarts until forgotten (D-080). */
         fun deviceKey(libraryId: String) = KeystoreDeviceKey("skywing-server-device-$libraryId")

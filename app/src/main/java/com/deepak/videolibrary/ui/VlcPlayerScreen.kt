@@ -36,12 +36,15 @@ import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deepak.videolibrary.MainActivity
 import com.deepak.videolibrary.data.VideoEntity
+import com.deepak.videolibrary.player.OnlyAtHome
 import com.deepak.videolibrary.player.PlayedFile
 import com.deepak.videolibrary.player.SmbProxyFile
 import com.deepak.videolibrary.player.driveErrorText
+import com.deepak.videolibrary.server.PLAYS_ONLY_AT_HOME
 import com.deepak.videolibrary.server.PlaySource
 import com.deepak.videolibrary.server.ServerProxyFile
 import com.deepak.videolibrary.server.NotFromServer
+import com.deepak.videolibrary.server.asksTheDriveFirst
 import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.smb.*
@@ -212,6 +215,7 @@ internal fun VlcPlayerScreen(
                     val streamUrl = server?.let { attached ->
                         val state = if (attached.serverOnly) attached.hub.beforeServerOnlyPlay() else attached.hub.beforePlay()
                         val choice = choosePlaySource(current.relativePath, id, state, attached.status.value.removed, attached.serverOnly)
+                        if (asksTheDriveFirst(choice, id, state) && attached.playsOnlyAtHome()) throw OnlyAtHome()
                         if (choice is PlaySource.Server && id != null) attached.streams.url(id, choice.via) else null
                     }
                     if (server != null && streamUrl != null) {
@@ -264,6 +268,7 @@ internal fun VlcPlayerScreen(
                 opened?.close()
                 // A server error's message can name the outside address: never shown (D-083).
                 error = when {
+                    e is OnlyAtHome -> PLAYS_ONLY_AT_HOME
                     fromServer -> "Could not open this video from the server. Try again."
                     server?.serverOnly == true -> com.deepak.videolibrary.server.SERVER_UNREACHABLE
                     else -> driveErrorText(e)

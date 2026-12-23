@@ -3,6 +3,8 @@ package com.deepak.videolibrary.server
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ConnectionState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaySourceTest {
@@ -51,6 +53,36 @@ class PlaySourceTest {
     @Test
     fun removedDevicePlaysOverSmb() {
         assertEquals(PlaySource.Smb, choosePlaySource("Films/a.mkv", "id-1", outside, removed = true))
+    }
+
+    private val home = ConnectionState.Server(Address.HOME, serverTooOld = false)
+
+    private fun asks(serverId: String?, state: ConnectionState?, serverOnly: Boolean = false, path: String = "Films/a.mkv") =
+        asksTheDriveFirst(choosePlaySource(path, serverId, state, serverOnly = serverOnly), serverId, state)
+
+    /** A film that only the drive has, where the drive may not be in reach (D-174). */
+    @Test
+    fun awayFromHomeTheDriveIsAskedFirst() {
+        assertTrue(asks(null, outside))
+        assertTrue("just started: nobody knows yet where the device is", asks(null, null))
+        assertTrue("on another network by now", asks(null, ConnectionState.Offline))
+        assertFalse("the server has it", asks("id-1", outside))
+        assertFalse("at home it plays as ever", asks(null, home))
+        assertFalse("the drive has just answered", asks(null, ConnectionState.Fallback))
+        assertFalse("a phone file", asks(null, outside, path = "content://media/external/video/1"))
+        assertFalse("there is no drive", asks(null, outside, serverOnly = true))
+    }
+
+    /** The drive isn't in reach. Only from outside, and with the server's list, is it known why the film doesn't play. */
+    @Test
+    fun onlyAtHomeIsSaidWhenItIsKnown() {
+        assertTrue(playsOnlyAtHome(outside, removed = false, listed = true))
+        assertFalse("at home the drive is away for another reason", playsOnlyAtHome(home, removed = false, listed = true))
+        for (state in listOf(null, ConnectionState.Offline, ConnectionState.Fallback, ConnectionState.AppTooOld("9.9"))) {
+            assertFalse("no server, no word about it: $state", playsOnlyAtHome(state, removed = false, listed = true))
+        }
+        assertFalse("its list hasn't come over yet", playsOnlyAtHome(outside, removed = false, listed = false))
+        assertFalse("it has removed this device", playsOnlyAtHome(outside, removed = true, listed = true))
     }
 
     /** Phase 4C (D-132): a server-only library has no drive, so without a usable server there is nothing to play from. */

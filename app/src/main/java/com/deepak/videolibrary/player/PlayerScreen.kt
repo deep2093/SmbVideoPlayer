@@ -88,6 +88,9 @@ import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbPlaybackDataSource
 import com.deepak.videolibrary.player.GONE_FROM_THE_DRIVE
 import com.deepak.videolibrary.player.driveSourceFactory
+import com.deepak.videolibrary.player.pickedAfterAnError
+import com.deepak.videolibrary.player.saysOnlyAtHome
+import com.deepak.videolibrary.player.unlessOnlyAtHome
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.smb.SmbProfile
 import kotlinx.coroutines.Job
@@ -116,6 +119,8 @@ import com.deepak.videolibrary.server.PlannedStream
 import com.deepak.videolibrary.server.QualityPick
 import com.deepak.videolibrary.server.StreamPlan
 import com.deepak.videolibrary.server.afterServerError
+import com.deepak.videolibrary.server.PLAYS_ONLY_AT_HOME
+import com.deepak.videolibrary.server.asksTheDriveFirst
 import com.deepak.videolibrary.server.atItsEnd
 import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.server.errorRoute
@@ -739,14 +744,14 @@ fun PlayerScreen(
         if (server != null) {
             // Where to play from: this waits only when an old Server state needs a fresh check (D-083). Items that
             // can play from the server get its stream; the rest keep today's sources.
-            val chosen = withContext(Dispatchers.IO) {
+            val (state, chosen) = withContext(Dispatchers.IO) {
                 // Server-only (D-132): no drive to start on while a check runs, so the check is waited for (6 s at most).
                 val state = when {
                     serverOff -> null
                     serverOnly || checksFirst -> server.hub.beforeServerOnlyPlay()
                     else -> server.hub.beforePlay()
                 }
-                queue.map { item ->
+                state to queue.map { item ->
                     val choice = choosePlaySource(item.relativePath, item.serverId, state, server.status.value.removed, serverOnly)
                     val id = item.serverId
                     val url = if (choice is PlaySource.Server && id != null) server.streams.url(id, choice.via) else null
@@ -759,7 +764,8 @@ fun PlayerScreen(
                 }
             }
             checksFirst = false
-            if (chosen.any { it.second != null }) {
+            val asksDrive = queue.mapIndexed { i, item -> asksTheDriveFirst(chosen[i].first, item.serverId, state) }
+            if (chosen.any { it.second != null } || true in asksDrive) {
                 val serverFactory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(server.streams.client))
                 val pick = vm.qualityPick
                 /** Chosen when the player opens the film (D-152). Whatever goes wrong, it plays at full size. */
@@ -798,6 +804,10 @@ fun PlayerScreen(
                     withContext(Dispatchers.Main) { opening.remove(item.relativePath) }
                     original
                 }
+                suspend fun onlyAtHome(item: VideoEntity): Boolean {
+                    withContext(Dispatchers.Main) { opening[item.relativePath] = true }
+                    return server.playsOnlyAtHome().also { withContext(Dispatchers.Main) { opening.remove(item.relativePath) } }
+                }
                 val smb = smbSourceFactory(context, profile)
                 val phone = phoneSourceFactory(context)
                 player.useSources(
@@ -805,7 +815,10 @@ fun PlayerScreen(
                         val via = (chosen[i].first as? PlaySource.Server)?.via
                         val url = chosen[i].second
                         val id = item.serverId
-                        if (url == null || via == null || id == null) return@mapIndexed localMediaSource(item, smb, phone)
+                        if (url == null || via == null || id == null) {
+                            val local = localMediaSource(item, smb, phone)
+                            return@mapIndexed if (asksDrive[i]) unlessOnlyAtHome(local) { onlyAtHome(item) } else local
+                        }
                         val stream = MediaItem.fromUri(url.toString())
                         val original = serverFactory.createMediaSource(stream)
                         if (playsOriginalAtOnce(via, pick, item.relativePath in fellBack, noPicture.originalShows(item.relativePath))) original
@@ -1083,6 +1096,12 @@ fun PlayerScreen(
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
+                if (error.saysOnlyAtHome()) {
+                    AppDiagnostics.record(context, "error", "only on the drive, which isn't in reach")
+                    message = PLAYS_ONLY_AT_HOME
+                    rebuildOnRetry = true
+                    return
+                }
                 val via = (playSources.getOrNull(player.currentMediaItemIndex) as? PlaySource.Server)?.via
                 val fromServer = via != null
                 val path = queue.getOrNull(player.currentMediaItemIndex)?.relativePath ?: playingPath
@@ -1147,6 +1166,8 @@ fun PlayerScreen(
                         } catch (e: Exception) {
                             null
                         }
+                        // Another film was picked meanwhile and is being opened: it tells about itself.
+                        if (player.playerError == null) return@launch
                         when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly, via, converted, retry, moves, reply?.isForNow == true)) {
                             AfterServerError.SwitchToSmb -> {
                                 serverOff = true
@@ -1235,6 +1256,12 @@ fun PlayerScreen(
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                     handover.filmChanged()
                     transitionSerial++
+                }
+                if (player.pickedAfterAnError(reason)) {
+                    message = null
+                    retry = 0
+                    retryPending = false
+                    if (!player.openAgain()) rebuildPlayer()
                 }
                 zoom = 1f
                 revealControls()
