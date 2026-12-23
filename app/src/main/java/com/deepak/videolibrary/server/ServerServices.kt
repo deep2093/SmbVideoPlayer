@@ -324,6 +324,7 @@ class ServerServices(
         ),
         progress = { progress.sync() },
         progressLeft = { before -> progress.rows.waiting(before) },
+        whereNow = { session.me() }, // without an answer nothing changes
         clock = clock,
     )
 

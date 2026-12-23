@@ -101,6 +101,8 @@ class SyncAll(
     private val progress: suspend () -> ProgressSyncResult? = { null },
     /** How many positions and removals made before that time still wait. */
     private val progressLeft: suspend (before: Long) -> Int = { 0 },
+    /** Asks the server for its addresses, before anything else: the kit saves a new one, so the device follows a server that moved. */
+    private val whereNow: suspend () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** [withArtwork] false: the library and user-data steps only (the attach screen's first sync, final review I1). */
@@ -112,6 +114,7 @@ class SyncAll(
         val started = clock()
         val first = lock.withLock {
             try {
+                whereNow()
                 val libraryResult = library()
                 val imported = if (libraryResult is SyncResult.Synced && importNeeded()) import() else null
                 val userDataResult = if (libraryResult.isRemoved()) null else userData()
