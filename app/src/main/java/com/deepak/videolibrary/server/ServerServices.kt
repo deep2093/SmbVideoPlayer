@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.deepak.videolibrary.data.KeptAssignments
 import com.deepak.videolibrary.data.LibraryDatabase
+import com.deepak.videolibrary.smb.HostFallback
 import com.deepak.videolibrary.ui.AppDiagnostics
 import com.deepak.videolibrary.vpn.SmbReachability
 import com.deepak.videolibrary.vpn.VpnState
@@ -294,13 +295,14 @@ class ServerServices(
     }
 
     /**
-     * Whether a film that only the drive has can't be had here (D-174, [asksTheDriveFirst]). The drive is asked over the way this device
-     * goes now, a VPN included: a TCP connect only, as above. The app's own VPN may just be coming up: that is waited for.
+     * Whether a film that only the drive has can't be had here (D-174, [asksTheDriveFirst]). The drive is asked as it is before each
+     * connection, over the way this device goes now, a VPN included: a TCP connect only. The app's own VPN may just be coming up: that
+     * is waited for.
      */
     suspend fun playsOnlyAtHome(): Boolean {
         val vpn = WireGuardManager.get(app)
         withTimeoutOrNull(VPN_WAIT_MS) { combine(vpn.state, vpn.launchBusy) { state, busy -> busy || state == VpnState.Connecting }.first { !it } }
-        if (SmbReachability(app).isReachableViaDefaultRoute(smbHosts())) return false
+        if (withContext(Dispatchers.IO) { HostFallback.anyAnswers(smbHosts()) }) return false
         val state = withTimeoutOrNull(ConnectionHub.SERVER_ONLY_WAIT_MS) { hub.checkedState() } ?: hub.state.value
         return playsOnlyAtHome(state, status.value.removed, listed)
     }
