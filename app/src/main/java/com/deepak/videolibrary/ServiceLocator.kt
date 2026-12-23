@@ -61,7 +61,11 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     private val settingsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     /** The Virtual and Custom folders of this library (Phase 6C, D-203). */
-    val folders = FolderLists(db, connectionKey, OldFolderLists(context, connectionKey), settingsScope)
+    val folders = FolderLists(
+        db, connectionKey, OldFolderLists(context, connectionKey), settingsScope,
+        mapping = { serverAttachment.read()?.mapping },
+        onQueued = { com.deepak.videolibrary.server.ServerSyncWorker.enqueue(appContext, libraryId) },
+    )
 
     init {
         // The lists of an earlier version come over before anybody opens a page; every way in asks for it again.

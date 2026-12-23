@@ -1,11 +1,19 @@
 package com.deepak.videolibrary.data
 
 import androidx.room.withTransaction
+import com.skywing.api.FiledFilmEdit
+import com.skywing.api.HiddenGroupEdit
+import com.skywing.api.SharedEdits
+import com.skywing.client.skywing.LocalFolder
+import com.skywing.client.skywing.LocalFolders
+import com.skywing.client.skywing.PathMapping
+import com.skywing.client.skywing.toJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -13,7 +21,10 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The one place that reads and changes a library's Virtual folders and its Custom folders filled by hand (Phase 6C,
@@ -22,12 +33,17 @@ import java.util.UUID
  *
  * @param old where an earlier version kept the lists.
  * @param scope where [later] runs: a change outlives the screen it was asked for on.
+ * @param mapping how the library's paths are on its server; null without one, and then nothing is written down for it.
+ * @param onQueued something waits for the server now.
  */
 class FolderLists(
     private val db: LibraryDatabase,
     private val connectionKey: String,
     private val old: OldFolderLists,
     private val scope: CoroutineScope,
+    private val mapping: () -> PathMapping? = { null },
+    private val onQueued: () -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
     private val person: String = ME,
 ) {
     private val dao get() = db.userFolders()
@@ -46,11 +62,73 @@ class FolderLists(
     suspend fun roots(): List<String> =
         now().flatMap { folder -> folder.values(FOLDER) + folder.values(FILE).map { it.substringBeforeLast('/', "") } }.distinct()
 
-    /** Runs [block] as one step: everything it changes is saved, or nothing. One inside another is part of that one. */
+    /**
+     * Runs [block] as one step: everything it changes is saved, or nothing. What is different after it is written down for
+     * the server in the same step, so nobody has to say what they changed (D-204). One inside another is part of that one.
+     */
     suspend fun <T> change(block: suspend () -> T): T {
+        if (currentCoroutineContext()[Changing]?.lists === this) return block()
         takeOver()
-        return db.withTransaction { block() }
+        val changing = Changing(this, mapping())
+        val result = withContext(changing) {
+            db.withTransaction {
+                val rules = db.libraryState().savedCollections(connectionKey)
+                val before = if (changing.mapping == null) null else shared() to hiddenGroups()
+                val result = block()
+                newRulesAreNewFolders(rules)
+                if (changing.mapping != null && before != null) {
+                    val at = clock()
+                    val folders = LocalFolders(changing.mapping).edits(before.first, shared(), at)
+                    folders.forEach { enqueue(changing, SharedEdits(folders = listOf(it))) }
+                    val groups = hiddenGroups()
+                    val edits = (groups - before.second).map { HiddenGroupEdit(it, true, at) } + (before.second - groups).map { HiddenGroupEdit(it, false, at) }
+                    if (edits.isNotEmpty()) enqueue(changing, SharedEdits(groups = edits))
+                }
+                result
+            }
+        }
+        if (changing.queued) onQueued()
+        return result
     }
+
+    /** Set while [change] runs, for what is asked for inside it. */
+    private class Changing(val lists: FolderLists, val mapping: PathMapping?) : AbstractCoroutineContextElement(Changing) {
+        var queued = false
+
+        companion object Key : CoroutineContext.Key<Changing>
+    }
+
+    private suspend fun enqueue(changing: Changing, edits: SharedEdits) {
+        dao.enqueue(SharedQueueEntity(person = person, edits = edits.toJson()))
+        changing.queued = true
+    }
+
+    /**
+     * What a Custom folder looks for never changes on the server (D-196). So one that was given another rule is a new folder
+     * for the other devices, and the same card here (D-205). Without a server too: it may be attached again later.
+     */
+    private suspend fun newRulesAreNewFolders(before: List<MatchFolderEntity>) {
+        fun MatchFolderEntity.rule() = Triple(term, sourcePath, includeSubfolders)
+        val rules = before.associate { it.id to it.rule() }
+        for (folder in db.libraryState().savedCollections(connectionKey)) {
+            if (rules[folder.id].let { it != null && it != folder.rule() }) dao.setMatchSharedId(folder.id, UUID.randomUUID().toString())
+        }
+    }
+
+    /** Every folder of both tables as all devices have it: by its shared id, also one that isn't shown yet. */
+    internal suspend fun shared(): List<LocalFolder> {
+        val hidden = db.libraryState().savedHidden(connectionKey).filter { it.kind == "MATCH" }.mapTo(HashSet()) { it.target }
+        val rules = db.libraryState().savedCollections(connectionKey).map {
+            LocalFolder(
+                id = it.sharedId, kind = MATCH, name = it.name, text = it.term.takeIf { _ -> it.sourcePath == null }, source = it.sourcePath,
+                subfolders = it.includeSubfolders, hidden = it.id.toString() in hidden,
+            )
+        }
+        return dao.all(person).map { it.shared() } + rules
+    }
+
+    private suspend fun hiddenGroups(): Set<String> =
+        db.libraryState().savedHidden(connectionKey).filter { it.kind == "GROUP" }.mapTo(LinkedHashSet()) { it.target }
 
     /** Changes the Virtual folders as they are by now. A folder that is left out goes with everything in it. */
     suspend fun changeVirtual(change: (List<VirtualSet>) -> List<VirtualSet>) = change {
@@ -63,9 +141,22 @@ class FolderLists(
         write(CUSTOM, mine, ownFolders(mine), change, OwnFolder::made)
     }
 
-    /** Films filed by hand under [name], wherever they are shown. */
+    /**
+     * Films filed by hand under [name], wherever they are shown. The server knows a film by its id: one without waits for
+     * it ([filmIs]), but not one that is stored on the phone, which never gets one.
+     */
     suspend fun file(paths: Collection<String>, name: String) = change {
-        paths.distinct().chunked(500).forEach { db.dao().assignPaths(it, name) }
+        val films = paths.distinct().chunked(500).flatMap { db.dao().videosByPaths(it) }.filter { it.customGroup != name }
+        films.map { it.relativePath }.chunked(500).forEach { db.dao().assignPaths(it, name) }
+        val changing = currentCoroutineContext()[Changing]
+        if (changing?.mapping != null) {
+            val at = clock()
+            films.mapNotNull { it.serverId }.map { FiledFilmEdit(it, name, at) }.chunked(MAX_FILED).forEach { enqueue(changing, SharedEdits(filed = it)) }
+            dao.putWaiting(
+                films.filter { it.serverId == null && !it.relativePath.startsWith(ON_THE_PHONE) }
+                    .map { WaitingFilingEntity(person, fromServer = false, film = it.relativePath, name = name, at = at) },
+            )
+        }
     }
 
     /** The app moved or renamed [from] on the drive to [to]: the folders that hold it follow. */
@@ -73,6 +164,9 @@ class FolderLists(
         for (folder in dao.all(person)) {
             for (what in listOf(FOLDER, FILE)) putEntries(folder, what, folder.values(what).map { movedPath(it, from, to) to null })
         }
+        val waiting = dao.waitingFilings(person).filter { !it.fromServer && movedPath(it.film, from, to) != it.film }
+        dao.removeWaiting(waiting)
+        dao.putWaiting(waiting.map { it.copy(film = movedPath(it.film, from, to)) })
     }
 
     /**
@@ -176,6 +270,12 @@ class FolderLists(
     }
 }
 
+/** The server's limit for the filed films of one entry (D-196). */
+private const val MAX_FILED = 5_000
+
+/** How the path of a film that is stored on the phone starts. */
+internal const val ON_THE_PHONE = "content://"
+
 /** What the two kinds of folders have in common, with this device's ids. */
 private data class Made(
     val id: String,
@@ -209,11 +309,12 @@ private fun <T> List<UserFolder>.shown(kind: String, make: (UserFolder, parentId
 
 private fun UserFolder.values(what: String): List<String> = entries.filter { it.what == what }.sortedBy { it.place }.map { it.value }
 
+private fun UserFolder.titles(): Map<String, String> = entries.filter { it.what == TITLE }.sortedBy { it.place }.associate { it.value to it.title.orEmpty() }
+
 private fun virtualSets(folders: List<UserFolder>): List<VirtualSet> = folders.shown(VIRTUAL) { folder, parentId ->
     VirtualSet(
         id = folder.folder.id, name = folder.folder.name, folders = folder.values(FOLDER), files = folder.values(FILE),
-        renames = folder.entries.filter { it.what == TITLE }.sortedBy { it.place }.associate { it.value to it.title.orEmpty() },
-        hidden = folder.values(OUT).toSet(), parentId = parentId,
+        renames = folder.titles(), hidden = folder.values(OUT).toSet(), parentId = parentId,
     )
 }
 
@@ -223,3 +324,8 @@ private fun ownFolders(folders: List<UserFolder>): List<OwnFolder> = folders.sho
         parentId = parentId, grouped = folder.folder.grouped,
     )
 }
+
+private fun UserFolder.shared() = LocalFolder(
+    id = folder.sharedId, kind = folder.kind, name = folder.name, parentId = folder.parentSharedId,
+    folders = values(FOLDER), files = values(FILE), titles = titles(), takenOut = values(OUT).toSet(), grouped = folder.grouped,
+)

@@ -6,6 +6,7 @@ import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Relation
@@ -88,6 +89,9 @@ internal data class UserFolder(
 internal const val VIRTUAL = "virtual"
 internal const val CUSTOM = "custom"
 
+/** A Custom folder made of a rule; it lives in `match_folders`. */
+internal const val MATCH = "match"
+
 /** What an entry is: a drive folder, a single film, a renamed subfolder, one taken out. */
 internal const val FOLDER = "folder"
 internal const val FILE = "file"
@@ -121,4 +125,19 @@ internal abstract class UserFolderDao {
     @Query("SELECT * FROM shared_state WHERE person=:person")
     abstract suspend fun state(person: String): SharedStateEntity?
     @Insert abstract suspend fun putState(state: SharedStateEntity)
+
+    @Query("SELECT * FROM shared_queue WHERE person=:person ORDER BY number")
+    abstract suspend fun queue(person: String): List<SharedQueueEntity>
+    @Insert abstract suspend fun enqueue(entry: SharedQueueEntity)
+    @Query("DELETE FROM shared_queue WHERE number=:number")
+    abstract suspend fun removeQueued(number: Long)
+
+    @Query("SELECT * FROM waiting_filings WHERE person=:person ORDER BY at")
+    abstract suspend fun waitingFilings(person: String): List<WaitingFilingEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun putWaiting(filings: List<WaitingFilingEntity>)
+    @Delete abstract suspend fun removeWaiting(filings: List<WaitingFilingEntity>)
+
+    @Query("UPDATE match_folders SET sharedId=:sharedId WHERE id=:id")
+    abstract suspend fun setMatchSharedId(id: Long, sharedId: String)
 }
