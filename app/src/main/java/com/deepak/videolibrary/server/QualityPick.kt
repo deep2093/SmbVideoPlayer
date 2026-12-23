@@ -96,7 +96,8 @@ fun playsOriginalAtOnce(via: Address, pick: QualityPick, fellBack: Boolean, orig
  * The stream for a film (D-141, D-152): what the server has, and, when it matters, how fast the link is. Whatever goes
  * wrong gives the original, never an error; cancelling stops the question under way. [choicesMs] is a starting value. With
  * [originalShows] false the original is only for a film without a copy. A copy has the sound at [sound], else it starts in
- * English as the full film does (D-160).
+ * English as the full film does (D-160). With [staysFull] Auto opens the film at full size: a subtitle that was tapped is on,
+ * and a copy has none (D-209).
  */
 suspend fun planStream(
     itemId: String,
@@ -107,12 +108,13 @@ suspend fun planStream(
     choicesMs: Long = 6_000,
     originalShows: Boolean = true,
     sound: SoundPlace? = null,
+    staysFull: Boolean = false,
 ): PlannedStream {
     val options = withTimeoutOrNull(choicesMs) { answer { calls.choices(itemId, via) } } ?: return PlannedStream(StreamPlan.Original, null, null, null)
     val sizes = options.sizesFor(device)
     if (sizes.isEmpty()) return PlannedStream(StreamPlan.Original, options, ChoiceReason.ONLY_ORIGINAL, null)
     val picked = when (pick) {
-        QualityPick.Auto -> null
+        QualityPick.Auto -> options.original.quality.takeIf { staysFull && originalShows }
         QualityPick.Original -> options.original.quality
         is QualityPick.Size -> pick.quality.takeIf { it in sizes }
     }

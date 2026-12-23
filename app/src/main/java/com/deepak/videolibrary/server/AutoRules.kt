@@ -37,6 +37,7 @@ data class AutoLook(
     val restMs: Long,
     val speed: Float,
     val playing: Boolean,
+    /** Somebody tapped the one that is on. A subtitle that the film's file turns on by itself doesn't count (D-209). */
     val subtitles: Boolean,
 )
 

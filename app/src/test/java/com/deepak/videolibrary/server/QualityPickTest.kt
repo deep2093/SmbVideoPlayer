@@ -45,8 +45,8 @@ class QualityPickTest {
         Calls({ ApiResult.Ok(options) }, { mbit?.let { ApiResult.Ok(it * 1_000_000) } ?: ApiResult.Unreachable })
 
     private fun plan(calls: PlaybackCalls, pick: QualityPick = QualityPick.Auto, via: Address = Address.OUTSIDE, device: DeviceVideo = anyScreen,
-        originalShows: Boolean = true, sound: SoundPlace? = null) =
-        runBlocking { planStream("i1", via, pick, device, calls, choicesMs = 200, originalShows = originalShows, sound = sound) }
+        originalShows: Boolean = true, sound: SoundPlace? = null, staysFull: Boolean = false) =
+        runBlocking { planStream("i1", via, pick, device, calls, choicesMs = 200, originalShows = originalShows, sound = sound, staysFull = staysFull) }
 
     private val PlannedStream.name get() = (plan as? StreamPlan.Converted)?.name ?: "Original"
 
@@ -87,6 +87,18 @@ class QualityPickTest {
     @Test fun aPickedOriginalStays() {
         for (via in listOf(Address.HOME, Address.OUTSIDE)) assertTrue(playsOriginalAtOnce(via, QualityPick.Original, fellBack = false, originalShows = false))
         assertTrue("and one whose copy failed", playsOriginalAtOnce(Address.HOME, QualityPick.Auto, fellBack = true, originalShows = false))
+    }
+
+    /** It had a subtitle on that somebody tapped, and a copy has none (D-209). */
+    @Test fun onAutoAFilmWithATappedSubtitleStaysAtFullSize() {
+        assertEquals("720p", plan(calls(mbit = 6)).name)
+        val calls = calls(mbit = 6)
+        val planned = plan(calls, staysFull = true)
+        assertEquals("Original", planned.name)
+        assertEquals("Auto goes on from it", original, planned.option)
+        assertEquals("however slow the line is", 0, calls.measured)
+        assertEquals("a picked size stays", "720p", plan(calls(mbit = 200), QualityPick.Size("720p"), staysFull = true).name)
+        assertEquals("its own file shows no picture", "720p", plan(calls(mbit = 6), originalShows = false, staysFull = true).name)
     }
 
     @Test fun aSizeAtHomeIsAskedFor() {

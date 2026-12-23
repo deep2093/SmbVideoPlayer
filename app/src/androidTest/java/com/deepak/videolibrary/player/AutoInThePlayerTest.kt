@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -26,6 +27,7 @@ import com.deepak.videolibrary.server.qualityChips
 import com.deepak.videolibrary.server.qualityLabel
 import com.deepak.videolibrary.server.soundOnScreen
 import com.deepak.videolibrary.server.speedFor
+import com.deepak.videolibrary.server.subtitleOnScreen
 import com.skywing.api.PlaybackSound
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ApiResult
@@ -140,12 +142,13 @@ class AutoInThePlayerTest {
         until("it plays, with enough for a cut") { player.currentPosition > 1_000 && player.bufferedPosition > 7_500 }
     }
 
-    /** Auto is told of a long film on a line of [mbit] Mbit/s, with [leftS] loaded ahead, as if [seconds] had gone by like this. */
+    /** Auto is told of a long film on a line of [mbit] Mbit/s, with [leftS] loaded ahead, as if [seconds] had gone by like this. The player says itself what it says of subtitles. */
     private fun line(mbit: Double, leftS: Int, grows: Double, seconds: Int = 900) = onMain {
         theLineReads(mbit)
         val watch = checkNotNull(auto.watch(player, PATH) { again++ })
         val began = SystemClock.elapsedRealtime()
-        repeat(seconds) { watch.look(FilmFacts(began + it * 1_000L, it * 1_000L, (leftS * 1_000 + it * 1_000 * grows).toLong(), 3_600_000, true, true, 1f, null, false)) }
+        val subtitles = player.filmFacts(began).subtitles
+        repeat(seconds) { watch.look(FilmFacts(began + it * 1_000L, it * 1_000L, (leftS * 1_000 + it * 1_000 * grows).toLong(), 3_600_000, true, true, 1f, null, subtitles)) }
     }
 
     private fun theLineReads(mbit: Double) {
@@ -343,17 +346,115 @@ class AutoInThePlayerTest {
         assertEquals("the player is left to it", Player.STATE_IDLE, onMain { player.playbackState })
     }
 
-    /**
-     * A copy has no subtitles, and with one on the film would have stayed as it is. Back in its own file with a new player, one that
-     * comes on by itself and was switched off would be there again.
-     */
-    @Test fun afterTheWayDownNoSubtitleComesOnByItself() {
+    private fun untilItsOwnSubtitleIsOn() = until("the subtitle its file turns on") { subtitleOnScreen(player.currentTracks) == SoundPlace(0, of = 2) }
+
+    /** The full film is on the screen again, and the player has said which subtitle is on. */
+    private fun backInItsOwnFile() = until("the full film") { player.stretchOnScreen()!!.plan == StreamPlan.Original && subtitleOnScreen(player.currentTracks) != null }
+
+    /** As the list in the player does; -1 is "Off". */
+    private fun tap(place: Int) {
+        onMain {
+            val choice = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, place < 0)
+            if (place >= 0) choice.setOverrideForType(TrackSelectionOverride(player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }[place].mediaTrackGroup, 0))
+            player.trackSelectionParameters = choice.build()
+        }
+        until("the tap has done its work") { (subtitleOnScreen(player.currentTracks)?.place ?: place) == place }
+    }
+
+    /** D-209: nobody has chosen it, so the film gets smaller all the same. It is missing there, and is on again with the full size, as when the film is opened. */
+    @Test fun aSubtitleThatTheFileTurnsOnDoesNotStopAuto() {
+        server.withItsOwnSubtitle()
         play(original)
+        untilItsOwnSubtitleIsOn()
         slowLine()
-        until("the cut is made") { changes.any { "MADE" in it } }
-        assertNull("until it is on the screen one can still be tapped", sounds.subtitleOf(PATH))
         changedOnScreen()
-        assertEquals(-1, sounds.subtitleOf(PATH)?.place)
+        assertEquals("a copy has none", null, onMain { subtitleOnScreen(player.currentTracks) })
+        goodLine()
+        backInItsOwnFile()
+        untilItsOwnSubtitleIsOn()
+        assertEquals("$changes", listOf(true, true), changes.map { "MADE" in it })
+        assertEquals(0, again)
+    }
+
+    /** From the tap on it is theirs, also when it was on already. */
+    @Test fun aSubtitleThatSomebodyTappedKeepsTheFullFilm() {
+        server.withItsOwnSubtitle()
+        play(original)
+        untilItsOwnSubtitleIsOn()
+        tap(0)
+        slowLine()
+        Thread.sleep(1_000)
+        assertTrue("no copy is asked for: ${server.asked}", server.asked.all { it == "film.mkv" })
+        tap(-1)
+        slowLine()
+        until("switched off, it no longer does") { changes.any { it.startsWith("auto original to 720p") } }
+    }
+
+    /** Smoothing switched on or off on a slow line, say: the film opens at full size again, and stays there. */
+    @Test fun aTappedSubtitleKeepsTheFullFilmOverANewPlayer() {
+        server.withItsOwnSubtitle()
+        play(original)
+        untilItsOwnSubtitleIsOn()
+        tap(0)
+        onMain { sounds.handOver(PATH, planned[PATH], player) }
+        assertTrue(sounds.staysFull(PATH))
+        play(original)
+        onMain { sounds.takeUp(PATH, player) }
+        slowLine()
+        Thread.sleep(1_000)
+        assertTrue("no copy is asked for: ${server.asked}", server.asked.all { it == "film.mkv" })
+    }
+
+    /** The line breaks, and the same player opens the film again: its size is chosen anew. */
+    @Test fun aTappedSubtitleKeepsTheFullFilmAfterAnError() {
+        server.withItsOwnSubtitle()
+        play(original)
+        untilItsOwnSubtitleIsOn()
+        fun staysFull() = onMain { sounds.staysFull(PATH, player) }
+        assertFalse("nobody has tapped it", staysFull())
+        tap(0)
+        server.broken += "film.mkv"
+        server.calls["film.mkv"]!!.cancel()
+        onMain { player.setPlaybackSpeed(3f) }
+        until("it stops") { player.playerError != null }
+        assertTrue(staysFull())
+        server.broken.clear()
+        assertTrue(onMain { player.openAgain() })
+        assertTrue("while it opens", staysFull())
+        until("it goes on") { player.isPlaying }
+        assertTrue(staysFull())
+        tap(-1)
+        assertFalse(staysFull())
+    }
+
+    /** "Off" while a copy plays, which has none: it holds for the full film, that would turn its own one on. */
+    @Test fun offTappedInACopyHoldsForTheFullFilm() {
+        server.withItsOwnSubtitle()
+        play(p720)
+        tap(-1)
+        goodLine()
+        backInItsOwnFile()
+        Thread.sleep(500)
+        assertEquals(-1, onMain { subtitleOnScreen(player.currentTracks) }?.place)
+    }
+
+    /** The same over new players (smoothing switched on, another sound of the copy): one in the full film, and one while the copy plays. */
+    @Test fun offHoldsAlsoOverNewPlayers() {
+        server.withItsOwnSubtitle()
+        play(original)
+        untilItsOwnSubtitleIsOn()
+        tap(-1)
+        onMain { sounds.handOver(PATH, planned[PATH], player) }
+        play(original)
+        onMain { sounds.takeUp(PATH, player) }
+        slowLine()
+        changedOnScreen()
+        onMain { sounds.handOver(PATH, planned[PATH], player) }
+        play(p720)
+        goodLine()
+        backInItsOwnFile()
+        Thread.sleep(500)
+        assertEquals(-1, onMain { subtitleOnScreen(player.currentTracks) }?.place)
     }
 
     /** The copy's pieces from 18 s on aren't to be had until the player has stopped there. */
