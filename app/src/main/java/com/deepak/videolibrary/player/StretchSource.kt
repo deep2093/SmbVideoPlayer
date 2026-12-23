@@ -76,8 +76,9 @@ fun Player.forSession(retry: () -> Unit): Player = object : ForwardingPlayer(thi
 /**
  * How a change ended: made, or not and the film plays on as it was, because the stream can't be had or a cut would come too late.
  * Too late is told when the server has the copy's first piece ready for a new start, and at the latest when the film can't get on.
+ * No answer: not even the copy's list has come. The line is gone, and a film that starts again would find nothing either.
  */
-enum class Change { MADE, TOO_LATE, REFUSED }
+enum class Change { MADE, TOO_LATE, REFUSED, NO_ANSWER }
 
 /** A film that can go on as another stream while it plays. */
 interface ChangingFilm {
@@ -104,7 +105,11 @@ interface ChangingFilm {
  * playback thread.
  */
 @OptIn(UnstableApi::class)
-class StretchSource(private val item: MediaItem, first: FilmStream, private val patienceMs: Long = 45_000) : CompositeMediaSource<Int>(), ChangingFilm {
+class StretchSource(
+    private val item: MediaItem, first: FilmStream, private val patienceMs: Long = 45_000,
+    /** So long the server may say nothing at all: one try for a new connection. */
+    private val silenceMs: Long = 10_000,
+) : CompositeMediaSource<Int>(), ChangingFilm {
     /** An open stream, and how many of its periods are in use. */
     private class Open(val id: Int, val stream: FilmStream, val source: MediaSource) {
         var timeline: Timeline? = null
@@ -123,8 +128,8 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
     private class Coming(val open: Open, val done: (Change) -> Unit) {
         val beganAtMs = SystemClock.elapsedRealtime()
 
-        /** When the server was asked last, for the copy's list and then for its first piece. */
-        var askedAtMs = beganAtMs
+        /** When the server was asked for the copy's first piece. */
+        var askedAtMs = 0L
         var atUs = 0L
         var period: StretchPeriod? = null
 
@@ -394,16 +399,19 @@ class StretchSource(private val item: MediaItem, first: FilmStream, private val 
         try {
             val period = change.period
             if (period != null) period.maybeThrowPrepareError() else change.open.source.maybeThrowSourceInfoRefreshError()
-        } catch (_: IOException) {
-            return callOff(change, Change.REFUSED)
+        } catch (e: IOException) {
+            return callOff(change, if (e.isNoConnection()) Change.NO_ANSWER else Change.REFUSED)
         }
         val now = SystemClock.elapsedRealtime()
         val isStuck = change.open.isCopy && isStuck(change)
-        val isAnswered = change.isHere || !mayBeRefused() || now - change.askedAtMs >= ANSWER_MS
+        // Its list has come: the server is there, and a film that starts again finds it.
+        val hasList = change.period != null
+        val isAnswered = !mayBeRefused() || (hasList && (change.isHere || now - change.askedAtMs >= ANSWER_MS))
         when {
             change.isHere && shownUs() >= change.atUs -> return callOff(change, Change.TOO_LATE)
             // The film would stand still from here on, for as long as the server needs: nothing more is loaded of the old size.
             isStuck && isAnswered -> return callOff(change, Change.TOO_LATE)
+            change.open.isCopy && !hasList && now - change.beganAtMs >= silenceMs -> return callOff(change, Change.NO_ANSWER)
             now - change.beganAtMs >= patienceMs -> return callOff(change, Change.REFUSED)
             // It never comes to where that piece begins, and the new start needs the one before.
             isStuck && change.period != null && shownUs() < change.atUs -> {

@@ -178,14 +178,32 @@ class LineMeterTest {
         assertEquals(0.5f, watch(21, 21, 42.5, 0.0)!!, 0.01f)
     }
 
-    @Test fun threeLooksWithoutAnythingStandStill() {
-        watch(0, 15, 30.0, 0.5)
-        watch(16, 17, 37.5, 0.0)
+    @Test fun aGoodLineIsGoneAfterThreeLooksWithoutAnything() {
+        watch(0, 15, 30.0, 1.5)
+        watch(16, 17, 52.5, 0.0)
         assertFalse(growth.stoodStill)
-        assertNull("a line that is dead has no speed", watch(18, 18, 37.5, 0.0))
+        assertNull("a line that is dead has no speed", watch(18, 18, 52.5, 0.0))
         assertTrue(growth.stoodStill)
-        assertNull("and is judged anew", watch(19, 22, 38.0, 0.5))
+        assertNull("and is judged anew", watch(19, 22, 53.0, 0.5))
         assertFalse(growth.stoodStill)
+    }
+
+    @Test fun aLineThatWasNotKnownYetIsGoneToo() {
+        watch(0, 3, 30.0, 0.5)
+        assertNull(watch(4, 6, 31.5, 0.0))
+        assertTrue(growth.stoodStill)
+    }
+
+    /** The first check on a phone: a slow line on which nothing came in for 13 s. It was forgotten, and Auto asked 14 s too late. */
+    @Test fun aSlowLineThatHangsStaysASlowLine() {
+        watch(0, 11, 30.9, 0.12)
+        for (second in 12..24) {
+            assertTrue("after $second s", watch(second, second, 32.22, 0.0)!! < 0.13f)
+            assertFalse(growth.stoodStill)
+        }
+        assertEquals("a good line shows within a few seconds", 1.2f, watch(25, 28, 35.22, 3.0)!!, 0.01f)
+        assertNull("and when that is gone, it is gone", watch(29, 31, 44.22, 0.0))
+        assertTrue(growth.stoodStill)
     }
 
     @Test fun enoughLoadedIsNoStandstill() {

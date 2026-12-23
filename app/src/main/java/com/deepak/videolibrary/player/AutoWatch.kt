@@ -43,6 +43,9 @@ class AutoWatch(
 ) {
     private val growth = Growth()
 
+    /** [LineMeter.forgotten] at the last look. */
+    private var forgotten = meter.forgotten
+
     /** The size being prepared. */
     private var asked: PlaybackOption? = null
 
@@ -56,8 +59,11 @@ class AutoWatch(
         seen = facts
         // While a change is prepared the download may be held, and while a film opens nothing has come in: that says nothing about the line.
         val comesIn = facts.loading && asked == null && facts.loadedToMs > facts.positionMs
+        // Another network by now: however slow the old one was, it doesn't decide for this one.
+        if (meter.forgotten != forgotten) growth.forget()
         val gain = growth.look(facts.atMs, facts.loadedToMs, comesIn, facts.speed)
         if (growth.stoodStill) meter.forget()
+        forgotten = meter.forgotten
         if (asked != null) return
         val leftMs = ((facts.loadedToMs - facts.positionMs) / facts.speed).toLong()
         val line = meter.bps
@@ -96,6 +102,8 @@ class AutoWatch(
             startsAgainIn != null -> again(startsAgainIn)
             // Asked for with the pick now.
             pick != null -> if (pick == to) ask(to, now(), "picked")
+            // The line is gone, which says nothing about this size. The next request comes when something has come in again and is judged anew.
+            change == Change.NO_ANSWER -> meter.forget()
             change != Change.MADE -> rules.refused(now())
             else -> {
                 rules.changed(to, now())

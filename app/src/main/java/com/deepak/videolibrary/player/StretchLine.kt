@@ -5,13 +5,28 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import okhttp3.Call
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+
+/** Between two tries for a line that isn't there. */
+private const val TRY_AGAIN_MS = 1_000L
+
+/** Nobody is there. A server that says no is there, also one that refuses this device, and a player that leaves the film waits for nothing. */
+fun IOException.isNoConnection(): Boolean {
+    val causes = generateSequence<Throwable>(this) { it.cause }.toList()
+    return causes.any { it is SocketTimeoutException || it is SocketException || it is UnknownHostException } &&
+        causes.none { it is HttpDataSource.InvalidResponseCodeException || (it is InterruptedIOException && it !is SocketTimeoutException) }
+}
 
 /**
  * The transfers of one stretch of a film (D-167): counted for [meter], and ended at once when the line is wanted for the
@@ -22,12 +37,19 @@ import kotlin.concurrent.withLock
  * those come in the line isn't free: for 5 s with 6 Mbit/s.
  */
 @OptIn(UnstableApi::class)
-class StretchLine(private val client: Call.Factory, private val meter: LineMeter, private val cutOff: () -> Unit = {}) : DataSource.Factory {
+class StretchLine(
+    private val client: Call.Factory, private val meter: LineMeter, private val cutOff: () -> Unit = {},
+    /** So long a download that hangs waits before it fails (the kit's stream client). One that was ended here has that time as well. */
+    private val patienceMs: Long = 30_000,
+) : DataSource.Factory {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
     private val open = HashSet<Source>()
     private var held = false
     private var holds = 0
+
+    /** When a hold ended last. */
+    private var letGoAtNs: Long? = null
 
     override fun createDataSource(): DataSource = Source()
 
@@ -42,6 +64,7 @@ class StretchLine(private val client: Call.Factory, private val meter: LineMeter
     }
 
     fun letGo() = lock.withLock {
+        if (held) letGoAtNs = System.nanoTime()
         held = false
         changed.signalAll()
     }
@@ -71,8 +94,24 @@ class StretchLine(private val client: Call.Factory, private val meter: LineMeter
                 try {
                     return http.open(dataSpec).also { transfer = meter.Transfer() }
                 } catch (e: IOException) {
-                    if (!isTheHold(e)) throw e
+                    val isTheHold = isTheHold(e)
+                    if (!isTheHold && !(isPatient() && e.isNoConnection())) throw e
                     http.close()
+                    if (!isTheHold) pause()
+                }
+            }
+        }
+
+        /** Not ended here it would still hang and wait. The player counts each failure instead, and the fourth is an error on the screen. */
+        private fun isPatient() = lock.withLock { letGoAtNs?.let { System.nanoTime() - it < patienceMs * 1_000_000 } == true }
+
+        /** The player ends its loader by interrupting it, here as well. */
+        private fun pause() {
+            lock.withLock {
+                try {
+                    changed.await(TRY_AGAIN_MS, TimeUnit.MILLISECONDS)
+                } catch (e: InterruptedException) {
+                    throw InterruptedIOException()
                 }
             }
         }
