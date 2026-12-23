@@ -126,9 +126,6 @@ abstract class LibraryStateDao {
     abstract suspend fun savedCollections(key: String): List<MatchFolderEntity>
     @Query("SELECT * FROM playback_state WHERE connectionKey=:key")
     abstract suspend fun savedProgress(key: String): List<PlaybackStateEntity>
-    @Query("UPDATE videos SET customGroup=:groupName WHERE relativePath=:path")
-    abstract suspend fun restoreAssignment(path: String, groupName: String): Int
-
     @Query("SELECT * FROM videos")
     abstract suspend fun legacyVideos(): List<VideoEntity>
 

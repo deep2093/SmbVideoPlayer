@@ -3012,11 +3012,27 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         // Attached: the naming rule is part of the library's scope, so the sync job resyncs with it (D-081).
         if (services.server != null) ServerSyncWorker.enqueue(getApplication(), services.libraryId) else startScan(ScanMode.REFRESH)
     }
+    private fun backup() = LibraryBackup(services.db, services.libraryId, namespace.value, services.folders)
+
+    /** Runs [restore]; the folders it makes get the covers kept under their names, and what they show is scanned. */
+    private suspend fun restoreFolders(restore: suspend () -> Int): Int {
+        val before = (services.folders.virtualNow().map { it.id } + services.folders.customNow().map { it.id }).toSet()
+        val skipped = restore()
+        val virtual = services.folders.virtualNow()
+        val custom = services.folders.customNow()
+        virtual.filter { it.id !in before }.forEach { restoreCover(savedCoverKey("vset", it.name), virtualSetKey(it.id)) }
+        custom.filter { it.id !in before }.forEach { restoreCover(savedCoverKey("own", it.name), ownFolderKey(it.id)) }
+        restoreSavedMatchCovers()
+        val members = virtual.map { it.members() } + custom.map { it.members() }
+        scanMembersIfNeeded(FolderMembers(members.flatMap { it.folders }.distinct(), members.flatMap { it.files }.distinct()))
+        return skipped
+    }
+
     fun exportLibrary(uri: android.net.Uri) {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val text = LibraryBackup(services.db, services.libraryId, namespace.value).export()
+                    val text = backup().export()
                     getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use { it.write(text) }
                 }
                 notice = "Library organization and history exported. Passwords are excluded."
@@ -3033,7 +3049,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                         while(true) { val n=input.read(buffer); if(n<0)break; require(output.size()+n <= 10*1024*1024); output.write(buffer,0,n) }
                         output.toByteArray()
                     }
-                    LibraryBackup(services.db, services.libraryId, namespace.value).restore(bytes.toString(Charsets.UTF_8)).also {
+                    restoreFolders { backup().restore(bytes.toString(Charsets.UTF_8)) }.also {
                         // Attached: the restored file and folder hides (D-082) and positions (Phase 4B) go up to the server too.
                         services.server?.let { server ->
                             server.hideWriter.queueAllHides()
