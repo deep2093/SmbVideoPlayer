@@ -86,6 +86,7 @@ import com.deepak.videolibrary.player.NativeSvpTuning
 import com.deepak.videolibrary.player.GpuPlaybackReport
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbPlaybackDataSource
+import com.deepak.videolibrary.player.driveSourceFactory
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.smb.SmbProfile
 import kotlinx.coroutines.Job
@@ -1694,7 +1695,7 @@ fun PlayerScreen(
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun smbSourceFactory(context: Context, profile: SmbProfile) = ProgressiveMediaSource.Factory(
+private fun smbSourceFactory(context: Context, profile: SmbProfile) = driveSourceFactory(
     SmbPlaybackDataSource.Factory(profile) { detail -> AppDiagnostics.record(context, "smb_read", detail) },
 )
 

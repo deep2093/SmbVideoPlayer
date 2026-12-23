@@ -63,7 +63,7 @@ class SmbPlaybackDataSource(private val profile: SmbProfile, private val diagnos
         } catch (e: Exception) {
             close()
             synchronized(link) { idleSerial++; closeLink() }
-            throw IOException("Unable to open SMB video", e)
+            throw cantOpen(e)
         }
     }
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
