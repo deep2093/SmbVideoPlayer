@@ -148,21 +148,20 @@ class ProxyFilesTest {
         assertTrue("without a wait: $tookMs ms", tookMs < 900)
     }
 
-    /** The real player for WMV films, with a film of 6 s: how far it got when it said that the film is over. */
+    /** The real player for WMV films, with a film of 6 s: the place it is at after it has said that the film is over. */
     private fun playedToMs(file: SmbProxyFile): Long {
         val vlc = LibVLC(context, ArrayList(VLC_OPTIONS))
         val player = MediaPlayer(vlc)
         val over = CountDownLatch(1)
-        var last = 0L
         try {
             player.setEventListener { event ->
-                if (event.type == MediaPlayer.Event.TimeChanged) last = event.timeChanged
                 if (event.type == MediaPlayer.Event.EndReached || event.type == MediaPlayer.Event.EncounteredError) over.countDown()
             }
             Media(vlc, file.descriptor.fileDescriptor).apply { player.media = this; release() }
             player.play()
             assertTrue("it says that it is over", over.await(40, TimeUnit.SECONDS))
-            return last
+            Thread.sleep(500)
+            return player.time
         } finally {
             player.setEventListener(null)
             file.giveUp()
@@ -181,11 +180,21 @@ class ProxyFilesTest {
         assertNull(file.failure)
     }
 
-    /** VLC takes a read that failed for the end of the film: only the file knows better. */
+    /**
+     * VLC takes a read that failed for the end of the film: only the file knows better. It stays at the place where it stopped, which is
+     * the one that is kept.
+     */
     @Test fun aWmvFilmThatIsCutShortSaysWhy() {
-        val file = fromTheDrive(MadeUpDrive(wmv, atOnce = 32 * 1024) { if (it >= 4) gone() else null })
+        val began = System.nanoTime()
+        val file = fromTheDrive(
+            MadeUpDrive(wmv, atOnce = 32 * 1024) {
+                if (it < 7) return@MadeUpDrive null
+                Thread.sleep((3_000 - (System.nanoTime() - began) / 1_000_000).coerceAtLeast(0))
+                gone()
+            },
+        )
         val end = playedToMs(file)
-        assertTrue("before its end: $end", end < 5_000)
+        assertTrue("in the middle: $end", end in 1_000..5_000)
         assertEquals("This video is no longer on the drive. Refresh the library.", file.failure)
     }
 
