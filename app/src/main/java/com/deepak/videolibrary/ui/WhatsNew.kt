@@ -27,6 +27,7 @@ internal object WhatsNew {
         "Plays only at home" to "Away from home, the player says so at once when a video isn't on SkyWing Server and your drive can't be reached.",
         "Downloads you can count on" to "A download goes on where it stopped, and Cancel always counts. When downloads can't go on, for example because of a wrong password, each waiting file says why.",
         "WMV videos" to "WMV videos from the drive play to their end, and go on by themselves after a short drop of the connection.",
+        "When a video is over" to "The player closes by itself and you are back in the library. When the list has another video, that one starts, as before.",
         "Stills that keep up" to "On a slow connection too, the small picture above the seek bar is the one for the place your finger is at now.",
         "Auto follows your connection" to "Away from home, a video on Auto goes on in a smaller size when the connection gets slow, before it has to stop. When the connection is good again, it goes back up. Open Quality to see the size it has now. A size you pick yourself stays, and while subtitles are on the full size stays. It needs SkyWing Server 0.7.",
         "A tick for subtitles too" to "Audio and subtitles, in the player's menu, marks the subtitle that is on, or Off. WMV videos have the ticks as well.",

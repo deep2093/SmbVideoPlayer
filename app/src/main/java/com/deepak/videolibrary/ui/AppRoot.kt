@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -160,7 +161,10 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
             }
         }
     }
-    val advanceQueue: () -> Unit = { vm.nextPlaybackBatch { next, queue -> playing = next; playQueue = queue } }
+    val playList: (VideoEntity, List<VideoEntity>) -> Unit = { next, queue -> playing = next; playQueue = queue }
+    val nextBatch: () -> Unit = { vm.nextPlaybackBatch(onPlay = playList) }
+    // The list's last film is over. A long list goes on with its next films; else the player closes, as with Back (D-178).
+    val queueEnded: () -> Unit = { vm.nextPlaybackBatch(whenNone = closePlayer, onPlay = playList) }
     if (playing != null) {
         // The player fades and scales in when it opens (not on every queue change).
         val animatePlayer = LocalLibraryTheme.current.studio == null || LocalStudioMotion.current
@@ -196,13 +200,20 @@ fun AppRoot(vm: LibraryViewModel = viewModel()) {
             PlayerDarkColors {
                 androidx.compose.runtime.key(playing!!.relativePath) {
                     if(playQueue.any { it.name.endsWith(".wmv",true) || it.name.endsWith(".asf",true) }) {
-                        VlcPlayerScreen(video=playing!!,settings=vm.settings,vm=vm,playlist=playQueue,onQueueEnded=advanceQueue,onClose=closePlayer)
+                        VlcPlayerScreen(video=playing!!,settings=vm.settings,vm=vm,playlist=playQueue,onQueueEnded=queueEnded,onNextBatch=nextBatch,onClose=closePlayer)
                     } else {
-                        PlayerScreen(video=playing!!,settings=vm.settings,vm=vm,playlist=playQueue,onQueueEnded=advanceQueue,onClose=closePlayer)
+                        PlayerScreen(video=playing!!,settings=vm.settings,vm=vm,playlist=playQueue,onQueueEnded=queueEnded,onNextBatch=nextBatch,onClose=closePlayer)
                     }
                 }
             }
         }
+        return
+    }
+    // The small window is the film's: it goes away with it, and the library waits behind the Home screen.
+    val activity = androidx.compose.ui.platform.LocalContext.current.findActivity() as? com.deepak.videolibrary.MainActivity
+    if (activity?.playbackInPip == true) {
+        Box(Modifier.fillMaxSize().background(Color.Black))
+        LaunchedEffect(Unit) { activity.moveTaskToBack(false) }
         return
     }
     // Tapping the section you are already in takes its page back to the top. Inside an opened folder on Videos,

@@ -105,6 +105,7 @@ import com.deepak.videolibrary.player.AutoEyes
 import com.deepak.videolibrary.player.AutoPlay
 import com.deepak.videolibrary.player.COPY_INSTEAD_TEXT
 import com.deepak.videolibrary.player.ChosenSource
+import com.deepak.videolibrary.player.FilmEnd
 import com.deepak.videolibrary.player.NoPicture
 import com.deepak.videolibrary.player.noPictureText
 import com.deepak.videolibrary.player.convertedSource
@@ -159,7 +160,10 @@ fun PlayerScreen(
     settings: SmbSettings,
     vm: LibraryViewModel,
     playlist: List<VideoEntity> = listOf(video),
+    /** The last film of the list is over. */
     onQueueEnded: () -> Unit = {},
+    /** Next, on the last film of the list. */
+    onNextBatch: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val studioTouch = rememberStudioHaptics()
@@ -415,6 +419,8 @@ fun PlayerScreen(
             vm.keepPlace(keeper, path, at, length, atOnce)
         }
     }
+    val queueEnded by rememberUpdatedState(onQueueEnded)
+    val filmEnd = remember(player) { FilmEnd(player, nativeFrames::get) { queueEnded() } }
     // Picture in picture now: the Start button in the options (design phase: no longer in the top bar).
     val enterPip: (() -> Unit)? = if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) ({
         val size = player.videoSize
@@ -870,6 +876,8 @@ fun PlayerScreen(
                 saves = 0
                 reports.whilePlaying(position, duration)
             }
+            // Last: it may start the next film, and the place above is this one's.
+            filmEnd.look()
             delay(500)
         }
     }
@@ -1241,7 +1249,6 @@ fun PlayerScreen(
                     AppDiagnostics.record(context, "player", "ready")
                 }
                 if (playbackState == Player.STATE_BUFFERING) AppDiagnostics.record(context, "player", "buffering")
-                if (playbackState == Player.STATE_ENDED) { revealControls(); onQueueEnded() }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 orientation.newVideo()
@@ -1268,12 +1275,14 @@ fun PlayerScreen(
             }
         }
         player.addListener(listener)
+        player.addListener(filmEnd)
         player.addAnalyticsListener(analytics)
         updateKeepAwake()
         onDispose {
             reports.now()
             vm.leftPlayer()
             player.removeListener(listener)
+            player.removeListener(filmEnd)
             player.removeAnalyticsListener(analytics)
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             AppDiagnostics.record(context, "player", "closed")
@@ -1631,7 +1640,7 @@ fun PlayerScreen(
                 onSeek = { seekPlayer(it); revealControls() },
                 onPrevious = { player.seekToPreviousMediaItem(); revealControls() },
                 onNext = {
-                    if (player.hasNextMediaItem()) player.seekToNextMediaItem() else onQueueEnded()
+                    if (player.hasNextMediaItem()) player.seekToNextMediaItem() else onNextBatch()
                     revealControls()
                 },
                 onOptions = { showSettings = !showSettings; showTracks = false; showQuality = false; revealControls() },

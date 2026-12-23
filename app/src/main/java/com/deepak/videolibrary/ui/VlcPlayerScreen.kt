@@ -63,7 +63,10 @@ internal fun VlcPlayerScreen(
     settings: SmbSettings,
     vm: LibraryViewModel,
     playlist: List<VideoEntity>,
+    /** The last film of the list is over. */
     onQueueEnded: () -> Unit = {},
+    /** Next, on the last film of the list. */
+    onNextBatch: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val studioTouch = rememberStudioHaptics()
@@ -157,7 +160,7 @@ internal fun VlcPlayerScreen(
     // Bluetooth and wired headset buttons (play, pause, next, previous), as in the main player.
     val onHeadsetPlay by rememberUpdatedState<() -> Unit> { play() }
     val onHeadsetPause by rememberUpdatedState<() -> Unit> { pause() }
-    val onHeadsetNext by rememberUpdatedState<() -> Unit> { save(); if (index < queue.lastIndex) index++ else onQueueEnded() }
+    val onHeadsetNext by rememberUpdatedState<() -> Unit> { save(); if (index < queue.lastIndex) index++ else onNextBatch() }
     val onHeadsetPrevious by rememberUpdatedState<() -> Unit> { if (index > 0) { save(); index-- } }
     val mediaSession = remember { android.media.session.MediaSession(context, "SkyWingVlcPlayer") }
     DisposableEffect(mediaSession) {
@@ -586,7 +589,7 @@ internal fun VlcPlayerScreen(
                 onTogglePlayback = { if (player.isPlaying) pause() else play() },
                 onSeek = { player.setTime(it); position = it; keepPlace(atOnce = false) },
                 onPrevious = { save(); index-- },
-                onNext = { save(); if (index < queue.lastIndex) index++ else onQueueEnded() },
+                onNext = { save(); if (index < queue.lastIndex) index++ else onNextBatch() },
                 onOptions = { options = true },
                 onRotate = { orientation.rotate() },
                 aspectLabel = "Zoom ${(zoom * 100).toInt()}%",
