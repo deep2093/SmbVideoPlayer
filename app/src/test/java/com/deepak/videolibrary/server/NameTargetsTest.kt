@@ -49,11 +49,14 @@ class NameTargetsTest {
         assertEquals(listOf(NameTarget("own:2", "Shared", "custom", listOf("itm_c.mkv"))), result)
     }
 
-    @Test fun theHashFollowsWhatIsSent() {
+    /** What is sent, and the folders' keys, by which the ids that come back are kept. */
+    @Test fun theHashFollowsTheList() {
         val one = targets(AppNameFolder("own:1", "A", listOf(video("a.mkv"))))
-        val same = targets(AppNameFolder("own:9", "A", listOf(video("a.mkv"))))
+        val same = targets(AppNameFolder("own:1", "A", listOf(video("a.mkv"))))
         val renamed = targets(AppNameFolder("own:1", "B", listOf(video("a.mkv"))))
+        val madeAgain = targets(AppNameFolder("own:9", "A", listOf(video("a.mkv"))))
         assertEquals(namesHash(one), namesHash(same))
         assertTrue(namesHash(one) != namesHash(renamed))
+        assertTrue(namesHash(one) != namesHash(madeAgain))
     }
 }
