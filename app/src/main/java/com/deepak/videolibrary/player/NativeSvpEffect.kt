@@ -243,6 +243,12 @@ private class NativeSvpShader(
                 count = 0; consumed = 0; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
             }
             synchronized(lock) { check(credit); credit = false }
+            if (count > 0 && isAgain(timeUs, lastUs)) {
+                // Left out, and the time stays that of the later one. If the film ends with it, decoderEnd has ended the stream.
+                input.onInputFrameProcessed(texture)
+                offerInput()
+                return
+            }
             if (count == 0) {
                 width = texture.width and -2; height = texture.height and -2
                 check(width > 0 && height > 0)
@@ -622,6 +628,15 @@ private const val HDR_PQ_EOTF =
 
 /** Longest gap (in source frames, about a second) the variable-rate snapping fills by repeating a frame. */
 private const val MAX_FILL = 30
+
+/** How far back a picture may be to count as the same once more: one picture, at the lowest rate the engine takes (10 a second). */
+private const val AGAIN_US = 100_000L
+
+/**
+ * Whether the picture at [timeUs] only comes again after the one at [lastUs]. Where two of the server's conversions meet
+ * after a jump, one picture may come twice (D-136). Further back it is a jump that Media3 didn't flush.
+ */
+internal fun isAgain(timeUs: Long, lastUs: Long) = timeUs <= lastUs && lastUs - timeUs <= AGAIN_US
 
 /** Message of the lasting failure raised when the smoothing worker is stuck in the graphics driver. */
 internal const val STUCK_MESSAGE = "smoothing worker stuck in the graphics driver"

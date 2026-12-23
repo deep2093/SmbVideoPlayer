@@ -14,6 +14,7 @@ import com.skywing.client.skywing.withSound
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
+import java.util.concurrent.ConcurrentHashMap
 
 /** What the person picked under Quality in the player; it lasts until the player is closed (D-151). */
 sealed interface QualityPick {
@@ -32,13 +33,18 @@ sealed interface StreamPlan {
     data class Converted(val url: HttpUrl, val name: String, val sound: Int? = null) : StreamPlan
 }
 
-/** The [plan] for a film and how it came about; [options] is null when the server gave no answer. */
-data class PlannedStream(val plan: StreamPlan, val options: PlaybackOptions?, val reason: ChoiceReason?, val speedBps: Long?)
+/** The [plan] for a film and how it came about; it opened in the kit's [option]. [options] is null when the server gave no answer. */
+data class PlannedStream(
+    val plan: StreamPlan, val options: PlaybackOptions?, val reason: ChoiceReason?, val speedBps: Long?, val option: PlaybackOption? = null,
+)
 
 /** The two questions a choice needs, so tests can answer them. */
 interface PlaybackCalls {
     suspend fun choices(itemId: String, via: Address): ApiResult<PlaybackOptions>
     suspend fun speed(via: Address): ApiResult<Long>
+
+    /** How fast the link is by a film that is playing: newer than any test. */
+    fun heard(bps: Long) {}
 }
 
 /** The kit's answers. */
@@ -47,19 +53,34 @@ class KitPlayback(private val api: PlaybackApi) : PlaybackCalls {
     override suspend fun speed(via: Address) = api.speed(via)
 }
 
-/** How long a link that was too slow for the speed test counts as slow: as long as the kit keeps a speed. */
-private const val SLOW_FOR_MS = 10 * 60_000L
+/** How long an answer holds: a film's sizes, a speed that was heard, and that a link was too slow for the speed test. As long as the kit keeps a speed. */
+private const val HOLDS_MS = 10 * 60_000L
 
 /**
- * [calls], but a speed test that isn't through after [waitMs] is given up, and not repeated for ten minutes: the kit keeps
- * only speeds, and every film would wait for another test. The wait is a starting value: a link that can't bring the
- * test's 4 MiB in 8 s gets the lowest size anyway.
+ * [calls], but a film's sizes are asked for once in ten minutes: a film that starts again on a slow line would wait behind
+ * its own old data for the answer. And a speed test that isn't through after [waitMs] is given up, and not repeated for ten
+ * minutes: the kit keeps only speeds, and every film would wait for another test. The wait is a starting value: a link that
+ * can't bring the test's 4 MiB in 8 s gets the lowest size anyway.
  */
-class SpeedTestedOnce(private val calls: PlaybackCalls, private val now: () -> Long, private val waitMs: Long = 8_000) : PlaybackCalls by calls {
+class AskedOnce(private val calls: PlaybackCalls, private val now: () -> Long, private val waitMs: Long = 8_000) : PlaybackCalls by calls {
     @Volatile private var slowAt: Long? = null
+    @Volatile private var heard: ApiResult.Ok<Long>? = null
+    @Volatile private var heardAt = 0L
+    private val sizes = ConcurrentHashMap<Pair<String, Address>, Pair<Long, ApiResult.Ok<PlaybackOptions>>>()
+
+    override suspend fun choices(itemId: String, via: Address): ApiResult<PlaybackOptions> {
+        sizes[itemId to via]?.let { (at, answer) -> if (now() - at < HOLDS_MS) return answer }
+        return calls.choices(itemId, via).also { if (it is ApiResult.Ok) sizes[itemId to via] = now() to it }
+    }
+
+    override fun heard(bps: Long) {
+        heardAt = now()
+        heard = ApiResult.Ok(bps)
+    }
 
     override suspend fun speed(via: Address): ApiResult<Long> {
-        if (slowAt?.let { now() - it < SLOW_FOR_MS } == true) return ApiResult.Unreachable
+        heard?.let { if (now() - heardAt < HOLDS_MS) return it }
+        if (slowAt?.let { now() - it < HOLDS_MS } == true) return ApiResult.Unreachable
         return withTimeoutOrNull(waitMs) { calls.speed(via) } ?: ApiResult.Unreachable.also { slowAt = now() }
     }
 }
@@ -97,11 +118,42 @@ suspend fun planStream(
     }
     val speed = if (picked == null && via != Address.HOME) answer { calls.speed(via) } else null
     val chosen = chooseQuality(options, via, speed, device, picked, originalShows)
-    val name = sizes[chosen.option.quality]
-    val number = options.sounds.numberAt(sound) ?: options.sounds.startsWith("en")?.index
-    val plan = if (name == null) StreamPlan.Original
-        else StreamPlan.Converted(if (number == null) chosen.option.url else chosen.option.withSound(number), name, number)
-    return PlannedStream(plan, options, chosen.reason, speed)
+    val plan = options.streamOf(chosen.option, options.sounds.numberAt(sound) ?: options.sounds.startsWith("en")?.index, device)
+    return PlannedStream(plan, options, chosen.reason, speed, chosen.option)
+}
+
+/** [option] as a stream, a copy with the sound the server numbers [sound]. */
+private fun PlaybackOptions.streamOf(option: PlaybackOption, sound: Int?, device: DeviceVideo): StreamPlan {
+    val name = sizesFor(device)[option.quality] ?: return StreamPlan.Original
+    return StreamPlan.Converted(if (sound == null) option.url else option.withSound(sound), name, sound)
+}
+
+/**
+ * The sizes Auto may go on in while the film plays, largest first (D-168); null when it may not change this film: not on
+ * Auto, at home, no answer from the server, or fewer than two sizes with a known bit rate.
+ */
+fun autoSizes(planned: PlannedStream, via: Address, pick: QualityPick, device: DeviceVideo, originalShows: Boolean): List<PlaybackOption>? {
+    val options = planned.options?.takeIf { pick == QualityPick.Auto && via != Address.HOME } ?: return null
+    val showable = listOfNotNull(options.original.takeIf { originalShows }) + options.converted
+    return showable.filter { it.bitrate != null && device.canShow(it) }.sortedByDescending { it.bitrate }.takeIf { it.size >= 2 }
+}
+
+/** A speed at which Auto opens a film in [option]: the kit asks for ten sevenths of its bit rate. */
+fun speedFor(option: PlaybackOption): Long = ((option.bitrate ?: 0) * 10 + 6) / 7
+
+/** The sound a film plays as [plan]: a copy has one of the server's, for the film's own file the player knows it ([heard]). */
+fun PlaybackOptions.soundOf(plan: StreamPlan, heard: SoundPlace?): SoundPlace? =
+    if (plan is StreamPlan.Converted) plan.sound?.let { sounds.placeOf(it) } else heard
+
+/**
+ * [option] as a stream for a film that plays with the sound at [sound], which goes along (D-160). Null when it can't: the
+ * player counts other sounds than the server, or an older server names none and the film has several. How many it has
+ * nobody knows while a copy from such a server plays ([sound] is null then): the film's own file says so ([goesOnInItsFile]).
+ */
+fun PlaybackOptions.planWith(option: PlaybackOption, sound: SoundPlace?, device: DeviceVideo): StreamPlan? {
+    val number = sounds.numberAt(sound)
+    val known = if (sounds.isNotEmpty()) number != null else sound == null || sound.of == 1
+    return if (known) streamOf(option, number, device) else null
 }
 
 /** A picked size the server gave no answer for: the film plays at full size, and the button must not say otherwise. */

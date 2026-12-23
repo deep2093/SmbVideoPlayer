@@ -1,0 +1,86 @@
+package com.deepak.videolibrary.player
+
+import android.os.SystemClock
+import androidx.test.platform.app.InstrumentationRegistry
+import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.internal.connection.RealCall
+import okio.Buffer
+import okio.Source
+import okio.Timeout
+import okio.buffer
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * A server made up for the tests of Phase 5D, without a network: the film in assets/stretches (also as next.mkv) and its copies, as
+ * fast, as late or as busy as a test wants them. Each copy is the same with any sound; [asked] says with which it was asked for.
+ */
+class FakeFilms {
+    val asked = CopyOnWriteArrayList<String>()
+    val calls = ConcurrentHashMap<String, Call>()
+    val sent = ConcurrentHashMap<String, Long>()
+    val bytesPerSecond = ConcurrentHashMap<String, Int>()
+    val lateMs = ConcurrentHashMap<String, Long>()
+    val busy = CopyOnWriteArrayList<String>()
+    val broken = CopyOnWriteArrayList<String>()
+
+    /** Over whose connections each of them was asked for last: those of [client], or others. */
+    val connections = ConcurrentHashMap<String, ConnectionPool>()
+    private val files = ConcurrentHashMap<String, ByteArray>()
+
+    val client = OkHttpClient.Builder().addInterceptor(::answer).build()
+
+    private fun asset(name: String) = InstrumentationRegistry.getInstrumentation().context.assets.open("stretches/$name").use { it.readBytes() }
+
+    /** The film with its first sound only: the player leaves out what it doesn't know, and the others get a codec it never heard of. */
+    fun withOneSound() {
+        val film = asset("film.mkv")
+        val text = String(film, Charsets.ISO_8859_1)
+        for (at in listOf(text.indexOf("A_AAC", text.indexOf("A_AAC") + 1), text.indexOf("A_AC3"))) film[at] = 'X'.code.toByte()
+        files["film.mkv"] = film
+    }
+
+    private fun answer(chain: Interceptor.Chain): Response {
+        val path = chain.request().url.encodedPath.removePrefix("/")
+        val name = path.replace(Regex("audio/\\d+/"), "")
+        asked += path
+        calls[name] = chain.call()
+        connections[name] = (chain.call() as RealCall).client.connectionPool
+        val until = SystemClock.elapsedRealtime() + (lateMs[name] ?: 0)
+        while (SystemClock.elapsedRealtime() < until) {
+            if (chain.call().isCanceled()) throw IOException("Canceled")
+            Thread.sleep(10)
+        }
+        val answer = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_2)
+        if (name in broken) return answer.code(500).message("").body(ByteArray(0).toResponseBody()).build()
+        if (name in busy) return answer.code(503).message("").header("Retry-After", "15").body(ByteArray(0).toResponseBody()).build()
+        val file = files.getOrPut(name) { asset(name.replace("next.mkv", "film.mkv")) }
+        val from = chain.request().header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
+        return answer.code(if (from > 0) 206 else 200).message("")
+            .body(Sent(chain.call(), name, file, from).buffer().asResponseBody(null, (file.size - from).toLong())).build()
+    }
+
+    private inner class Sent(private val call: Call, private val name: String, private val file: ByteArray, private var at: Int) : Source {
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            if (call.isCanceled()) throw IOException("Canceled")
+            if (at >= file.size) return -1
+            val count = minOf(2_048, byteCount.toInt(), file.size - at)
+            bytesPerSecond[name]?.let { Thread.sleep(count * 1_000L / it) }
+            if (call.isCanceled()) throw IOException("Canceled")
+            sink.write(file, at, count)
+            at += count
+            sent.merge(name, count.toLong(), Long::plus)
+            return count.toLong()
+        }
+        override fun timeout() = Timeout.NONE
+        override fun close() = Unit
+    }
+}

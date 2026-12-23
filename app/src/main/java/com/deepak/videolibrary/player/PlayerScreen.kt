@@ -8,6 +8,7 @@ import com.deepak.videolibrary.player.useSources
 import com.deepak.videolibrary.ui.SkyWingQueueDialog
 import com.deepak.videolibrary.player.PlaceReports
 import com.deepak.videolibrary.player.PlayerHandover
+import com.deepak.videolibrary.player.ReserveControl
 import com.deepak.videolibrary.R
 
 import android.app.Activity
@@ -68,7 +69,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -96,12 +96,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.MediaSource
+import com.deepak.videolibrary.player.AutoEyes
+import com.deepak.videolibrary.player.AutoPlay
 import com.deepak.videolibrary.player.COPY_INSTEAD_TEXT
 import com.deepak.videolibrary.player.ChosenSource
 import com.deepak.videolibrary.player.NoPicture
 import com.deepak.videolibrary.player.noPictureText
 import com.deepak.videolibrary.player.convertedSource
 import com.deepak.videolibrary.player.readDeviceVideo
+import com.deepak.videolibrary.player.forSession
+import com.deepak.videolibrary.player.openAgain
 import com.deepak.videolibrary.server.AWAY_NOTE_TEXT
 import com.deepak.videolibrary.server.AfterServerError
 import com.deepak.videolibrary.server.ErrorRoute
@@ -119,7 +123,6 @@ import com.deepak.videolibrary.server.planStream
 import com.deepak.videolibrary.server.qualityChips
 import com.deepak.videolibrary.server.qualityLabel
 import com.deepak.videolibrary.server.SoundPicks
-import com.deepak.videolibrary.server.keepSound
 import com.deepak.videolibrary.server.placeOf
 import com.deepak.videolibrary.server.qualityNote
 import com.deepak.videolibrary.server.soundRows
@@ -356,6 +359,9 @@ fun PlayerScreen(
     var playerGeneration by remember { mutableIntStateOf(0) }
     val handover = remember { PlayerHandover() }
     val effectsUsed = remember { booleanArrayOf(false) }
+    val reserve = remember { arrayOfNulls<ReserveControl>(1) }
+    // Away from home Auto changes the size of a film while it plays (Phase 5D).
+    val auto = remember { server?.let { AutoPlay(it.streams.client, { it.playback }, soundPicks) { line -> AppDiagnostics.record(context, "quality", line) } } }
     val player = remember(queue, profile, playerGeneration) {
         AppDiagnostics.record(context, "player", "open")
         effectsUsed[0] = false
@@ -370,22 +376,18 @@ fun PlayerScreen(
         }
         // At 28 Mbps, 20 seconds needs about 70 MB. Bound sample memory while
         // allowing a useful buffer for Wi-Fi jitter; do not force software decoding.
-        val loadControl = DefaultLoadControl
-            .Builder()
-            // Playback starts (and carries on after a jump) once 1.5 s is ready instead of 2.5 s, so opening a video
-            // and seeking feel quicker; after a real stall it still waits for 5 s so it does not stall again at once.
-            .setBufferDurationsMs(15_000, 30_000, 1_500, 5_000)
-            .setTargetBufferBytes(bufferBytes)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
-        ExoPlayer.Builder(context, renderers).setLoadControl(loadControl).build().apply {
+        val control = ReserveControl(bufferBytes).also { reserve[0] = it }
+        ExoPlayer.Builder(context, renderers).setLoadControl(control).build().apply {
             // When a video has several audio languages, start with English (a video with no English track plays its default).
             trackSelectionParameters = trackSelectionParameters.buildUpon().setPreferredAudioLanguage("en").build()
             if (smooth60 && nativeAvailable) {
                 setVideoEffects(nativeEffects)
                 effectsUsed[0] = true
             }
-            setVideoFrameMetadataListener { _, _, _, _ -> nativeFrames.incrementAndGet() }
+            setVideoFrameMetadataListener { _, releaseNs, _, _ ->
+                nativeFrames.incrementAndGet()
+                auto?.pictures?.shown(releaseNs)
+            }
             // Audio attributes and how calls are handled are set by the effect further down (pausesFor).
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_NETWORK)
@@ -422,11 +424,12 @@ fun PlayerScreen(
     fun rebuildPlayer(keepPause: Boolean = true) {
         val at = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0)
         val path = queue.getOrNull(at.first)?.relativePath
-        if (path != null) soundPicks.keep(path, planned[path], player.currentTracks)
+        if (path != null) soundPicks.handOver(path, planned[path], player.currentTracks)
         if (handover.giveWay(reports.placed, at, player.playWhenReady, keepPause)) transitionSerial++
         noPicture.startingAgain()
         playerGeneration++
     }
+    if (auto != null) AutoEyes(player, auto, { queue.getOrNull(player.currentMediaItemIndex)?.relativePath }, planned) { rebuildPlayer() }
     LaunchedEffect(player, smooth60, nativeAvailable, nativeEffects) {
         if (smooth60 && nativeAvailable) {
             // Effects only take hold on a player that had them from the start: a player built without smoothing
@@ -757,6 +760,7 @@ fun PlayerScreen(
                     withContext(Dispatchers.Main) { opening[item.relativePath] = true }
                     val began = SystemClock.elapsedRealtime()
                     val device = deviceVideo ?: withContext(Dispatchers.IO) { readDeviceVideo(context) }
+                    auto?.opens(item.relativePath)
                     val stream = planStream(id, via, pick, device, server.playback, originalShows = noPicture.originalShows(item.relativePath), sound = soundPicks[item.relativePath])
                     withContext(Dispatchers.Main) {
                         deviceVideo = device
@@ -778,7 +782,8 @@ fun PlayerScreen(
                         "via=$via plan=${copy?.name ?: "original"} reason=${stream.reason} speedKbps=${stream.speedBps?.div(1_000)} " +
                             "tookMs=${SystemClock.elapsedRealtime() - began}",
                     )
-                    if (copy == null) original else convertedSource(server.streams.client, copy.url)
+                    auto?.source(item.relativePath, original.mediaItem, stream, via, pick, device, noPicture.originalShows(item.relativePath))
+                        ?: if (copy == null) original else convertedSource(server.streams.client, copy.url)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -824,6 +829,7 @@ fun PlayerScreen(
         handover.taken()
         var saves = 0
         var waitingSince = 0L
+        var loadedTo = 0L
         while (true) {
             position = player.currentPosition.coerceAtLeast(0)
             duration = player.duration.coerceAtLeast(0)
@@ -833,6 +839,12 @@ fun PlayerScreen(
             waitedMs = if (waitingSince == 0L) 0L else now - waitingSince
             currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
             playingPath = queue.getOrNull(currentIndex)?.relativePath ?: playingPath
+            val loaded = player.bufferedPosition
+            // Right after a jump this is only the new place: nothing has come in yet.
+            if (loaded > loadedTo && player.totalBufferedDuration > 0) {
+                (playSources.getOrNull(currentIndex) as? PlaySource.Server)?.let { server?.hub?.filmComesIn(it.via) }
+            }
+            loadedTo = loaded
             // The seek bar is refreshed twice a second; the resume position is saved every 5 seconds.
             if (++saves >= 10) {
                 saves = 0
@@ -843,6 +855,7 @@ fun PlayerScreen(
     }
     // Quality (D-151): shown while the film on screen plays from the server.
     val viaOnScreen = (playSources.getOrNull(currentIndex) as? PlaySource.Server)?.via
+    SideEffect { reserve[0]?.away = viaOnScreen == Address.OUTSIDE }
     // At home nothing is asked before a play, so the sizes are asked for when the list is first opened.
     val askedSizes = remember { mutableStateMapOf<String, PlaybackOptions>() }
     val sizesOnScreen = planned[playingPath]?.options ?: askedSizes[playingPath]
@@ -892,6 +905,20 @@ fun PlayerScreen(
         message = null
         rebuildPlayer()
     }
+    /** What Retry does: on the screen, and "play" on a headset after an error. */
+    fun retryNow() {
+        retry = 0
+        if (rebuildOnRetry) {
+            // Its smaller copy may work again too: chosen anew, not at full size for good.
+            fellBack.remove(playingPath)
+            // Server-only (D-132): a new player asks the server again, from the same film and moment.
+            rebuildOnRetry = false
+            message = null
+            rebuildPlayer(keepPause = false)
+        } else {
+            retryPending = true
+        }
+    }
     // The away note (D-084): once per video, when it streams through the outside address at a high average bit rate.
     // A film that is chosen when it opens waits for that; a smaller copy needs no note.
     val planOnScreen = queue.getOrNull(currentIndex)?.let { planned[it.relativePath] }
@@ -931,9 +958,7 @@ fun PlayerScreen(
                 val fromServer = playSources.getOrNull(player.currentMediaItemIndex) is PlaySource.Server
                 message = if (fromServer) "Reconnecting… attempt $retry of 4" else "Reconnecting to SMB… attempt $retry of 4"
                 delay(1_000L * retry)
-                val last = player.currentPosition.coerceAtLeast(0)
-                player.prepare()
-                player.seekTo(last)
+                if (!player.openAgain()) rebuildPlayer()
                 retryPending = false
             } else {
                 message = if (serverOnly) {
@@ -1019,7 +1044,7 @@ fun PlayerScreen(
                     gestureScope.launch { if (generation == playerGeneration) rebuildPlayer() }
                     return
                 }
-                if (stream?.plan !is StreamPlan.Converted) player.keepSound(soundPicks[path])
+                if (stream?.plan !is StreamPlan.Converted) soundPicks.takeUp(path, player)
                 // The track list carries the file's colour info; player.videoFormat is still empty at this point.
                 val format = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
                     .firstNotNullOfOrNull { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
@@ -1245,8 +1270,9 @@ fun PlayerScreen(
     }
     // Bluetooth and wired headset buttons (play, pause, next, previous) control this player while it is open.
     // Declared after the effect that releases the player, so the session is let go first.
+    val sessionRetry by rememberUpdatedState { retryNow() }
     DisposableEffect(player) {
-        val session = runCatching { androidx.media3.session.MediaSession.Builder(context, player).build() }.getOrNull()
+        val session = runCatching { androidx.media3.session.MediaSession.Builder(context, player.forSession { sessionRetry() }).build() }.getOrNull()
         onDispose { runCatching { session?.release() } }
     }
     DisposableEffect(lifecycleOwner, activity, pipEnabled, player) {
@@ -1652,19 +1678,7 @@ fun PlayerScreen(
             }
         }
         message?.let { warning ->
-            PlayerWarning(warning, Modifier.align(Alignment.BottomCenter)) {
-                retry = 0
-                if (rebuildOnRetry) {
-                    // Its smaller copy may work again too: chosen anew, not at full size for good.
-                    fellBack.remove(playingPath)
-                    // Server-only (D-132): a new player asks the server again, from the same film and moment.
-                    rebuildOnRetry = false
-                    message = null
-                    rebuildPlayer(keepPause = false)
-                } else {
-                    retryPending = true
-                }
-            }
+            PlayerWarning(warning, Modifier.align(Alignment.BottomCenter)) { retryNow() }
         }
     }
 }

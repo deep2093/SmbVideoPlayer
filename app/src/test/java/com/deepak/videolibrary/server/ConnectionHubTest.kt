@@ -143,6 +143,79 @@ class ConnectionHubTest {
         assertEquals(2, checks)
     }
 
+    /**
+     * Phase 5D: a film that comes in shows that the server is there. Tried at 6 Mbit/s: the line was full of the film, so the
+     * sync's check got no answer in its 4 s and called the server gone, and the film that started again just then said so.
+     */
+    @Test fun aFilmThatComesInCountsMoreThanACheckThatWasTooSlow() = hubTest { hub ->
+        val outside = ConnectionState.Server(Address.OUTSIDE, serverTooOld = true)
+        checkedAt(hub, outside, at = 0)
+        state.value = ConnectionState.Offline
+        now = 100_000
+        hub.filmComesIn(Address.OUTSIDE)
+        now = 130_000
+        // Another one on that line takes as long.
+        hang = true
+        val there = ConnectionState.Server(Address.OUTSIDE, serverTooOld = false)
+        assertEquals(there, hub.beforeServerOnlyPlay())
+        assertEquals(there, hub.beforePlay())
+        settle()
+        assertEquals("nobody waits for it", there, hub.checkedState())
+    }
+
+    @Test fun itKeepsWhatIsKnownOfTheServer() = hubTest { hub ->
+        val old = ConnectionState.Server(Address.OUTSIDE, serverTooOld = true)
+        checkedAt(hub, old, at = 0)
+        now = 100_000
+        hub.filmComesIn(Address.OUTSIDE)
+        assertEquals(old, hub.beforePlay())
+        assertEquals(1, checks)
+    }
+
+    /** Back at home while a film still comes in from outside: the next film plays at home. */
+    @Test fun aCheckThatFoundTheServerCountsMoreThanTheFilm() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        hub.filmComesIn(Address.OUTSIDE)
+        assertEquals(home, hub.beforePlay())
+        assertEquals(home, hub.beforeServerOnlyPlay())
+    }
+
+    /** The one check on coming home missed the home address. The next film is asked for while this one still comes in from outside. */
+    @Test fun aFilmThatComesInDoesNotKeepAnOldAddress() = hubTest { hub ->
+        val outside = ConnectionState.Server(Address.OUTSIDE, serverTooOld = false)
+        checkedAt(hub, outside, at = 0)
+        next = home
+        now = 40_000
+        hub.filmComesIn(Address.OUTSIDE)
+        assertEquals("it isn't waited for", outside, hub.beforePlay())
+        settle()
+        assertEquals("the film after that plays at home", home, hub.beforePlay())
+        assertEquals("and that is known now", 2, checks)
+    }
+
+    @Test fun halfAMinuteAfterItTheServerIsAskedAgain() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        hub.filmComesIn(Address.HOME)
+        now = 30_001
+        next = ConnectionState.Offline
+        assertEquals(ConnectionState.Offline, hub.beforeServerOnlyPlay())
+        assertEquals(2, checks)
+    }
+
+    /** The film stopped coming in, or another network may have another way to the server: what it showed is over. */
+    @Test fun afterAnErrorOrOnAnotherNetworkTheFilmProvesNothing() = hubTest { hub ->
+        checkedAt(hub, home, at = 0)
+        hub.filmComesIn(Address.HOME)
+        next = ConnectionState.Offline
+        assertEquals(ConnectionState.Offline, hub.checkedNow())
+        assertEquals(ConnectionState.Offline, hub.checkedState())
+
+        hub.filmComesIn(Address.HOME)
+        val outside = ConnectionState.Server(Address.OUTSIDE, serverTooOld = false)
+        checkedAt(hub, outside, at = 1_000)
+        assertEquals(outside, hub.beforePlay())
+    }
+
     @Test fun aServerOnlyPlayWaitsNoLongerThanItsLimit() = hubTest { hub ->
         checkedAt(hub, ConnectionState.Offline, at = 0)
         hang = true
