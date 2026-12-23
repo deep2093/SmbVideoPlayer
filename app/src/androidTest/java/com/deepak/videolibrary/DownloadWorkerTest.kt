@@ -382,6 +382,16 @@ class DownloadWorkerTest {
         assertEquals(listOf(DownloadItem.DONE to null, DownloadItem.DONE to null), listOf(one, two).map { row(it)!!.status to row(it)!!.error })
     }
 
+    /** The run can end between taking a file from the queue and starting with it. */
+    @Test fun aFileThatWasJustTakenWaitsWithTheOthers() {
+        val one = waiting()
+        runBlocking {
+            assertEquals(1, dao.markRunning(one))
+            dao.stoppedBecause(library, "Why")
+        }
+        assertEquals(DownloadItem.QUEUED to "Why", row(one)!!.let { it.status to it.error })
+    }
+
     /** Away from home it is tried again later, without a word; when the tries are used up it is a reason that stays. */
     @Test fun aDriveThatIsntThereIsSaidAfterTheLastTry() {
         drive.films[PATH] = film

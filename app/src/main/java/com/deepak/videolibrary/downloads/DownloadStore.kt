@@ -82,8 +82,8 @@ interface DownloadDao {
     @Query("UPDATE downloads SET status = 'QUEUED', error = NULL WHERE status IN ('QUEUED', 'RUNNING') AND libraryId = :libraryId")
     suspend fun requeueInterrupted(libraryId: String)
 
-    /** Why the files that wait don't go on. */
-    @Query("UPDATE downloads SET error = :reason WHERE status = 'QUEUED' AND libraryId = :libraryId")
+    /** At the end of a run that nothing follows by itself: why the files that wait don't go on, one it had just taken included. */
+    @Query("UPDATE downloads SET status = 'QUEUED', error = :reason WHERE status IN ('QUEUED', 'RUNNING') AND libraryId = :libraryId")
     suspend fun stoppedBecause(libraryId: String, reason: String)
 
     /** How the copying of a file ended; 0 when it was cancelled or taken off the list meanwhile, and stays so (D-172). */
