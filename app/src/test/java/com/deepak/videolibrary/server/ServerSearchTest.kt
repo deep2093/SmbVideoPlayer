@@ -100,4 +100,23 @@ class ServerSearchTest {
         assertTrue(search.suggestionsFor(ServerOwner("item", "itm_1"), "portrait").isEmpty())
         assertEquals(2, pages.size)
     }
+
+    private val first = ReviewEntry("rev_1", "portrait", "folder", "fld_1", "Set", listOf(candidate("cand_1")), 6)
+    private val second = ReviewEntry("rev_2", "portrait", "name", "nam_1", "Group", listOf(candidate("cand_9")), 5)
+
+    /** A list the server didn't give is asked for again the next time, not kept as an empty one. */
+    @Test fun suggestionsThatDidNotComeAreAskedForAgain() = runBlocking {
+        pageReplies = { ApiResult.Unreachable }
+        assertTrue(search.suggestionsFor(ServerOwner("folder", "fld_1"), "portrait").isEmpty())
+        pageReplies = { ApiResult.Ok(ReviewPage(listOf(first), null, ReviewCounts())) }
+        assertEquals(listOf("cand_1"), search.suggestionsFor(ServerOwner("folder", "fld_1"), "portrait").map { it.id })
+    }
+
+    /** What did come is shown, and the rest is asked for the next time. */
+    @Test fun suggestionsThatCameInPartAreShownAndAskedForAgain() = runBlocking {
+        pageReplies = { cursor -> if (cursor == null) ApiResult.Ok(ReviewPage(listOf(first), "c2", ReviewCounts())) else ApiResult.Unreachable }
+        assertEquals(listOf("cand_1"), search.suggestionsFor(ServerOwner("folder", "fld_1"), "portrait").map { it.id })
+        pageReplies = { cursor -> ApiResult.Ok(if (cursor == null) ReviewPage(listOf(first), "c2", ReviewCounts()) else ReviewPage(listOf(second), null, ReviewCounts())) }
+        assertEquals(listOf("cand_9"), search.suggestionsFor(ServerOwner("name", "nam_1"), "portrait").map { it.id })
+    }
 }
