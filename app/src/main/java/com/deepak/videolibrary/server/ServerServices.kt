@@ -206,22 +206,30 @@ class ServerServices(
 
     /** Writes [url]'s picture to [into], at most [PICTURE_BYTES]; false for a refusal or a picture too large. */
     private suspend fun download(url: HttpUrl, into: File): Boolean = withContext(Dispatchers.IO) {
-        into.outputStream().use { output -> copyPicture(url, output) }
+        into.outputStream().use { output -> copyPicture(pictureCall(url), output) }
+    }
+
+    /** [download] for a picture that may not be wanted any more before it is there (D-176). */
+    private suspend fun downloadWhileWanted(url: HttpUrl, into: File): Boolean {
+        val call = pictureCall(url)
+        return call.endingWithItsJob { withContext(Dispatchers.IO) { into.outputStream().use { output -> copyPicture(call, output) } } }
     }
 
     /** [url]'s picture in memory, at most [PICTURE_BYTES]; null for a refusal, no answer or a picture too large. */
     private suspend fun pictureBytes(url: HttpUrl): ByteArray? = withContext(Dispatchers.IO) {
         val out = java.io.ByteArrayOutputStream()
         val ok = try {
-            copyPicture(url, out)
+            copyPicture(pictureCall(url), out)
         } catch (e: java.io.IOException) {
             false
         }
         if (ok) out.toByteArray() else null
     }
 
-    private fun copyPicture(url: HttpUrl, output: java.io.OutputStream): Boolean =
-        streams.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+    private fun pictureCall(url: HttpUrl) = streams.client.newCall(Request.Builder().url(url).build())
+
+    private fun copyPicture(call: okhttp3.Call, output: java.io.OutputStream): Boolean =
+        call.execute().use { response ->
             val body = response.body ?: return@use false
             if (!response.isSuccessful || body.contentLength() > PICTURE_BYTES) return@use false
             body.byteStream().use { input -> copyAtMost(input, output, PICTURE_BYTES) }
@@ -253,7 +261,8 @@ class ServerServices(
                 address()?.let { via -> artworkApi.stillsSheetUrl(itemId, n, version, via) }
         },
         app.cacheDir,
-        fetch = ::download,
+        fetch = ::downloadWhileWanted,
+        scope = background,
     )
 
     /** A film's frames from the server, for the frame picker and "Make a moving cover" (Phase 3B, D-110). */

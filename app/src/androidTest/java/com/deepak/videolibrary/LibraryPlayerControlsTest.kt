@@ -3,6 +3,9 @@ package com.deepak.videolibrary
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.DpRect
@@ -10,13 +13,50 @@ import androidx.compose.ui.unit.dp
 import com.deepak.videolibrary.ui.LibraryPlayerControls
 import com.deepak.videolibrary.ui.PlayerMenu
 import com.deepak.videolibrary.ui.VideoLibraryTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 
 class LibraryPlayerControlsTest {
     @get:Rule val rule = appComposeRule()
+
+    /**
+     * D-176. The picture of the first place is slow to come. The finger is elsewhere by then: that place's picture doesn't wait for
+     * the first one, and stays when the first one comes after it.
+     */
+    @Test fun thePictureOverTheSeekBarIsTheNewestPlaces() {
+        val slow = CompletableDeferred<Unit>()
+        val asked = CopyOnWriteArrayList<Long>()
+        fun picture(color: Color) = android.graphics.Bitmap.createBitmap(32, 18, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(color.toArgb()) }
+        val stills: suspend (Long) -> android.graphics.Bitmap? = { at ->
+            asked += at
+            if (asked.size == 1) { slow.await(); picture(Color.Red) } else picture(Color.Green)
+        }
+        rule.setContent {
+            VideoLibraryTheme {
+                LibraryPlayerControls(title = "Sample", position = 0, duration = 100_000, isPlaying = true, onBack = {}, onTogglePlayback = {}, onSeek = {}, onOptions = {}, stillAt = stills)
+            }
+        }
+        fun shows(color: Color): Boolean = rule.onRoot().captureToImage().toPixelMap().let { screen ->
+            (0 until screen.height step 9).any { y -> (0 until screen.width step 9).any { x -> screen[x, y] == color } }
+        }
+        val bar = rule.onNodeWithContentDescription("Playback position")
+        bar.performTouchInput { down(percentOffset(0.2f, 0.5f)); moveTo(percentOffset(0.3f, 0.5f)) }
+        rule.waitUntil("the first place is asked for", 5_000) { asked.isNotEmpty() }
+        bar.performTouchInput { moveTo(percentOffset(0.7f, 0.5f)) }
+        rule.waitUntil("the next one doesn't wait for it", 5_000) { asked.size >= 2 }
+        rule.waitUntil("its picture is there", 5_000) { shows(Color.Green) }
+        slow.complete(Unit)
+        rule.mainClock.advanceTimeBy(500)
+        assertTrue(shows(Color.Green))
+        assertFalse("an older place's picture", shows(Color.Red))
+        bar.performTouchInput { up() }
+        rule.waitUntil("it goes with the finger", 5_000) { !shows(Color.Green) }
+    }
 
     @Test fun transportHasTapAlternativesAndSeekStaysInsideMedia() {
         var toggles = 0
