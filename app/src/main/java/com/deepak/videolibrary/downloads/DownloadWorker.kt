@@ -223,10 +223,11 @@ class DownloadWorker internal constructor(
 
     /**
      * How the copying of [item] ended. What the person did meanwhile counts more (D-172): a cancelled file stays cancelled, and what
-     * there is of it goes, as it does after a failure.
+     * there is of it goes, as it does after a failure. A finished file is the person's: nothing that happens to the job later touches it.
      */
     private suspend fun settle(item: DownloadItem, status: String, error: String? = null) = withContext(NonCancellable + Dispatchers.IO) {
         if (dao.settle(item.id, status, error) == 0 || status == DownloadItem.FAILED) dropFile(item)
+        else if (status == DownloadItem.DONE) written.remove(item.id)
     }
 
     private fun dropFile(item: DownloadItem) {
@@ -410,7 +411,8 @@ class DownloadWorker internal constructor(
 
     private suspend fun copy(connection: Drive, item: DownloadItem, onProgress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
         val resolver = applicationContext.contentResolver
-        connection.film(item.sourcePath).use { file ->
+        val file = connection.film(item.sourcePath)
+        try {
             val size = file.size
             val (target, start) = deviceFile(item, size)
             val out: OutputStream = onDevice("Could not open the file in the Download folder.") {
@@ -443,6 +445,8 @@ class DownloadWorker internal constructor(
             // Visible to other apps only once complete.
             resolver.update(target, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             settle(item, DownloadItem.DONE)
+        } finally {
+            runCatching { file.close() } // What was read counts, however the connection ends.
         }
     }
 

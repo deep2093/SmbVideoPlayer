@@ -28,10 +28,13 @@ import com.deepak.videolibrary.smb.Drive
 import com.deepak.videolibrary.smb.DriveFilm
 import com.deepak.videolibrary.smb.SmbErrors
 import com.deepak.videolibrary.smb.SmbSecurityException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -88,6 +91,9 @@ class DownloadWorkerTest {
         @Volatile var before: (Long) -> Unit = {}
         @Volatile var refuses: Exception? = null
 
+        /** Runs when a film is closed. */
+        @Volatile var closing: () -> Unit = {}
+
         override fun open() {
             refuses?.let { throw it }
             opened.incrementAndGet()
@@ -103,7 +109,7 @@ class DownloadWorkerTest {
                 bytes.copyInto(buffer, 0, position.toInt(), position.toInt() + n)
                 return n
             }
-            override fun close() = Unit
+            override fun close() = closing()
         }
 
         override fun close() = Unit
@@ -256,6 +262,29 @@ class DownloadWorkerTest {
         run()
         assertEquals(DownloadItem.CANCELLED, row(one)!!.status)
         assertEquals(0, onDevice().size)
+    }
+
+    /** Every piece is there: what happens to the connection after that is no matter of the file's any more. */
+    @Test fun aLineThatDropsAfterTheLastPieceChangesNothing() {
+        drive.films[PATH] = film
+        val one = waiting()
+        drive.closing = { throw IOException("The line dropped") }
+        assertEquals(Result.success(), run())
+        assertEquals(DownloadItem.DONE to null, row(one)!!.let { it.status to it.error })
+        isThere(film)
+    }
+
+    @Test fun aJobStoppedAfterTheLastPieceLeavesTheFile() = runBlocking {
+        drive.films[PATH] = film
+        val one = waiting()
+        val job = CompletableDeferred<Job>()
+        drive.closing = { runBlocking { job.await() }.cancel() }
+        val run = launch(Dispatchers.Default) { job().doWork() }
+        job.complete(run)
+        run.join()
+        assertTrue("Android stopped it", run.isCancelled)
+        assertEquals(DownloadItem.DONE, row(one)!!.status)
+        isThere(film)
     }
 
     @Test fun aCancelJustBeforeADropCounts() {
