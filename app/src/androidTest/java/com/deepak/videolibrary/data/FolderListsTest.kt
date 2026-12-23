@@ -166,6 +166,7 @@ class FolderListsTest {
         lists.changeVirtual { sets -> sets.filterNot { it.id == "v1" } }
         assertEquals(listOf(other), lists.virtualNow())
         assertEquals(custom, lists.customNow())
+        assertEquals("they are gone, not only out of sight", listOf("v4", "c1", "c2"), rows("SELECT id FROM user_folders ORDER BY kind DESC, place"))
         assertEquals("nothing is left of them", listOf("0"), rows("SELECT COUNT(*) FROM user_folder_entries WHERE folder NOT IN (SELECT place FROM user_folders)"))
     }
 
