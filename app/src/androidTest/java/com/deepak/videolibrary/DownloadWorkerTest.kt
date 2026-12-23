@@ -148,7 +148,7 @@ class DownloadWorkerTest {
 
     private fun job(attempt: Int = 0) = TestListenableWorkerBuilder<DownloadWorker>(app).setRunAttemptCount(attempt)
         .setWorkerFactory(object : WorkerFactory() {
-            override fun createWorker(context: Context, name: String, params: WorkerParameters) = 
+            override fun createWorker(context: Context, name: String, params: WorkerParameters) =
                 DownloadWorker(context, params, { services }, { drive }, { _, _ -> server })
         }).build()
 

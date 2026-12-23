@@ -185,12 +185,11 @@ class ProxyFilesTest {
      * the one that is kept.
      */
     @Test fun aWmvFilmThatIsCutShortSaysWhy() {
-        val began = System.nanoTime()
         val file = fromTheDrive(
             MadeUpDrive(wmv, atOnce = 32 * 1024) {
-                if (it < 7) return@MadeUpDrive null
-                Thread.sleep((3_000 - (System.nanoTime() - began) / 1_000_000).coerceAtLeast(0))
-                gone()
+                // The film plays what it has while it waits for the piece that never comes.
+                if (it == 7) Thread.sleep(2_500)
+                if (it >= 7) gone() else null
             },
         )
         val end = playedToMs(file)
