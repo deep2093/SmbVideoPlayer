@@ -27,6 +27,8 @@ import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.server.notServed
 import com.deepak.videolibrary.server.safeErrorText
 import com.deepak.videolibrary.settings.LibraryIdentity
+import com.deepak.videolibrary.smb.Drive
+import com.deepak.videolibrary.smb.SmbDrive
 import com.deepak.videolibrary.smb.SmbErrors
 import com.deepak.videolibrary.smb.SmbProfile
 import kotlinx.coroutines.CancellationException
@@ -58,10 +60,10 @@ class DownloadWorker internal constructor(
     context: Context,
     params: WorkerParameters,
     private val library: () -> ServiceLocator,
-    private val driveOf: (SmbProfile) -> DownloadDrive,
+    private val driveOf: (SmbProfile) -> Drive,
 ) : CoroutineWorker(context, params) {
     /** As WorkManager makes it. */
-    constructor(context: Context, params: WorkerParameters) : this(context, params, { ServiceLocator.get(context) }, ::SmbDownloadDrive)
+    constructor(context: Context, params: WorkerParameters) : this(context, params, { ServiceLocator.get(context) }, ::SmbDrive)
 
     private val dao = DownloadStore.dao(context)
     private val files = DownloadFiles(context.contentResolver)
@@ -406,7 +408,7 @@ class DownloadWorker internal constructor(
         throw DeviceProblem(message)
     }
 
-    private suspend fun copy(connection: DownloadDrive, item: DownloadItem, onProgress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+    private suspend fun copy(connection: Drive, item: DownloadItem, onProgress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
         val resolver = applicationContext.contentResolver
         connection.film(item.sourcePath).use { file ->
             val size = file.size

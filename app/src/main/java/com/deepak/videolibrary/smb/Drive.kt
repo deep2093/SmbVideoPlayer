@@ -1,11 +1,10 @@
-package com.deepak.videolibrary.downloads
+package com.deepak.videolibrary.smb
 
-import com.deepak.videolibrary.smb.SmbConnection
-import com.deepak.videolibrary.smb.SmbProfile
 import java.io.Closeable
 
-/** The drive as one download needs it, over a connection of its own. Everything here blocks. */
-internal interface DownloadDrive : Closeable {
+/** The drive over a connection of its own, as something that reads whole films needs it. Everything here blocks. */
+internal interface Drive : Closeable {
+    /** A new connection; the one before it is closed. */
     fun open()
 
     fun film(path: String): DriveFilm
@@ -19,7 +18,7 @@ internal interface DriveFilm : Closeable {
     fun read(buffer: ByteArray, position: Long, count: Int): Int
 }
 
-internal class SmbDownloadDrive(profile: SmbProfile) : DownloadDrive {
+internal class SmbDrive(profile: SmbProfile) : Drive {
     private val connection = SmbConnection(profile)
 
     override fun open() = connection.open()
@@ -27,7 +26,7 @@ internal class SmbDownloadDrive(profile: SmbProfile) : DownloadDrive {
     override fun film(path: String): DriveFilm {
         val file = connection.openFile(path)
         return object : DriveFilm {
-            override val size = file.fileInformation.standardInformation.endOfFile
+            override val size by lazy { file.fileInformation.standardInformation.endOfFile }
             override fun read(buffer: ByteArray, position: Long, count: Int) = file.read(buffer, position, 0, count)
             override fun close() = file.close()
         }

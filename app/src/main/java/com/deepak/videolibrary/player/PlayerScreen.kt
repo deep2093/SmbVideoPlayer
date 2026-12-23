@@ -86,6 +86,7 @@ import com.deepak.videolibrary.player.NativeSvpTuning
 import com.deepak.videolibrary.player.GpuPlaybackReport
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbPlaybackDataSource
+import com.deepak.videolibrary.player.GONE_FROM_THE_DRIVE
 import com.deepak.videolibrary.player.driveSourceFactory
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.smb.SmbProfile
@@ -1179,7 +1180,7 @@ fun PlayerScreen(
                 }
                 // Say what went wrong in plain words; the technical name stays at the end for reports.
                 val reason = when (error.errorCode) {
-                    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "This video is no longer on the drive. Refresh the library."
+                    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> GONE_FROM_THE_DRIVE
                     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                     PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
                     PlaybackException.ERROR_CODE_DECODING_FAILED,

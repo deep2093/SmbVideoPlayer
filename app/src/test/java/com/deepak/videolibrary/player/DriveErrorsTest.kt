@@ -29,6 +29,11 @@ class DriveErrorsTest {
         assertFalse(SocketTimeoutException().saysNoSuchFilm())
     }
 
+    @Test fun theWordsOnTheScreen() {
+        assertEquals("This video is no longer on the drive. Refresh the library.", driveErrorText(IOException(says(NtStatus.STATUS_OBJECT_NAME_NOT_FOUND))))
+        assertEquals("Incorrect username or password.", driveErrorText(says(NtStatus.STATUS_LOGON_FAILURE)))
+    }
+
     @Test fun thePlayerIsToldWhich() {
         val gone = says(NtStatus.STATUS_OBJECT_NAME_NOT_FOUND)
         val said = cantOpen(gone)

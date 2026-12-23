@@ -15,17 +15,17 @@ import androidx.work.ListenableWorker.Result
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
-import com.deepak.videolibrary.downloads.DownloadDrive
 import com.deepak.videolibrary.downloads.DownloadItem
 import com.deepak.videolibrary.downloads.DownloadPaths
 import com.deepak.videolibrary.downloads.DownloadPrefs
 import com.deepak.videolibrary.downloads.DownloadQueue
 import com.deepak.videolibrary.downloads.DownloadStore
 import com.deepak.videolibrary.downloads.DownloadWorker
-import com.deepak.videolibrary.downloads.DriveFilm
 import com.deepak.videolibrary.settings.LibraryIdentity
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.settings.SmbSettings
+import com.deepak.videolibrary.smb.Drive
+import com.deepak.videolibrary.smb.DriveFilm
 import com.deepak.videolibrary.smb.SmbErrors
 import com.deepak.videolibrary.smb.SmbSecurityException
 import kotlinx.coroutines.Dispatchers
@@ -77,7 +77,7 @@ class DownloadWorkerTest {
     /** Twelve pieces. */
     private val film = Random(7).nextBytes(12 * PIECE.toInt())
 
-    private class MadeUpDrive : DownloadDrive {
+    private class MadeUpDrive : Drive {
         val films = ConcurrentHashMap<String, ByteArray>()
         val opened = AtomicInteger()
 

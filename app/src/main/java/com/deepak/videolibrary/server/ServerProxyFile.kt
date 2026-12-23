@@ -8,27 +8,29 @@ import android.os.ProxyFileDescriptorCallback
 import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.OsConstants
+import com.deepak.videolibrary.player.OverDrops
+import com.deepak.videolibrary.player.PlayedFile
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.Closeable
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Seekable, read-only Android descriptor over a server stream (like SmbProxyFile): 1 MiB Range requests. */
-class ServerProxyFile private constructor(
+internal class ServerProxyFile private constructor(
     private val client: OkHttpClient,
     private val url: HttpUrl,
     private val size: Long,
-) : Closeable {
+) : PlayedFile {
     private val thread = HandlerThread("wmv-server-reader").apply { start() }
     private val handler = Handler(thread.looper)
     private val closing = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
-    private val reader = RangeReadAhead(size, ::fetch)
+    private val overDrops = OverDrops(staysSo = { it is NotFromServer })
+    private val reader = RangeReadAhead(size, { offset, length -> overDrops.read { fetch(offset, length) } })
 
     /** The last read's error, class only (safe to log). */
-    @Volatile var failure: String? = null
+    @Volatile override var failure: String? = null
         private set
     lateinit var descriptor: ParcelFileDescriptor
         private set
@@ -36,7 +38,7 @@ class ServerProxyFile private constructor(
     private fun fetch(offset: Long, length: Int): ByteArray {
         val request = Request.Builder().url(url).header("Range", "bytes=$offset-${offset + length - 1}").build()
         client.newCall(request).execute().use { response ->
-            if (response.code != 206) throw NotFromServer(response.code, "Range not served: ${response.code}")
+            if (response.code != 206) throw notServed(response)
             return response.body?.bytes() ?: throw IOException("No body")
         }
     }
@@ -53,7 +55,7 @@ class ServerProxyFile private constructor(
                 override fun onRead(offset: Long, requested: Int, data: ByteArray): Int {
                     if (closing.get()) throw ErrnoException("read", OsConstants.EBADF)
                     return try {
-                        reader.read(offset, requested, data)
+                        reader.read(offset, requested, data).also { failure = null }
                     } catch (e: Exception) {
                         failure = e.javaClass.simpleName
                         throw ErrnoException("server read", OsConstants.EIO, e)
@@ -67,7 +69,10 @@ class ServerProxyFile private constructor(
         )
     }
 
+    override fun giveUp() = overDrops.giveUp()
+
     override fun close() {
+        giveUp()
         if (closing.compareAndSet(false, true)) {
             if (::descriptor.isInitialized) runCatching { descriptor.close() }
             handler.post { releaseData() }
