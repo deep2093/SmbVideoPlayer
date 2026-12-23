@@ -79,13 +79,38 @@ private fun Tracks.subtitles(): List<Tracks.Group> = groups.filter { it.type == 
 fun subtitleOnScreen(tracks: Tracks): SoundPlace? =
     tracks.subtitles().takeIf { it.isNotEmpty() }?.let { all -> SoundPlace(all.indexOfFirst { it.isSelected }, all.size) }
 
+/**
+ * What somebody tapped under "Subtitles": the place of that one, or -1 for "Off". Null when nobody did, and one may be on all the same,
+ * as the film's file asks for it (D-209). The player keeps a tap while a copy plays, too, which has no subtitles.
+ */
+@OptIn(UnstableApi::class)
+fun Player.pickedSubtitle(): SoundPlace? {
+    val all = currentTracks.subtitles()
+    val choice = trackSelectionParameters
+    val pick = choice.overrides.values.firstOrNull { it.type == C.TRACK_TYPE_TEXT }
+    // As the list says it, or as it was handed over ([withSubtitle]).
+    val isOff = C.TRACK_TYPE_TEXT in choice.disabledTrackTypes || pick?.trackIndices?.isEmpty() == true
+    val place = if (isOff) -1 else all.indexOfFirst { it.mediaTrackGroup == pick?.mediaTrackGroup }
+    return SoundPlace(place, all.size).takeIf { isOff || place >= 0 }
+}
+
+/** Somebody tapped a subtitle of the film, and not "Off": known also while the player opens the film again, when it doesn't know the film's tracks. */
+@OptIn(UnstableApi::class)
+private fun Player.hasATappedSubtitle(): Boolean {
+    val choice = trackSelectionParameters
+    return C.TRACK_TYPE_TEXT !in choice.disabledTrackTypes && choice.overrides.values.any { it.type == C.TRACK_TYPE_TEXT && it.trackIndices.isNotEmpty() }
+}
+
 /** The sound of each film (by path), picked or last heard, for one visit to the player; kept over a rebuilt player (D-160). */
 class SoundPicks {
     /** Read off the main thread too, when a copy is chosen. */
     private val places = ConcurrentHashMap<String, SoundPlace>()
 
-    /** The subtitle, or none, that was on in the film's own file when another player took over. */
+    /** The subtitle, or "Off", that was tapped when another player took over. */
     private val subtitles = ConcurrentHashMap<String, SoundPlace>()
+
+    /** The films that had such a subtitle on the screen, until the next player has taken it up. */
+    private val full = ConcurrentHashMap.newKeySet<String>()
 
     operator fun get(path: String): SoundPlace? = places[path]
 
@@ -101,21 +126,27 @@ class SoundPicks {
         else copy.sound?.let { stream.options?.sounds?.placeOf(it) }?.let { places.putIfAbsent(path, it) }
     }
 
-    /** Another player takes over: the sound as in [keep], and the subtitle, which only the film's own file has. */
-    fun handOver(path: String, stream: PlannedStream?, tracks: Tracks) {
-        keep(path, stream, tracks)
-        if (stream?.plan !is StreamPlan.Converted) subtitleOnScreen(tracks)?.let { subtitles[path] = it }
+    /** Another player takes over: the sound as in [keep], and the subtitle that was tapped. One that the file turns on comes by itself. */
+    fun handOver(path: String, stream: PlannedStream?, player: Player) {
+        keep(path, stream, player.currentTracks)
+        val pick = player.pickedSubtitle()
+        if (pick != null) subtitles[path] = pick
+        // A player that hasn't opened the film says nothing about it.
+        if (!player.currentTracks.isEmpty) if ((pick?.place ?: -1) >= 0) full += path else full -= path
     }
 
-    /** The film at [path] goes on as a copy, with no other player: no subtitle was on, else it would have stayed in its own file (D-168). */
-    fun goesOnAsACopy(path: String) {
-        subtitles[path] = SoundPlace(-1, 0)
-    }
+    /**
+     * The film at [path] is opened again, in a new player or in [player], which had it on the screen. On Auto it keeps its full size when a
+     * subtitle was on that somebody tapped (D-209).
+     */
+    fun staysFull(path: String, player: Player? = null) = path in full || player?.hasATappedSubtitle() == true
 
     /** The film at [path] plays its own file. A subtitle handed over is taken up once: what is tapped after that counts. */
     fun takeUp(path: String, player: Player) {
         player.keepSound(places[path])
-        if (subtitleOnScreen(player.currentTracks) != null) subtitles.remove(path)?.let(player::keepSubtitle)
+        if (subtitleOnScreen(player.currentTracks) == null) return
+        full -= path
+        subtitles.remove(path)?.let(player::keepSubtitle)
     }
 
     /** The subtitle handed over and not taken up yet, as a copy has none. */
@@ -125,8 +156,8 @@ class SoundPicks {
 /**
  * For a film that goes on in its own file while it plays (Phase 5D): does it go on as it was? This device must show its picture
  * and play the sound at [sound]; without a place (an older server names no sounds) the file may have one at most. Then that
- * sound is chosen before any other is heard, and [subtitle] or none: nothing comes on by itself in the middle of a film. Made
- * on the main thread, asked on the playback thread.
+ * sound is chosen before any other is heard, and [subtitle], when one was handed over; else it is as when the film is opened
+ * (D-209). Made on the main thread, asked on the playback thread.
  */
 @OptIn(UnstableApi::class)
 fun ExoPlayer.goesOnInItsFile(sound: SoundPlace?, subtitle: SoundPlace?): (TrackGroupArray) -> Boolean {
@@ -146,8 +177,10 @@ fun ExoPlayer.goesOnInItsFile(sound: SoundPlace?, subtitle: SoundPlace?): (Track
         val goesOn = isHeard && (pictures.isEmpty() || pictures.any { forPictures.play(it, atALimit = true) })
         if (goesOn) {
             main.post {
-                val choice = trackSelectionParameters.withSubtitle(tracks.filter { it.type == C.TRACK_TYPE_TEXT }, subtitle)
-                trackSelectionParameters = if (same == null) choice else choice.buildUpon().setOverrideForType(TrackSelectionOverride(same, 0)).build()
+                var choice = trackSelectionParameters
+                if (subtitle != null) choice = choice.withSubtitle(tracks.filter { it.type == C.TRACK_TYPE_TEXT }, subtitle)
+                if (same != null) choice = choice.buildUpon().setOverrideForType(TrackSelectionOverride(same, 0)).build()
+                trackSelectionParameters = choice
             }
         }
         goesOn
@@ -156,9 +189,9 @@ fun ExoPlayer.goesOnInItsFile(sound: SoundPlace?, subtitle: SoundPlace?): (Track
 
 /** The one at [pick] of a file's subtitles is on, else none. A choice without a track holds for this file only: the next film shows its own. */
 @OptIn(UnstableApi::class)
-private fun TrackSelectionParameters.withSubtitle(all: List<TrackGroup>, pick: SoundPlace?): TrackSelectionParameters {
+private fun TrackSelectionParameters.withSubtitle(all: List<TrackGroup>, pick: SoundPlace): TrackSelectionParameters {
     val first = all.firstOrNull() ?: return this
-    val on = pick?.takeIf { it.of == all.size }?.let { all.getOrNull(it.place) }
+    val on = pick.takeIf { it.of == all.size }?.let { all.getOrNull(it.place) }
     return buildUpon().setOverrideForType(if (on == null) TrackSelectionOverride(first, emptyList()) else TrackSelectionOverride(on, 0)).build()
 }
 

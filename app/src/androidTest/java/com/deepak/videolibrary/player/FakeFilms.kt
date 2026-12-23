@@ -52,6 +52,26 @@ class FakeFilms {
         files["film.mkv"] = film
     }
 
+    /** A film like it with two subtitles, "mot 0" to "mot 35" and "word 0" to "word 35". Its file turns on the first one by itself; of that only [every] so many words. */
+    fun withItsOwnSubtitle(every: Int = 1) {
+        val film = asset("own-subtitle.mkv")
+        val text = String(film, Charsets.ISO_8859_1)
+        // Four bytes before each word stands whose it is. The player leaves out what belongs to nobody.
+        for (word in 0..35) if (word % every > 0) film[text.indexOf("mot $word") - 4] = 0x8F.toByte()
+        files["film.mkv"] = film
+    }
+
+    /** The same, with its last word half a second after its last picture. */
+    fun withASubtitleAfterItsEnd() {
+        val film = asset("own-subtitle.mkv")
+        // Two bytes for its time, one for its flags, and the word.
+        val word = String(film, Charsets.ISO_8859_1).indexOf("mot 35")
+        val ms = (film[word - 3].toInt() and 0xFF shl 8 or (film[word - 2].toInt() and 0xFF)) + 1_400
+        film[word - 3] = (ms shr 8).toByte()
+        film[word - 2] = ms.toByte()
+        files["film.mkv"] = film
+    }
+
     private fun answer(chain: Interceptor.Chain): Response {
         val path = chain.request().url.encodedPath.removePrefix("/")
         val name = path.replace(Regex("audio/\\d+/"), "")

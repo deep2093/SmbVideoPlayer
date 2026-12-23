@@ -441,7 +441,7 @@ fun PlayerScreen(
     fun rebuildPlayer(keepPause: Boolean = true) {
         val at = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0)
         val path = queue.getOrNull(at.first)?.relativePath
-        if (path != null) soundPicks.handOver(path, planned[path], player.currentTracks)
+        if (path != null) soundPicks.handOver(path, planned[path], player)
         if (handover.giveWay(reports.placed, at, player.playWhenReady, keepPause)) transitionSerial++
         noPicture.startingAgain()
         playerGeneration++
@@ -776,11 +776,17 @@ fun PlayerScreen(
                 val pick = vm.qualityPick
                 /** Chosen when the player opens the film (D-152). Whatever goes wrong, it plays at full size. */
                 suspend fun chosenFor(item: VideoEntity, id: String, via: Address, original: MediaSource): MediaSource = try {
-                    withContext(Dispatchers.Main) { opening[item.relativePath] = true }
+                    val staysFull = withContext(Dispatchers.Main) {
+                        opening[item.relativePath] = true
+                        soundPicks.staysFull(item.relativePath, player.takeIf { item.relativePath == playingPath })
+                    }
                     val began = SystemClock.elapsedRealtime()
                     val device = deviceVideo ?: withContext(Dispatchers.IO) { readDeviceVideo(context) }
                     auto?.opens(item.relativePath)
-                    val stream = planStream(id, via, pick, device, server.playback, originalShows = noPicture.originalShows(item.relativePath), sound = soundPicks[item.relativePath])
+                    val stream = planStream(
+                        id, via, pick, device, server.playback, originalShows = noPicture.originalShows(item.relativePath),
+                        sound = soundPicks[item.relativePath], staysFull = staysFull,
+                    )
                     withContext(Dispatchers.Main) {
                         deviceVideo = device
                         planned[item.relativePath] = stream

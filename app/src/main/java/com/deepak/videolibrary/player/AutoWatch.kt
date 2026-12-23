@@ -1,7 +1,6 @@
 package com.deepak.videolibrary.player
 
 import androidx.annotation.OptIn
-import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import com.deepak.videolibrary.server.AutoLook
@@ -9,10 +8,14 @@ import com.deepak.videolibrary.server.AutoRules
 import com.deepak.videolibrary.server.ORIGINAL
 import com.deepak.videolibrary.server.SoundPlace
 import com.deepak.videolibrary.server.StreamPlan
+import com.deepak.videolibrary.server.pickedSubtitle
 import com.deepak.videolibrary.server.soundOnScreen
 import com.skywing.client.skywing.PlaybackOption
 
-/** What the player says about the film on the screen; [playing] also while it waits for data, [sound] only of the film's own file. */
+/**
+ * What the player says about the film on the screen; [playing] also while it waits for data, [sound] only of the film's own file,
+ * [subtitles] when somebody tapped the one that is on.
+ */
 data class FilmFacts(
     val atMs: Long, val positionMs: Long, val loadedToMs: Long, val lengthMs: Long,
     val loading: Boolean, val playing: Boolean, val speed: Float, val sound: SoundPlace?, val subtitles: Boolean,
@@ -22,7 +25,8 @@ data class FilmFacts(
 fun Player.filmFacts(atMs: Long) = FilmFacts(
     atMs, currentPosition, bufferedPosition, duration, isLoading,
     playing = playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING),
-    playbackParameters.speed, soundOnScreen(currentTracks).takeIf { stretchOnScreen()?.plan == StreamPlan.Original }, currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT),
+    playbackParameters.speed, soundOnScreen(currentTracks).takeIf { stretchOnScreen()?.plan == StreamPlan.Original },
+    subtitles = pickedSubtitle()?.let { it.place >= 0 } == true,
 )
 
 /**

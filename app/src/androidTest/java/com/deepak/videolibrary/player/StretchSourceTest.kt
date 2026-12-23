@@ -253,6 +253,76 @@ class StretchSourceTest {
         playsToTheEnd()
     }
 
+    /** For two seconds each word on the screen is that of its second. */
+    private fun itsWordsComeInTime() {
+        val words = HashSet<String>()
+        repeat(100) {
+            val (word, atMs) = onMain { player.currentCues.cues.singleOrNull()?.text?.toString() to player.currentPosition }
+            if (word != null) assertEquals("at $atMs ms", "mot ${atMs / 1_000}", word.also(words::add))
+            Thread.sleep(20)
+        }
+        assertTrue("$words", words.size >= 2)
+    }
+
+    /**
+     * By itself the player reads all the subtitles that are loaded, far ahead of the picture. A cut would lie behind that, and the player would load
+     * the film once more from its place on: on a slow line the picture would stand still for as long as that takes.
+     */
+    @Test fun aFilmWithASubtitleOnGoesOnAsASmallerCopy() {
+        server.withItsOwnSubtitle()
+        val source = source(film)
+        play(source)
+        itsWordsComeInTime()
+        until("enough for a cut") { player.bufferedPosition > player.currentPosition + 8_000 }
+        waits.clear()
+        server.bytesPerSecond["film.mkv"] = 5_000
+        val before = server.asked.count { it == "film.mkv" }
+        assertEquals(Change.MADE, change(source, p360))
+        val cut = lastCutMs()
+        Thread.sleep(500)
+        assertEquals("the film isn't asked for once more", before, server.asked.count { it == "film.mkv" })
+        assertTrue("some words are still to come: $cut", cut > position() + 3_000)
+        itsWordsComeInTime()
+        until("the last word before the cut", 20_000) { player.currentCues.cues.singleOrNull()?.text.toString() == "mot ${cut / 1_000 - 1}" }
+        until("the cut at $cut") { player.stretchOnScreen()!!.fromUs == cut * 1_000 }
+        assertEquals("a copy has none", 0, onMain { player.currentCues.cues.size })
+        assertEquals("it stood still", emptyList<Wait>(), waits)
+
+        server.bytesPerSecond.clear()
+        assertEquals(Change.MADE, change(source, film))
+        playsPast(lastCutMs())
+        itsWordsComeInTime()
+        jumpsToTheEnd()
+    }
+
+    /** The film plays what is loaded, and loads on when the line is back. Whether it has to stop is for picture and sound to say, not for its subtitles. */
+    @Test fun aLineThatFailsDoesNotStopAFilmBetweenTwoWords() {
+        server.withItsOwnSubtitle(every = 5)
+        play(source(film), aheadMs = 25_000)
+        until("enough for a while without a line") { player.bufferedPosition > player.currentPosition + 22_000 }
+        waits.clear()
+        val loaded = onMain { player.bufferedPosition }
+        val before = server.asked.size
+        server.broken += "film.mkv"
+        server.calls["film.mkv"]!!.cancel()
+        until("the player takes the line for gone") { error != null || server.asked.size >= before + 4 }
+        assertNull("$loaded ms were loaded, and it is at ${position()}", error)
+        server.broken.clear()
+        until("more comes in") { player.bufferedPosition > loaded + 1_000 }
+        val next = position() / 5_000 + 1
+        until("the next word") { player.currentCues.cues.singleOrNull()?.text.toString() == "mot ${next * 5}" }
+        assertEquals("it stood still", emptyList<Wait>(), waits)
+    }
+
+    /** No picture and no sound is read as far as that one. The player has to get it all the same: before, no film is over for it. */
+    @Test fun aFilmWithASubtitleAfterItsLastPictureEnds() {
+        server.withASubtitleAfterItsEnd()
+        play(source(film))
+        jumpTo(33_000)
+        until("the end") { player.playbackState == Player.STATE_ENDED }
+        assertNull(error)
+    }
+
     /** The film's own file starts in English by itself, and the copy on the screen was made with its second sound. */
     @Test fun theSoundStaysOnTheWayUp() {
         val source = source(p360)
