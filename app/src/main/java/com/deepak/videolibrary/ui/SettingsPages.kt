@@ -61,7 +61,7 @@ internal val SETTINGS_SEARCH: List<SettingsSearchEntry> =
     rows("Artwork/Review", "Scene and poster matches", "Folder portraits") +
     rows("Artwork/Movies", "Movie posters on folders") +
     rows("Artwork/Portraits", "Performer portraits on folders") +
-    rows("Matching", "Match online", "Try first", "StashDB key", "ThePornDB key", "StashDB address", "Wi-Fi only", "Allow metered connections",
+    rows("Matching", "Match online", "Try first", "Scenes: try first", "StashDB key", "ThePornDB key", "StashDB address", "Wi-Fi only", "Allow metered connections",
         "File name only", "Video fingerprint", "Recheck unmatched videos", "Clear scene matches", "Clear downloaded posters", "Clear portraits") +
     rows("Player", "Hold to speed up", "Picture in picture when you leave", "Show frame rate", "Smoothing quality", "Smoothing power", "Smooth HDR (test)") +
     rows("Theme", "Appearance", "Haptic feedback", "Glass effect", "Glass style", "Tint", "Clear", "Blur", "Bar position", "Shrink bar while scrolling") +

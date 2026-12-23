@@ -29,6 +29,11 @@ enum class FolderCoverChoice(val label: String) {
 data class SceneMetadataSettings(
     val enabled: Boolean = true,
     val primary: String = STASHDB,
+    /**
+     * Whose scene a film gets on the server when both services know it (Phase 6C, D-202): [TPDB] or [STASHDB]. Null while
+     * no server says so; it is the server's alone and never saved on the device, whose own scenes come from ThePornDB.
+     */
+    val scenesFirst: String? = null,
     val automatic: Boolean = true,
     val phash: Boolean = false,
     /** Match by file name only: no part of any video is read from the drive, so it stays asleep. */

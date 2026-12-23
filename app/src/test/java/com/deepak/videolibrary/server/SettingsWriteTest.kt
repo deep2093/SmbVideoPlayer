@@ -91,4 +91,12 @@ class SettingsWriteTest {
         assertFalse(startUpSwitchesArtworkOn(attached = true, enabled = false))
         assertFalse(startUpSwitchesArtworkOn(attached = false, enabled = true))
     }
+
+    /** The row the server sent, field for field, is no change of its own (Phase 6C: also with whose scenes come first). */
+    @Test fun theServersOwnRowIsNoChange() {
+        kept = kept!!.copy(settings = kept!!.settings.copy(scenesFirst = "stashdb"))
+        val (art, sc) = shared.effective(device, scenes)!!
+        assertTrue(shared.alreadyHas(art, sc))
+        assertFalse(shared.alreadyHas(art, sc.copy(scenesFirst = SceneMetadataSettings.TPDB)))
+    }
 }

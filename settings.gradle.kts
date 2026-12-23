@@ -7,7 +7,9 @@ dependencyResolutionManagement {
         // never put it in the repository. Only com.skywing is looked up there.
         exclusiveContent {
             forRepository {
-                maven("https://maven.pkg.github.com/deep2093/skywing-server") {
+                // -PlocalKit=true: a kit built on this PC and not released yet (publishToMavenLocal in the server's
+                // repository), for trying it only. An app file for a device is never built with it.
+                if (providers.gradleProperty("localKit").orNull == "true") mavenLocal() else maven("https://maven.pkg.github.com/deep2093/skywing-server") {
                     name = "skywingKit"
                     credentials(PasswordCredentials::class)
                 }
