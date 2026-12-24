@@ -90,6 +90,12 @@ internal object NativeSvpTuning {
     /** User opted in to the OpenCL path on Adreno (with the flush-while-waiting fix below). */
     @Volatile var adrenoGpu: Boolean = false
 
+    /**
+     * A trial: Android's performance hint for the smoothing's threads on the chip's way too, with the worker's own
+     * time for a picture as the work ([SmoothPace]).
+     */
+    @Volatile var hintOnTheChip: Boolean = false
+
     private var adrenoFixReady = false
 
     /** File the OpenCL wrapper writes a stall report to during playback (watched by the player). */
@@ -127,6 +133,9 @@ internal object NativeSvpTuning {
      * quality level's size; only the finished frame gets bigger and crisper.
      */
     @Volatile var upscaleTarget: IntArray? = null
+
+    /** Android is asked for its sustained performance mode while smoothing runs, where the device has one. Off only to compare. */
+    @Volatile var askSustained: Boolean = true
     /**
      * HDR smoothing experiment (5 Nov 2026). Media3 hands HDR frames to effects as linear BT.2020 light in half-float
      * textures. The engine still works on 8-bit pictures, so each frame is PQ-encoded (the HDR curve, which spends its
@@ -548,7 +557,8 @@ private class NativeSvpShader(
                     val step = maxOf(1, width * height / 64)
                     for (k in 0 until 64) print = print * 31 + pixels.get(minOf(k * step, width * height - 1))
                     if (print != lastPrint) { NativeSvpTuning.newPictures.incrementAndGet(); lastPrint = print }
-                    if (!useGpu && android.os.Build.VERSION.SDK_INT >= 33) {
+                    val pace = SmoothPace.hintFor(useGpu, NativeSvpTuning.hintOnTheChip)
+                    if (pace == SmoothPace.Hint.AS_BEFORE && android.os.Build.VERSION.SDK_INT >= 33) {
                         // Tell the system these threads need a frame every 16.7 ms, so it keeps them on fast cores.
                         if (hint == null && index == 30) hint = runCatching {
                             val ids = NativeSvpTuning.threadIds("SkyWing-native")
@@ -581,6 +591,22 @@ private class NativeSvpShader(
                     GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
                     GL.glFinish(); GlUtil.checkGlError()
                     NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart)
+                    if (pace == SmoothPace.Hint.WORK && android.os.Build.VERSION.SDK_INT >= 31) {
+                        // Android's hint for the worker and the engine's threads it started (they carry its name). The work
+                        // for a picture is the engine's call and the colour pass, without the waiting for a free texture;
+                        // Android is asked to keep it within the worker's part of a beat. Asked for once those threads are there.
+                        if (hint == null && index == 30) {
+                            val ids = NativeSvpTuning.threadIds("SkyWing-native")
+                            hint = runCatching {
+                                appContext.getSystemService(android.os.PerformanceHintManager::class.java)
+                                    ?.takeIf { ids.isNotEmpty() }?.createHintSession(ids, SmoothPace.TARGET_NS)
+                            }.getOrNull()
+                            NativeSvpTuning.say(SmoothPace.sessionLine(run, ids.size, hint != null))
+                        }
+                        (hint as? android.os.PerformanceHintManager.Session)?.let { session ->
+                            runCatching { session.reportActualWorkDuration(System.nanoTime() - renderStart) }
+                        }
+                    }
                     if (!goesOn()) break
                     // The worker's calls into Media3 go through the gate: while Media3 resets its place they wait there,
                     // and a worker that is stopped meanwhile leaves without its call.

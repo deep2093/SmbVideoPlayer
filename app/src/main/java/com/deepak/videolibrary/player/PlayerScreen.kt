@@ -504,11 +504,14 @@ fun PlayerScreen(
         if (reads) com.deepak.videolibrary.player.EngineErrorOutput.start(NativeSvpTuning::engineSays)
         onDispose { if (reads) com.deepak.videolibrary.player.EngineErrorOutput.stop() }
     }
-    // Ask the system for steady (non-throttling-spike) performance while smoothing, where it supports that.
+    // Ask the system for steady (non-throttling-spike) performance while smoothing, where it supports that. Whether the
+    // device has that mode, and whether it was asked for, is written down at each start of the smoothing.
     DisposableEffect(activity, smooth60, nativeAvailable) {
         val window = activity?.window
         val power = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        val sustained = smooth60 && nativeAvailable && window != null && power?.isSustainedPerformanceModeSupported == true
+        val can = power?.isSustainedPerformanceModeSupported == true
+        val sustained = smooth60 && nativeAvailable && window != null && can && NativeSvpTuning.askSustained
+        if (smooth60 && nativeAvailable) sayNow(SmoothLog.sustain(can, NativeSvpTuning.askSustained, sustained))
         if (sustained) runCatching { window?.setSustainedPerformanceMode(true) }
         onDispose { if (sustained) runCatching { window?.setSustainedPerformanceMode(false) } }
     }
@@ -601,6 +604,15 @@ fun PlayerScreen(
             val settingsLine = GpuPlaybackReport.settings(context).line()
             android.util.Log.i(SmoothLog.TAG, settingsLine)
             GpuPlaybackReport.log(context, settingsLine)
+            // Android's performance hint: whether this device has it, and whether the chip's way gives it.
+            val paceLine = com.deepak.videolibrary.player.SmoothPace.line(
+                hintRateNs = if (android.os.Build.VERSION.SDK_INT >= 31) runCatching {
+                    context.getSystemService(android.os.PerformanceHintManager::class.java)?.preferredUpdateRateNanos
+                }.getOrNull() else null,
+                hintOnTheChip = NativeSvpTuning.hintOnTheChip,
+            )
+            android.util.Log.i(SmoothLog.TAG, paceLine)
+            GpuPlaybackReport.log(context, paceLine)
         }
         GpuPlaybackReport.log(context, "--- playback session ${java.util.Date()} ---")
         var lastCount = nativeFrames.get()
