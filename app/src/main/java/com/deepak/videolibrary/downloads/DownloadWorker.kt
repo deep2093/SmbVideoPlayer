@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -79,8 +80,8 @@ internal suspend fun serverFilm(services: ServiceLocator, item: DownloadItem): S
 /**
  * Copies queued files from the server into the device's Download/SkyWing folder, keeping folder structure.
  * One file at a time by default, up to four at once when the user chooses (each over its own connection); the rest
- * wait in the queue. Progress is saved as it goes, so the Downloads screen shows a live bar and an interrupted file
- * continues where it stopped. Nothing on the server is changed.
+ * wait in the queue. While the drive isn't there, those that need it are passed over and keep their place (D-213).
+ * Progress is saved as it goes, so the Downloads screen shows a live bar and an interrupted file continues where it stopped. Nothing on the server is changed.
  */
 class DownloadWorker internal constructor(
     context: Context,
@@ -88,6 +89,7 @@ class DownloadWorker internal constructor(
     private val library: () -> ServiceLocator,
     private val driveOf: (SmbProfile) -> Drive,
     private val fromServer: suspend (ServiceLocator, DownloadItem) -> ServerFilm? = ::serverFilm,
+    private val driveAgainMs: Long = 30_000,
 ) : CoroutineWorker(context, params) {
     /** As WorkManager makes it. */
     constructor(context: Context, params: WorkerParameters) : this(context, params, { ServiceLocator.get(context) }, ::SmbDrive)
@@ -97,6 +99,13 @@ class DownloadWorker internal constructor(
 
     /** The files this run writes. An entry may be off the list by the time its file has to go. */
     private val written = ConcurrentHashMap<Long, Uri>()
+
+    /** Why the drive can't be had, as seen last in this run, and when that was. */
+    @Volatile private var driveProblem: Exception? = null
+    @Volatile private var driveProblemAtMs = 0L
+
+    /** Those that need the drive while it isn't there. */
+    private val passedOver: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
     /** A run that Android has stopped may still wait for the drive when the next one starts: two never write to one file. */
     override suspend fun doWork(): Result = oneRun.withLock { copyAll() }
@@ -140,7 +149,7 @@ class DownloadWorker internal constructor(
                     // The number of files at a time is read each round, so a new setting applies to the next file.
                     val limit = DownloadPrefs.parallel(applicationContext)
                     while (!retryLater && jobs.size < limit) {
-                        val item = dao.nextQueued(libraryId) ?: break
+                        val item = nextThatCanGo(libraryId) ?: break
                         // Cancelled and tried again at once: the first copy ends before the next one starts.
                         if (item.id in jobs) break
                         if (dao.markRunning(item.id) == 0) continue
@@ -181,9 +190,42 @@ class DownloadWorker internal constructor(
         } finally {
             hold.release()
         }
-        return if (retryLater) Result.retry() else Result.success()
+        if (retryLater) return Result.retry()
+        val why = driveProblem ?: return Result.success()
+        if (SmbErrors.isTransient(why) && runAttemptCount < MAX_ATTEMPTS) return Result.retry()
+        // Nothing goes on by itself now: every file that waits says why (D-172).
+        dao.stoppedBecause(libraryId, describe(why))
+        return Result.failure()
     }
 
+    /** The first one that waits; while the drive isn't there, the first one that the server has. */
+    private suspend fun nextThatCanGo(libraryId: String): DownloadItem? {
+        if (!driveIsAway()) passedOver.clear()
+        var item = dao.nextQueued(libraryId, after = 0)
+        while (item != null && driveIsAway() && (item.id in passedOver || fromServer(library(), item) == null)) {
+            passedOver += item.id
+            item = dao.nextQueued(libraryId, after = item.id)
+        }
+        return item
+    }
+
+    /** One that didn't answer is tried again after a while, with the next file that needs it; one that refused isn't in this run. */
+    private fun driveIsAway(): Boolean {
+        val why = driveProblem ?: return false
+        return !SmbErrors.isTransient(why) || SystemClock.elapsedRealtime() - driveProblemAtMs < driveAgainMs
+    }
+
+    /** [item] waits for the drive, and those from the server go on. */
+    private suspend fun waitsForTheDrive(item: DownloadItem, why: Exception? = null) {
+        settle(item, DownloadItem.QUEUED)
+        passedOver += item.id
+        if (why != null) {
+            driveProblemAtMs = SystemClock.elapsedRealtime()
+            driveProblem = why
+        }
+    }
+
+    /** After [RETRY_LATER] this run takes no further file. */
     private enum class Outcome { DONE, RETRY_LATER }
 
     /** Copies one file over its own connection, recording the result on the item. */
@@ -216,16 +258,24 @@ class DownloadWorker internal constructor(
                 return Outcome.DONE
             }
         }
+        // Meant to come from the server, which doesn't have it after all.
+        if (driveIsAway()) {
+            waitsForTheDrive(item)
+            return Outcome.DONE
+        }
         val connection = driveOf(profile)
         try {
             withContext(Dispatchers.IO) { connection.open() }
+            driveProblem = null
         } catch (e: Exception) {
-            // Could not reach the server at all: the file waits in the queue.
+            // Could not reach the drive at all: the file waits in the queue.
             withContext(NonCancellable + Dispatchers.IO) { runCatching { connection.close() } }
-            settle(item, DownloadItem.QUEUED)
-            if (e is CancellationException) throw e
-            if (SmbErrors.isTransient(e) && runAttemptCount < MAX_ATTEMPTS) return Outcome.RETRY_LATER
-            throw e
+            if (e is CancellationException) {
+                settle(item, DownloadItem.QUEUED)
+                throw e
+            }
+            waitsForTheDrive(item, e)
+            return Outcome.DONE
         }
         try {
             copy(connection, current) { done, size -> running[item.id] = longArrayOf(done, size) }
@@ -241,8 +291,8 @@ class DownloadWorker internal constructor(
         } catch (e: Exception) {
             if (SmbErrors.isTransient(e) && runAttemptCount < MAX_ATTEMPTS) {
                 // Network dropped: try again later from where it stopped.
-                settle(item, DownloadItem.QUEUED)
-                return Outcome.RETRY_LATER
+                waitsForTheDrive(item, e)
+                return Outcome.DONE
             }
             settle(item, DownloadItem.FAILED, describe(e))
         } finally {
