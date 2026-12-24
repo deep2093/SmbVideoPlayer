@@ -15,13 +15,13 @@ class SmoothSecondTest {
         steps = StepSecond(listOf(StepTime(4_200, 98_000), StepTime(1_100, 24_000), StepTime(11_000, 610_500), StepTime(5_100, 290_000), StepTime(300, 2_000))),
         engineMsgs = 1, otherMsgs = 4,
         heat = 1, headroom = 0.62f, rssMb = 612, nativeMb = 410,
-        availMb = 5120, cpuMhz = "1800,1800,2850,3200", gpuMhz = "-",
+        availMb = 5120, cpuMhz = "1800,1800,2850,3200", gpuMhz = "-", asks = true,
     )
     private val written = "Smooth60 sec v=1 ms=1001 run=7 state=3 playing=1 speed=1.00 pos=1288.4 shown=60 engineOut=60 newPictures=48 " +
         "inputs=24 dropped=0 waiting=3 level=3 cap=3 size=2560x1280 backend=OpenCL " +
         "looks=97 lookMin=38.2 pics=60 picMin=-1.5 picMed=46.0 late8=2 late25=1 forced=1 " +
         "readMax=4.2 readSum=98.0 pushMax=1.1 pushSum=24.0 renderMax=11.0 renderSum=610.5 drawMax=5.1 drawSum=290.0 waitMax=0.3 waitSum=2.0 " +
-        "engineMsgs=1 otherMsgs=4 heat=1 headroom=0.62 rssMb=612 nativeMb=410 availMb=5120 cpuMhz=1800,1800,2850,3200 gpuMhz=-"
+        "engineMsgs=1 otherMsgs=4 heat=1 headroom=0.62 rssMb=612 nativeMb=410 availMb=5120 cpuMhz=1800,1800,2850,3200 gpuMhz=- asks=1"
 
     @Test fun theLineIsWrittenAsAgreed() = assertEquals(written, second.line())
 
@@ -51,7 +51,7 @@ class SmoothSecondTest {
     /** A line of the first row's kind, without the lateness: nothing judged. */
     @Test fun aLineWithoutLatenessIsReadAsNothingJudged() =
         assertEquals(
-            second.copy(late = LateSecond(), steps = StepSecond(), engineMsgs = 0, otherMsgs = 0, heat = 0, headroom = null, rssMb = 0, nativeMb = 0, availMb = 0, cpuMhz = "-", gpuMhz = "-"),
+            second.copy(late = LateSecond(), steps = StepSecond(), engineMsgs = 0, otherMsgs = 0, heat = 0, headroom = null, rssMb = 0, nativeMb = 0, availMb = 0, cpuMhz = "-", gpuMhz = "-", asks = false),
             SmoothSecond.parse(written.substringBefore(" looks=")),
         )
 
@@ -62,6 +62,13 @@ class SmoothSecondTest {
         assertEquals(without, SmoothSecond.parse(without.line()))
         assertNull(SmoothLog.forecast(Float.NaN))
         assertEquals(0.62f, SmoothLog.forecast(0.62f))
+    }
+
+    /** Whether the smoothing has asked Media3 for a film picture and none has come yet: after a jump that tells on which side a wait lies. */
+    @Test fun aLineSaysWhetherTheSmoothingWaitsForAFilmPicture() {
+        assertEquals(true, second.line().endsWith(" asks=1"))
+        assertEquals(true, second.copy(asks = false).line().endsWith(" asks=0"))
+        assertEquals(second.copy(asks = false), SmoothSecond.parse(second.copy(asks = false).line()))
     }
 
     /** How fast each processor core runs now, as Linux tells an app: a number in kHz for each core; a core it won't tell is a dash. */
@@ -94,7 +101,7 @@ class SmoothSecondTest {
     }
 
     @Test fun aLineWithoutStepTimesIsReadAsNought() =
-        assertEquals(second.copy(steps = StepSecond()), SmoothSecond.parse(written.substringBefore(" readMax=") + " engineMsgs=1 otherMsgs=4 heat=1 headroom=0.62 rssMb=612 nativeMb=410 availMb=5120 cpuMhz=1800,1800,2850,3200 gpuMhz=-"))
+        assertEquals(second.copy(steps = StepSecond()), SmoothSecond.parse(written.substringBefore(" readMax=") + " engineMsgs=1 otherMsgs=4 heat=1 headroom=0.62 rssMb=612 nativeMb=410 availMb=5120 cpuMhz=1800,1800,2850,3200 gpuMhz=- asks=1"))
 
     @Test fun otherLinesAreNoSecond() {
         assertNull(SmoothSecond.parse("Stream 2560x1280 source=24000/1001 output=60 analysis=half backend=OpenCL threads=4 ahead=2 outputs=3"))

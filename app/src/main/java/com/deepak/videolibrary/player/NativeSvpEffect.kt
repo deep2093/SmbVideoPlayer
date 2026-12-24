@@ -60,6 +60,8 @@ internal object NativeSvpTuning {
     @Volatile var lastStream: String? = null
     /** The same for the line a second: the size the engine works at and what it was asked to run on. */
     @Volatile var lastEngine: EngineFacts? = null
+    /** Whether the smoothing has asked Media3 for a film picture and none has come yet (for the line a second). */
+    @Volatile var asking = false
     /** Finished pictures that lie with Media3 now and are neither shown nor thrown away yet. */
     val waiting = java.util.concurrent.atomic.AtomicInteger()
 
@@ -236,7 +238,7 @@ private class NativeSvpShader(
 
     override fun setInputListener(listener: GlShaderProgram.InputListener) {
         input = listener
-        synchronized(lock) { credit = false }
+        synchronized(lock) { credit = false; NativeSvpTuning.asking = false }
         offerInput()
     }
     override fun setOutputListener(listener: GlShaderProgram.OutputListener) { output = listener }
@@ -251,7 +253,7 @@ private class NativeSvpShader(
     }
     private fun offerInput() {
         val ready = synchronized(lock) {
-            if (active && (!ended || finished) && !credit && (finished || count - consumed < creditLimit)) { credit = true; true } else false
+            if (active && (!ended || finished) && !credit && (finished || count - consumed < creditLimit)) { credit = true; NativeSvpTuning.asking = true; true } else false
         }
         if (ready) input.onReadyToAcceptInputFrame()
     }
@@ -262,7 +264,7 @@ private class NativeSvpShader(
                 standsAside = false
                 count = 0; consumed = 0; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
             }
-            synchronized(lock) { check(credit); credit = false }
+            synchronized(lock) { check(credit); credit = false; NativeSvpTuning.asking = false }
             if (count > 0 && isAgain(timeUs, lastUs)) {
                 // Left out, and the time stays that of the later one. If the film ends with it, decoderEnd has ended the stream.
                 input.onInputFrameProcessed(texture)
@@ -621,7 +623,7 @@ private class NativeSvpShader(
         output.onCurrentOutputStreamEnded()
         // End-of-stream can consume the last input credit while draining a full queue.
         // Advertise one credit for the next stream; queueInputFrame resets its graph on the GL thread.
-        val ready = synchronized(lock) { if (!credit) { credit = true; true } else false }
+        val ready = synchronized(lock) { if (!credit) { credit = true; NativeSvpTuning.asking = true; true } else false }
         if (ready) input.onReadyToAcceptInputFrame()
     }
     override fun signalEndOfCurrentInputStream() {
@@ -663,10 +665,19 @@ private class NativeSvpShader(
         readFbo = 0; first = null; readback = null; previous = null
     }
     override fun flush() {
-        stop("flush", reportStuck = true)
-        standsAside = false
-        count = 0; consumed = 0; credit = false; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
-        input.onFlush(); offerInput()
+        // Written down for Android's log: that this flush came to its end, and how long it took; or that it failed.
+        val flushStartNs = System.nanoTime()
+        try {
+            stop("flush", reportStuck = true)
+            standsAside = false
+            count = 0; consumed = 0; credit = false; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
+            NativeSvpTuning.asking = false
+            input.onFlush(); offerInput()
+            NativeSvpTuning.say(SmoothLog.line("flushed", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - flushStartNs)))
+        } catch (e: Throwable) {
+            NativeSvpTuning.say(SmoothLog.line("flushfail", "run" to run, "what" to e.javaClass.simpleName))
+            throw e
+        }
     }
     override fun release() { controller.unbind(decoderEnd); stop("release") }
 }

@@ -167,6 +167,7 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 readAhead.clear() // as Media3 does: what was read ahead is read anew after a jump
                 say("what" to "jump", "joining" to (if (joining) 1 else 0))
                 super.onPositionReset(positionUs, joining)
+                say("what" to "jumped") // Media3's own reset, with the flush of the picture chain in it, has come back
             }
             // Media3 asks this at every look at the waiting picture, with how early it truly is. That number is noted;
             // the answer stays Media3's own.
