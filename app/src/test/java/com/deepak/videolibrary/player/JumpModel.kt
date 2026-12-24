@@ -30,8 +30,8 @@ internal enum class Ending {
     /**
      * A stream's end that Media3's first stage still kept back when a flush came is passed on after the flush
      * (ExternalTextureManager: its flush leaves that mark standing). It ends the engine's stream in the middle of the
-     * new place: a film picture after it is not shown, or the stream's true end finds the engine finished and is not
-     * passed on. This too takes a second jump, and the hold has no part in it.
+     * new place, and a film picture that the engine had already asked for comes into the ended stream and is not shown.
+     * This too takes a second jump, and the hold has no part in it.
      */
     STRAY,
 }
@@ -52,8 +52,9 @@ internal enum class Ending {
  * before Media3 begins the stream anew (it does so after every jump), then [late] more, then the stream ends once
  * more, as at a film's end or before the next film of a list. With [again] a second jump comes at any moment after
  * Media3 has begun the stream anew. Without [flush] Media3 resets its place and leaves the picture chain alone: then
- * the film goes on where it was, and no picture may be lost. With [skip] the flush is Media3's own skip to a key
- * picture: the stream is not begun anew after it, and all film pictures belong to the one that was.
+ * the film goes on where it was, and no picture may be lost. With [endsTwice] the stream is ended a second time before
+ * a film picture has come, as when a film of a list has no picture to show. With [skip] the flush is Media3's own
+ * skip to a key picture: the stream is not begun anew after it, and all film pictures belong to the one that was.
  */
 internal class JumpModel(
     private val hold: Hold,
@@ -61,6 +62,7 @@ internal class JumpModel(
     private val late: Int,
     private val again: Boolean = false,
     private val flush: Boolean = true,
+    private val endsTwice: Boolean = false,
     private val skip: Boolean = false,
 ) {
     /** A finished picture of the engine: of its [run], the [n]th, made of the film picture [of]. */
@@ -105,6 +107,7 @@ internal class JumpModel(
         addAll(reset)
         repeat(early) { add(Op.FEED) }
         if (!skip) add(Op.REGISTER)
+        if (endsTwice) add(Op.REGISTER)
         if (again && flush) addAll(reset)
         repeat(late) { add(Op.FEED) }
         add(Op.REGISTER); add(Op.SETTLED)
@@ -341,9 +344,10 @@ internal class JumpModel(
             is EngineQueue -> if (finished && worker != W_NONE) { active = false; now = task } else engineTakes(task.p)
             // releaseOutputFrame: only a picture of this run counts.
             is EngineRelease -> if (active && task.o.run == run && handed > 0) { free++; handed-- }
-            // signalEndOfCurrentInputStream: without a picture the stream is finished at once; else the engine is ended
-            // (and opened for a single picture), and the worker finishes the stream when every picture is back.
-            EngineEnd -> { ended = true; if (taken.isEmpty()) finish() else if (!workerStarted) { workerStarted = true; worker = W_TEXTURE } }
+            // signalEndOfCurrentInputStream: without a picture the stream is finished at once, and so is one that ends
+            // when the stream before it was finished and no film picture has come since; else the engine is ended (and
+            // opened for a single picture), and the worker finishes the stream when every picture is back.
+            EngineEnd -> { ended = true; if (taken.isEmpty() || finished) finish() else if (!workerStarted) { workerStarted = true; worker = W_TEXTURE } }
             // flush: the worker is told to stop, and the thread waits until it has.
             EngineFlush -> { active = false; now = task }
             // FinalShaderProgramWrapper.queueInputFrame: announced to the playback thread, kept until shown, and the

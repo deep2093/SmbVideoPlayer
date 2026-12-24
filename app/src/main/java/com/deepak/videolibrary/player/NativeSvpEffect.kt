@@ -648,7 +648,9 @@ private class NativeSvpShader(
     override fun signalEndOfCurrentInputStream() {
         NativeSvpTuning.say(SmoothLog.line("end", "run" to run, "why" to "media3", "pictures" to count, "engine" to (if (handle != 0L) 1 else 0)))
         ended = true
-        if (count == 0 || standsAside) { finishStream(); return }
+        // Without a picture the stream is finished at once. So is a stream that ends when the one before it was finished
+        // and no film picture has come since: every end Media3 tells of is passed on.
+        if (count == 0 || standsAside || finished) { finishStream(); return }
         try {
             if (handle == 0L) { open(); NativeSvpStream.push(handle, checkNotNull(first)); first = null }
             NativeSvpStream.end(handle)

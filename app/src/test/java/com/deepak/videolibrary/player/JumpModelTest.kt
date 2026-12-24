@@ -12,8 +12,8 @@ import org.junit.Test
  */
 class JumpModelTest {
     private fun found(
-        hold: Hold, early: Int, late: Int = 1, again: Boolean = false, flush: Boolean = true, skip: Boolean = false,
-    ) = JumpModel(hold, early, late, again, flush, skip).tryEveryOrder()
+        hold: Hold, early: Int, late: Int = 1, again: Boolean = false, flush: Boolean = true, endsTwice: Boolean = false, skip: Boolean = false,
+    ) = JumpModel(hold, early, late, again, flush, endsTwice, skip).tryEveryOrder()
 
     private fun JumpModel.Found.told(what: String) = "$what: $endings in $worlds states\n" +
         Ending.values().filter { it != Ending.PLAYS && it in endings }.joinToString("\n") { "${it.name.lowercase()}${if (it == Ending.WRONG) " $wrongs" else ""}:\n${way(it)}" }
@@ -54,6 +54,18 @@ class JumpModelTest {
     @Test fun withoutTheHoldThePictureMayStandAfterASkip() {
         val found = found(Hold.NONE, early = 1, skip = true)
         assertTrue(found.told("a skip"), Ending.STANDS in found.endings)
+    }
+
+    /** A stream that ends with no film picture since the end before it: the engine passes that end on as well, and the film goes on. */
+    @Test fun aStreamWithoutAPictureIsEndedToo() {
+        for (hold in listOf(Hold.FULL, Hold.NONE)) for (early in 0..2) {
+            val playing = found(hold, early, flush = false, endsTwice = true)
+            assertEquals(playing.told("$hold early=$early, no jump"), setOf(Ending.PLAYS), playing.endings.keys)
+        }
+        for (early in 0..2) {
+            val jumped = found(Hold.FULL, early, endsTwice = true)
+            assertEquals(jumped.told("early=$early, after a jump"), setOf(Ending.PLAYS), jumped.endings.keys)
+        }
     }
 
     /** The two endings counted apart at a second jump are there without the hold as well: they aren't its doing. */
