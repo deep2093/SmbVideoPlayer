@@ -104,19 +104,25 @@ class ServerSearch(
 
     /**
      * The suggestions the server holds for [owner] in [group] (`scene`, `portrait`, `movie`): the review list is read
-     * once (at most 20 pages of 50) and kept for two minutes, the life of a Change cover dialog.
+     * once (at most 20 pages of 50) and kept for two minutes, the life of a Change cover dialog. A list that didn't come
+     * whole isn't kept: what is there is shown, and the next look asks again.
      */
     suspend fun suggestionsFor(owner: ServerOwner, group: String): List<ArtworkCandidate> {
         val now = clock()
         val kept = suggestions[group]?.takeIf { now - it.first < KEEP_MS }?.second ?: run {
             val entries = mutableListOf<ReviewEntry>()
             var cursor: String? = null
+            var isWhole = true
             for (i in 0 until MAX_PAGES) {
-                val page = calls.page(group, cursor, PAGE) as? ApiResult.Ok ?: break
+                val page = calls.page(group, cursor, PAGE) as? ApiResult.Ok
+                if (page == null) {
+                    isWhole = false
+                    break
+                }
                 entries += page.value.entries
                 cursor = page.value.nextCursor ?: break
             }
-            entries.also { suggestions[group] = now to it }
+            entries.also { if (isWhole) suggestions[group] = now to it }
         }
         return kept.firstOrNull { it.ownerKind == owner.kind && it.ownerId == owner.id }?.suggestions.orEmpty()
     }

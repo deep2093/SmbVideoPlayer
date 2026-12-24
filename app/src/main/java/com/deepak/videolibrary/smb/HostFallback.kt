@@ -53,6 +53,9 @@ object HostFallback {
         return a.substringBefore(':') to port
     }
 
+    /** One of [addresses] answers, each asked as [answers] does. */
+    fun anyAnswers(addresses: List<String>): Boolean = addresses.any { it.isNotBlank() && answers(it) }
+
     /** True when something accepts a connection on the SMB port of [address] within 2.5 seconds. Blocking. */
     fun answers(address: String): Boolean = try {
         val (host, explicitPort) = split(address)

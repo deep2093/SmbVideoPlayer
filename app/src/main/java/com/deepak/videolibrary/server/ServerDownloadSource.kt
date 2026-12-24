@@ -4,8 +4,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
-/** The server answered, but not with this file as the library knows it (a status, or another size): use SMB. */
-class NotFromServer(val status: Int, message: String) : IOException(message)
+/**
+ * The server answered, but not with this file as the library knows it (a status, or another size): use SMB. [forNow]: only at the
+ * moment, as the server is stopping or its own drive isn't ready.
+ */
+class NotFromServer(val status: Int, message: String, val forNow: Boolean = false) : IOException(message)
 
 /**
  * Copies one file from the server to the device. [open] asks the server from a byte on (a `Range` request past 0)
@@ -18,8 +21,9 @@ class ServerDownloadSource(private val open: (fromByte: Long) -> Pair<Int, Input
      * after each write. A body shorter than [size] is an [IOException], with the bytes so far kept on disk.
      */
     fun copyTo(existing: Long, size: Long, out: (offset: Long) -> OutputStream, onProgress: (Long, Long) -> Unit): Long {
-        // Every byte is already on the device (stopped just before it was marked done): nothing to ask for.
-        if (existing >= size) return existing
+        // Every byte is already on the device (stopped just before it was marked done): nothing to ask for. The library may know a
+        // film with 0 bytes, listed while it was still being put on the drive: then the server says what it has by now.
+        if (size > 0 && existing >= size) return existing
         val (status, body) = open(existing)
         body.use { input ->
             val start = when (status) {

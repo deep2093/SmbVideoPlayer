@@ -19,7 +19,8 @@ A new device shows **Set up SkyWing** on Videos:
   and Settings.
 - With SkyWing Server, the server scans the library and each device fills its library from the server. Videos play from
   the server, at home and away. Covers, Continue watching, places and hides are the same on every device. Downloads come
-  from the server.
+  from the server. A video the server doesn't have plays from the drive; away from home, where the drive can't be reached,
+  the player says so.
 - Away from home a video plays as a smaller copy (1080p or 720p) that the server makes while you watch, in the size the
   connection can carry. On Auto the size follows the connection while the video plays: down before it would stop, up
   again to the full film when the connection is good. Quality in the player shows what is picked and changes it. It needs

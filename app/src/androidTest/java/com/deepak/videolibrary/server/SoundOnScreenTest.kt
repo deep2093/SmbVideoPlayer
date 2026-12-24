@@ -45,13 +45,13 @@ class SoundOnScreenTest {
     private val copy = PlannedStream(StreamPlan.Converted("https://server.test/720p".toHttpUrl(), "720p"), null, null, null)
 
     /** The clip with a French and an English subtitle, of which French comes on by itself, as one that the file marks as its default does. */
-    private fun openWithSubtitles(picks: SoundPicks): ExoPlayer = onMain {
+    private fun openWithSubtitles(picks: SoundPicks, clip: String = "Sample-two-subtitles.mkv"): ExoPlayer = onMain {
         player?.release()
         ExoPlayer.Builder(instrumentation.targetContext).setMediaSourceFactory(ProgressiveMediaSource.Factory({ AssetDataSource(instrumentation.context) })).build().also {
             player = it
             it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setPreferredTextLanguage("fr").build()
             it.addListener(object : Player.Listener { override fun onTracksChanged(tracks: Tracks) = picks.takeUp(film, it) })
-            it.setMediaItem(MediaItem.fromUri("asset:///sounds/Sample-two-subtitles.mkv"))
+            it.setMediaItem(MediaItem.fromUri("asset:///sounds/$clip"))
             it.prepare()
         }
     }
@@ -66,7 +66,31 @@ class SoundOnScreenTest {
         assertEquals(SoundPlace(place, of = 2), onMain { subtitleOnScreen(currentTracks) })
     }
 
-    private fun Player.tap(place: Int) = onMain { keepSubtitle(SoundPlace(place, of = 2)) }
+    /** As the list in the player does; -1 is "Off". */
+    private fun Player.tap(place: Int) = onMain {
+        val choice = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, place < 0)
+        if (place >= 0) choice.setOverrideForType(TrackSelectionOverride(currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }[place].mediaTrackGroup, 0))
+        trackSelectionParameters = choice.build()
+    }
+
+    /** One that comes on by itself is on in the next player too, and it is still nobody's pick (D-209); from a tap on it is. */
+    @Test fun aSubtitleIsAPickOnlyWhenSomebodyTappedIt() {
+        val picks = SoundPicks()
+        repeat(2) {
+            openWithSubtitles(picks).untilSubtitle(0)
+            assertNull(onMain { player!!.pickedSubtitle() })
+            onMain { picks.handOver(film, null, player!!) }
+            assertFalse(picks.staysFull(film))
+        }
+        openWithSubtitles(picks).untilSubtitle(0)
+        player!!.tap(0)
+        assertEquals("at once", SoundPlace(0, of = 2), onMain { player!!.pickedSubtitle() })
+        onMain { picks.handOver(film, null, player!!) }
+        assertTrue(picks.staysFull(film))
+        openWithSubtitles(picks).untilSubtitle(0)
+        assertEquals("and in the next player", SoundPlace(0, of = 2), onMain { player!!.pickedSubtitle() })
+        assertFalse("which says so itself from then on", picks.staysFull(film))
+    }
 
     /** Picked in the second before a smaller size came on the screen, for one: the film starts again for it, and must have it. */
     @Test fun aNewPlayerKeepsTheSubtitle() {
@@ -74,7 +98,7 @@ class SoundOnScreenTest {
         openWithSubtitles(picks).untilSubtitle(0)
         player!!.tap(1)
         player!!.untilSubtitle(1)
-        onMain { picks.handOver(film, null, player!!.currentTracks) }
+        onMain { picks.handOver(film, null, player!!) }
         openWithSubtitles(picks).untilSubtitle(1)
         player!!.tap(-1)
         player!!.untilSubtitle(-1)
@@ -86,19 +110,30 @@ class SoundOnScreenTest {
         val picks = SoundPicks()
         openWithSubtitles(picks).untilSubtitle(0)
         player!!.tap(-1)
+        repeat(2) {
+            player!!.untilSubtitle(-1)
+            onMain { picks.handOver(film, null, player!!) }
+            assertFalse(picks.staysFull(film))
+            openWithSubtitles(picks)
+        }
         player!!.untilSubtitle(-1)
-        onMain { picks.handOver(film, null, player!!.currentTracks) }
-        openWithSubtitles(picks).untilSubtitle(-1)
+        assertFalse("nor when this one opens it again", onMain { picks.staysFull(film, player!!) })
     }
 
-    /** A copy has none, which says nothing about the film. */
+    /** A size picked by hand has none, which says nothing about the film. On Auto again it opens as the line allows, and the subtitle comes back with the full size. */
     @Test fun overACopyTheSubtitleIsKept() {
         val picks = SoundPicks()
         openWithSubtitles(picks).untilSubtitle(0)
         player!!.tap(1)
         player!!.untilSubtitle(1)
-        onMain { picks.handOver(film, null, player!!.currentTracks) }
-        picks.handOver(film, copy, Tracks.EMPTY)
+        onMain { picks.handOver(film, null, player!!) }
+        val aCopy = openWithSubtitles(picks, "Sample-three-sounds.mp4")
+        onMain { picks.handOver(film, copy, aCopy) }
+        assertTrue("it hasn't opened anything yet", picks.staysFull(film))
+        val end = System.currentTimeMillis() + 10_000
+        while (onMain { aCopy.currentTracks.isEmpty }) check(System.currentTimeMillis() < end)
+        onMain { picks.handOver(film, copy, aCopy) }
+        assertFalse(picks.staysFull(film))
         assertEquals(SoundPlace(1, of = 2), picks.subtitleOf(film))
         openWithSubtitles(picks).untilSubtitle(1)
         assertNull("told once", picks.subtitleOf(film))
@@ -132,12 +167,14 @@ class SoundOnScreenTest {
         assertFalse("or it can't be played", goesOn(null, picture, unheardOf))
     }
 
-    /** Up from a copy: the file's own default doesn't come on in the middle of the film; the one the person had does. */
-    @Test fun noSubtitleComesOnByItself() {
+    /** Up from a copy the file says which subtitle is on, as when the film is opened (D-209). What somebody tapped before counts more, "Off" too. */
+    @Test fun upFromACopyTheFilesOwnSubtitleIsOnUnlessSomebodyTapped() {
         val player = openWithSubtitles(SoundPicks())
         player.untilSubtitle(0)
         val tracks = onMain { player.currentTracks.groups.map { it.mediaTrackGroup } }.toTypedArray()
         assertTrue(player.goesOnWith(null, null, *tracks))
+        player.untilSubtitle(0)
+        assertTrue(player.goesOnWith(null, SoundPlace(-1, of = 0), *tracks))
         player.untilSubtitle(-1)
         assertTrue(player.goesOnWith(null, SoundPlace(1, of = 2), *tracks))
         player.untilSubtitle(1)

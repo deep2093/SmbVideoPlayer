@@ -24,6 +24,19 @@ class DownloadPathsTest {
         assertFalse(DownloadPaths.relativePath("../../etc").contains(".."))
     }
 
+    /** A file name is cut before its ending, so the device still knows what the file is. */
+    @Test fun aLongFileNameKeepsItsEnding() {
+        val long = "Sample ".repeat(30).trim()
+        val name = DownloadPaths.cleanFile("$long.m2ts")
+        assertEquals(120, name.length)
+        assertTrue(name, name.startsWith("Sample Sample") && name.endsWith(".m2ts"))
+        assertEquals("Sample.en.srt", DownloadPaths.cleanFile("Sample.en.srt"))
+        assertEquals("a_b.mkv", DownloadPaths.cleanFile("a:b.mkv"))
+        assertEquals("not an ending: too long, or none", 120, DownloadPaths.cleanFile("$long. and a few words more").length)
+        assertEquals(120, DownloadPaths.cleanFile(long).length)
+        assertEquals("_", DownloadPaths.cleanFile("..."))
+    }
+
     @Test fun mimeTypesForCommonFiles() {
         assertEquals("video/mp4", DownloadPaths.mimeType("A.MP4"))
         assertEquals("video/x-matroska", DownloadPaths.mimeType("a.mkv"))

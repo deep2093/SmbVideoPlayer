@@ -12,8 +12,25 @@ class MidPlaySwitchTest {
     @Test
     fun serverLostSwitchesToSmbAtTheSamePlace() {
         assertEquals(AfterServerError.SwitchToSmb, afterServerError(ConnectionState.Fallback))
-        assertEquals(AfterServerError.SwitchToSmb, afterServerError(ConnectionState.Offline))
         assertEquals(AfterServerError.SwitchToSmb, afterServerError(null))
+    }
+
+    /** D-173: a VPN may reach the drive, so it is tried; but the server may be back first, and Retry asks it again. */
+    @Test
+    fun withNeitherOfThemTheDriveIsTried() {
+        assertEquals(AfterServerError.TryTheDrive, afterServerError(ConnectionState.Offline))
+        assertEquals(AfterServerError.TryTheDrive, afterServerError(ConnectionState.Offline, playedVia = Address.OUTSIDE, converted = true, retries = 1))
+        assertEquals("a removed device stays with the drive", AfterServerError.SwitchToSmb, afterServerError(ConnectionState.Offline, removed = true))
+    }
+
+    @Test
+    fun retryAsksTheServerWhileOneOfItsFilmsPlaysFromTheDrive() {
+        assertTrue(retryAsksTheServer(PlaySource.Smb, "itm_1", serverOff = false))
+        assertFalse("for the rest of this play", retryAsksTheServer(PlaySource.Smb, "itm_1", serverOff = true))
+        assertFalse("not one of its films", retryAsksTheServer(PlaySource.Smb, null, serverOff = false))
+        assertFalse(retryAsksTheServer(PlaySource.Server(Address.HOME), "itm_1", serverOff = false))
+        assertFalse(retryAsksTheServer(PlaySource.Phone, null, serverOff = false))
+        assertFalse(retryAsksTheServer(null, "itm_1", serverOff = false))
     }
 
     @Test
@@ -87,10 +104,23 @@ class MidPlaySwitchTest {
 
     @Test
     fun aServerThatIsGoneIsTodaysCase() {
+        assertEquals(AfterServerError.SwitchToSmb, afterServerError(ConnectionState.Fallback, playedVia = Address.HOME, converted = true, retries = 1))
         for (gone in listOf(ConnectionState.Offline, ConnectionState.Fallback)) {
-            assertEquals(AfterServerError.SwitchToSmb, afterServerError(gone, playedVia = Address.HOME, converted = true, retries = 1))
             assertEquals(AfterServerError.Stop, afterServerError(gone, serverOnly = true, playedVia = Address.HOME, converted = true, retries = 1))
         }
+    }
+
+    /** D-173: a server that stops says "not now" to those who wait for a piece. The copy is asked for once more, then the original. */
+    @Test
+    fun aCopyThatCantBeHadNowIsTriedOnceMore() {
+        for (serverOnly in listOf(false, true)) {
+            fun after(retries: Int) =
+                afterServerError(null, httpStatus = 503, serverOnly = serverOnly, playedVia = Address.OUTSIDE, converted = true, retries = retries, forNow = true)
+            assertEquals(AfterServerError.RetryServer, after(retries = 0))
+            assertEquals(AfterServerError.BackToOriginal, after(retries = 1))
+        }
+        assertEquals("the film's own file: as before", AfterServerError.SwitchToSmb, afterServerError(null, httpStatus = 503, playedVia = Address.OUTSIDE, forNow = true))
+        assertEquals("a removed device", AfterServerError.SwitchToSmb, afterServerError(null, removed = true, httpStatus = 503, converted = true, forNow = true))
     }
 
     /** Nothing to say when a copy lacks its last instant; a film that hasn't said its length yet is at its start, not its end. */

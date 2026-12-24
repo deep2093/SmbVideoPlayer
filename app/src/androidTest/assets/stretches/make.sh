@@ -11,6 +11,16 @@ $F -f lavfi -i testsrc=size=1280x720:rate=25:duration=36 -f lavfi -i sine=freque
   -c:v libx264 -preset slow -crf 40 -pix_fmt yuv420p -bf 3 -g 100 -keyint_min 100 -sc_threshold 0 -c:a:0 aac -b:a:0 96k -c:a:1 aac -ac:a:1 2 -b:a:1 32k \
   -c:a:2 ac3 -ac:a:2 1 -b:a:2 32k -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre -metadata:s:a:2 language=ger \
   -disposition:a:0 default -disposition:a:1 0 -disposition:a:2 0 film.mkv
+# A film like it with a still picture and two subtitles, a word for every second: its file turns on the French one, and not the English one.
+for words in mot word; do
+  for s in {0..35}; do printf '%d\n00:00:%02d,100 --> 00:00:%02d,900\n%s %d\n\n' $((s + 1)) $s $s $words $s; done > $words.srt
+done
+$F -f lavfi -i smptebars=size=1280x720:rate=25:duration=36 -f lavfi -i sine=frequency=330:sample_rate=48000:duration=36 -i mot.srt -i word.srt \
+  -map 0 -map 1 -map 1 -map 1 -map 2 -map 3 -c:v libx264 -preset slow -crf 40 -pix_fmt yuv420p -bf 3 -g 100 -keyint_min 100 -sc_threshold 0 \
+  -ac 1 -c:a:0 aac -b:a:0 16k -c:a:1 aac -b:a:1 16k -c:a:2 ac3 -b:a:2 32k -c:s srt \
+  -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre -metadata:s:a:2 language=ger -metadata:s:s:0 language=fre -metadata:s:s:1 language=eng \
+  -disposition:a:0 default -disposition:a:1 0 -disposition:a:2 0 -disposition:s:0 default -disposition:s:1 0 own-subtitle.mkv
+rm mot.srt word.srt
 for size in 640x360 426x240; do
   mkdir -p "$size"
   $F -copyts -i film.mkv -map 0:v -map 0:a:0 -vf "scale=${size/x/:}" -c:v libx264 -preset slow -crf 38 -pix_fmt yuv420p -bf 2 -x264-params open-gop=0 \

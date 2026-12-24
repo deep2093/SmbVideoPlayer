@@ -81,7 +81,8 @@ internal fun LibraryPlayerControls(
     var scrubbing by remember(title) { mutableStateOf(false) }
     var fraction by remember(title) { mutableFloatStateOf(0f) }
     var still by remember(title) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    // While dragging, the still is asked at most every 100 ms, and only when the moment moved.
+    // While dragging, the still is asked at most every 100 ms, and only when the moment moved. The finger doesn't wait for one: the
+    // newest that is there shows, and an older one never comes after it (D-176).
     LaunchedEffect(scrubbing, stillAt) {
         val source = stillAt ?: return@LaunchedEffect
         if (!scrubbing) {
@@ -89,11 +90,20 @@ internal fun LibraryPlayerControls(
             return@LaunchedEffect
         }
         var asked = -1L
+        var place = 0
+        var shown = 0
         while (true) {
             val at = (fraction.toDouble() * duration).toLong()
             if (at != asked && duration > 0) {
                 asked = at
-                still = source(at) ?: still
+                val number = ++place
+                launch {
+                    val picture = source(at) ?: return@launch
+                    if (number > shown) {
+                        shown = number
+                        still = picture
+                    }
+                }
             }
             kotlinx.coroutines.delay(100)
         }

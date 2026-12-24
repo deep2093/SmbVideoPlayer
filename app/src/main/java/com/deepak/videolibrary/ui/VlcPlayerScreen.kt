@@ -36,10 +36,15 @@ import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deepak.videolibrary.MainActivity
 import com.deepak.videolibrary.data.VideoEntity
+import com.deepak.videolibrary.player.OnlyAtHome
+import com.deepak.videolibrary.player.PlayedFile
 import com.deepak.videolibrary.player.SmbProxyFile
+import com.deepak.videolibrary.player.driveErrorText
+import com.deepak.videolibrary.server.PLAYS_ONLY_AT_HOME
 import com.deepak.videolibrary.server.PlaySource
 import com.deepak.videolibrary.server.ServerProxyFile
 import com.deepak.videolibrary.server.NotFromServer
+import com.deepak.videolibrary.server.asksTheDriveFirst
 import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.smb.*
@@ -58,7 +63,10 @@ internal fun VlcPlayerScreen(
     settings: SmbSettings,
     vm: LibraryViewModel,
     playlist: List<VideoEntity>,
+    /** The last film of the list is over. */
     onQueueEnded: () -> Unit = {},
+    /** Next, on the last film of the list. */
+    onNextBatch: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val studioTouch = rememberStudioHaptics()
@@ -78,7 +86,7 @@ internal fun VlcPlayerScreen(
     // SkyWing Server (D-083): null when this library is not attached, and then everything plays as before.
     val server = remember { com.deepak.videolibrary.ServiceLocator.get(context).server }
     // The open SmbProxyFile or ServerProxyFile.
-    val source = remember { arrayOfNulls<java.io.Closeable>(1) }
+    val source = remember { arrayOfNulls<PlayedFile>(1) }
     val gate = remember { Mutex() }
     var ready by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
@@ -152,7 +160,7 @@ internal fun VlcPlayerScreen(
     // Bluetooth and wired headset buttons (play, pause, next, previous), as in the main player.
     val onHeadsetPlay by rememberUpdatedState<() -> Unit> { play() }
     val onHeadsetPause by rememberUpdatedState<() -> Unit> { pause() }
-    val onHeadsetNext by rememberUpdatedState<() -> Unit> { save(); if (index < queue.lastIndex) index++ else onQueueEnded() }
+    val onHeadsetNext by rememberUpdatedState<() -> Unit> { save(); if (index < queue.lastIndex) index++ else onNextBatch() }
     val onHeadsetPrevious by rememberUpdatedState<() -> Unit> { if (index > 0) { save(); index-- } }
     val mediaSession = remember { android.media.session.MediaSession(context, "SkyWingVlcPlayer") }
     DisposableEffect(mediaSession) {
@@ -191,11 +199,13 @@ internal fun VlcPlayerScreen(
         videoOutput = false
         gate.withLock {
             withContext(Dispatchers.IO) {
+                // A read that waits for the line would hold this up.
+                source[0]?.giveUp()
                 player.stop()
                 source[0]?.close()
                 source[0] = null
             }
-            var opened: java.io.Closeable? = null
+            var opened: PlayedFile? = null
             var fromServer = false
             try {
                 val saved = vm.placeBeforePlay(current)
@@ -208,6 +218,7 @@ internal fun VlcPlayerScreen(
                     val streamUrl = server?.let { attached ->
                         val state = if (attached.serverOnly) attached.hub.beforeServerOnlyPlay() else attached.hub.beforePlay()
                         val choice = choosePlaySource(current.relativePath, id, state, attached.status.value.removed, attached.serverOnly)
+                        if (asksTheDriveFirst(choice, id, state) && attached.playsOnlyAtHome()) throw OnlyAtHome()
                         if (choice is PlaySource.Server && id != null) attached.streams.url(id, choice.via) else null
                     }
                     if (server != null && streamUrl != null) {
@@ -220,16 +231,18 @@ internal fun VlcPlayerScreen(
                     SmbProxyFile
                         .open(
                             context,
-                            SmbProfile(
-                                settings.host,
-                                settings.share,
-                                settings.rootPath,
-                                settings.username,
-                                settings.password,
-                                settings.domain,
-                                settings.requireSigning,
-                                settings.requireEncryption,
-                                alternateHosts = com.deepak.videolibrary.smb.HostFallback.parse(settings.alternateHosts),
+                            SmbDrive(
+                                SmbProfile(
+                                    settings.host,
+                                    settings.share,
+                                    settings.rootPath,
+                                    settings.username,
+                                    settings.password,
+                                    settings.domain,
+                                    settings.requireSigning,
+                                    settings.requireEncryption,
+                                    alternateHosts = com.deepak.videolibrary.smb.HostFallback.parse(settings.alternateHosts),
+                                ),
                             ),
                             current.relativePath,
                             current.size,
@@ -258,9 +271,10 @@ internal fun VlcPlayerScreen(
                 opened?.close()
                 // A server error's message can name the outside address: never shown (D-083).
                 error = when {
+                    e is OnlyAtHome -> PLAYS_ONLY_AT_HOME
                     fromServer -> "Could not open this video from the server. Try again."
                     server?.serverOnly == true -> com.deepak.videolibrary.server.SERVER_UNREACHABLE
-                    else -> SmbErrors.describe(e)
+                    else -> driveErrorText(e)
                 }
                 AppDiagnostics.record(context, "wmv", "open_failed_${e.javaClass.simpleName}")
             }
@@ -307,6 +321,24 @@ internal fun VlcPlayerScreen(
     DisposableEffect(orientation) { onDispose { orientation.restore() } }
     LaunchedEffect(index) { orientation.newVideo() }
     DisposableEffect(player) {
+        /** The film can't go on: it says why, and Retry opens it again at its place. */
+        fun stopped() {
+            debugStatus("decoder_error")
+            val opened = source[0]
+            // No answer (not a reply such as 404): the watch checks at once.
+            if (opened is ServerProxyFile && opened.failure != null && opened.failure != NotFromServer::class.java.simpleName) {
+                server?.hub?.reportUnreachable()
+            }
+            error =
+                when (opened) {
+                    is SmbProxyFile -> opened.failure
+                    is ServerProxyFile -> opened.failure?.let { "The server stopped sending this video. Check the connection, then try again." }
+                    else -> null
+                } ?: "VLC could not decode this file. The file may be damaged or protected."
+            playing = false
+            wantsPlay = false
+            controls = true
+        }
         player.setEventListener { event ->
             when (event.type) {
                 MediaPlayer.Event.Playing -> {
@@ -329,37 +361,26 @@ internal fun VlcPlayerScreen(
                     }
                     debugStatus("vout_count=${event.voutCount}")
                 }
-                MediaPlayer.Event.EndReached -> {
-                    latestSave()
-                    if (latestIndex <
-                        queue.lastIndex
-                    ) {
-                        index = latestIndex + 1
-                    } else {
-                        playing = false
-                        wantsPlay = false
-                        controls = true
-                        onQueueEnded()
+                // Not ready: it is about the film before, whose read was given up as another one was opened.
+                MediaPlayer.Event.EndReached -> when {
+                    !ready -> Unit
+                    // Not its end: a read failed.
+                    source[0]?.failure != null -> stopped()
+                    else -> {
+                        latestSave()
+                        if (latestIndex <
+                            queue.lastIndex
+                        ) {
+                            index = latestIndex + 1
+                        } else {
+                            playing = false
+                            wantsPlay = false
+                            controls = true
+                            onQueueEnded()
+                        }
                     }
                 }
-                MediaPlayer.Event.EncounteredError -> {
-                    debugStatus("decoder_error")
-                    val opened = source[0]
-                    // No answer (not a reply such as 404): the watch checks at once.
-                    if (opened is ServerProxyFile && opened.failure != null && opened.failure != NotFromServer::class.java.simpleName) {
-                        server?.hub?.reportUnreachable()
-                    }
-                    error =
-                        when (opened) {
-                            is SmbProxyFile -> opened.failure
-                            is ServerProxyFile -> opened.failure?.let { "The server stopped sending this video. Check the connection, then try again." }
-                            else -> null
-                        } ?: "VLC could not decode this file. The file may be damaged or protected."
-                    playing = false
-                    wantsPlay = false
-                    controls =
-                        true
-                }
+                MediaPlayer.Event.EncounteredError -> if (ready) stopped()
             }
         }
         onDispose {
@@ -371,6 +392,7 @@ internal fun VlcPlayerScreen(
             // Native stop can wait for an outstanding SMB read; never block the UI thread.
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 gate.withLock {
+                    source[0]?.giveUp()
                     player.stop()
                     player.release()
                     source[0]?.close()
@@ -567,7 +589,7 @@ internal fun VlcPlayerScreen(
                 onTogglePlayback = { if (player.isPlaying) pause() else play() },
                 onSeek = { player.setTime(it); position = it; keepPlace(atOnce = false) },
                 onPrevious = { save(); index-- },
-                onNext = { save(); if (index < queue.lastIndex) index++ else onQueueEnded() },
+                onNext = { save(); if (index < queue.lastIndex) index++ else onNextBatch() },
                 onOptions = { options = true },
                 onRotate = { orientation.rotate() },
                 aspectLabel = "Zoom ${(zoom * 100).toInt()}%",

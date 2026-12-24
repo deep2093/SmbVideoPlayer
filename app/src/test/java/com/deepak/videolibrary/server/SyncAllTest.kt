@@ -21,7 +21,7 @@ class SyncAllTest {
     private var importDone = false
     private var library: suspend () -> SyncResult = { calls += "library"; synced }
 
-    private fun steps(lock: Mutex = Mutex()) = SyncAll(
+    private fun steps(lock: Mutex = Mutex(), whereNow: suspend () -> Unit = {}) = SyncAll(
         lock = lock,
         library = { library() },
         importNeeded = { !importDone },
@@ -31,7 +31,16 @@ class SyncAllTest {
             ApiResult.Ok(ImportSummary(applied = 2, skippedOlder = 0, unmatched = 1, unmatchedSample = listOf("x")))
         },
         userData = { calls += "userData"; synced },
+        whereNow = whereNow,
     )
+
+    /** A server that moved to another home address answers from outside: the devices learn the new one by asking. */
+    @Test fun eachSyncAsksWhereTheServerIsNow() = runBlocking {
+        importDone = true
+        val steps = steps(whereNow = { calls += "where" })
+        repeat(2) { steps.run() }
+        assertEquals(listOf("where", "library", "userData", "where", "library", "userData"), calls)
+    }
 
     @Test fun syncAllImportsUntilDone() = runBlocking {
         val first = steps().run()

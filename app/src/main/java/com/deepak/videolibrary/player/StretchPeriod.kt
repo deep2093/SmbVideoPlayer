@@ -101,7 +101,8 @@ internal class StretchPeriod(val inner: MediaPeriod, val line: StretchLine, from
         val own = Array(streams.size) { (streams[it] as Shifted?)?.stream }
         val atUs = inner.selectTracks(selections, mayRetainStreamFlags, own, streamResetFlags, positionUs + fromUs)
         own.forEachIndexed { i, stream ->
-            if (stream == null) streams[i] = null else if ((streams[i] as Shifted?)?.stream !== stream) streams[i] = Shifted(stream)
+            val isSubtitle = selections[i]?.trackGroup?.type == C.TRACK_TYPE_TEXT
+            if (stream == null) streams[i] = null else if ((streams[i] as Shifted?)?.stream !== stream) streams[i] = Shifted(stream, isSubtitle)
         }
         return atUs - fromUs
     }
@@ -127,11 +128,30 @@ internal class StretchPeriod(val inner: MediaPeriod, val line: StretchLine, from
     override fun isLoading() = inner.isLoading
     override fun reevaluateBuffer(positionUs: Long) = inner.reevaluateBuffer(positionUs + fromUs)
 
-    private inner class Shifted(val stream: SampleStream) : SampleStream {
+    /**
+     * By itself the player reads all the subtitles that are loaded, far ahead of the picture, and for a cut before something it has read it
+     * loads the film once more from its place on. So each one waits until picture and sound have been read as far, as long as a cut may
+     * still come: not any more when it is made, or when the rest of the film is here.
+     */
+    private fun waits(subtitleUs: Long) = subtitleUs > readUs && cutUs == null && inner.bufferedPositionUs != C.TIME_END_OF_SOURCE
+
+    private inner class Shifted(val stream: SampleStream, val isSubtitle: Boolean) : SampleStream {
         override fun isReady() = stream.isReady
-        override fun maybeThrowError() = stream.maybeThrowError()
+
+        /** The player's reader of subtitles stops the film for an error of the line when it knows no next one. Picture and sound say when they run out. */
+        override fun maybeThrowError() {
+            if (!isSubtitle) stream.maybeThrowError()
+        }
+
         override fun skipData(positionUs: Long) = stream.skipData(positionUs + fromUs)
         override fun readData(formatHolder: FormatHolder, buffer: DecoderInputBuffer, readFlags: Int): Int {
+            if (isSubtitle) {
+                val next = stream.readData(formatHolder, buffer, readFlags or SampleStream.FLAG_PEEK or SampleStream.FLAG_OMIT_SAMPLE_DATA)
+                if (next != C.RESULT_BUFFER_READ) return next
+                val hasToWait = !buffer.isEndOfStream && waits(buffer.timeUs)
+                buffer.clear()
+                if (hasToWait) return C.RESULT_NOTHING_READ
+            }
             val result = stream.readData(formatHolder, buffer, readFlags)
             if (result == C.RESULT_BUFFER_READ && !buffer.isEndOfStream) {
                 readUs = maxOf(readUs, buffer.timeUs)

@@ -157,11 +157,15 @@ class AutoInATunnelTest {
         init {
             // As long as the owner's NAS takes for the first piece of a big film.
             for (piece in 0..5) server.lateMs["640x360/$piece.ts"] = 5_000
-            loads(400_000)
+            // The first 29 of its 36 s.
+            server.atMost["film.mkv"] = 795_000
             open(original, 0)
         }
 
-        fun loads(bytesPerSecond: Int) { server.bytesPerSecond["film.mkv"] = bytesPerSecond }
+        fun loads(bytesPerSecond: Int) {
+            server.bytesPerSecond["film.mkv"] = bytesPerSecond
+            server.atMost.remove("film.mkv")
+        }
 
         /** The copy needs half as much as the film. */
         fun copyLoads(bytesPerSecond: Int) { for (piece in 0..5) server.bytesPerSecond["640x360/$piece.ts"] = bytesPerSecond }
@@ -176,7 +180,6 @@ class AutoInATunnelTest {
             player.volume = 0f
             player.setMediaSource(ChosenSource(film) { checkNotNull(auto.source(PATH, film, stream, Address.OUTSIDE, QualityPick.Auto, anyScreen, originalShows = true)) }, atMs)
             player.prepare()
-            player.play()
         }
 
         /** The small film is over before it has shown Auto anything about the line, and Auto leaves the end of a film alone: it is told of a long one. */
@@ -187,6 +190,7 @@ class AutoInATunnelTest {
                 val at = player.currentPosition
                 player.release()
                 open(p720, at)
+                player.play()
             }?.look(player.filmFacts(now()).copy(lengthMs = 3_600_000))
         }
 
@@ -225,15 +229,25 @@ class AutoInATunnelTest {
     }
 
     /**
+     * The films begin to play when each of them has its first 29 s, however long a machine takes for that, and from then on they come in slowly.
+     * Auto judges by the last ten seconds: after fewer weak ones it takes the line for gone, and asks for nothing. At the end it knows how fast the line is.
+     */
+    private fun twelveWeakSeconds(bytesPerSecond: Int) {
+        ride(30_000) { trips.all { it.player.bufferedPosition > 29_000 } }
+        onMain { trips.forEach { it.loads(bytesPerSecond); it.player.play() } }
+        ride(12_000)
+        onMain { trips.forEach { it.theLineReads(6.0) } }
+    }
+
+    /**
      * The first check on a phone, 23 December 2026: a film of 17 Mbit/s on 6 Mbit/s, for 13 s nothing at all comes in of it, and then it is slow
      * again. The copy takes a third of the film's line less than it gets, and its first piece as long as on the owner's NAS.
      */
     @Test fun aSlowLineThatHangsDoesNotStopTheFilm() {
         val line = Line().apply { onlyOldOnes = true }
         val trip = onMain { Trip(line, withAuto = true) }.also { trips += it }
-        ride(15_000) { trip.player.bufferedPosition > 29_000 }
-        onMain { trip.loads(9_700); trip.copyLoads(19_700); trip.theLineReads(6.0) }
-        ride(9_000)
+        trip.copyLoads(19_700)
+        twelveWeakSeconds(9_700)
         val aheadMs = onMain { trip.player.bufferedPosition - trip.player.currentPosition }
         line.backAtMs = now() + 13_000
         line.deadFromMs = now()
@@ -242,7 +256,7 @@ class AutoInATunnelTest {
         android.util.Log.i("TUNNEL", "the course of the check: $said")
         assertTrue("it plays to its end: $said", onMain { trip.player.playbackState } == Player.STATE_ENDED)
         assertEquals(said, 0, trip.newStarts)
-        // 3.1 s before a slow line that hangs stayed a slow one. A slow test machine may take a moment at the change itself.
+        // 1.2 s when a slow line that hangs is taken for gone. A slow test machine may take a moment at the change itself.
         assertTrue(said, trip.stoodMs < 500)
         assertTrue(said, trip.log.any { "original to 720p" in it && "MADE" in it })
     }
@@ -250,10 +264,7 @@ class AutoInATunnelTest {
     private fun tunnel(seconds: Int) {
         val line = Line()
         val (today, withAuto) = onMain { listOf(false, true).map { Trip(line, it) } }.also { trips += it }
-        ride(15_000) { trips.all { it.player.bufferedPosition > 29_000 } }
-        onMain { trips.forEach { it.loads(11_000); it.theLineReads(6.0) } }
-        // Auto judges by the last ten seconds: after fewer weak ones it takes the line for gone, and asks for nothing.
-        ride(10_000)
+        twelveWeakSeconds(11_000)
         val aheadMs = onMain { trips.map { it.player.bufferedPosition - it.player.currentPosition } }
         line.backAtMs = now() + seconds * 1_000
         line.deadFromMs = now()

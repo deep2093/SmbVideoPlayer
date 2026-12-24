@@ -5,12 +5,16 @@ import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import com.skywing.api.SpriteIndex
 import com.skywing.client.connect.ApiResult
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The seek bar's still source for one film (D-108): null when the server doesn't know the film. Whether the film has
@@ -33,57 +37,97 @@ interface StillsCalls {
  * The seek-bar stills while dragging (D-108): one index per film kept in memory, the sheets as files in
  * `cacheDir/server-stills/` (the least recently used go past [maxBytes]), one still cut from its sheet. Null when the
  * film has none or the server does not answer; never an error on screen.
+ *
+ * The newest place counts (D-176): it never waits for one before it. What comes in, comes in one thing at a time: a place on the same
+ * sheet waits for it too, a place on another one ends it.
  */
 class ServerStills(
     private val calls: StillsCalls,
     cacheDir: File,
     private val fetch: suspend (HttpUrl, File) -> Boolean,
+    /** A sheet comes in here, whichever place waits for it. */
+    private val scope: CoroutineScope,
     private val maxBytes: Long = 100L * 1024 * 1024,
 ) {
     private val dir = File(cacheDir, "server-stills")
-    private val indexes = HashMap<Pair<String, Long>, SpriteIndex>()
-    private val lock = Mutex()
 
-    suspend fun stillAt(itemId: String, version: Long, positionMs: Long): Bitmap? = lock.withLock {
-        val index = indexes[itemId to version] ?: (calls.index(itemId) as? ApiResult.Ok)?.value?.also { indexes[itemId to version] = it }
-            ?: return@withLock null
-        val spot = stillSpot(index, positionMs) ?: return@withLock null
-        val sheet = sheetFile(itemId, version, spot.sheet) ?: return@withLock null
-        withContext(Dispatchers.IO) {
-            runCatching {
-                @Suppress("DEPRECATION")
-                val decoder = BitmapRegionDecoder.newInstance(sheet.path, false)
-                try {
-                    decoder?.decodeRegion(Rect(spot.left, spot.top, spot.left + spot.width, spot.top + spot.height), null)
-                } finally {
-                    decoder?.recycle()
-                }
-            }.getOrNull()
+    /** By film and version. A film without stills has an empty one, so that it is asked for once. */
+    private val indexes = ConcurrentHashMap<Pair<String, Long>, SpriteIndex>()
+
+    /** The number of the newest place. */
+    private val newest = AtomicLong()
+    private val parts = AtomicLong()
+
+    private class Incoming(val what: Any, val job: Job)
+    private var incoming: Incoming? = null
+
+    suspend fun stillAt(itemId: String, version: Long, positionMs: Long): Bitmap? {
+        val place = newest.incrementAndGet()
+        return withContext(Dispatchers.IO) {
+            val film = itemId to version
+            if (!indexes.containsKey(film) && !comesIn(place, film) { readIndex(film) }) return@withContext null
+            val spot = indexes[film]?.let { stillSpot(it, positionMs) } ?: return@withContext null
+            val sheet = File(dir, "$itemId-$version-${spot.sheet}.jpg")
+            if (sheet.isFile) {
+                sheet.setLastModified(System.currentTimeMillis())
+            } else {
+                val url = calls.sheetUrl(itemId, spot.sheet, version) ?: return@withContext null
+                if (!comesIn(place, sheet) { fetchSheet(url, sheet) }) return@withContext null
+            }
+            cutOut(sheet, spot)
         }
     }
 
-    /** The sheet's file, fetched when it is not kept yet; null when it can't be had. */
-    private suspend fun sheetFile(itemId: String, version: Long, n: Int): File? = withContext(Dispatchers.IO) {
-        val file = File(dir, "$itemId-$version-$n.jpg")
-        if (file.isFile) {
-            file.setLastModified(System.currentTimeMillis())
-            return@withContext file
+    /**
+     * Waits until [load] has brought [what], together with every other place that needs it. False when a newer place was asked for by
+     * then: the finger is elsewhere.
+     */
+    private suspend fun comesIn(place: Long, what: Any, load: suspend () -> Unit): Boolean {
+        val job = synchronized(this) {
+            if (place != newest.get()) return false
+            val now = incoming
+            if (now != null && now.what == what && now.job.isActive) {
+                now.job
+            } else {
+                now?.job?.cancel()
+                scope.launch { load() }.also { incoming = Incoming(what, it) }
+            }
         }
-        val url = calls.sheetUrl(itemId, n, version) ?: return@withContext null
+        job.join()
+        return place == newest.get()
+    }
+
+    private suspend fun readIndex(film: Pair<String, Long>) {
+        when (val reply = calls.index(film.first)) {
+            is ApiResult.Ok -> indexes[film] = reply.value
+            ApiResult.NotFound -> indexes[film] = NONE
+            // No answer: the next place asks again.
+            else -> Unit
+        }
+    }
+
+    private suspend fun fetchSheet(url: HttpUrl, sheet: File) {
         dir.mkdirs()
-        val part = File(dir, file.name + ".part")
-        val ok = try {
-            fetch(url, part)
-        } catch (e: java.io.IOException) {
-            false
-        }
-        if (!ok || !part.isFile || part.length() == 0L || !part.renameTo(file)) {
+        // A name of its own: a download that was ended may still be closing its part.
+        val part = File(dir, "${sheet.name}.${parts.incrementAndGet()}.part")
+        try {
+            if (fetch(url, part) && part.length() > 0 && part.renameTo(sheet)) trim(keep = sheet)
+        } catch (e: IOException) {
+            // No answer, or it was ended: there is no picture then.
+        } finally {
             part.delete()
-            return@withContext null
         }
-        trim(keep = file)
-        file
     }
+
+    private fun cutOut(sheet: File, spot: StillSpot): Bitmap? = runCatching {
+        @Suppress("DEPRECATION")
+        val decoder = BitmapRegionDecoder.newInstance(sheet.path, false)
+        try {
+            decoder?.decodeRegion(Rect(spot.left, spot.top, spot.left + spot.width, spot.top + spot.height), null)
+        } finally {
+            decoder?.recycle()
+        }
+    }.getOrNull()
 
     /** Deletes the least recently used sheets while they hold more than [maxBytes]; [keep] stays. */
     private fun trim(keep: File) {
@@ -95,5 +139,9 @@ class ServerStills(
             total -= sheet.length()
             sheet.delete()
         }
+    }
+
+    private companion object {
+        val NONE = SpriteIndex(0, 0, 0, 0, 0, 0, 0)
     }
 }

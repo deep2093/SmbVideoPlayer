@@ -868,12 +868,15 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     private var queueJob: Job? = null
     private var queueSerial = 0
 
+    /** A film is over and waits for the next ones: what to do when none come. */
+    private var whenNoneCome: (() -> Unit)? = null
+
     /** What was picked under Quality: for every film until the player is closed, then Auto again (D-151). Never saved. */
     var qualityPick: com.deepak.videolibrary.server.QualityPick by mutableStateOf(com.deepak.videolibrary.server.QualityPick.Auto)
     fun resetPlaybackQueue() {
         qualityPick = com.deepak.videolibrary.server.QualityPick.Auto
         queueSerial++
-        queueJob?.cancel(); queueJob=null; queueLoading=false
+        queueJob?.cancel(); queueJob=null; queueLoading=false; whenNoneCome=null
         playbackQueue.reset(); playbackHasMore=false
     }
     fun playLibrary(mode: String, start: VideoEntity? = null, onPlay: (VideoEntity, List<VideoEntity>) -> Unit) {
@@ -891,19 +894,33 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
             finally {if(serial==queueSerial)queueLoading=false}
         }
     }
-    fun nextPlaybackBatch(onPlay: (VideoEntity, List<VideoEntity>) -> Unit) {
-        if(queueLoading || !playbackHasMore)return
+    /**
+     * The films after the last one of the list, for Next and for a list whose last film is over (D-178). [whenNone] is for the
+     * second: called when there are no more films, or when they can't be read, but not while they are still being read.
+     */
+    fun nextPlaybackBatch(whenNone: (() -> Unit)? = null, onPlay: (VideoEntity, List<VideoEntity>) -> Unit) {
+        if (whenNone != null) whenNoneCome = whenNone
+        if (queueLoading) return
+        if (!playbackHasMore) return noneCame()
         val serial=queueSerial
         queueLoading=true
         queueJob=viewModelScope.launch {
+            var queue = emptyList<VideoEntity>()
             try {
-                val queue=playbackQueue.next()
+                queue = playbackQueue.next()
                 playbackHasMore=playbackQueue.hasMore
-                if(queue.isNotEmpty())onPlay(queue.first(),queue)
             } catch(e:CancellationException){throw e}
-            catch(_:Exception){notice="Could not load the next videos. Try Next again."}
+            catch(_:Exception){notice="Could not load the next videos." + if (whenNoneCome == null) " Try Next again." else ""}
             finally {if(serial==queueSerial)queueLoading=false}
+            if (queue.isEmpty()) return@launch noneCame()
+            whenNoneCome = null
+            onPlay(queue.first(), queue)
         }
+    }
+    private fun noneCame() {
+        val then = whenNoneCome
+        whenNoneCome = null
+        then?.invoke()
     }
     var pasteDestination by mutableStateOf<String?>(null)
     var explorerNavigationRequest by mutableStateOf<String?>(null)
@@ -2631,14 +2648,16 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         }
     }
 
-    fun cancelDownload(id: Long) { viewModelScope.launch { downloadDao.cancel(listOf(id)) } }
-    fun cancelAllDownloads() { viewModelScope.launch { downloadDao.cancelAll() } }
+    private val downloadQueue = com.deepak.videolibrary.downloads.DownloadQueue(downloadDao, app.contentResolver)
+
+    fun cancelDownload(id: Long) { viewModelScope.launch { downloadQueue.cancel(id) } }
+    fun cancelAllDownloads() { viewModelScope.launch { downloadQueue.cancelAll() } }
     fun retryDownload(id: Long) {
         viewModelScope.launch {
-            if (downloadDao.retry(id) > 0) com.deepak.videolibrary.downloads.DownloadWorker.enqueue(getApplication())
+            if (downloadQueue.retry(id)) com.deepak.videolibrary.downloads.DownloadWorker.enqueue(getApplication())
         }
     }
-    fun removeDownload(id: Long) { viewModelScope.launch { downloadDao.remove(id) } }
+    fun removeDownload(id: Long) { viewModelScope.launch { downloadQueue.remove(id) } }
     fun clearCompletedDownloads() { viewModelScope.launch { downloadDao.clearCompleted() } }
 
     /** The Downloads page is open (kept for the session, so leaving and coming back returns to it). */

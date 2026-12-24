@@ -4,8 +4,11 @@ import android.content.Context
 import android.os.SystemClock
 import com.deepak.videolibrary.data.KeptAssignments
 import com.deepak.videolibrary.data.LibraryDatabase
+import com.deepak.videolibrary.smb.HostFallback
 import com.deepak.videolibrary.ui.AppDiagnostics
 import com.deepak.videolibrary.vpn.SmbReachability
+import com.deepak.videolibrary.vpn.VpnState
+import com.deepak.videolibrary.vpn.WireGuardManager
 import com.skywing.client.android.KeystoreDeviceKey
 import com.skywing.client.android.KeystoreSecretStore
 import com.skywing.client.connect.AppIdentity
@@ -31,6 +34,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
 import com.skywing.api.ArtworkSettingsReply
@@ -43,6 +48,7 @@ import com.skywing.client.skywing.ArtworkSync
 import com.skywing.client.skywing.FlushResult
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.Request
@@ -114,6 +120,9 @@ class ServerServices(
 
     /** This library has no drive: it was set up with the pairing code only (D-131). Read each time: attaching sets it. */
     val serverOnly: Boolean get() = attachment.read()?.serverOnly == true
+
+    /** The server's list has come over at least once: a film without a number isn't in it. */
+    val listed: Boolean get() = attachment.read()?.importDone == true
 
     /** Watch progress: the same place and the same Continue watching on every device (Phase 4B). */
     val progress: ServerProgress = ServerProgress(
@@ -206,36 +215,33 @@ class ServerServices(
 
     /** Writes [url]'s picture to [into], at most [PICTURE_BYTES]; false for a refusal or a picture too large. */
     private suspend fun download(url: HttpUrl, into: File): Boolean = withContext(Dispatchers.IO) {
-        into.outputStream().use { output -> copyPicture(url, output) }
+        into.outputStream().use { output -> copyPicture(pictureCall(url), output) }
+    }
+
+    /** [download] for a picture that may not be wanted any more before it is there (D-176). */
+    private suspend fun downloadWhileWanted(url: HttpUrl, into: File): Boolean {
+        val call = pictureCall(url)
+        return call.endingWithItsJob { withContext(Dispatchers.IO) { into.outputStream().use { output -> copyPicture(call, output) } } }
     }
 
     /** [url]'s picture in memory, at most [PICTURE_BYTES]; null for a refusal, no answer or a picture too large. */
     private suspend fun pictureBytes(url: HttpUrl): ByteArray? = withContext(Dispatchers.IO) {
         val out = java.io.ByteArrayOutputStream()
         val ok = try {
-            copyPicture(url, out)
+            copyPicture(pictureCall(url), out)
         } catch (e: java.io.IOException) {
             false
         }
         if (ok) out.toByteArray() else null
     }
 
-    private fun copyPicture(url: HttpUrl, output: java.io.OutputStream): Boolean =
-        streams.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+    private fun pictureCall(url: HttpUrl) = streams.client.newCall(Request.Builder().url(url).build())
+
+    private fun copyPicture(call: okhttp3.Call, output: java.io.OutputStream): Boolean =
+        call.execute().use { response ->
             val body = response.body ?: return@use false
             if (!response.isSuccessful || body.contentLength() > PICTURE_BYTES) return@use false
-            body.byteStream().use { input ->
-                val buffer = ByteArray(BUFFER)
-                var total = 0L
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read == -1) break
-                    total += read
-                    if (total > PICTURE_BYTES) return@use false
-                    output.write(buffer, 0, read)
-                }
-            }
-            true
+            body.byteStream().use { input -> copyAtMost(input, output, PICTURE_BYTES) }
         }
 
     /** The address in use, or null while the server is away. */
@@ -264,7 +270,8 @@ class ServerServices(
                 address()?.let { via -> artworkApi.stillsSheetUrl(itemId, n, version, via) }
         },
         app.cacheDir,
-        fetch = ::download,
+        fetch = ::downloadWhileWanted,
+        scope = background,
     )
 
     /** A film's frames from the server, for the frame picker and "Make a moving cover" (Phase 3B, D-110). */
@@ -285,6 +292,19 @@ class ServerServices(
         // The positions by themselves too: a job that waits to try again, or copies pictures, holds up the next one.
         progress.sender.atOnce()
         ServerSyncWorker.enqueue(app, libraryId)
+    }
+
+    /**
+     * Whether a film that only the drive has can't be had here (D-174, [asksTheDriveFirst]). The drive is asked as it is before each
+     * connection, over the way this device goes now, a VPN included: a TCP connect only. The app's own VPN may just be coming up: that
+     * is waited for.
+     */
+    suspend fun playsOnlyAtHome(): Boolean {
+        val vpn = WireGuardManager.get(app)
+        withTimeoutOrNull(VPN_WAIT_MS) { combine(vpn.state, vpn.launchBusy) { state, busy -> busy || state == VpnState.Connecting }.first { !it } }
+        if (withContext(Dispatchers.IO) { HostFallback.anyAnswers(smbHosts()) }) return false
+        val state = withTimeoutOrNull(ConnectionHub.SERVER_ONLY_WAIT_MS) { hub.checkedState() } ?: hub.state.value
+        return playsOnlyAtHome(state, status.value.removed, listed)
     }
 
     /** Every sync, import and resync of this library, the attach screen's too. */
@@ -326,6 +346,7 @@ class ServerServices(
         ),
         progress = { progress.sync() },
         progressLeft = { before -> progress.rows.waiting(before) },
+        whereNow = { session.me() }, // without an answer nothing changes
         clock = clock,
     )
 
@@ -423,6 +444,7 @@ class ServerServices(
 
     companion object {
         const val SMB_PROBE_MS = 1_500
+        private const val VPN_WAIT_MS = 10_000L
 
         /** The device key, the same one across restarts until forgotten (D-080). */
         fun deviceKey(libraryId: String) = KeystoreDeviceKey("skywing-server-device-$libraryId")
@@ -440,6 +462,5 @@ class ServerServices(
 
 /** The largest picture copied from the server: its moving-cover limit, which the app takes too (final review I3). */
 internal const val PICTURE_BYTES = 20_000_000L
-private const val BUFFER = 64 * 1024
 private val SETTINGS_JSON = Json { ignoreUnknownKeys = true }
 private const val VIDEO_CHUNK = 500

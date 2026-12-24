@@ -1,6 +1,8 @@
 package com.deepak.videolibrary.smb
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostFallbackTest {
@@ -23,5 +25,15 @@ class HostFallbackTest {
         assertEquals("nas" to null, HostFallback.split("nas:99999"))
         assertEquals("fe80::1" to null, HostFallback.split("fe80::1"))
         assertEquals("fe80::1" to 445, HostFallback.split("[fe80::1]:445"))
+    }
+
+    /** Before a film is tried over the drive (D-174): asked at the address as it was typed in, its port included. */
+    @Test fun oneOfThemAnswers() {
+        val drive = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val address = "127.0.0.1:${drive.localPort}"
+        assertTrue(HostFallback.anyAnswers(listOf("", address)))
+        drive.close()
+        assertFalse(HostFallback.anyAnswers(listOf(address)))
+        assertFalse("no address, no drive", HostFallback.anyAnswers(listOf("", " ")))
     }
 }

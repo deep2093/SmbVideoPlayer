@@ -27,6 +27,7 @@ data class DownloadItem(
     val size: Long = 0,
     val bytesDone: Long = 0,
     val status: String = QUEUED,
+    /** Why it failed, or why it waits and doesn't go on by itself. */
     val error: String? = null,
     /** The device file being written (content:// address), once created. */
     val uri: String? = null,
@@ -77,11 +78,17 @@ interface DownloadDao {
     @Query("SELECT COUNT(*) FROM downloads WHERE status = 'QUEUED' AND libraryId = :libraryId")
     suspend fun queuedCount(libraryId: String): Int
 
-    @Query("UPDATE downloads SET status = 'QUEUED' WHERE status = 'RUNNING' AND libraryId = :libraryId")
+    /** At the start of a run: what the last one left half done, and what waited with a reason. */
+    @Query("UPDATE downloads SET status = 'QUEUED', error = NULL WHERE status IN ('QUEUED', 'RUNNING') AND libraryId = :libraryId")
     suspend fun requeueInterrupted(libraryId: String)
 
-    @Query("UPDATE downloads SET status = :status, error = :error WHERE id = :id")
-    suspend fun setStatus(id: Long, status: String, error: String?)
+    /** At the end of a run that nothing follows by itself: why the files that wait don't go on, one it had just taken included. */
+    @Query("UPDATE downloads SET status = 'QUEUED', error = :reason WHERE status IN ('QUEUED', 'RUNNING') AND libraryId = :libraryId")
+    suspend fun stoppedBecause(libraryId: String, reason: String)
+
+    /** How the copying of a file ended; 0 when it was cancelled or taken off the list meanwhile, and stays so (D-172). */
+    @Query("UPDATE downloads SET status = :status, error = :error WHERE id = :id AND status = 'RUNNING'")
+    suspend fun settle(id: Long, status: String, error: String?): Int
 
     /** Only moves to RUNNING if nobody cancelled it in the meantime. */
     @Query("UPDATE downloads SET status = 'RUNNING', error = NULL WHERE id = :id AND status = 'QUEUED'")
@@ -93,11 +100,17 @@ interface DownloadDao {
     @Query("UPDATE downloads SET bytesDone = :bytes WHERE id = :id")
     suspend fun setProgress(id: Long, bytes: Long)
 
-    @Query("UPDATE downloads SET status = 'CANCELLED' WHERE id IN (:ids) AND status IN ('QUEUED', 'RUNNING')")
+    @Query("UPDATE downloads SET status = 'CANCELLED', error = NULL WHERE id IN (:ids) AND status IN ('QUEUED', 'RUNNING')")
     suspend fun cancel(ids: List<Long>)
 
-    @Query("UPDATE downloads SET status = 'CANCELLED' WHERE status IN ('QUEUED', 'RUNNING')")
+    @Query("UPDATE downloads SET status = 'CANCELLED', error = NULL WHERE status IN ('QUEUED', 'RUNNING')")
     suspend fun cancelAll()
+
+    @Query("SELECT * FROM downloads WHERE status = 'CANCELLED' AND uri IS NOT NULL")
+    suspend fun cancelledWithFiles(): List<DownloadItem>
+
+    @Query("UPDATE downloads SET uri = NULL, bytesDone = 0 WHERE id = :id AND status = 'CANCELLED'")
+    suspend fun forgetFile(id: Long)
 
     @Query("UPDATE downloads SET status = 'QUEUED', error = NULL, bytesDone = 0, uri = NULL WHERE id = :id AND status IN ('FAILED', 'CANCELLED')")
     suspend fun retry(id: Long): Int

@@ -74,7 +74,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.deepak.videolibrary.player.SmoothVideoView
 import com.deepak.videolibrary.player.NativeSvpEffect
 import com.deepak.videolibrary.player.NativeSvpScale
@@ -86,6 +85,12 @@ import com.deepak.videolibrary.player.NativeSvpTuning
 import com.deepak.videolibrary.player.GpuPlaybackReport
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbPlaybackDataSource
+import com.deepak.videolibrary.player.GONE_FROM_THE_DRIVE
+import com.deepak.videolibrary.player.driveSourceFactory
+import com.deepak.videolibrary.player.pickedAfterAnError
+import com.deepak.videolibrary.player.playbackView
+import com.deepak.videolibrary.player.saysOnlyAtHome
+import com.deepak.videolibrary.player.unlessOnlyAtHome
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.smb.SmbProfile
 import kotlinx.coroutines.Job
@@ -100,6 +105,7 @@ import com.deepak.videolibrary.player.AutoEyes
 import com.deepak.videolibrary.player.AutoPlay
 import com.deepak.videolibrary.player.COPY_INSTEAD_TEXT
 import com.deepak.videolibrary.player.ChosenSource
+import com.deepak.videolibrary.player.FilmEnd
 import com.deepak.videolibrary.player.NoPicture
 import com.deepak.videolibrary.player.noPictureText
 import com.deepak.videolibrary.player.convertedSource
@@ -114,6 +120,8 @@ import com.deepak.videolibrary.server.PlannedStream
 import com.deepak.videolibrary.server.QualityPick
 import com.deepak.videolibrary.server.StreamPlan
 import com.deepak.videolibrary.server.afterServerError
+import com.deepak.videolibrary.server.PLAYS_ONLY_AT_HOME
+import com.deepak.videolibrary.server.asksTheDriveFirst
 import com.deepak.videolibrary.server.atItsEnd
 import com.deepak.videolibrary.server.choosePlaySource
 import com.deepak.videolibrary.server.errorRoute
@@ -127,7 +135,9 @@ import com.deepak.videolibrary.server.placeOf
 import com.deepak.videolibrary.server.qualityNote
 import com.deepak.videolibrary.server.soundRows
 import com.deepak.videolibrary.server.playsOriginalAtOnce
+import com.deepak.videolibrary.server.retryAsksTheServer
 import com.deepak.videolibrary.server.safeErrorText
+import com.deepak.videolibrary.server.serverReply
 import com.deepak.videolibrary.server.waitingLine
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ApiResult
@@ -150,7 +160,10 @@ fun PlayerScreen(
     settings: SmbSettings,
     vm: LibraryViewModel,
     playlist: List<VideoEntity> = listOf(video),
+    /** The last film of the list is over. */
     onQueueEnded: () -> Unit = {},
+    /** Next, on the last film of the list. */
+    onNextBatch: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val studioTouch = rememberStudioHaptics()
@@ -347,6 +360,8 @@ fun PlayerScreen(
     fun sayFullSize() = android.widget.Toast.makeText(context, "The smaller copy isn't available now. Playing at full size.", android.widget.Toast.LENGTH_LONG).show()
     // Server-only and the server could not be used: Retry builds the player again, which asks the server again.
     var rebuildOnRetry by remember { mutableStateOf(false) }
+    // Retry was tapped: the next player waits for a check of the server, as it may have come back just now (D-173).
+    var checksFirst by remember { mutableStateOf(false) }
     // A virtual folder is a real ExoPlayer playlist: video N advances to N+1 automatically.
     val queue = remember(video.relativePath, playlist) {
         val entries = playlist.ifEmpty { listOf(video) }
@@ -404,6 +419,8 @@ fun PlayerScreen(
             vm.keepPlace(keeper, path, at, length, atOnce)
         }
     }
+    val queueEnded by rememberUpdatedState(onQueueEnded)
+    val filmEnd = remember(player) { FilmEnd(player, nativeFrames::get) { queueEnded() } }
     // Picture in picture now: the Start button in the options (design phase: no longer in the top bar).
     val enterPip: (() -> Unit)? = if (activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true) ({
         val size = player.videoSize
@@ -424,7 +441,7 @@ fun PlayerScreen(
     fun rebuildPlayer(keepPause: Boolean = true) {
         val at = player.currentMediaItemIndex.coerceAtLeast(0) to player.currentPosition.coerceAtLeast(0)
         val path = queue.getOrNull(at.first)?.relativePath
-        if (path != null) soundPicks.handOver(path, planned[path], player.currentTracks)
+        if (path != null) soundPicks.handOver(path, planned[path], player)
         if (handover.giveWay(reports.placed, at, player.playWhenReady, keepPause)) transitionSerial++
         noPicture.startingAgain()
         playerGeneration++
@@ -733,14 +750,14 @@ fun PlayerScreen(
         if (server != null) {
             // Where to play from: this waits only when an old Server state needs a fresh check (D-083). Items that
             // can play from the server get its stream; the rest keep today's sources.
-            val chosen = withContext(Dispatchers.IO) {
+            val (state, chosen) = withContext(Dispatchers.IO) {
                 // Server-only (D-132): no drive to start on while a check runs, so the check is waited for (6 s at most).
                 val state = when {
                     serverOff -> null
-                    serverOnly -> server.hub.beforeServerOnlyPlay()
+                    serverOnly || checksFirst -> server.hub.beforeServerOnlyPlay()
                     else -> server.hub.beforePlay()
                 }
-                queue.map { item ->
+                state to queue.map { item ->
                     val choice = choosePlaySource(item.relativePath, item.serverId, state, server.status.value.removed, serverOnly)
                     val id = item.serverId
                     val url = if (choice is PlaySource.Server && id != null) server.streams.url(id, choice.via) else null
@@ -752,16 +769,24 @@ fun PlayerScreen(
                     }
                 }
             }
-            if (chosen.any { it.second != null }) {
+            checksFirst = false
+            val asksDrive = queue.mapIndexed { i, item -> asksTheDriveFirst(chosen[i].first, item.serverId, state) }
+            if (chosen.any { it.second != null } || true in asksDrive) {
                 val serverFactory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(server.streams.client))
                 val pick = vm.qualityPick
                 /** Chosen when the player opens the film (D-152). Whatever goes wrong, it plays at full size. */
                 suspend fun chosenFor(item: VideoEntity, id: String, via: Address, original: MediaSource): MediaSource = try {
-                    withContext(Dispatchers.Main) { opening[item.relativePath] = true }
+                    val staysFull = withContext(Dispatchers.Main) {
+                        opening[item.relativePath] = true
+                        soundPicks.staysFull(item.relativePath, player.takeIf { item.relativePath == playingPath })
+                    }
                     val began = SystemClock.elapsedRealtime()
                     val device = deviceVideo ?: withContext(Dispatchers.IO) { readDeviceVideo(context) }
                     auto?.opens(item.relativePath)
-                    val stream = planStream(id, via, pick, device, server.playback, originalShows = noPicture.originalShows(item.relativePath), sound = soundPicks[item.relativePath])
+                    val stream = planStream(
+                        id, via, pick, device, server.playback, originalShows = noPicture.originalShows(item.relativePath),
+                        sound = soundPicks[item.relativePath], staysFull = staysFull,
+                    )
                     withContext(Dispatchers.Main) {
                         deviceVideo = device
                         planned[item.relativePath] = stream
@@ -791,6 +816,10 @@ fun PlayerScreen(
                     withContext(Dispatchers.Main) { opening.remove(item.relativePath) }
                     original
                 }
+                suspend fun onlyAtHome(item: VideoEntity): Boolean {
+                    withContext(Dispatchers.Main) { opening[item.relativePath] = true }
+                    return server.playsOnlyAtHome().also { withContext(Dispatchers.Main) { opening.remove(item.relativePath) } }
+                }
                 val smb = smbSourceFactory(context, profile)
                 val phone = phoneSourceFactory(context)
                 player.useSources(
@@ -798,7 +827,10 @@ fun PlayerScreen(
                         val via = (chosen[i].first as? PlaySource.Server)?.via
                         val url = chosen[i].second
                         val id = item.serverId
-                        if (url == null || via == null || id == null) return@mapIndexed localMediaSource(item, smb, phone)
+                        if (url == null || via == null || id == null) {
+                            val local = localMediaSource(item, smb, phone)
+                            return@mapIndexed if (asksDrive[i]) unlessOnlyAtHome(local) { onlyAtHome(item) } else local
+                        }
                         val stream = MediaItem.fromUri(url.toString())
                         val original = serverFactory.createMediaSource(stream)
                         if (playsOriginalAtOnce(via, pick, item.relativePath in fellBack, noPicture.originalShows(item.relativePath))) original
@@ -850,6 +882,8 @@ fun PlayerScreen(
                 saves = 0
                 reports.whilePlaying(position, duration)
             }
+            // Last: it may start the next film, and the place above is this one's.
+            filmEnd.look()
             delay(500)
         }
     }
@@ -907,13 +941,17 @@ fun PlayerScreen(
     }
     /** What Retry does: on the screen, and "play" on a headset after an error. */
     fun retryNow() {
+        if (checksFirst) return
         retry = 0
-        if (rebuildOnRetry) {
+        val index = player.currentMediaItemIndex
+        val serverWasAway = server != null && retryAsksTheServer(playSources.getOrNull(index), queue.getOrNull(index)?.serverId, serverOff)
+        if (rebuildOnRetry || serverWasAway) {
             // Its smaller copy may work again too: chosen anew, not at full size for good.
             fellBack.remove(playingPath)
-            // Server-only (D-132): a new player asks the server again, from the same film and moment.
+            // Server-only (D-132), or the server was away (D-173): a new player asks it again, from the same film and moment.
             rebuildOnRetry = false
-            message = null
+            checksFirst = true
+            message = "Reconnecting…"
             rebuildPlayer(keepPause = false)
         } else {
             retryPending = true
@@ -1072,6 +1110,12 @@ fun PlayerScreen(
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
+                if (error.saysOnlyAtHome()) {
+                    AppDiagnostics.record(context, "error", "only on the drive, which isn't in reach")
+                    message = PLAYS_ONLY_AT_HOME
+                    rebuildOnRetry = true
+                    return
+                }
                 val via = (playSources.getOrNull(player.currentMediaItemIndex) as? PlaySource.Server)?.via
                 val fromServer = via != null
                 val path = queue.getOrNull(player.currentMediaItemIndex)?.relativePath ?: playingPath
@@ -1117,11 +1161,11 @@ fun PlayerScreen(
                 // was removed: the sync job finds out). No reply: the watch is told and checks at once, and then the
                 // film either carries on over SMB from the same moment with no message (the server has gone, D-083)
                 // or the server is retried as SMB is today. A smaller copy that is refused goes on at full size, and a
-                // server that has moved to its other address is followed there (D-153).
+                // server that has moved to its other address is followed there (D-153). The front door without the server behind
+                // it is no reply (D-173).
                 if (route == ErrorRoute.SERVER && server != null) {
-                    val httpStatus = generateSequence(error as Throwable?) { it.cause }
-                        .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-                        .firstOrNull()?.responseCode
+                    val reply = error.serverReply()?.takeUnless { it.isFrontDoorOnly }
+                    val httpStatus = reply?.status
                     if (httpStatus == 401 || httpStatus == 403) {
                         com.deepak.videolibrary.server.ServerSyncWorker.enqueue(context, server.libraryId)
                     }
@@ -1136,11 +1180,14 @@ fun PlayerScreen(
                         } catch (e: Exception) {
                             null
                         }
-                        when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly, via, converted, retry, moves)) {
+                        // Another film was picked meanwhile and is being opened: it tells about itself.
+                        if (player.playerError == null) return@launch
+                        when (afterServerError(state, server.status.value.removed, httpStatus, serverOnly, via, converted, retry, moves, reply?.isForNow == true)) {
                             AfterServerError.SwitchToSmb -> {
                                 serverOff = true
                                 rebuildPlayer(keepPause = false)
                             }
+                            AfterServerError.TryTheDrive -> rebuildPlayer(keepPause = false)
                             AfterServerError.RetryServer -> retryPending = true
                             AfterServerError.Stop -> {
                                 message = if (httpStatus != null) {
@@ -1168,7 +1215,7 @@ fun PlayerScreen(
                 }
                 // Say what went wrong in plain words; the technical name stays at the end for reports.
                 val reason = when (error.errorCode) {
-                    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "This video is no longer on the drive. Refresh the library."
+                    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> GONE_FROM_THE_DRIVE
                     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                     PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
                     PlaybackException.ERROR_CODE_DECODING_FAILED,
@@ -1208,7 +1255,6 @@ fun PlayerScreen(
                     AppDiagnostics.record(context, "player", "ready")
                 }
                 if (playbackState == Player.STATE_BUFFERING) AppDiagnostics.record(context, "player", "buffering")
-                if (playbackState == Player.STATE_ENDED) { revealControls(); onQueueEnded() }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 orientation.newVideo()
@@ -1224,17 +1270,25 @@ fun PlayerScreen(
                     handover.filmChanged()
                     transitionSerial++
                 }
+                if (player.pickedAfterAnError(reason)) {
+                    message = null
+                    retry = 0
+                    retryPending = false
+                    if (!player.openAgain()) rebuildPlayer()
+                }
                 zoom = 1f
                 revealControls()
             }
         }
         player.addListener(listener)
+        player.addListener(filmEnd)
         player.addAnalyticsListener(analytics)
         updateKeepAwake()
         onDispose {
             reports.now()
             vm.leftPlayer()
             player.removeListener(listener)
+            player.removeListener(filmEnd)
             player.removeAnalyticsListener(analytics)
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             AppDiagnostics.record(context, "player", "closed")
@@ -1354,11 +1408,7 @@ fun PlayerScreen(
                 onRelease = {
                     it.player = null
                 },
-                factory = {
-                    android.view.LayoutInflater
-                        .from(it)
-                        .inflate(com.deepak.videolibrary.R.layout.playback_view_hdr, null) as PlayerView
-                },
+                factory = { playbackView(it) },
                 update = { view ->
                     view.player = player
                     view.useController = false
@@ -1592,7 +1642,7 @@ fun PlayerScreen(
                 onSeek = { seekPlayer(it); revealControls() },
                 onPrevious = { player.seekToPreviousMediaItem(); revealControls() },
                 onNext = {
-                    if (player.hasNextMediaItem()) player.seekToNextMediaItem() else onQueueEnded()
+                    if (player.hasNextMediaItem()) player.seekToNextMediaItem() else onNextBatch()
                     revealControls()
                 },
                 onOptions = { showSettings = !showSettings; showTracks = false; showQuality = false; revealControls() },
@@ -1684,7 +1734,7 @@ fun PlayerScreen(
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun smbSourceFactory(context: Context, profile: SmbProfile) = ProgressiveMediaSource.Factory(
+private fun smbSourceFactory(context: Context, profile: SmbProfile) = driveSourceFactory(
     SmbPlaybackDataSource.Factory(profile) { detail -> AppDiagnostics.record(context, "smb_read", detail) },
 )
 

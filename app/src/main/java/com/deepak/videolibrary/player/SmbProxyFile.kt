@@ -5,33 +5,38 @@ import android.os.*
 import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.OsConstants
-import com.deepak.videolibrary.smb.SmbConnection
+import com.deepak.videolibrary.smb.Drive
+import com.deepak.videolibrary.smb.DriveFilm
 import com.deepak.videolibrary.smb.SmbErrors
-import com.deepak.videolibrary.smb.SmbProfile
-import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Seekable, read-only Android descriptor backed by SMB. No local download or credential URL. */
-class SmbProxyFile private constructor(
-    private val connection: SmbConnection,
-    private val file: com.hierynomus.smbj.share.File,
+internal class SmbProxyFile private constructor(
+    private val drive: Drive,
+    private val path: String,
     private val size: Long,
-) : Closeable {
+) : PlayedFile {
     private val thread = HandlerThread("wmv-smb-reader").apply { start() }
     private val handler = Handler(thread.looper)
     private val closing = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
     private val cache = ReadAheadBuffer()
     private var nextOffset = -1L
+    private lateinit var film: DriveFilm
+    private val overDrops = OverDrops(staysSo = { !SmbErrors.isTransient(it) }, reconnect = ::connect)
 
-    @Volatile var failure: String? = null
+    @Volatile override var failure: String? = null
         private set
     lateinit var descriptor: ParcelFileDescriptor
         private set
+    private fun connect() {
+        drive.open()
+        film = drive.film(path)
+    }
     private fun releaseData() {
         if (released.compareAndSet(false, true)) {
-            runCatching { file.close() }
-            connection.close()
+            if (::film.isInitialized) runCatching { film.close() }
+            drive.close()
             thread.quitSafely()
         }
     }
@@ -45,16 +50,18 @@ class SmbProxyFile private constructor(
                     if (offset >= size)return 0
                     return try {
                         if (offset != nextOffset)cache.clear()
-                        val n = cache.read(
-                            data,
-                            0,
-                            requested.coerceAtMost(data.size),
-                            size - offset,
-                        ) { block, count -> file.read(block, offset, 0, count) }
+                        // All that is asked for: Android takes fewer bytes than that for the end of the film.
+                        val wanted = minOf(requested.toLong(), data.size.toLong(), size - offset).toInt()
+                        var n = 0
+                        while (n < wanted) {
+                            val at = offset + n
+                            n += cache.read(data, n, wanted - n, size - at) { block, count -> overDrops.read { film.read(block, at, count) } }
+                        }
                         nextOffset = offset + n
+                        failure = null
                         n
                     } catch (e: Exception) {
-                        failure = SmbErrors.describe(e)
+                        failure = driveErrorText(e)
                         throw ErrnoException("SMB read", OsConstants.EIO, e)
                     }
                 }
@@ -65,7 +72,10 @@ class SmbProxyFile private constructor(
             handler,
         )
     }
+    override fun giveUp() = overDrops.giveUp()
+
     override fun close() {
+        giveUp()
         if (closing.compareAndSet(false, true)) {
             if (::descriptor.isInitialized)runCatching { descriptor.close() }
             handler.post { releaseData() }
@@ -73,21 +83,15 @@ class SmbProxyFile private constructor(
     }
     companion object {
         /** Blocking: call on Dispatchers.IO. */
-        fun open(context: Context, profile: SmbProfile, path: String, size: Long): SmbProxyFile {
+        fun open(context: Context, drive: Drive, path: String, size: Long): SmbProxyFile {
             require(size > 0) { "Empty video file" }
-            val conn = SmbConnection(profile)
+            val source = SmbProxyFile(drive, path, size)
             try {
-                conn.open()
-                val source = SmbProxyFile(conn, conn.openFile(path), size)
-                try {
-                    source.mount(context)
-                    return source
-                } catch (e: Exception) {
-                    source.close()
-                    throw e
-                }
+                source.connect()
+                source.mount(context)
+                return source
             } catch (e: Exception) {
-                conn.close()
+                source.close()
                 throw e
             }
         }

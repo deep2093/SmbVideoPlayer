@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -28,9 +29,15 @@ class FakeFilms {
     val calls = ConcurrentHashMap<String, Call>()
     val sent = ConcurrentHashMap<String, Long>()
     val bytesPerSecond = ConcurrentHashMap<String, Int>()
+
+    /** No more than so many bytes of it are sent until this is taken out again: then every machine has the same part of a film loaded. */
+    val atMost = ConcurrentHashMap<String, Long>()
     val lateMs = ConcurrentHashMap<String, Long>()
     val busy = CopyOnWriteArrayList<String>()
     val broken = CopyOnWriteArrayList<String>()
+
+    /** How often only the front door answers first, as the server behind it is starting again. */
+    val restarts = ConcurrentHashMap<String, Int>()
 
     /** Over whose connections each of them was asked for last: those of [client], or others. */
     val connections = ConcurrentHashMap<String, ConnectionPool>()
@@ -48,6 +55,26 @@ class FakeFilms {
         files["film.mkv"] = film
     }
 
+    /** A film like it with two subtitles, "mot 0" to "mot 35" and "word 0" to "word 35". Its file turns on the first one by itself; of that only [every] so many words. */
+    fun withItsOwnSubtitle(every: Int = 1) {
+        val film = asset("own-subtitle.mkv")
+        val text = String(film, Charsets.ISO_8859_1)
+        // Four bytes before each word stands whose it is. The player leaves out what belongs to nobody.
+        for (word in 0..35) if (word % every > 0) film[text.indexOf("mot $word") - 4] = 0x8F.toByte()
+        files["film.mkv"] = film
+    }
+
+    /** The same, with its last word half a second after its last picture. */
+    fun withASubtitleAfterItsEnd() {
+        val film = asset("own-subtitle.mkv")
+        // Two bytes for its time, one for its flags, and the word.
+        val word = String(film, Charsets.ISO_8859_1).indexOf("mot 35")
+        val ms = (film[word - 3].toInt() and 0xFF shl 8 or (film[word - 2].toInt() and 0xFF)) + 1_400
+        film[word - 3] = (ms shr 8).toByte()
+        film[word - 2] = ms.toByte()
+        files["film.mkv"] = film
+    }
+
     private fun answer(chain: Interceptor.Chain): Response {
         val path = chain.request().url.encodedPath.removePrefix("/")
         val name = path.replace(Regex("audio/\\d+/"), "")
@@ -60,16 +87,27 @@ class FakeFilms {
             Thread.sleep(10)
         }
         val answer = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_2)
-        if (name in broken) return answer.code(500).message("").body(ByteArray(0).toResponseBody()).build()
-        if (name in busy) return answer.code(503).message("").header("Retry-After", "15").body(ByteArray(0).toResponseBody()).build()
+        val left = restarts[name] ?: 0
+        if (left > 0) {
+            restarts[name] = left - 1
+            return answer.code(502).message("").body(ByteArray(0).toResponseBody()).build()
+        }
+        if (name in broken) return answer.problem(502, "unreadable")
+        if (name in busy) return answer.header("Retry-After", "15").problem(503, "conversion_busy")
         val file = files.getOrPut(name) { asset(name.replace("next.mkv", "film.mkv")) }
         val from = chain.request().header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
         return answer.code(if (from > 0) 206 else 200).message("")
             .body(Sent(chain.call(), name, file, from).buffer().asResponseBody(null, (file.size - from).toLong())).build()
     }
 
+    /** An error of the server's own. */
+    private fun Response.Builder.problem(status: Int, code: String): Response =
+        code(status).message("").header("Content-Type", "application/problem+json")
+            .body("""{"title":"Sample","status":$status,"code":"$code"}""".toResponseBody("application/problem+json".toMediaType())).build()
+
     private inner class Sent(private val call: Call, private val name: String, private val file: ByteArray, private var at: Int) : Source {
         override fun read(sink: Buffer, byteCount: Long): Long {
+            while ((sent[name] ?: 0) >= (atMost[name] ?: Long.MAX_VALUE) && !call.isCanceled()) Thread.sleep(10)
             if (call.isCanceled()) throw IOException("Canceled")
             if (at >= file.size) return -1
             val count = minOf(2_048, byteCount.toInt(), file.size - at)

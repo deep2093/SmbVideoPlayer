@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.deepak.videolibrary.player.GpuLabRunner
 import com.deepak.videolibrary.player.NativeSvpStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -21,12 +23,16 @@ import kotlinx.coroutines.launch
  * can sustain at 60 fps and saves the answer so the check never has to run again.
  */
 @Composable
-internal fun FirstRunGpuCheck() {
+internal fun FirstRunGpuCheck(
+    smoothing: Boolean = NativeSvpStream.available,
+    check: suspend (Context, (String) -> Unit) -> String = { context, onStatus -> GpuLabRunner.runLevels(context, onStatus) },
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var needed by remember { mutableStateOf(NativeSvpStream.available && GpuQualityStore.read(context) == null) }
+    var needed by remember { mutableStateOf(smoothing && GpuQualityStore.read(context) == null) }
     var running by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    var failed by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     if (!needed) return
     AlertDialog(
@@ -40,6 +46,7 @@ internal fun FirstRunGpuCheck() {
                             "You can change the quality in Settings, Player.",
                     )
                     running -> Text(status.ifEmpty { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
+                    failed -> Text("The check couldn't run. Try again.")
                     else -> Text(
                         "SkyWing will test your phone's graphics chip once (about 1 minute) to find the best smoothing quality it " +
                             "can keep at 60 fps. The result is saved, so this is only needed once. Keep the app open.",
@@ -53,12 +60,22 @@ internal fun FirstRunGpuCheck() {
                 running -> {}
                 else -> TextButton(onClick = settingsClick {
                     running = true
+                    failed = false
+                    status = ""
                     scope.launch {
-                        val text = GpuLabRunner.runLevels(context) { status = it }
-                        GpuQualityStore.save(context, text)
-                        GpuQualityStore.clearFailure(context)
-                        result = text
-                        running = false
+                        // As in Settings (SmoothingTools): it is said, and the buttons come back.
+                        try {
+                            val text = check(context) { status = it }
+                            GpuQualityStore.save(context, text)
+                            GpuQualityStore.clearFailure(context)
+                            result = text
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            failed = true
+                        } finally {
+                            running = false
+                        }
                     }
                 }) { Text("Start test") }
             }

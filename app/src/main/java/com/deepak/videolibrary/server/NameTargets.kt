@@ -31,10 +31,15 @@ fun nameTargets(folders: List<AppNameFolder>): List<NameTarget> = folders.mapNot
     if (ids.isEmpty()) null else NameTarget(folder.appKey, folder.label, section, ids)
 }
 
-/** A hash of what the server is sent (labels, sections and ids, in order): an unchanged list is not sent again. */
+/**
+ * A hash of what the server is sent (labels, sections and ids, in order) and of the folders' keys, by which its answer is
+ * kept: an unchanged list is not sent again.
+ */
 fun namesHash(targets: List<NameTarget>): String {
     val digest = MessageDigest.getInstance("SHA-256")
     for (target in targets) {
+        digest.update(target.appKey.toByteArray(Charsets.UTF_8))
+        digest.update(0)
         digest.update(target.label.toByteArray(Charsets.UTF_8))
         digest.update(0)
         digest.update(target.section.toByteArray(Charsets.UTF_8))

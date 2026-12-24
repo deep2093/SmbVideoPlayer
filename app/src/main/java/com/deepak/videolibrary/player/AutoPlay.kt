@@ -106,11 +106,6 @@ class AutoPlay(
         meter.bps?.let(here::heard)
     }
 
-    /** The film at [path] is on the screen in another size. */
-    fun changed(path: String, from: StreamPlan) {
-        if (from == StreamPlan.Original) sounds.goesOnAsACopy(path)
-    }
-
     /** What was read of the line on another network says nothing about this one. */
     private fun here(): PlaybackCalls = calls().also {
         if (it !== network) meter.forget()
@@ -207,7 +202,6 @@ fun AutoEyes(player: ExoPlayer, auto: AutoPlay, path: () -> String?, planned: Mu
                 val plan = player.stretchOnScreen()?.plan ?: return
                 val said = planned[film]?.takeIf { it.plan != plan } ?: return
                 planned[film] = said.copy(plan = plan, reason = ChoiceReason.FITS)
-                auto.changed(film, from = said.plan)
                 val sinceNs = System.nanoTime() - AROUND_MS * 1_000_000
                 scope.launch {
                     delay(AROUND_MS)

@@ -90,6 +90,15 @@ class ServerDownloadSourceTest {
         assertEquals(emptyList<Long>(), openedAt)
     }
 
+    /** The library knows a film with 0 bytes, listed while it was still being put on the drive: the server is asked all the same. */
+    @Test
+    fun aFilmWithoutASizeIsAskedForToo() {
+        assertThrows(NotFromServer::class.java) { server().copyTo(0, 0, ::out) { _, _ -> } }
+        assertEquals(listOf(0L), asked)
+        assertEquals("a film that is empty stays empty", 0L, server(cut = 0).copyTo(0, 0, ::out) { _, _ -> })
+        assertEquals(0, disk.size())
+    }
+
     @Test
     fun aLongerFileIsNotCutShort() {
         val longer = ServerDownloadSource { 200 to ByteArrayInputStream(data + ByteArray(10)) }

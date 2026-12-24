@@ -98,6 +98,13 @@ class NameReporterTest {
         assertEquals("nam_set" to "virtual", store.ids["vset:s:Set"])
     }
 
+    /** The ids are kept by the folder's key: a folder made again under its old name, with the same films, gets its id at once. */
+    @Test fun aFolderMadeAgainGetsItsId() {
+        report()
+        report(listOf(list[0].copy(appKey = "own:9"), list[1]))
+        assertEquals("nam_mine" to "custom", store.ids["own:9"])
+    }
+
     @Test fun twoFoldersOfOneNameShareItsId() {
         report(listOf(NameTarget("own:1", "Café", "custom", listOf("itm_1")), NameTarget("match:2", "cafe", "custom", listOf("itm_2"))))
         assertEquals(store.ids["own:1"]?.first, store.ids["match:2"]?.first)

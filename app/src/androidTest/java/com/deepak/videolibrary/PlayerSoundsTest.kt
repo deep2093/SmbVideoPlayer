@@ -17,10 +17,12 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.server.SoundPlace
 import com.deepak.videolibrary.server.SoundRow
+import com.deepak.videolibrary.server.pickedSubtitle
 import com.deepak.videolibrary.ui.PlayerTracks
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -61,9 +63,9 @@ class PlayerSoundsTest {
     }
 
     /** The clip has French, English and German; the player takes English. */
-    private fun openTheClip(clip: String = "Sample-three-sounds.mp4") {
+    private fun openTheClip(clip: String = "Sample-three-sounds.mp4", subtitle: String? = null) {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage("en").build()
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage("en").setPreferredTextLanguage(subtitle).build()
             player.setMediaSource(ProgressiveMediaSource.Factory({ AssetDataSource(InstrumentationRegistry.getInstrumentation().context) })
                 .createMediaSource(MediaItem.fromUri("asset:///sounds/$clip")))
             player.prepare()
@@ -79,11 +81,26 @@ class PlayerSoundsTest {
         rule.runOnIdle { assertEquals(emptyList<SoundPlace>(), places) }
     }
 
+    private fun isOn(words: String) = rule.waitUntil(5_000) { runCatching { rule.onNodeWithText(words).assertIsSelected() }.isSuccess }
+
+    /** D-209: the subtitle that comes on by itself, French here, is nobody's pick before it is tapped, though it has the tick. "Off" is a pick, too. */
+    @Test fun aTapMakesASubtitleAPick() {
+        panel(emptyList(), smallerCopy = false)
+        openTheClip("Sample-two-subtitles.mkv", subtitle = "fr")
+        isOn("French")
+        rule.runOnIdle { assertNull(player.pickedSubtitle()) }
+        rule.onNodeWithText("French").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(SoundPlace(0, of = 2), player.pickedSubtitle()) }
+        rule.onNodeWithText("Off").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(SoundPlace(-1, of = 2), player.pickedSubtitle()) }
+        rule.onNodeWithText("English").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(SoundPlace(1, of = 2), player.pickedSubtitle()) }
+    }
+
     /** The clip has a French and an English subtitle, and none is on by itself (the owner, 2026-12-22). */
     @Test fun theSubtitleThatIsOnHasTheTickAndOffWhenNoneIs() {
         panel(emptyList(), smallerCopy = false)
         openTheClip("Sample-two-subtitles.mkv")
-        fun isOn(words: String) = rule.waitUntil(5_000) { runCatching { rule.onNodeWithText(words).assertIsSelected() }.isSuccess }
         isOn("Off")
         rule.onNodeWithText("French").performScrollTo().assertIsNotSelected().performClick()
         isOn("French")
