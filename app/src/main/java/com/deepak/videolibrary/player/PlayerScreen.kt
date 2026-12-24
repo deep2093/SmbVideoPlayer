@@ -528,7 +528,7 @@ fun PlayerScreen(
     LaunchedEffect(smooth60, nativeAvailable, powerMode) {
         if (!(smooth60 && nativeAvailable)) return@LaunchedEffect
         val power = context.getSystemService(android.os.PowerManager::class.java) ?: return@LaunchedEffect
-        var calmSince = 0L
+        val heat = com.deepak.videolibrary.player.SmoothingWatch.Heat()
         var lastStatus = -1
         var round = 0
         while (true) {
@@ -543,27 +543,18 @@ fun PlayerScreen(
                 lastStatus = status
                 GpuPlaybackReport.log(context, "thermal status=$status powerMode=$powerMode batterySaver=$batterySaver headroom=${deviceNotes.headroom ?: "-"}")
             }
-            val allowed = when (powerMode) {
-                2 -> when { status >= 4 -> 0; status >= 3 -> 1; else -> 3 }
-                1 -> when { status >= 3 -> 0; status >= 2 -> 1; else -> 3 }
-                else -> when { status >= 2 -> 0; else -> 1 }
-            }
-            val now = SystemClock.elapsedRealtime()
-            if (allowed < heatCap) {
-                heatCap = allowed
+            val allowed = com.deepak.videolibrary.player.SmoothingWatch.allowedByHeat(powerMode, status)
+            val cap = heat.cap(SystemClock.elapsedRealtime(), allowed, heatCap)
+            if (cap < heatCap) {
+                heatCap = cap
                 levelNote.because("heat")
-                calmSince = 0L
-                AppDiagnostics.record(context, "native-quality", "heat: capped at ${NativeSvpTuning.LEVEL_NAMES[allowed]}")
-                android.widget.Toast.makeText(context, "Phone is warm; smoothing lowered to ${NativeSvpTuning.LEVEL_NAMES[allowed]}", android.widget.Toast.LENGTH_LONG).show()
-            } else if (allowed > heatCap) {
-                if (calmSince == 0L) calmSince = now
-                else if (now - calmSince > 90_000L) {
-                    heatCap = minOf(allowed, heatCap + 1)
-                    levelNote.because("heat")
-                    calmSince = 0L
-                    AppDiagnostics.record(context, "native-quality", "heat: raised to ${NativeSvpTuning.LEVEL_NAMES[heatCap]}")
-                }
-            } else calmSince = 0L
+                AppDiagnostics.record(context, "native-quality", "heat: capped at ${NativeSvpTuning.LEVEL_NAMES[cap]}")
+                android.widget.Toast.makeText(context, "Phone is warm; smoothing lowered to ${NativeSvpTuning.LEVEL_NAMES[cap]}", android.widget.Toast.LENGTH_LONG).show()
+            } else if (cap > heatCap) {
+                heatCap = cap
+                levelNote.because("heat")
+                AppDiagnostics.record(context, "native-quality", "heat: raised to ${NativeSvpTuning.LEVEL_NAMES[heatCap]}")
+            }
             delay(2000)
         }
     }
@@ -617,11 +608,8 @@ fun PlayerScreen(
         GpuPlaybackReport.log(context, "--- playback session ${java.util.Date()} ---")
         var lastCount = nativeFrames.get()
         var lastAt = SystemClock.elapsedRealtime()
-        var playingSince = 0L
-        var slow = 0
-        var calm = 0
-        var lastStepDown = 0L
-        var lastPos = -1L
+        // When the level goes down a step and when it comes up again is the watch's to say.
+        val watch = com.deepak.videolibrary.player.SmoothingWatch()
         fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
         while (true) {
             delay(1000)
@@ -685,51 +673,38 @@ fun PlayerScreen(
                 if (stalls >= 3) prefs.edit().putBoolean(gpuFailedKey, true).apply()
                 adrenoGpu = false
                 levelNote.because("stall")
-                playingSince = 0L
+                watch.stalled()
                 AppDiagnostics.record(context, "native-quality", "GPU stalled, CPU engine")
                 toast("GPU smoothing stalled; switched to the CPU engine")
                 continue
             }
-            if (!player.isPlaying || stream == null) { playingSince = 0L; slow = 0; calm = 0; continue }
-            // Hold-to-fast-forward (or any speed other than normal) feeds the engine several times more frames than it
-            // is built for, so it always falls behind then. That says nothing about the quality level: don't judge it,
-            // and give it the usual settling time once normal speed is back.
-            if (player.playbackParameters.speed != 1f) { playingSince = 0L; slow = 0; calm = 0; continue }
-            // The engine got no frames at all (it is not in the picture path): a lower level would not help.
-            if (!fed) { playingSince = 0L; slow = 0; calm = 0; continue }
-            // A jump (seek bar, scrubbing, double-tap skip) restarts the engine, which is briefly slow: same treatment.
-            val posNow = player.currentPosition
-            val jumped = lastPos >= 0 && kotlin.math.abs(posNow - lastPos - 1000L) > 2500L
-            lastPos = posNow
-            if (jumped) { playingSince = 0L; slow = 0; calm = 0; continue }
-            if (playingSince == 0L) playingSince = now
-            if (now - playingSince < 8000L) continue
-            if (fps < 50f) { slow++; calm = 0 } else { slow = 0; if (fps >= 57f) calm++ }
-            val level = if (onGpu) currentGpuLevel else currentCpuLevel
-            val target = if (onGpu) gpuTarget else cpuTarget
-            if (slow >= 3) {
-                slow = 0
-                playingSince = 0L
-                if (level > 0) {
-                    sessionCap = level - 1
+            val step = watch.second(com.deepak.videolibrary.player.SmoothingWatch.Second(
+                nowMs = now, playing = player.isPlaying && stream != null, speed = player.playbackParameters.speed, fed = fed,
+                positionMs = player.currentPosition, shownFps = fps,
+                level = if (onGpu) currentGpuLevel else currentCpuLevel, target = if (onGpu) gpuTarget else cpuTarget,
+                canLeaveTheChip = onAdrenoGpu,
+            ))
+            when (step) {
+                is com.deepak.videolibrary.player.SmoothingWatch.Step.Down -> {
+                    sessionCap = step.to
                     levelNote.because("slow")
-                    lastStepDown = now
-                    AppDiagnostics.record(context, "native-quality", "down to ${NativeSvpTuning.LEVEL_NAMES[level - 1]} at ${fps.toInt()} fps")
-                    toast("Smoothing kept up only at ${fps.toInt()} fps; lowered to ${NativeSvpTuning.LEVEL_NAMES[level - 1]}")
-                } else if (onAdrenoGpu) {
+                    AppDiagnostics.record(context, "native-quality", "down to ${NativeSvpTuning.LEVEL_NAMES[step.to]} at ${step.fps} fps")
+                    toast("Smoothing kept up only at ${step.fps} fps; lowered to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
+                }
+                com.deepak.videolibrary.player.SmoothingWatch.Step.LeaveTheChip -> {
                     // For this playback only (a busy or hot moment); the GPU is tried again next time.
                     adrenoGpu = false
                     levelNote.because("slow")
                     AppDiagnostics.record(context, "native-quality", "GPU too slow at lowest level, CPU engine")
                     toast("GPU smoothing could not keep up even at 720p; switched to the CPU engine")
                 }
-            } else if (calm >= 120 && level < target && now - lastStepDown > 180_000L) {
-                calm = 0
-                playingSince = 0L
-                sessionCap = level + 1
-                levelNote.because("calm")
-                AppDiagnostics.record(context, "native-quality", "up to ${NativeSvpTuning.LEVEL_NAMES[level + 1]}")
-                toast("Smoothing raised to ${NativeSvpTuning.LEVEL_NAMES[level + 1]}")
+                is com.deepak.videolibrary.player.SmoothingWatch.Step.Up -> {
+                    sessionCap = step.to
+                    levelNote.because("calm")
+                    AppDiagnostics.record(context, "native-quality", "up to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
+                    toast("Smoothing raised to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
+                }
+                null -> Unit
             }
         }
     }
