@@ -289,7 +289,7 @@ internal object GpuPlaybackReport {
     fun log(context: Context, line: String) {
         runCatching {
             val file = playbackLog(context)
-            if (file.length() > 2_000_000L) file.delete()
+            if (file.length() > 8_000_000L) file.delete() // about four hours of smoothing, a line a second
             file.appendText(line + "\n")
         }
     }

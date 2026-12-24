@@ -462,6 +462,13 @@ fun PlayerScreen(
             rebuildPlayer()
         }
     }
+    // The engine says on the process's error output when it leaves the graphics chip. That is read while a player with
+    // smoothing is on screen, and put back when it goes.
+    DisposableEffect(smooth60, nativeAvailable) {
+        val reads = smooth60 && nativeAvailable
+        if (reads) com.deepak.videolibrary.player.EngineErrorOutput.start(NativeSvpTuning::engineSays)
+        onDispose { if (reads) com.deepak.videolibrary.player.EngineErrorOutput.stop() }
+    }
     // Ask the system for steady (non-throttling-spike) performance while smoothing, where it supports that.
     DisposableEffect(activity, smooth60, nativeAvailable) {
         val window = activity?.window

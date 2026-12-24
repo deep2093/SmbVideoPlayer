@@ -1,7 +1,9 @@
 package com.deepak.videolibrary.player
 
+import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
+import java.io.FileDescriptor
 import java.io.FileInputStream
 
 /**
@@ -12,7 +14,6 @@ import java.io.FileInputStream
 internal class EngineWords {
     private val line = StringBuilder()
     private var cut = false // the line being read was longer than LONGEST
-    private var reasonFollows = false // the line before said that the engine's code gave up
 
     /** Lines that were not the engine's. */
     @Volatile var others = 0
@@ -33,10 +34,9 @@ internal class EngineWords {
             val text = line.toString().trimEnd('\r')
             line.setLength(0); cut = false
             if (text.isBlank()) continue
-            val gaveUp = PANIC in text
-            if (text.startsWith(OWN) || gaveUp || reasonFollows) (said ?: ArrayList<String>().also { said = it }).add(text)
+            val own = if (text.startsWith(OWN)) text else GAVE_UP.find(text)?.let { "$OWN panicked at ${it.groupValues[1]}" }
+            if (own != null) (said ?: ArrayList<String>().also { said = it }).add(own)
             else if (others < Int.MAX_VALUE) others++
-            reasonFollows = gaveUp
         }
         return said ?: emptyList()
     }
@@ -44,8 +44,12 @@ internal class EngineWords {
     companion object {
         /** How every message of the engine begins. */
         const val OWN = "open-svpflow:"
-        /** How Rust code says that it gave up; the reason stands in the line after it. */
-        const val PANIC = "panicked at"
+        /**
+         * How Rust code says that it gave up, and where: only the engine is Rust. Of the place the file's name and the
+         * line are kept; the path before it belongs to the machine that built the engine, and the reason stands in a
+         * line of its own, which could be anybody's.
+         */
+        private val GAVE_UP = Regex("""panicked at (?:\S*[/\\])?([\w.-]+\.rs:\d+(?::\d+)?)""")
         /** A longer line is cut here. */
         const val LONGEST = 300
 
@@ -55,46 +59,95 @@ internal class EngineWords {
 }
 
 /**
- * Sends the process's error output through a pipe to a small thread that hands the engine's lines on. On Android an
- * app's error output leads nowhere, so nothing is taken from anybody. The engine never waits for this: the thread does
- * nothing but read, and should it ever end, the error output leads nowhere again, so that the pipe can't fill.
+ * While smoothing is on, the process's error output goes through a pipe to a small thread that hands the engine's lines
+ * on. On Android an app's error output leads nowhere, so nothing is taken from anybody, and when smoothing ends it leads
+ * there again.
+ *
+ * Nobody who writes there ever waits for this: the thread does nothing but read, and whenever it is not reading (it
+ * could not start, it ended, smoothing is off) the error output is back where it was, so that the pipe can't fill.
  */
 internal object EngineErrorOutput {
-    private var started = false
+    /** One stretch of reading: where the error output led before it. */
+    private class Run(val before: ParcelFileDescriptor)
+
+    private var run: Run? = null
+    private var users = 0
     private val words = EngineWords()
 
     /** Lines of other writers in the process: counted, never repeated. */
     val others: Int get() = words.others
 
-    /** Once per process, and never an error: where it can't be done, the engine's lines stay unread as before. */
+    /** One more user (a player's screen with smoothing on). Never an error: where it can't be done, the engine's lines stay unread as before. */
     @Synchronized
     fun start(onLine: (String) -> Unit) {
-        if (started) return
-        started = true
+        users++
+        if (run != null) return
         runCatching {
-            // The error output as it is now, to put it back. (Java's FileDescriptor.err is a copy made at the process's start, not the output itself.)
-            val before = android.os.ParcelFileDescriptor.fromFd(OsConstants.STDERR_FILENO)
-            val pipe = Os.pipe()
-            val reader = Thread({
-                try {
-                    FileInputStream(pipe[0]).use { input ->
-                        val bytes = ByteArray(4096)
-                        while (true) {
-                            val length = input.read(bytes)
-                            if (length < 0) break
-                            words.feed(bytes, length).forEach { runCatching { onLine(it) } }
-                        }
-                    }
-                } catch (e: Throwable) {
-                    android.util.Log.w(SmoothLog.TAG, "${SmoothLog.WORD} engine-words ended: $e")
-                } finally {
-                    runCatching { Os.dup2(before.fileDescriptor, OsConstants.STDERR_FILENO) }
-                }
-            }, "SkyWing-engine-words").apply { isDaemon = true }
-            Os.dup2(pipe[1], OsConstants.STDERR_FILENO)
-            Os.close(pipe[1])
-            // From here on somebody has to read. If the reader can't start, the error output leads nowhere again at once.
-            try { reader.start() } catch (e: Throwable) { runCatching { Os.dup2(before.fileDescriptor, OsConstants.STDERR_FILENO) }; throw e }
+            // The error output as it is now. (Java's FileDescriptor.err is a copy made at the process's start, not the output itself.)
+            val mine = Run(ParcelFileDescriptor.fromFd(OsConstants.STDERR_FILENO))
+            var readEnd: FileDescriptor? = null
+            var turned = false
+            try {
+                val pipe = Os.pipe()
+                readEnd = pipe[0]
+                val reader = Thread({ read(pipe[0], mine, onLine) }, "SkyWing-engine-words").apply { isDaemon = true }
+                Os.dup2(pipe[1], OsConstants.STDERR_FILENO)
+                turned = true // from here on somebody has to read, or it is put back
+                Os.close(pipe[1])
+                run = mine
+                reader.start()
+            } catch (e: Throwable) {
+                run = null
+                if (turned) putBack(mine)
+                runCatching { mine.before.close() }
+                readEnd?.let { runCatching { Os.close(it) } }
+                throw e
+            }
         }.onFailure { android.util.Log.w(SmoothLog.TAG, "${SmoothLog.WORD} engine-words unavailable: $it") }
+    }
+
+    /** One user fewer. With the last one the error output leads where it led before; the reader then comes to the pipe's end by itself. */
+    @Synchronized
+    fun stop() {
+        if (users > 0) users--
+        if (users > 0) return
+        val mine = run ?: return
+        run = null
+        putBack(mine)
+        runCatching { mine.before.close() }
+    }
+
+    private fun read(readEnd: FileDescriptor, mine: Run, onLine: (String) -> Unit) {
+        try {
+            val input = FileInputStream(readEnd)
+            val bytes = ByteArray(4096)
+            while (true) {
+                val length = input.read(bytes)
+                if (length < 0) break // nobody holds the writing end any more: smoothing has ended
+                words.feed(bytes, length).forEach { runCatching { onLine(it) } }
+            }
+        } catch (e: Throwable) {
+            android.util.Log.w(SmoothLog.TAG, "${SmoothLog.WORD} engine-words ended: $e")
+        } finally {
+            // Ended while its stretch still runs: nobody reads now, so the error output must not stay on the pipe.
+            synchronized(this) {
+                if (run === mine) {
+                    run = null
+                    putBack(mine)
+                    runCatching { mine.before.close() }
+                }
+            }
+            runCatching { Os.close(readEnd) }
+        }
+    }
+
+    /** The error output leads where it led before; if that can't be done, nowhere, which is where an app's error output leads on Android. */
+    private fun putBack(mine: Run) {
+        runCatching { Os.dup2(mine.before.fileDescriptor, OsConstants.STDERR_FILENO) }.onFailure {
+            runCatching {
+                val nowhere = Os.open("/dev/null", OsConstants.O_WRONLY, 0)
+                try { Os.dup2(nowhere, OsConstants.STDERR_FILENO) } finally { Os.close(nowhere) }
+            }
+        }
     }
 }

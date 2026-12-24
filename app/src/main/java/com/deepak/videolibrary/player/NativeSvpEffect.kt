@@ -395,8 +395,6 @@ private class NativeSvpShader(
             useGpu -> NativeSvpTuning.GPU_CREDIT
             else -> NativeSvpTuning.CPU_CREDIT
         }
-        // The engine says on the error output when it leaves the graphics chip: from now on that is read.
-        EngineErrorOutput.start(NativeSvpTuning::engineSays)
         openStartNs = System.nanoTime()
         handle = NativeSvpStream.create(directory, width, height, fpsNum, fpsDen, useGpu, threads, ahead)
         check(handle != 0L)

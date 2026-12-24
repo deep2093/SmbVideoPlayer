@@ -29,10 +29,24 @@ class EngineWordsTest {
         assertEquals(2, words.others)
     }
 
-    /** When the engine's own code gives up, it says where in one line and why in the next. */
-    @Test fun aPanicOfTheEngineIsHandedOnWithItsReason() {
-        val said = feed("thread 'worker' panicked at crates/svpflow2/src/gpu.rs:962:17:\ncalled `Option::unwrap()` on a `None` value\nnote: run with a backtrace\n")
-        assertEquals(listOf("thread 'worker' panicked at crates/svpflow2/src/gpu.rs:962:17:", "called `Option::unwrap()` on a `None` value"), said)
+    /**
+     * When the engine's own code gives up, it says where in one line and why in the next. Only the place is handed on, as
+     * file and line: the path before it belongs to the machine that built the engine, and the next line could be anybody's.
+     */
+    @Test fun whenTheEnginesCodeGivesUpOnlyThePlaceIsHandedOn() {
+        val said = feed("thread 'worker' (4711) panicked at /home/builder/open-svpflow/crates/svpflow2/src/gpu.rs:962:17:\ncalled `Option::unwrap()` on a `None` value\n")
+        assertEquals(listOf("open-svpflow: panicked at gpu.rs:962:17"), said)
+        assertEquals(1, words.others)
+    }
+
+    @Test fun aPlaceWithoutAPathOrWithWindowsPathsIsCutTheSameWay() {
+        assertEquals(listOf("open-svpflow: panicked at lib.rs:7:1"), feed("thread 'main' panicked at lib.rs:7:1:\n"))
+        assertEquals(listOf("open-svpflow: panicked at gpu.rs:5:9"), feed("thread 'x' panicked at C:\\Users\\somebody\\src\\gpu.rs:5:9:\n"))
+    }
+
+    /** Somebody else's line that only holds those words names no place in Rust code: it is counted like any other. */
+    @Test fun thoseWordsWithoutAPlaceInTheCodeAreSomebodyElses() {
+        assertEquals(emptyList<String>(), feed("something panicked at a film name here.mkv:12\n"))
         assertEquals(1, words.others)
     }
 
