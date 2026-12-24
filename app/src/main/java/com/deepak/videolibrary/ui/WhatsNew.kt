@@ -19,9 +19,12 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-25-wifi-downloads"
+    const val RELEASE = "2026-12-25-smooth-playback"
 
     val notes: List<Pair<String, String>> = listOf(
+        "Smooth playback that fits the device" to "With smooth playback (60) on, a film that is too much for this device at its full size goes to a lighter size by itself after some seconds, and the next film starts there, so it plays evenly from the start. An HDR film starts at the size this device was checked for, and a speed check that could not finish is run once more.",
+        "Smooth playback after a jump" to "After a jump in a film, smooth playback goes on with the picture of the new place.",
+        "Every film at its own speed" to "Smooth playback takes each film at the speed it was made with. Films that already have 60 pictures a second play as they are.",
         "Downloads only over Wi-Fi" to "On the Downloads page you can now choose \"Download films only over Wi-Fi\". Then nothing is downloaded over mobile data or a phone's hotspot, and what waits goes on by itself when there is Wi-Fi. It is off until you switch it on, for each device by itself.",
         "Your folders on every device" to "Virtual and Custom folders you make on one device show on your others too, with the subfolders you renamed or took out and what you hid. The first time, the folders of your devices are put together, and folders with the same name become one. It needs SkyWing Server 0.10.",
         "The right picture at once" to "After a jump, and when Auto goes back to the full size, an MKV film goes on with the picture of that place at once.",
