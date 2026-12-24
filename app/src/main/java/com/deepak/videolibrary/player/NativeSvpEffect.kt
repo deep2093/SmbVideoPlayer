@@ -228,7 +228,9 @@ private class NativeSvpShader(
     @Volatile private var standsAside = false // the engine can't take this film's rate and the screen was asked to play it without smoothing
     private var asideTold = false
     private var provider: GlObjectsProvider? = null
-    private val goesOn: () -> Boolean = { active } // for the gate: the worker's run is not over
+    // How often a worker was stopped. A worker goes on only while this is what it was at its start: one that was given
+    // up as stuck (stop() waits for it only so long) finds it moved when it wakes, and ends without touching a later run.
+    private val stops = java.util.concurrent.atomic.AtomicInteger()
     private val decoderEnd: (Long) -> Unit = { timeUs ->
         synchronized(lock) {
             requestedEndUs = timeUs
@@ -469,6 +471,8 @@ private class NativeSvpShader(
             intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
         check(surface != EGL14.EGL_NO_SURFACE)
         GL.glFinish()
+        val mine = stops.get()
+        val goesOn = { active && stops.get() == mine }
         worker = Thread({
             val yuvTextures = IntArray(3)
             val workerFbo = IntArray(1)
@@ -525,16 +529,16 @@ private class NativeSvpShader(
                 if (upscaling) converter.setFloatsUniform("uYSize", floatArrayOf(width.toFloat(), height.toFloat()))
                 var index = 0
                 var lastPrint = 0L
-                while (active) {
+                while (goesOn()) {
                     val waitStart = System.nanoTime()
                     val texture = synchronized(lock) {
-                        while (active && free.isEmpty()) lock.wait()
-                        if (active) free.removeFirst() else null
+                        while (goesOn() && free.isEmpty()) lock.wait()
+                        if (goesOn()) free.removeFirst() else null
                     } ?: break
                     NativeSvpTuning.steps.note(SmoothStep.WAIT, System.nanoTime() - waitStart)
                     if (pastEnd(index)) { synchronized(lock) { free.add(texture) }; break }
                     val renderStart = System.nanoTime()
-                    if (!NativeSvpStream.render(handle, index, pixels) || !active || pastEnd(index)) {
+                    if (!NativeSvpStream.render(handle, index, pixels) || !goesOn() || pastEnd(index)) {
                         synchronized(lock) { free.add(texture) }; break
                     }
                     NativeSvpTuning.steps.note(SmoothStep.RENDER, System.nanoTime() - renderStart)
@@ -577,7 +581,7 @@ private class NativeSvpShader(
                     GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
                     GL.glFinish(); GlUtil.checkGlError()
                     NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart)
-                    if (!active) break
+                    if (!goesOn()) break
                     // The worker's calls into Media3 go through the gate: while Media3 resets its place they wait there,
                     // and a worker that is stopped meanwhile leaves without its call.
                     val number = index
@@ -592,16 +596,16 @@ private class NativeSvpShader(
                     synchronized(lock) { consumed = beat.consumed(index, count) }
                     if (!controller.gate.pass(goesOn) { offerInput() }) break
                 }
-                if (active && ended) {
+                if (goesOn() && ended) {
                     // The stream can only be finished when every picture is back from Media3. How long that takes is
                     // written down after 1, 2, 4, 8 ... seconds of waiting.
                     val waitStart = System.nanoTime()
                     var said = 0
                     synchronized(lock) {
-                        while (active && free.size < textures.size) {
+                        while (goesOn() && free.size < textures.size) {
                             lock.wait(1000)
                             val seconds = ((System.nanoTime() - waitStart) / 1_000_000_000L).toInt()
-                            if (active && free.size < textures.size && seconds >= (1 shl said)) {
+                            if (goesOn() && free.size < textures.size && seconds >= (1 shl said)) {
                                 said++
                                 NativeSvpTuning.say(SmoothLog.line("endwait", "run" to run, "s" to seconds, "out" to textures.size - free.size))
                             }
@@ -609,7 +613,7 @@ private class NativeSvpShader(
                     }
                     controller.gate.pass(goesOn) { finishStream() }
                 }
-            } catch (e: Throwable) { if (active) fail(e) }
+            } catch (e: Throwable) { if (goesOn()) fail(e) }
             finally {
                 runCatching { hint?.close() }
                 converter?.delete()
@@ -655,6 +659,7 @@ private class NativeSvpShader(
         val stopStartNs = System.nanoTime()
         val hadEngine = handle != 0L
         active = false
+        stops.incrementAndGet()
         if (handle != 0L) NativeSvpStream.cancel(handle)
         synchronized(lock) { lock.notifyAll() }
         controller.gate.wake() // a worker that waits at the gate sees that it is stopped
