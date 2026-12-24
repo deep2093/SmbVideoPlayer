@@ -7,60 +7,102 @@ package com.deepak.videolibrary.player
  * spare, and is in time again from there.
  *
  * Never left out: the first picture of a run, which Media3 waits for after a jump; anything past the last picture the
- * engine holds the film pictures for, or past the film's end; nothing while the player's place stands; and nothing
- * when the worker is more than a second behind.
+ * worker may go on with, or past the film's end; nothing while the player's place stands; and nothing when the worker
+ * is more than five seconds behind.
  */
 internal class SmoothingPace {
-    private var placeBefore = Long.MIN_VALUE
-
     /** By how much the output of the last decision would have come late, when the place moved; for the log. */
     var lateUs = 0L
         private set
 
     /**
-     * The output to make: [index], or a later one. [placeUs] is the player's place on the clock of the outputs' times
-     * ([timeOf]); [costUs] what a picture takes to make right now; [lastHeld] the last output the engine holds the
-     * film pictures for; [lastOfFilm] the film's last output once its end is known.
+     * The output to make: [index], or a later one. [placeUs] is the player's place when it last moved, on the clock of
+     * the outputs' times ([timeOf]), and [placeAgeUs] how long ago that was ([PlaceSeen]); [costUs] what a picture
+     * takes to make right now; [last] the last output the worker may go on with ([lastHeld], [lastSafe]);
+     * [lastOfFilm] the film's last output once its end is known.
      */
-    fun next(index: Int, placeUs: Long, costUs: Long, lastHeld: Int, lastOfFilm: Int?, timeOf: (Int) -> Long): Int {
-        val moves = placeBefore != Long.MIN_VALUE && placeUs > placeBefore
-        placeBefore = placeUs
+    fun next(index: Int, placeUs: Long, placeAgeUs: Long, costUs: Long, last: Int, lastOfFilm: Int?, timeOf: (Int) -> Long): Int {
         lateUs = 0L
-        if (index == 0 || !moves) return index
-        val doneUs = placeUs + costUs
+        if (index == 0 || placeUs == Long.MIN_VALUE || placeAgeUs > STANDS_AFTER_US) return index
+        val doneUs = placeUs + placeAgeUs + costUs
         lateUs = doneUs - timeOf(index)
         if (lateUs <= LATE_US || lateUs > FAR_US) return index
-        val last = minOf(lastHeld, lastOfFilm ?: Int.MAX_VALUE)
+        val end = minOf(last, lastOfFilm ?: Int.MAX_VALUE)
         var to = index
-        while (to < last && timeOf(to) < doneUs + MARGIN_US) to++
+        while (to < end && timeOf(to) < doneUs + MARGIN_US) to++
         return to
     }
 
     companion object {
-        /** A picture that would come later than this is left out. Media3 throws one away from 30 ms on. */
+        /**
+         * A picture that would come later than this is left out. The app's renderer throws a picture away from 8 to
+         * 25 ms of lateness on, as it judges it at that moment.
+         */
         const val LATE_US = 8_000L
         /**
-         * A picture that would come later than this is made all the same: so far behind Media3 skips to a key picture
-         * itself, and a place that were told on another clock than the pictures' times could do no harm.
+         * A picture that would come later than this is made all the same: the film is then far from its place for
+         * another reason, and a place that were told on another clock than the pictures' times could do no harm.
          */
-        const val FAR_US = 1_000_000L
+        const val FAR_US = 5_000_000L
         /** The worker goes on with a picture that is due at least so long after the moment it will be done: one beat. */
         const val MARGIN_US = 16_667L
+        /** The player's place stands when it has not moved for so long: its renderer tells it every hundredth of a second. */
+        const val STANDS_AFTER_US = 50_000L
+        /** The most that one picture counts into what a picture takes: the engine's call can also wait for a film picture. */
+        const val MAX_COST_US = 33_333L
+        /** The film pictures one arrival can bring into the engine's store: itself and the beats it fills. */
+        const val MAX_PUSH = SmoothingBeat.MAX_FILL + 1
 
         /**
          * The last output the engine can make with [count] film pictures of a film of [fpsNum]/[fpsDen] a second, when
-         * it reads [ahead] outputs ahead: it needs the film picture after the one an output lies at. Going on no
-         * further than this also keeps the engine's store of film pictures safe: it holds its last
-         * [NativeSvpStream.SLOTS] and refuses one that was overwritten, and the film pictures let in are counted from
-         * the output the worker is at.
+         * it reads [ahead] outputs ahead: it needs the film picture after the one an output lies at.
          */
         fun lastHeld(count: Int, fpsNum: Long, fpsDen: Long, ahead: Int): Int =
             ((count - 1).toLong() * SmoothingBeat.OUTPUT_RATE * fpsDen / fpsNum).toInt() - ahead
 
         /**
+         * The last output the worker at [index] may go on with so that the engine's store stays in order. The store
+         * holds its last [NativeSvpStream.SLOTS] film pictures and refuses one that was overwritten; film pictures
+         * are let in while fewer than [credit] lie ahead of the one the worker's output is at, and one arrival brings
+         * up to [MAX_PUSH]. The engine may still be reading, on its own threads, the film pictures of the outputs it
+         * had begun: so the worker moves on by no more film pictures than leave those in the store.
+         */
+        fun lastSafe(index: Int, fpsNum: Long, fpsDen: Long, credit: Int): Int {
+            val perSecond = SmoothingBeat.OUTPUT_RATE * fpsDen
+            val at = index * fpsNum / perSecond
+            val room = NativeSvpStream.SLOTS - MAX_PUSH - credit
+            return (((at + room + 1) * perSecond - 1) / fpsNum).toInt() - 1
+        }
+
+        /**
          * What a picture takes to make at the moment, from what it was [before] and what the newest one [tookUs]: the
          * first one as it is, then each moves it by an eighth, so that one slow picture counts for little.
          */
-        fun cost(before: Long, tookUs: Long): Long = if (before == 0L) tookUs else before + (tookUs - before) / 8
+        fun cost(before: Long, tookUs: Long): Long {
+            val took = minOf(tookUs, MAX_COST_US)
+            return if (before == 0L) took else before + (took - before) / 8
+        }
     }
+}
+
+/**
+ * The player's place as its renderer told it, and when it last changed by the device's clock. The worker asks how long
+ * ago that was: a place that has not changed for a while stands (a pause, a film that loads). The first place told
+ * after a start or a jump has not been seen to move yet.
+ */
+internal class PlaceSeen(val us: Long, private val atNs: Long, private val moved: Boolean) {
+    /** This, or what follows when the renderer tells [placeUs] at [nowNs]. */
+    fun then(placeUs: Long, nowNs: Long): PlaceSeen = if (placeUs == us) this else PlaceSeen(placeUs, nowNs, moved = us != Long.MIN_VALUE)
+
+    fun ageUs(nowNs: Long): Long = if (!moved) Long.MAX_VALUE else maxOf(0L, (nowNs - atNs) / 1_000)
+
+    companion object {
+        val UNKNOWN = PlaceSeen(Long.MIN_VALUE, 0L, moved = false)
+    }
+}
+
+/** True once: at the first output numbered [from] or later. The outputs' numbers can leave some out. */
+internal class OnceFrom(private val from: Int) {
+    private var done = false
+    fun now(index: Int): Boolean = if (done || index < from) false else { done = true; true }
 }

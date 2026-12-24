@@ -500,6 +500,7 @@ private class NativeSvpShader(
                 var index = 0
                 var lastPrint = 0L
                 val catchUp = SmoothingPace()
+                val hintDue = OnceFrom(30)
                 val timeOf: (Int) -> Long = beat::outputUs
                 var costUs = 0L
                 var saidLeftOut = false
@@ -516,12 +517,15 @@ private class NativeSvpShader(
                     if (pastEnd(index)) { synchronized(lock) { free.add(texture) }; break }
                     if (NativeSvpTuning.skipAhead) {
                         // An output whose time has passed is not made: the worker goes on with the first one that can
-                        // still be reached, never past what the engine holds or the film's end. The film pictures
-                        // before that one are let go, and Media3 is asked for more, through the gate as always.
-                        val (held, lastOfFilm) = synchronized(lock) {
-                            SmoothingPace.lastHeld(count, beat.fpsNum, beat.fpsDen, ahead) to (if (ended) beat.lastOutput(lastUs) else null)
+                        // still be reached, never past what the engine holds, what keeps its store in order, or the
+                        // film's end. The film pictures before that one are let go, and Media3 is asked for more,
+                        // through the gate as always.
+                        val (last, lastOfFilm) = synchronized(lock) {
+                            minOf(SmoothingPace.lastHeld(count, beat.fpsNum, beat.fpsDen, ahead),
+                                SmoothingPace.lastSafe(index, beat.fpsNum, beat.fpsDen, creditLimit)) to (if (ended) beat.lastOutput(lastUs) else null)
                         }
-                        val to = catchUp.next(index, controller.placeUs, costUs, held, lastOfFilm, timeOf)
+                        val place = controller.placeSeen
+                        val to = catchUp.next(index, place.us, place.ageUs(System.nanoTime()), costUs, last, lastOfFilm, timeOf)
                         if (to > index) {
                             // The first time in a run it is written down, with how late the output would have come.
                             if (!saidLeftOut) {
@@ -546,7 +550,7 @@ private class NativeSvpShader(
                     if (print != lastPrint) { NativeSvpTuning.newPictures.incrementAndGet(); lastPrint = print }
                     if (!useGpu && android.os.Build.VERSION.SDK_INT >= 33) {
                         // Tell the system these threads need a frame every 16.7 ms, so it keeps them on fast cores.
-                        if (hint == null && index >= 30) hint = runCatching {
+                        if (hintDue.now(index)) hint = runCatching {
                             val ids = NativeSvpTuning.threadIds("SkyWing-native")
                             appContext.getSystemService(android.os.PerformanceHintManager::class.java)
                                 ?.takeIf { ids.isNotEmpty() }?.createHintSession(ids, 16_666_667L)

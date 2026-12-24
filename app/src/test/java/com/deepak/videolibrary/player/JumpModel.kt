@@ -18,6 +18,10 @@ internal enum class LeavesOut {
     LATE_ONES,
     /** Not as built, to show that the model would find it out: the first of a run as well. */
     THE_FIRST_TOO,
+    /** Not as built: the film's last output as well. */
+    THE_LAST_TOO,
+    /** Not as built: Media3 is asked for film pictures without the gate after an output was left out. */
+    WITHOUT_THE_GATE,
 }
 
 internal enum class Ending {
@@ -513,10 +517,12 @@ internal class JumpModel(
      */
     private fun mayLeaveOut(w: World): Boolean = leavesOut != LeavesOut.NEVER && w.worker == W_RENDER && w.active &&
         w.made >= (if (leavesOut == LeavesOut.THE_FIRST_TOO) 0 else 1) &&
-        w.made + 1 < (if (w.ended) w.taken.size else w.taken.size - 1)
+        w.made + (if (leavesOut == LeavesOut.THE_LAST_TOO) 0 else 1) < (if (w.ended) w.taken.size else w.taken.size - 1)
 
     /** It goes on with the next output: the engine may let the film pictures before that one go, so Media3 is asked for more, through the gate. */
-    private fun World.leaveOut() { made++; leftOut = true; worker = if (hold != Hold.NONE) W_SKIP_ASK_GATE else W_SKIP_ASK }
+    private fun World.leaveOut() { made++; leftOut = true; worker = if (gatedAsk) W_SKIP_ASK_GATE else W_SKIP_ASK }
+
+    private val gatedAsk: Boolean get() = hold != Hold.NONE && leavesOut != LeavesOut.WITHOUT_THE_GATE
 
     private fun World.work() {
         val gated = hold != Hold.NONE
@@ -536,7 +542,7 @@ internal class JumpModel(
             W_ASK -> { offer(); if (gated) under--; worker = W_TEXTURE }
             // After an output was left out the worker still has its free texture, and asks the engine again.
             W_SKIP_ASK_GATE -> if (!active) worker = W_NONE else { under++; worker = W_SKIP_ASK }
-            W_SKIP_ASK -> { offer(); if (gated) under--; worker = W_RENDER }
+            W_SKIP_ASK -> { offer(); if (gatedAsk) under--; worker = W_RENDER }
             // An ended stream is finished when every picture is back from Media3.
             W_WAIT -> worker = if (!active) W_NONE else if (gated) W_FINISH_GATE else W_FINISH
             W_FINISH_GATE -> if (!active) worker = W_NONE else { under++; worker = W_FINISH }

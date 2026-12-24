@@ -122,6 +122,24 @@ class JumpModelTest {
         assertTrue("${found.wrongs}", found.wrongs.any { "began with its picture" in it })
     }
 
+    /** And one that left out the film's last output: the film would come to its end with a picture missing. */
+    @Test fun aWorkerThatLeftOutTheFilmsLastOutputWouldBeFoundOut() {
+        val found = found(Hold.FULL, early = 1, late = 2, leavesOut = LeavesOut.THE_LAST_TOO)
+        assertTrue(found.told("the last too"), Ending.WRONG in found.endings.keys)
+    }
+
+    /**
+     * What the model finds when Media3 is asked for film pictures without the gate after an output was left out: no
+     * order goes wrong, since the gate is there for the pictures handed over and an ask only lets a film picture in.
+     * So the model cannot tell whether that ask is behind the gate. In the app it is, like all the worker's calls.
+     */
+    @Test fun theModelFindsNoOrderInWhichAnAskWithoutTheGateGoesWrong() {
+        val all = (0..2).flatMap { early -> (1..3).map { late -> found(Hold.FULL, early, late, leavesOut = LeavesOut.WITHOUT_THE_GATE) } }
+        val endings = all.flatMap { it.endings.keys }.toSet()
+        assertEquals(all.joinToString("\n") { it.told("without the gate") }, setOf(Ending.PLAYS), endings)
+        assertTrue("no output was left out", all.any { it.leftOut })
+    }
+
     /** The orders are really tried: a jump has thousands of them, and they end in more than one state. */
     @Test fun theModelTriesManyOrders() {
         val found = found(Hold.FULL, early = 1)

@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -14,75 +15,63 @@ class SmoothingPaceTest {
     /** Outputs lie a beat apart, the first one at one second. */
     private fun timeOf(index: Int) = 1_000_000L + index * 1_000_000L / 60
 
-    /** One decision: the worker would make [index] now, the player's place is [placeUs], a picture takes [costUs]. */
-    private fun next(index: Int, placeUs: Long, costUs: Long = 15_000, lastHeld: Int = 1_000, lastOfFilm: Int? = null) =
-        pace.next(index, placeUs, costUs, lastHeld, lastOfFilm, ::timeOf)
+    /** One decision: the worker would make [index] now; the player's place was [placeUs] when it last moved, [agoUs] ago. */
+    private fun next(index: Int, placeUs: Long, agoUs: Long = 0, costUs: Long = 15_000, last: Int = 1_000, lastOfFilm: Int? = null) =
+        pace.next(index, placeUs, agoUs, costUs, last, lastOfFilm, ::timeOf)
 
-    /** The decision before, so that the place is seen to move. */
-    private fun moving(placeUs: Long) { next(1, placeUs - 10_000) }
-
-    @Test fun anOutputThatCanStillBeReachedIsMade() {
-        moving(1_150_000)
-        assertEquals(10, next(10, placeUs = 1_150_000)) // done at 1,165,000, due at 1,166,667
-    }
+    @Test fun anOutputThatCanStillBeReachedIsMade() =
+        assertEquals(10, next(10, placeUs = 1_150_000)) // done at 1,165,000, due at 1,166,666
 
     @Test fun eightMillisecondsLateIsStillMade() {
-        moving(1_159_666)
-        assertEquals(10, next(10, placeUs = 1_159_666)) // done at 1,174,666, due at 1,166,666: 8.0 ms late
-        moving(1_159_667)
-        assertEquals(11, next(10, placeUs = 1_159_667, lastHeld = 11)) // a millionth of a second more: left out
+        assertEquals(10, next(10, placeUs = 1_159_666)) // done at 1,174,666: 8.0 ms late
+        assertEquals(11, next(10, placeUs = 1_159_667, last = 11)) // a millionth of a second more: left out
     }
 
     /** It is left out, and the worker goes on with the first output that lies a beat after the moment it would be done. */
-    @Test fun anOutputThatWouldComeTooLateIsLeftOutForTheFirstThatIsInTime() {
-        moving(1_170_000)
-        assertEquals(13, next(10, placeUs = 1_170_000)) // done at 1,185,000; with a beat's margin 1,201,667; output 13 is due at 1,216,667
+    @Test fun anOutputThatWouldComeTooLateIsLeftOutForTheFirstThatIsInTime() =
+        assertEquals(13, next(10, placeUs = 1_170_000)) // done at 1,185,000; a beat on 1,201,667; output 13 is due at 1,216,666
+
+    /** The place is told every hundredth of a second or so, and has moved on by the time since. */
+    @Test fun thePlaceHasMovedOnSinceItWasTold() {
+        assertEquals(10, next(10, placeUs = 1_150_000))
+        assertEquals(12, next(10, placeUs = 1_150_000, agoUs = 10_000)) // done at 1,175,000: 8.3 ms late; output 12 is due at 1,200,000
     }
 
+    /** A pause, or a film that loads: the place has not moved for more than a twentieth of a second. */
+    @Test fun whileThePlayersPlaceStandsNothingIsLeftOut() {
+        assertTrue(next(10, placeUs = 1_130_000, agoUs = 50_000) > 10)
+        assertEquals(10, next(10, placeUs = 1_130_000, agoUs = 50_001))
+        assertEquals(10, next(10, placeUs = 1_170_000, agoUs = 3_000_000))
+    }
+
+    @Test fun beforeThePlayerHasToldAPlaceNothingIsLeftOut() =
+        assertEquals(10, next(10, placeUs = Long.MIN_VALUE))
+
+    /** Media3 waits for the first picture of a run after a jump, however late it is. */
+    @Test fun theFirstOutputOfARunIsNeverLeftOut() =
+        assertEquals(0, next(0, placeUs = 1_170_000)) // 185 ms after it was due
+
+    @Test fun nothingIsLeftOutPastTheLastOutputTheWorkerMayGoOnWith() {
+        assertEquals(11, next(10, placeUs = 1_170_000, last = 11))
+        assertEquals(10, next(10, placeUs = 1_170_000, last = 9)) // none further: the next one is made
+    }
+
+    @Test fun nothingIsLeftOutPastTheFilmsEnd() =
+        assertEquals(12, next(10, placeUs = 1_170_000, lastOfFilm = 12))
+
     /**
-     * More than a second late is not this rule's business: Media3 then skips to a key picture itself. It also means
-     * that a place that were told on another clock than the outputs' times could do no harm.
+     * More than five seconds late is not this rule's business: the film is then far from its place for another reason.
+     * It also means that a place that were told on another clock than the outputs' times could do no harm.
      */
-    @Test fun anOutputMoreThanASecondLateIsLeftToMedia3() {
-        moving(2_100_000)
-        assertEquals(13, next(10, placeUs = 2_100_000, lastHeld = 13)) // 0.95 s late: left out
-        moving(2_200_000)
-        assertEquals(10, next(10, placeUs = 2_200_000, lastHeld = 13)) // 1.05 s late: made
+    @Test fun anOutputFarBehindIsMadeAllTheSame() {
+        assertEquals(13, next(10, placeUs = 6_100_000, last = 13)) // 4.95 s late: left out
+        assertEquals(10, next(10, placeUs = 6_200_000, last = 13)) // 5.05 s late: made
     }
 
     /** For the log: by how much the output would have come late. */
     @Test fun itTellsHowLateTheOutputWouldHaveCome() {
-        moving(1_170_000)
         next(10, placeUs = 1_170_000)
         assertEquals(18_334, pace.lateUs) // done at 1,185,000, due at 1,166,666
-    }
-
-    @Test fun theFirstOutputOfARunIsNeverLeftOut() {
-        moving(5_000_000)
-        assertEquals(0, next(0, placeUs = 5_000_000))
-    }
-
-    @Test fun nothingIsLeftOutPastWhatTheEngineHolds() {
-        moving(1_170_000)
-        assertEquals(11, next(10, placeUs = 1_170_000, lastHeld = 11))
-        moving(1_170_000)
-        assertEquals(10, next(10, placeUs = 1_170_000, lastHeld = 9)) // it holds nothing further: the next one is made
-    }
-
-    @Test fun nothingIsLeftOutPastTheFilmsEnd() {
-        moving(1_170_000)
-        assertEquals(12, next(10, placeUs = 1_170_000, lastOfFilm = 12))
-    }
-
-    /** A pause, or a film that loads: the place is where it was at the decision before. */
-    @Test fun whileThePlayersPlaceStandsNothingIsLeftOut() {
-        next(9, placeUs = 1_170_000)
-        assertEquals(10, next(10, placeUs = 1_170_000))
-    }
-
-    @Test fun beforeThePlayerHasToldAPlaceNothingIsLeftOut() {
-        assertEquals(10, next(10, placeUs = Long.MIN_VALUE))
-        assertEquals(10, next(10, placeUs = 1_170_000)) // the first place told: not yet seen to move
     }
 
     /**
@@ -95,7 +84,6 @@ class SmoothingPaceTest {
         var timesLeftOut = 0
         var leftOut = 0
         var lateAfterwards = 0L
-        moving(nowUs)
         repeat(200) {
             val to = next(index, placeUs = nowUs)
             if (to > index) { timesLeftOut++; leftOut += to - index }
@@ -118,10 +106,33 @@ class SmoothingPaceTest {
         assertTrue("after forty quick ones $cost", cost in 8_000..8_100)
     }
 
+    /** The engine's call can wait for a film picture; that is not work, and counts as two beats at most. */
+    @Test fun aLongWaitInsideAPictureCountsAsTwoBeatsAtMost() {
+        assertEquals(33_333, SmoothingPace.cost(before = 0, tookUs = 500_000))
+        assertEquals(11_166, SmoothingPace.cost(before = 8_000, tookUs = 500_000))
+    }
+
+    @Test fun theLastOutputTheEngineHoldsThePicturesFor() {
+        // A film of 24: with 5 film pictures (4 steps of 2.5 outputs) and 2 outputs read ahead, output 8 is the last.
+        assertEquals(8, SmoothingPace.lastHeld(count = 5, fpsNum = 24, fpsDen = 1, ahead = 2))
+        assertEquals(7, SmoothingPace.lastHeld(count = 5, fpsNum = 24000, fpsDen = 1001, ahead = 3))
+        assertEquals(-3, SmoothingPace.lastHeld(count = 1, fpsNum = 24, fpsDen = 1, ahead = 3)) // one picture: none
+    }
+
+    /** How far the worker may go on at once so that the engine's store stays in order: by 4, 6 or 8 film pictures. */
+    @Test fun theLastOutputThatKeepsTheStoreInOrder() {
+        // A film of 24, output 10 lies at film picture 4. With 12 let in at most it may move on to film picture 8: output 21.
+        assertEquals(21, SmoothingPace.lastSafe(index = 10, fpsNum = 24, fpsDen = 1, credit = 12))
+        assertEquals(26, SmoothingPace.lastSafe(index = 10, fpsNum = 24, fpsDen = 1, credit = 10))
+        assertEquals(31, SmoothingPace.lastSafe(index = 10, fpsNum = 24, fpsDen = 1, credit = 8))
+    }
+
     /**
      * The engine keeps its last 32 film pictures and refuses one that was overwritten. Film pictures are let in while
-     * fewer than the path's limit lie ahead of the one the worker's output is at. However far the worker goes on at
-     * once, the film pictures the engine may still be reading for the outputs before stay in the store, eight to spare.
+     * fewer than the path's limit lie ahead of the one the worker's output is at, and one arrival can bring 16 (a film
+     * picture and the beats it fills). Worked out for the most that can be in, before and after: however far the worker
+     * goes on at once, the film picture its output lay at, and the one before, are still in the store. The engine may
+     * still be reading those on its own threads for the outputs it had begun.
      */
     @Test fun leavingOutNeverLetsAFilmPictureBeOverwrittenThatTheEngineMayStillRead() {
         val paths = listOf(
@@ -130,25 +141,43 @@ class SmoothingPaceTest {
             NativeSvpTuning.CPU_CREDIT to NativeSvpTuning.CPU_AHEAD,
         )
         var reached = 0
+        var furthest = 0
         for ((credit, ahead) in paths) for ((num, den) in listOf(24L to 1L, 24000L to 1001L, 25L to 1L, 30L to 1L, 50L to 1L)) {
-            for (index in 1..400) {
+            for (index in 1..400) for (filled in listOf(0, SmoothingPace.MAX_PUSH - 1)) {
                 val at = (index * num / (60 * den)).toInt() // the film picture the output lies at
-                val count = at + credit // as many film pictures as can be in
-                val last = SmoothingPace.lastHeld(count, num, den, ahead)
+                val count = at + credit + filled // what can be in: the limit, and an arrival that filled missed beats
+                val last = minOf(SmoothingPace.lastHeld(count, num, den, ahead), SmoothingPace.lastSafe(index, num, den, credit))
                 if (last <= index) continue
                 reached++
-                val atThen = ((last + 1) * num / (60 * den)).toInt() // after the output gone on with is handed over
-                val oldestKept = atThen + credit - NativeSvpStream.SLOTS // older ones can be overwritten from now on
-                assertTrue("credit=$credit rate=$num/$den output=$index: kept from $oldestKept, read from $at", oldestKept <= at - 8)
+                furthest = maxOf(furthest, last - index)
+                val atThen = ((last + 1) * num / (60 * den)).toInt() // once the output gone on with is handed over
+                val countThen = atThen + credit - 1 + SmoothingPace.MAX_PUSH // the most that can be in after that
+                val oldestKept = countThen - NativeSvpStream.SLOTS
+                assertTrue("credit=$credit rate=$num/$den output=$index to=$last: kept from $oldestKept, read from ${at - 1}", oldestKept <= at - 1)
             }
         }
         assertTrue("no case could go on at all", reached > 1_000)
+        assertTrue("the furthest was $furthest outputs", furthest >= 15)
     }
 
-    @Test fun theLastOutputTheEngineHoldsThePicturesFor() {
-        // A film of 24: with 5 film pictures (4 steps of 2.5 outputs) and 2 outputs read ahead, output 8 is the last.
-        assertEquals(8, SmoothingPace.lastHeld(count = 5, fpsNum = 24, fpsDen = 1, ahead = 2))
-        assertEquals(7, SmoothingPace.lastHeld(count = 5, fpsNum = 24000, fpsDen = 1001, ahead = 3))
-        assertEquals(-3, SmoothingPace.lastHeld(count = 1, fpsNum = 24, fpsDen = 1, ahead = 3)) // one picture: none
+    /** The renderer tells the place at each of its rounds. It counts as moving from its second value on. */
+    @Test fun thePlaceCountsAsMovingFromItsSecondValueOn() {
+        val first = PlaceSeen.UNKNOWN.then(placeUs = 1_000_000, nowNs = 7_000_000_000)
+        assertEquals(Long.MAX_VALUE, first.ageUs(nowNs = 7_000_001_000)) // told once: not yet seen to move
+        assertTrue(first.then(placeUs = 1_000_000, nowNs = 7_010_000_000) === first) // the same place again: nothing new
+        val second = first.then(placeUs = 1_010_000, nowNs = 7_010_000_000)
+        assertEquals(1_010_000, second.us)
+        assertEquals(3_000, second.ageUs(nowNs = 7_013_000_000))
+        assertEquals(0, second.ageUs(nowNs = 7_009_000_000)) // never before its time
+        assertEquals(10, next(10, placeUs = first.us + 170_000, agoUs = first.ageUs(7_000_001_000))) // not seen to move: nothing is left out
+    }
+
+    /** Something due from an output on is done once: also when that very output was left out, and not again when nothing came of it. */
+    @Test fun whatIsDueFromAnOutputOnIsDoneOnce() {
+        val once = OnceFrom(30)
+        assertFalse(once.now(29))
+        assertTrue(once.now(34))
+        assertFalse(once.now(35))
+        assertFalse(once.now(30))
     }
 }
