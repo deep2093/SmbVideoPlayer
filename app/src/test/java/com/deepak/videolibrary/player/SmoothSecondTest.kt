@@ -8,7 +8,7 @@ import org.junit.Test
 /** The line a second about what "60" does: what is written is what a reader gets back. The film test reads the same line. */
 class SmoothSecondTest {
     private val second = SmoothSecond(
-        ms = 1001, state = 3, playing = true, speed = 1f, posS = 1288.4,
+        ms = 1001, run = 7, state = 3, playing = true, speed = 1f, posS = 1288.4,
         shown = 60, engineOut = 60, newPictures = 48, inputs = 24, dropped = 0, waiting = 3,
         level = 3, cap = 3, width = 2560, height = 1280, backend = "OpenCL",
         late = LateSecond(looks = 97, lookMinUs = 38_200, pics = 60, picMinUs = -1_500, picMedUs = 46_000, late8 = 2, late25 = 1, forced = 1),
@@ -16,7 +16,7 @@ class SmoothSecondTest {
         engineMsgs = 1, otherMsgs = 4,
         heat = 1, headroom = 0.62f, rssMb = 612, nativeMb = 410,
     )
-    private val written = "Smooth60 sec v=1 ms=1001 state=3 playing=1 speed=1.00 pos=1288.4 shown=60 engineOut=60 newPictures=48 " +
+    private val written = "Smooth60 sec v=1 ms=1001 run=7 state=3 playing=1 speed=1.00 pos=1288.4 shown=60 engineOut=60 newPictures=48 " +
         "inputs=24 dropped=0 waiting=3 level=3 cap=3 size=2560x1280 backend=OpenCL " +
         "looks=97 lookMin=38.2 pics=60 picMin=-1.5 picMed=46.0 late8=2 late25=1 forced=1 " +
         "readMax=4.2 readSum=98.0 pushMax=1.1 pushSum=24.0 renderMax=11.0 renderSum=610.5 drawMax=5.1 drawSum=290.0 waitMax=0.3 waitSum=2.0 " +

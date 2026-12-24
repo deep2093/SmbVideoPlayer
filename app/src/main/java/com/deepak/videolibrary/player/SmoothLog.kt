@@ -45,6 +45,20 @@ internal object SmoothLog {
     /** [ms] read back; null for the dash and for anything that is no number. */
     fun us(ms: String?): Long? = ms?.toDoubleOrNull()?.let { Math.round(it * 1000.0) }
 
+    /**
+     * Why smoothing failed, as one word for the log, from the [detail] of the error. The error's own text is never
+     * written: it could hold anything.
+     */
+    fun failureKind(detail: String): String = when {
+        "Unsupported source frame rate" in detail -> "rate"
+        "requires two decoded frames" in detail -> "oneframe"
+        STUCK_MESSAGE in detail -> "stuck"
+        "Textures are all in use" in detail -> "textures"
+        "SDR only" in detail -> "sdr"
+        "libraries are unavailable" in detail -> "nolibs"
+        else -> "error"
+    }
+
     /** Android's heat forecast as it is kept: null where the device gives none (Android answers "not a number" then, and when asked too often). */
     fun forecast(headroom: Float): Float? = headroom.takeUnless { it.isNaN() }
 
@@ -79,6 +93,30 @@ internal class SmoothNotes(private val keep: Int = 64) {
     }
 
     @Synchronized fun take(): List<String> = lines.toList().also { lines.clear() }
+}
+
+/**
+ * Says when the quality level in use changes, and why. Whoever changes a limit names the reason with [because]; the
+ * loop that writes the line a second shows the level in use with [seen] and gets a line when it is another one than
+ * before. A limit that changed without changing the level in use says nothing, and its reason is forgotten.
+ */
+internal class LevelNote {
+    private var last: Int? = null
+    @Volatile private var why = OTHER
+
+    fun because(why: String) { this.why = why }
+
+    fun seen(level: Int): String? {
+        val before = last
+        val reason = why
+        last = level
+        why = OTHER
+        return if (before == null || before == level) null else SmoothLog.line("level", "from" to before, "to" to level, "why" to reason)
+    }
+
+    private companion object {
+        const val OTHER = "other"
+    }
 }
 
 /** What the device says about itself, read now and then and written into every line a second. */
@@ -143,6 +181,8 @@ internal data class EngineFacts(val width: Int, val height: Int, val backend: St
  */
 internal data class SmoothSecond(
     val ms: Long,
+    /** The number of the newest opening of the engine; one more at each opening. */
+    val run: Int,
     val state: Int,
     val playing: Boolean,
     val speed: Float,
@@ -171,7 +211,7 @@ internal data class SmoothSecond(
     val rssMb: Int = 0,
     val nativeMb: Int = 0,
 ) {
-    fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms state=$state playing=${if (playing) 1 else 0} " +
+    fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms run=$run state=$state playing=${if (playing) 1 else 0} " +
         "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
         "newPictures=$newPictures inputs=$inputs dropped=$dropped waiting=$waiting level=$level cap=$cap " +
         "size=${width}x$height backend=$backend " +
@@ -190,6 +230,7 @@ internal data class SmoothSecond(
             val size = pairs["size"].orEmpty().split('x').mapNotNull { it.toIntOrNull() }
             return SmoothSecond(
                 ms = pairs["ms"]?.toLongOrNull() ?: 0L,
+                run = int("run"),
                 state = int("state"),
                 playing = pairs["playing"] == "1",
                 speed = pairs["speed"]?.toFloatOrNull() ?: 0f,

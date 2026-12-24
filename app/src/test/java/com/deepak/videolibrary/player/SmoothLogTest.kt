@@ -35,6 +35,42 @@ class SmoothLogTest {
         assertNull(SmoothLog.engineWords("Smooth60 sec v=1 ms=1000"))
     }
 
+    private val level = LevelNote()
+
+    @Test fun theFirstLevelSeenIsNoChange() = assertNull(level.seen(3))
+
+    @Test fun aLevelThatStaysIsNoLine() {
+        level.seen(3)
+        assertNull(level.seen(3))
+    }
+
+    @Test fun aChangeOfLevelIsALineWithItsReason() {
+        level.seen(3)
+        level.because("slow")
+        assertEquals("Smooth60 level v=1 from=3 to=2 why=slow", level.seen(2))
+        assertNull(level.seen(2))
+    }
+
+    /** A limit that changed without the level in use changing says nothing, and its reason isn't kept for a later change. */
+    @Test fun aReasonWithoutAChangeIsForgotten() {
+        level.seen(1)
+        level.because("heat")
+        assertNull(level.seen(1))
+        assertEquals("Smooth60 level v=1 from=1 to=2 why=other", level.seen(2))
+    }
+
+    /** Why smoothing stopped for a film, as one word: the error's own text could hold anything, so it is never written. */
+    @Test fun aFailureIsNamedByItsKind() {
+        assertEquals("rate", SmoothLog.failureKind("VideoFrameProcessingException | Unsupported source frame rate"))
+        assertEquals("oneframe", SmoothLog.failureKind("Native smoothing requires two decoded frames"))
+        assertEquals("stuck", SmoothLog.failureKind(STUCK_MESSAGE))
+        assertEquals("textures", SmoothLog.failureKind("x | Textures are all in use. Please release in-use textures before calling getNextTexture"))
+        assertEquals("sdr", SmoothLog.failureKind("Native interpolation currently supports SDR only"))
+        assertEquals("nolibs", SmoothLog.failureKind("Native interpolation libraries are unavailable"))
+        assertEquals("error", SmoothLog.failureKind("something about /a/film name.mkv"))
+        assertEquals("error", SmoothLog.failureKind(""))
+    }
+
     private val notes = SmoothNotes(keep = 3)
 
     @Test fun whatWasNotedIsTakenOnceInItsOrder() {

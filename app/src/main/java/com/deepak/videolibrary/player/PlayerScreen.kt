@@ -219,6 +219,15 @@ fun PlayerScreen(
     val nativeController = remember { NativeSvpController() }
     // Heat and memory, read now and then for the line a second that smoothing writes.
     val deviceNotes = remember { com.deepak.videolibrary.player.DeviceNotes() }
+    // For the log: a line when the level in use changes, when smoothing steps aside for a film, and when it starts again after an error.
+    val levelNote = remember { com.deepak.videolibrary.player.LevelNote() }
+    val asideSaid = remember { arrayOfNulls<Pair<String, String>>(1) }
+    fun sayNow(line: String) {
+        android.util.Log.i(SmoothLog.TAG, line)
+        gestureScope.launch(Dispatchers.IO) {
+            GpuPlaybackReport.log(context, java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " " + line)
+        }
+    }
     // CPU smoothing (Adreno phones) runs at 1080p only after this device passed the 1080p speed check for this app
     // version, and drops back to 720p for the session (and later ones) if live playback cannot keep up.
     val versionCode = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(0L) }
@@ -513,6 +522,7 @@ fun PlayerScreen(
             val now = SystemClock.elapsedRealtime()
             if (allowed < heatCap) {
                 heatCap = allowed
+                levelNote.because("heat")
                 calmSince = 0L
                 AppDiagnostics.record(context, "native-quality", "heat: capped at ${NativeSvpTuning.LEVEL_NAMES[allowed]}")
                 android.widget.Toast.makeText(context, "Phone is warm; smoothing lowered to ${NativeSvpTuning.LEVEL_NAMES[allowed]}", android.widget.Toast.LENGTH_LONG).show()
@@ -520,6 +530,7 @@ fun PlayerScreen(
                 if (calmSince == 0L) calmSince = now
                 else if (now - calmSince > 90_000L) {
                     heatCap = minOf(allowed, heatCap + 1)
+                    levelNote.because("heat")
                     calmSince = 0L
                     AppDiagnostics.record(context, "native-quality", "heat: raised to ${NativeSvpTuning.LEVEL_NAMES[heatCap]}")
                 }
@@ -582,14 +593,16 @@ fun PlayerScreen(
             val inputsNow = NativeSvpTuning.inputs.get()
             val droppedNow = player.videoDecoderCounters?.also { it.ensureUpdated() }?.droppedBufferCount ?: 0
             val engine = NativeSvpTuning.lastEngine
+            val levelNow = if (onGpu) currentGpuLevel else currentCpuLevel
+            if (stream != null) levelNote.seen(levelNow)?.let { NativeSvpTuning.say(it) }
             // What "60" did in this second, for Android's log (the fixed film test reads it) and for the report's file.
             val logLine = SmoothSecond(
-                ms = stretchMs, state = player.playbackState, playing = player.isPlaying,
+                ms = stretchMs, run = NativeSvpTuning.runs.get(), state = player.playbackState, playing = player.isPlaying,
                 speed = player.playbackParameters.speed, posS = player.currentPosition / 1000.0,
                 shown = shownNow, engineOut = (outputsNow - lastOutputs).toInt(), newPictures = (picturesNow - lastPictures).toInt(),
                 inputs = (inputsNow - lastInputs).toInt(), dropped = SmoothLog.since(lastDropped, droppedNow),
                 waiting = NativeSvpTuning.waiting.get(), steps = NativeSvpTuning.steps.take(),
-                level = if (onGpu) currentGpuLevel else currentCpuLevel, cap = sessionCap,
+                level = levelNow, cap = sessionCap,
                 width = engine?.width ?: 0, height = engine?.height ?: 0, backend = engine?.backend ?: "-",
                 late = nativeController.lateness.take(),
                 engineMsgs = NativeSvpTuning.engineSaid.get(), otherMsgs = com.deepak.videolibrary.player.EngineErrorOutput.others,
@@ -618,6 +631,7 @@ fun PlayerScreen(
                 prefs.edit().putInt("native_gpu_stalls_$versionCode", stalls).apply()
                 if (stalls >= 3) prefs.edit().putBoolean(gpuFailedKey, true).apply()
                 adrenoGpu = false
+                levelNote.because("stall")
                 playingSince = 0L
                 AppDiagnostics.record(context, "native-quality", "GPU stalled, CPU engine")
                 toast("GPU smoothing stalled; switched to the CPU engine")
@@ -645,12 +659,14 @@ fun PlayerScreen(
                 playingSince = 0L
                 if (level > 0) {
                     sessionCap = level - 1
+                    levelNote.because("slow")
                     lastStepDown = now
                     AppDiagnostics.record(context, "native-quality", "down to ${NativeSvpTuning.LEVEL_NAMES[level - 1]} at ${fps.toInt()} fps")
                     toast("Smoothing kept up only at ${fps.toInt()} fps; lowered to ${NativeSvpTuning.LEVEL_NAMES[level - 1]}")
                 } else if (onAdrenoGpu) {
                     // For this playback only (a busy or hot moment); the GPU is tried again next time.
                     adrenoGpu = false
+                    levelNote.because("slow")
                     AppDiagnostics.record(context, "native-quality", "GPU too slow at lowest level, CPU engine")
                     toast("GPU smoothing could not keep up even at 720p; switched to the CPU engine")
                 }
@@ -658,6 +674,7 @@ fun PlayerScreen(
                 calm = 0
                 playingSince = 0L
                 sessionCap = level + 1
+                levelNote.because("calm")
                 AppDiagnostics.record(context, "native-quality", "up to ${NativeSvpTuning.LEVEL_NAMES[level + 1]}")
                 toast("Smoothing raised to ${NativeSvpTuning.LEVEL_NAMES[level + 1]}")
             }
@@ -1149,6 +1166,12 @@ fun PlayerScreen(
                     hdrVideo = dolby || transfer == androidx.media3.common.C.COLOR_TRANSFER_ST2084 ||
                         transfer == androidx.media3.common.C.COLOR_TRANSFER_HLG
                     highFpsVideo = format.frameRate > 61f
+                    // For the log: smoothing is chosen and steps aside for this film (once for each film and reason).
+                    val aside = if (!smoothPref || !nativeAvailable) null else if (hdrVideo && !hdrSmoothPref) "hdr" else if (highFpsVideo) "fast" else null
+                    if (aside != null && asideSaid[0] != path to aside) {
+                        asideSaid[0] = path to aside
+                        sayNow(SmoothLog.line("off", "why" to aside))
+                    }
                     NativeSvpTuning.sourceFpsHint = if (format.frameRate > 0f) format.frameRate else 0f
                     AppDiagnostics.record(context, "hdr", "hdr=$hdrVideo dolbyVision=$dolby transfer=$transfer codecs=$codecs")
                     val ci = format.colorInfo
@@ -1200,12 +1223,15 @@ fun PlayerScreen(
                     val permanent = listOf("SDR only", "libraries are unavailable", "Unsupported source frame rate", "requires two decoded frames", com.deepak.videolibrary.player.STUCK_MESSAGE)
                         .any { detail.contains(it) }
                     val tries = if (smoothRetry.first == playingPath) smoothRetry.second else 0
+                    val kind = SmoothLog.failureKind(detail)
                     if (!permanent && tries < 3) {
+                        sayNow(SmoothLog.line("retry", "n" to tries + 1, "why" to kind))
                         smoothRetry = playingPath to tries + 1
                         rebuildPlayer()
                         return
                     }
                     smoothFailedPath = playingPath
+                    sayNow(SmoothLog.line("off", "why" to kind, "tries" to tries))
                     rebuildPlayer()
                     android.widget.Toast.makeText(context, "Smoothing unavailable for this video; using normal playback", android.widget.Toast.LENGTH_LONG).show()
                     return
