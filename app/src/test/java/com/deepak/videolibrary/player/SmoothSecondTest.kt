@@ -11,9 +11,11 @@ class SmoothSecondTest {
         ms = 1001, state = 3, playing = true, speed = 1f, posS = 1288.4,
         shown = 60, engineOut = 60, newPictures = 48, inputs = 24, dropped = 0, waiting = 3, slowestMs = 11.5,
         level = 3, cap = 3, width = 2560, height = 1280, backend = "OpenCL",
+        late = LateSecond(looks = 97, lookMinUs = 38_200, pics = 60, picMinUs = -1_500, picMedUs = 46_000, late8 = 2, late25 = 1, forced = 1),
     )
     private val written = "Smooth60 sec v=1 ms=1001 state=3 playing=1 speed=1.00 pos=1288.4 shown=60 engineOut=60 newPictures=48 " +
-        "inputs=24 dropped=0 waiting=3 slowest=11.5 level=3 cap=3 size=2560x1280 backend=OpenCL"
+        "inputs=24 dropped=0 waiting=3 slowest=11.5 level=3 cap=3 size=2560x1280 backend=OpenCL " +
+        "looks=97 lookMin=38.2 pics=60 picMin=-1.5 picMed=46.0 late8=2 late25=1 forced=1"
 
     @Test fun theLineIsWrittenAsAgreed() = assertEquals(written, second.line())
 
@@ -32,6 +34,17 @@ class SmoothSecondTest {
         val idle = second.copy(playing = false, speed = 0.5f, width = 0, height = 0, backend = "-")
         assertEquals(idle, SmoothSecond.parse(idle.line()))
     }
+
+    /** At a pause Media3 judges nothing: the line says so with a dash, not with a nought that would read as "on time". */
+    @Test fun nothingJudgedIsADash() {
+        val quiet = second.copy(late = LateSecond())
+        assertEquals(true, quiet.line().endsWith(" looks=0 lookMin=- pics=0 picMin=- picMed=- late8=0 late25=0 forced=0"))
+        assertEquals(quiet, SmoothSecond.parse(quiet.line()))
+    }
+
+    /** A line of the first row's kind, without the lateness: nothing judged. */
+    @Test fun aLineWithoutLatenessIsReadAsNothingJudged() =
+        assertEquals(second.copy(late = LateSecond()), SmoothSecond.parse(written.substringBefore(" looks=")))
 
     @Test fun otherLinesAreNoSecond() {
         assertNull(SmoothSecond.parse("Stream 2560x1280 source=24000/1001 output=60 analysis=half backend=OpenCL threads=4 ahead=2 outputs=3"))

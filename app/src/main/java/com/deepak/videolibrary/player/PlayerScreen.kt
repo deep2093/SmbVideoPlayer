@@ -525,6 +525,7 @@ fun PlayerScreen(
         var lastPictures = NativeSvpTuning.newPictures.get()
         var lastInputs = NativeSvpTuning.inputs.get()
         var lastDropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
+        nativeController.lateness.take() // what was gathered before this loop began belongs to no second of it
         GpuPlaybackReport.log(context, "--- playback session ${java.util.Date()} ---")
         var lastCount = nativeFrames.get()
         var lastAt = SystemClock.elapsedRealtime()
@@ -560,6 +561,7 @@ fun PlayerScreen(
                 waiting = NativeSvpTuning.waiting.get(), slowestMs = NativeSvpTuning.takeSlowest() / 1e6,
                 level = if (onGpu) currentGpuLevel else currentCpuLevel, cap = sessionCap,
                 width = engine?.width ?: 0, height = engine?.height ?: 0, backend = engine?.backend ?: "-",
+                late = nativeController.lateness.take(),
             ).line()
             lastDropped = droppedNow
             android.util.Log.i(SmoothLog.TAG, logLine)

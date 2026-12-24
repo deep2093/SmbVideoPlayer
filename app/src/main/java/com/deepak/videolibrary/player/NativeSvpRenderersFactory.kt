@@ -17,6 +17,8 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 
 /** Bridges decoder EOS to a look-ahead effect; Media3 1.6.1 does not forward per-stream EOS to effects. */
 internal class NativeSvpController {
+    /** How late Media3 finds the pictures, noted by the renderer for the line a second. */
+    val lateness = Lateness()
     private var listener: ((Long) -> Unit)? = null
     private var endUs = Long.MAX_VALUE
     @Synchronized fun bind(callback: (Long) -> Unit) { listener = callback; if (endUs != Long.MAX_VALUE) callback(endUs) }
@@ -76,7 +78,16 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             }
             override fun onPositionReset(positionUs: Long, joining: Boolean) {
                 controller.reset(); lastCompositionUs = C.TIME_UNSET
+                controller.lateness.reset()
                 super.onPositionReset(positionUs, joining)
+            }
+            // Media3 asks this at every look at the waiting picture, with how early it truly is. That number is noted;
+            // the answer stays Media3's own.
+            override fun shouldForceRenderOutputBuffer(earlyUs: Long, elapsedSinceLastRenderUs: Long): Boolean {
+                val force = super.shouldForceRenderOutputBuffer(earlyUs, elapsedSinceLastRenderUs)
+                controller.lateness.look(earlyUs, System.nanoTime())
+                if (force) controller.lateness.forced()
+                return force
             }
         })
     }

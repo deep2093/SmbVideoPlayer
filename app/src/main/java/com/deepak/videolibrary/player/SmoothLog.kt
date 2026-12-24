@@ -24,6 +24,12 @@ internal object SmoothLog {
 
     fun decimal(value: Double, places: Int): String = String.format(Locale.ROOT, "%.${places}f", value)
 
+    /** Microseconds as milliseconds with one decimal; a dash for "nothing to say". */
+    fun ms(us: Long?): String = if (us == null) "-" else decimal(us / 1000.0, 1)
+
+    /** [ms] read back; null for the dash and for anything that is no number. */
+    fun us(ms: String?): Long? = ms?.toDoubleOrNull()?.let { Math.round(it * 1000.0) }
+
     /** How much a counter of Media3 grew since [before]. It starts anew with a new decoder: then all of [now] is new. */
     fun since(before: Int, now: Int): Int = if (now >= before) now - before else now
 }
@@ -54,11 +60,15 @@ internal data class SmoothSecond(
     val width: Int,
     val height: Int,
     val backend: String,
+    /** How late the pictures are, as Media3 judges them. */
+    val late: LateSecond = LateSecond(),
 ) {
     fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms state=$state playing=${if (playing) 1 else 0} " +
         "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
         "newPictures=$newPictures inputs=$inputs dropped=$dropped waiting=$waiting slowest=${SmoothLog.decimal(slowestMs, 1)} level=$level cap=$cap " +
-        "size=${width}x$height backend=$backend"
+        "size=${width}x$height backend=$backend " +
+        "looks=${late.looks} lookMin=${SmoothLog.ms(late.lookMinUs)} pics=${late.pics} picMin=${SmoothLog.ms(late.picMinUs)} " +
+        "picMed=${SmoothLog.ms(late.picMedUs)} late8=${late.late8} late25=${late.late25} forced=${late.forced}"
 
     companion object {
         const val KIND = "sec"
@@ -85,6 +95,11 @@ internal data class SmoothSecond(
                 width = size.getOrElse(0) { 0 },
                 height = size.getOrElse(1) { 0 },
                 backend = pairs["backend"] ?: "-",
+                late = LateSecond(
+                    looks = int("looks"), lookMinUs = SmoothLog.us(pairs["lookMin"]),
+                    pics = int("pics"), picMinUs = SmoothLog.us(pairs["picMin"]), picMedUs = SmoothLog.us(pairs["picMed"]),
+                    late8 = int("late8"), late25 = int("late25"), forced = int("forced"),
+                ),
             )
         }
     }
