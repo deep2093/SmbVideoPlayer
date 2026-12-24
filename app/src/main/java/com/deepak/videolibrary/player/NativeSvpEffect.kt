@@ -205,6 +205,7 @@ private class NativeSvpShader(
     @Volatile private var requestedEndUs = Long.MAX_VALUE
     private var first: ByteBuffer? = null
     private var readback: ByteBuffer? = null
+    private var previous: ByteBuffer? = null // the picture that went into the engine last, for filling missed beats
     private var readFbo = 0
     private var packedTexture = 0
     private var packedWidth = 0
@@ -278,6 +279,7 @@ private class NativeSvpShader(
                 packedHeight = (width * height * 3 / 2 + packedWidth * 4 - 1) / (packedWidth * 4)
                 packedTexture = GlUtil.createTexture(packedWidth, packedHeight, false)
                 readback = ByteBuffer.allocateDirect(packedWidth * packedHeight * 4)
+                previous = ByteBuffer.allocateDirect(packedWidth * packedHeight * 4)
                 inputConverter = GlProgram(
                     "attribute vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.,1.);}",
                     "precision highp float; uniform sampler2D uRgb; uniform vec2 uSize; uniform float uPackedWidth;" +
@@ -345,18 +347,29 @@ private class NativeSvpShader(
                     open()
                     NativeSvpStream.push(handle, checkNotNull(first)); first = null
                 }
-                // The picture is snapped to its beat of the film's steady grid: left out, pushed once, or more often to fill missed beats.
-                pushed = beat.pushes(timeUs, count)
+                // The picture is snapped to its beat of the film's steady grid: left out, or pushed once, after the picture
+                // before it has filled the beats that were missed.
+                val push = beat.pushes(timeUs, count)
+                pushed = push.before + push.now
                 beat.takeMeasured()?.let { controller.measured = it } // for this film's next opening
                 // Two seconds of pictures showed 50 a second or more: the screen is told once, and smoothing goes on until it acts.
                 if (!asideTold && beat.alreadySmooth) { asideTold = true; controller.aside(filmIndex, "fast") }
                 val pushStart = System.nanoTime()
-                repeat(pushed) {
+                if (push.before > 0) {
+                    val before = checkNotNull(previous)
+                    repeat(push.before) {
+                        before.rewind()
+                        NativeSvpStream.push(handle, before)
+                    }
+                }
+                if (push.now > 0) {
                     pixels.rewind()
                     NativeSvpStream.push(handle, pixels)
                 }
                 NativeSvpTuning.steps.note(SmoothStep.PUSH, System.nanoTime() - pushStart)
             }
+            // This picture went in: it is the one before the next, and the next is read into the other buffer.
+            if (pushed > 0) { readback = previous; previous = pixels }
             synchronized(lock) {
                 lastUs = timeUs
                 count += pushed
@@ -627,7 +640,7 @@ private class NativeSvpShader(
         if (readFbo != 0) GL.glDeleteFramebuffers(1, intArrayOf(readFbo), 0)
         if (packedTexture != 0) GL.glDeleteTextures(1, intArrayOf(packedTexture), 0)
         inputConverter?.delete(); inputConverter = null; packedTexture = 0
-        readFbo = 0; first = null; readback = null
+        readFbo = 0; first = null; readback = null; previous = null
     }
     override fun flush() {
         stop("flush", reportStuck = true)

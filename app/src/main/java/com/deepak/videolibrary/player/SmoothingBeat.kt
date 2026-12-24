@@ -9,6 +9,14 @@ internal data class Rate(val num: Long, val den: Long) {
     val pictureUs: Double get() = 1_000_000.0 * den / num
 }
 
+/** How a film picture goes into the engine: the picture [before] it that many times more, to fill missed beats, and itself [now] times (0 or 1). */
+internal data class Push(val before: Int, val now: Int) {
+    companion object {
+        val ONCE = Push(0, 1)
+        val NONE = Push(0, 0)
+    }
+}
+
 /** What the second picture settled. */
 internal enum class Settled {
     /** The film goes through the engine. */
@@ -52,13 +60,23 @@ internal class SmoothingBeat {
     private var windowFromUs = 0L // the measuring's first picture, and how many came since
     private var windowPictures = 0
 
-    /** The time of the grid's beat 0. */
-    @Volatile var firstUs = 0L
-        private set
+    /**
+     * The grid: the time of its beat 0. A jump that nobody flushed moves it; the outputs of the pictures before the jump
+     * still wait in the engine and keep the grid they were made on, so each grid is kept with the output it begins at.
+     */
+    private class Grid(val fromOutput: Int, val firstUs: Long)
+
+    @Volatile private var gridList = listOf(Grid(0, 0L))
+
+    /** The time of beat 0 of the grid in use. */
+    val firstUs: Long get() = gridList.last().firstUs
+
+    /** How many grids are kept. */
+    internal val grids: Int get() = gridList.size
 
     /** The first picture after an opening or a jump: the grid and the measuring begin with it. */
     fun first(timeUs: Long) {
-        firstUs = timeUs
+        gridList = listOf(Grid(0, timeUs))
         seenUs = timeUs
         windowFromUs = timeUs
         windowPictures = 0
@@ -78,7 +96,8 @@ internal class SmoothingBeat {
         val gapUs = timeUs - firstUs
         val named = fileRate in SLOWEST..FASTEST
         rate = when {
-            named -> KNOWN.minBy { abs(it.perSecond - fileRate) }.takeIf { abs(it.perSecond - fileRate) < fileRate * 0.01 } ?: Rate(1_000_000, gapUs)
+            // A rate beside no known one is the file's average of an uneven film (a phone's camera): that is its grid.
+            named -> KNOWN.minBy { abs(it.perSecond - fileRate) }.takeIf { abs(it.perSecond - fileRate) < fileRate * 0.01 } ?: Rate(Math.round(fileRate * 1000), 1000)
             remembered != null -> remembered
             else -> fromGap(gapUs)
         }
@@ -121,24 +140,35 @@ internal class SmoothingBeat {
     }
 
     /**
-     * How often the picture at [timeUs] goes into the engine, when [count] pictures went in before it. Phone cameras
-     * record at a varying rate: every picture is snapped to the nearest beat of the steady grid. A picture landing on a
-     * beat already filled is left out (0); missed beats are filled by pushing this picture more often. A gap of more
-     * than [MAX_FILL] beats is a jump that Media3 didn't flush (pictures skipped while fast-forwarding or catching up,
-     * or a quick seek): the grid then carries on from this picture.
+     * How the picture at [timeUs] goes into the engine, when [count] pictures went in before it. Phone cameras record
+     * at a varying rate: every picture is snapped to the nearest beat of the steady grid. A picture landing on a beat
+     * already filled is left out; missed beats are filled with the picture before, which stays on screen until this
+     * one's time. A gap of more than [MAX_FILL] beats is a jump that Media3 didn't flush (pictures skipped while
+     * fast-forwarding or catching up, or a quick seek), and more than the engine's ring has room for at once: nothing
+     * is filled then, and the grid carries on from this picture.
      */
-    fun pushes(timeUs: Long, count: Int): Int {
+    fun pushes(timeUs: Long, count: Int): Push {
         measure(timeUs)
-        var slot = Math.round((timeUs - firstUs) * fpsNum.toDouble() / (fpsDen * 1_000_000.0)).toInt()
+        val slot = Math.round((timeUs - firstUs) * fpsNum.toDouble() / (fpsDen * 1_000_000.0)).toInt()
         if (slot - count > MAX_FILL) {
-            firstUs = timeUs - Math.round(count * fpsDen * 1_000_000.0 / fpsNum)
-            slot = count
+            // The first output that lies on this picture or behind it begins the new grid.
+            val fromOutput = ((count.toLong() * OUTPUT_RATE * fpsDen + fpsNum - 1) / fpsNum).toInt()
+            gridList = (gridList + Grid(fromOutput, timeUs - Math.round(count * fpsDen * 1_000_000.0 / fpsNum))).takeLast(GRIDS)
+            return Push.ONCE
         }
-        return if (slot < count) 0 else slot - count + 1
+        return when {
+            slot < count -> Push.NONE
+            slot == count -> Push.ONCE
+            else -> Push(before = slot - count, now = 1)
+        }
     }
 
-    /** When the engine's output [index] is shown: sixty a second from the grid's beginning. */
-    fun outputUs(index: Int): Long = firstUs + index * 1_000_000L / OUTPUT_RATE
+    /** When the engine's output [index] is shown: sixty a second from the beginning of the grid its pictures were put on. */
+    fun outputUs(index: Int): Long {
+        val all = gridList
+        val grid = all.lastOrNull { it.fromOutput <= index } ?: all.first()
+        return grid.firstUs + index * 1_000_000L / OUTPUT_RATE
+    }
 
     /** How many of the [count] film pictures that went in lie behind the output [index]. */
     fun consumed(index: Int, count: Int): Int = minOf(count, (index.toLong() * fpsNum / (OUTPUT_RATE * fpsDen)).toInt())
@@ -154,8 +184,14 @@ internal class SmoothingBeat {
         const val SLOWEST = 10.0
         const val FASTEST = 61.0
 
-        /** Longest gap (in film pictures, about a second) that is filled by repeating a picture. */
-        const val MAX_FILL = 30
+        /**
+         * Longest gap, in film pictures, that is filled by repeating the picture before it. The engine's ring holds 32
+         * pictures, up to 12 wait in it, and it may still ask for a few behind those: 16 at once are safe.
+         */
+        const val MAX_FILL = 15
+
+        /** How many grids are kept at most: only the outputs still waiting in the engine need an older one. */
+        const val GRIDS = 8
 
         /** From this rate on a film moves smoothly by itself, and how long its pictures are counted to see that. */
         const val SMOOTH_ALREADY = 49.5

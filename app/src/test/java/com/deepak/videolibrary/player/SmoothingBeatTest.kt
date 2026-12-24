@@ -203,24 +203,80 @@ class SmoothingBeatTest {
 
     @Test fun eachPictureOfAnEvenFilmFallsOnItsOwnBeat() {
         val film = film(25, 1)
-        for (n in 1..100) assertEquals(1, film.pushes(n * 40_000L, count = n))
+        for (n in 1..100) assertEquals(Push.ONCE, film.pushes(n * 40_000L, count = n))
     }
 
     /** A phone's camera: a picture that comes a little early or late still falls on the nearest beat. */
     @Test fun aPictureBesideItsBeatIsSnappedToIt() {
         val film = film(30, 1)
-        assertEquals(1, film.pushes(31_000, count = 1))
-        assertEquals(1, film.pushes(70_000, count = 2))
+        assertEquals(Push.ONCE, film.pushes(31_000, count = 1))
+        assertEquals(Push.ONCE, film.pushes(70_000, count = 2))
     }
 
     @Test fun aPictureOnABeatThatIsFilledAlreadyIsLeftOut() {
         val film = film(30, 1)
-        assertEquals(0, film.pushes(40_000, count = 2)) // beat 1 again, and beats 0 and 1 are filled
+        assertEquals(Push.NONE, film.pushes(40_000, count = 2)) // beat 1 again, and beats 0 and 1 are filled
     }
 
-    @Test fun missedBeatsAreFilledByPushingThePictureMoreOften() {
+    /** The picture before the gap stays on screen until the next one's time: the missed beats are filled with it, not with the later one. */
+    @Test fun missedBeatsAreFilledWithThePictureBeforeThem() {
         val film = film(25, 1)
-        assertEquals(3, film.pushes(120_000, count = 1)) // beats 1 and 2 were missed: three times
+        assertEquals(Push(before = 2, now = 1), film.pushes(120_000, count = 1)) // beats 1 and 2 were missed
+    }
+
+    /** The engine's ring holds 32 pictures and up to 12 wait in it: more than 16 at once could push out one it still needs. */
+    @Test fun neverMorePicturesAtOnceThanTheRingHasRoomFor() {
+        val film = film(25, 1)
+        val most = film.pushes((2 + SmoothingBeat.MAX_FILL) * 40_000L, count = 2)
+        assertEquals(Push(before = SmoothingBeat.MAX_FILL, now = 1), most)
+        assertEquals(true, most.before + most.now <= 16)
+    }
+
+    /** A longer hole is a jump nobody flushed: nothing is filled, the grid goes on from this picture. */
+    @Test fun aHoleOf29BeatsMovesTheGridInsteadOfFillingIt() {
+        val film = film(25, 1)
+        assertEquals(Push.ONCE, film.pushes(31 * 40_000L, count = 2))
+        assertEquals(31 * 40_000L - 2 * 40_000L, film.firstUs) // the picture now stands on beat 2
+    }
+
+    /** Outputs of the pictures before the hole still wait in the engine: they keep their own times. */
+    @Test fun aMovedGridDoesNotShiftThePicturesBeforeIt() {
+        val film = film(25, 1) // 2.4 outputs for each film picture
+        film.pushes(40 * 40_000L, count = 2)
+        assertEquals(0L, film.outputUs(0))
+        assertEquals(66_666L, film.outputUs(4)) // between film pictures 1 and 2: still the old grid
+        assertEquals(1_520_000L + 5 * 1_000_000L / 60, film.outputUs(5)) // the first output from film picture 2 on: the new grid
+        assertEquals(1_520_000L + 600 * 1_000_000L / 60, film.outputUs(600))
+    }
+
+    @Test fun afterAMoveTheEndIsCountedOnTheNewGrid() {
+        val film = film(25, 1)
+        film.pushes(40 * 40_000L, count = 2) // the grid now begins at 1.52 s
+        assertEquals(false, film.pastEnd(index = 60, lastUs = 2_520_000))
+        assertEquals(true, film.pastEnd(index = 61, lastUs = 2_520_000))
+    }
+
+    /** A jump or a new opening starts one grid again. */
+    @Test fun aNewFirstPictureForgetsEarlierGrids() {
+        val film = film(25, 1)
+        film.pushes(40 * 40_000L, count = 2)
+        film.first(9_000_000)
+        assertEquals(9_000_000L, film.outputUs(0))
+    }
+
+    @Test fun manyMovesKeepFewGrids() {
+        val film = film(25, 1)
+        var time = 40_000L
+        for (count in 2..2_000) { time += 2_000_000; film.pushes(time, count) }
+        assertEquals(true, film.grids <= SmoothingBeat.GRIDS)
+        assertEquals(time - 2_000 * 40_000L, film.firstUs)
+    }
+
+    /** The file's own average of an uneven film is the grid, not its first gap. */
+    @Test fun anAverageTheFileNamesIsTheGrid() {
+        assertEquals(27_500L to 1_000L, rate(33_000, fileRate = 27.5))
+        assertEquals(Settled.ENGINE, settled(33_000, fileRate = 27.5))
+        assertEquals(15_000L to 1_000L, rate(70_000, fileRate = 15.0))
     }
 
     // ---- what comes out ----
@@ -243,32 +299,5 @@ class SmoothingBeatTest {
         val film = film(24, 1) // the last picture at 1 s is output 60
         assertEquals(false, film.pastEnd(index = 60, lastUs = 1_000_000))
         assertEquals(true, film.pastEnd(index = 61, lastUs = 1_000_000))
-    }
-}
-
-/**
- * Today's rules where they are known to be wrong (review points F-14 to F-17), pinned as they are before they change:
- * each of these is turned round by the change that mends it.
- */
-class SmoothingBeatAsItWasTest {
-    private fun rate(gapUs: Long, fileRate: Double = 0.0): Pair<Long, Long> = SmoothingBeat().run {
-        first(0); settle(fileRate, gapUs)
-        fpsNum to fpsDen
-    }
-
-    /** The file's own average of an uneven film is thrown away for the first gap. */
-    @Test fun anAverageOf27AndAHalfIsThrownAwayForTheFirstGap() = assertEquals(1_000_000L to 33_000L, rate(33_000, fileRate = 27.5))
-
-    /** A hole is filled with the picture after it, up to 30 beats; a longer one moves the grid. */
-    @Test fun aHoleOf29BeatsIsFilledWithThePictureAfterIt() {
-        val film = SmoothingBeat().apply { first(0); settle(25.0, 40_000) }
-        assertEquals(30, film.pushes(31 * 40_000L, count = 2))
-    }
-
-    @Test fun aHoleOfMoreThan30BeatsMovesTheGridForAllOutputs() {
-        val film = SmoothingBeat().apply { first(0); settle(25.0, 40_000) }
-        assertEquals(1, film.pushes(40 * 40_000L, count = 2))
-        assertEquals(40 * 40_000L - 2 * 40_000L, film.firstUs) // the picture now stands on beat 2
-        assertEquals(film.firstUs, film.outputUs(0)) // and outputs still waiting in the engine moved with it
     }
 }
