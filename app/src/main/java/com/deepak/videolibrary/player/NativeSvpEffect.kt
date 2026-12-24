@@ -127,6 +127,9 @@ internal object NativeSvpTuning {
 
     /** Smoothing quality levels: processing size (the picture is fitted inside, keeping its shape). */
     val LEVEL_NAMES = listOf("720p", "900p", "1080p", "1440p")
+
+    /** A size that was too much for this device is kept, and films start under it. Off only to compare. */
+    @Volatile var rememberFailed: Boolean = true
     /**
      * When set (width, height), smoothed frames smaller than this are enlarged to fit inside it with a sharp bicubic
      * filter, in the same GPU pass that turns the engine's picture into colour. The motion work still runs at the
