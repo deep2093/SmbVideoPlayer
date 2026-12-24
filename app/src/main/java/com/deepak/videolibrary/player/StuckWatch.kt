@@ -30,6 +30,8 @@ internal class StuckWatch {
         if (shown > 0) { secondsWithoutPicture = 0; saidStanding = false }
         else if (playing) secondsWithoutPicture++
         else secondsWithoutPicture = 0
+        // The film showed pictures in a whole second after the jump: that jump is over, and a stall later on is not its doing.
+        if (shown > 0 && jumpAtMs >= 0 && nowMs - jumpAtMs > 1_000L) jumpAtMs = -1L
         if (!saidForJump && jumpAtMs >= 0 && nowMs - jumpAtMs > AFTER_MS && loading && loadedAheadMs >= LOADED_MS) {
             saidForJump = true
             return "loading"
@@ -93,25 +95,39 @@ internal class StaleCalls(private val nowNs: () -> Long = System::nanoTime) {
 }
 
 /**
- * What follows when a film with smoothing sticks ([StuckWatch] says when): the player is built anew. At once where the
- * film loads and loads after a jump. Where the picture stands, only when it still stands two seconds later: a finished
- * picture that only waits for its time comes within about three seconds.
+ * What follows when a film with smoothing sticks ([StuckWatch] says when): the player is built anew.
+ *
+ * Where the film loads and loads after a jump: as soon as six seconds are loaded and it still loads. The player
+ * itself goes on with a second and a half loaded, and with five after a stall, so with six it is not the network it
+ * waits for. Where the picture stands: only when it still stands two seconds later (a finished picture that only
+ * waits for its time comes within about three seconds), and only for a film that has shown a picture and is not at
+ * its end.
  */
 internal class StuckGuard {
+    private var loads = false
     private var standingSinceMs = -1L
 
-    /** One look a second, with [StuckWatch]'s word for it. Says "loading" or "standing" once, when the player is to be built anew. */
-    fun second(nowMs: Long, stuck: String?, shown: Int, playing: Boolean): String? {
-        if (stuck == "loading") { standingSinceMs = -1L; return "loading" }
-        if (stuck == "standing") { standingSinceMs = nowMs; return null }
+    /**
+     * One look a second, with [StuckWatch]'s word for it, whether the player says [loading] and how much film is
+     * loaded behind the place, and whether a standing picture can mean anything ([mayStand]). Says "loading" or
+     * "standing" once, when the player is to be built anew.
+     */
+    fun second(nowMs: Long, stuck: String?, shown: Int, playing: Boolean, loading: Boolean, loadedAheadMs: Long, mayStand: Boolean): String? {
+        if (stuck == "loading") loads = true
+        if (loads) {
+            if (!loading) loads = false
+            else if (loadedAheadMs >= ENOUGH_LOADED_MS) { loads = false; standingSinceMs = -1L; return "loading" }
+        }
+        if (stuck == "standing") { standingSinceMs = if (mayStand) nowMs else -1L; return null }
         if (standingSinceMs < 0) return null
-        if (shown > 0 || !playing) { standingSinceMs = -1L; return null }
+        if (shown > 0 || !playing || !mayStand) { standingSinceMs = -1L; return null }
         if (nowMs - standingSinceMs >= STILL_MS) { standingSinceMs = -1L; return "standing" }
         return null
     }
 
     private companion object {
         const val STILL_MS = 2_000L
+        const val ENOUGH_LOADED_MS = 6_000L
     }
 }
 

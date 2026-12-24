@@ -260,6 +260,9 @@ fun PlayerScreen(
     val gpuAllowed = if (hdrVideo && hdrSmoothPref && NativeSvpTuning.hdrFromTheTop) 3
         else com.deepak.videolibrary.player.SmoothingWatch.allowedByCheck(gpuCheck)
     var sessionCap by remember { mutableIntStateOf(3) }
+    // The level a film starts at, for each film anew (and anew when its size changes, as between a copy and the film itself).
+    var startCap by remember { mutableIntStateOf(3) }
+    var startCapFor by remember { mutableStateOf("") }
     // The film's own size, known from its track. And the size that was too much for this device, kept for HDR films
     // and the others apart, for this app version: a film starts under it.
     var filmSize by remember { mutableStateOf(0 to 0) }
@@ -275,7 +278,7 @@ fun PlayerScreen(
     var batterySaver by remember { mutableStateOf(false) }
     var heatCap by remember { mutableIntStateOf(3) }
     val modeCap = if (powerMode == 0 || (powerMode == 1 && batterySaver)) 1 else 3
-    val gpuLevel = minOf(quality, gpuAllowed, sessionCap, heatCap, modeCap).coerceAtLeast(0)
+    val gpuLevel = minOf(minOf(quality, gpuAllowed, sessionCap), minOf(startCap, heatCap, modeCap)).coerceAtLeast(0)
     val cpuLevel = minOf(quality, 0, sessionCap).coerceAtLeast(0)
     // The top stop: smoothed frames smaller than the screen are enlarged (up to 1440p) with a sharp filter.
     val displayOrientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
@@ -621,6 +624,7 @@ fun PlayerScreen(
         var lastAt = SystemClock.elapsedRealtime()
         // When the level goes down a step and when it comes up again is the watch's to say.
         val watch = com.deepak.videolibrary.player.SmoothingWatch()
+        var shownEver = false // this player has shown a picture
         fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
         while (true) {
             delay(1000)
@@ -665,7 +669,11 @@ fun PlayerScreen(
             }
             // A film that sticks is built anew, as after a passing error of the engine: at the same place with smoothing
             // still on, up to three times for a film; after that the film plays without it.
-            val anew = if (NativeSvpTuning.stuckGuard) stuckGuard.second(now, stuck, shownNow, player.isPlaying) else null
+            if (shownNow > 0) shownEver = true
+            val length = player.duration
+            val mayStand = shownEver && (length == C.TIME_UNSET || player.currentPosition < length - 10_000L)
+            val anew = if (NativeSvpTuning.stuckGuard) stuckGuard.second(now, stuck, shownNow, player.isPlaying,
+                player.playbackState == Player.STATE_BUFFERING, player.bufferedPosition - player.currentPosition, mayStand) else null
             if (anew != null) {
                 val tries = if (smoothRetry.first == playingPath) smoothRetry.second else 0
                 if (tries < 3) {
@@ -688,6 +696,7 @@ fun PlayerScreen(
                 readMemory()
             }
             val taken = (inputsNow - lastInputs).toInt()
+            val made = (outputsNow - lastOutputs).toInt()
             val fed = taken > 0
             lastOutputs = outputsNow
             lastPictures = picturesNow
@@ -718,6 +727,7 @@ fun PlayerScreen(
                 // What tells whether the engine itself was the cause of a slow second.
                 run = NativeSvpTuning.runs.get(), inputs = taken, filmFps = nativeController.fileRate,
                 workerWaitMs = stepTimes[com.deepak.videolibrary.player.SmoothStep.WAIT].sumUs / 1000f, panelOpen = panelOpen[0],
+                hdr = hdrVideo, made = made, engineWidth = engine?.width ?: 0, engineHeight = engine?.height ?: 0,
             ))
             when (step) {
                 is com.deepak.videolibrary.player.SmoothingWatch.Step.Down -> {
@@ -746,6 +756,7 @@ fun PlayerScreen(
                 }
                 is com.deepak.videolibrary.player.SmoothingWatch.Step.Up -> {
                     sessionCap = step.to
+                    if (startCap < step.to) startCap = step.to // the watch goes up into a size that had been too much
                     levelNote.because("calm")
                     AppDiagnostics.record(context, "native-quality", "up to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
                     toast("Smoothing raised to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
@@ -808,7 +819,7 @@ fun PlayerScreen(
     var showQueue by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showQuality by remember { mutableStateOf(false) }
-    SideEffect { panelOpen[0] = showTracks || showSettings || showQuality }
+    SideEffect { panelOpen[0] = showTracks || showSettings || showQuality || showQueue }
     fun revealControls() {
         controlsVisible = true
         controlsInteraction++
@@ -1257,13 +1268,21 @@ fun PlayerScreen(
                     highFpsVideo = format.frameRate > 61f
                     // A film starts under the size that was too much for this device with films of its kind.
                     if (format.width > 0 && format.height > 0) {
-                        filmSize = format.width to format.height
-                        val failed = failedPixels(hdrVideo)
-                        val start = com.deepak.videolibrary.player.SmoothingWatch.startLevel(3, format.width, format.height, failed)
-                        if (start < sessionCap) {
-                            sessionCap = start
-                            levelNote.because("failed")
-                            sayNow(SmoothLog.line("failed", "what" to "start", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to failed, "level" to start))
+                        // The size the engine is given: a film with points that aren't square is widened first.
+                        val ratio = format.pixelWidthHeightRatio
+                        filmSize = when {
+                            ratio > 1.001f -> (format.width * ratio).toInt() to format.height
+                            ratio > 0f && ratio < 0.999f -> format.width to (format.height / ratio).toInt()
+                            else -> format.width to format.height
+                        }
+                        // Once for a film in this size, not at every change of its sound or subtitles.
+                        val film = "$path ${filmSize.first}x${filmSize.second} ${if (hdrVideo) "hdr" else "sdr"}"
+                        if (film != startCapFor) {
+                            startCapFor = film
+                            val failed = failedPixels(hdrVideo)
+                            val start = com.deepak.videolibrary.player.SmoothingWatch.startLevel(3, filmSize.first, filmSize.second, failed)
+                            if (start != startCap) { startCap = start; levelNote.because("failed") }
+                            if (start < 3) sayNow(SmoothLog.line("failed", "what" to "start", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to failed, "level" to start))
                         }
                     }
                     // For the log: smoothing is chosen and steps aside for this film (once for each film and reason).

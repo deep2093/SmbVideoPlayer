@@ -23,11 +23,13 @@ class SmoothingWatchTest {
         fps: Float, level: Int = 2, target: Int = 2, playing: Boolean = true, speed: Float = 1f, fed: Boolean = true,
         canLeaveTheChip: Boolean = false, moved: Long = 1000L, film: Pair<Int, Int> = 0 to 0, failed: Long = 0, fullSize: Boolean = true,
         settledSize: Boolean = false, inputs: Int = 24, filmFps: Float = 24f, workerWaitMs: Float = 0f, panelOpen: Boolean = false,
+        hdr: Boolean = false, made: Int = 60, engine: Pair<Int, Int> = 0 to 0,
     ): SmoothingWatch.Step? {
         now += 1000L
         position += moved
         return watch.second(SmoothingWatch.Second(now, playing, speed, fed, position, fps, level, target, canLeaveTheChip,
-            film.first, film.second, failed, fullSize, settledSize, run, inputs, filmFps, workerWaitMs, panelOpen))
+            film.first, film.second, failed, fullSize, settledSize, run, inputs, filmFps, workerWaitMs, panelOpen,
+            hdr, made, engine.first, engine.second))
     }
 
     /** The three seconds after a start in which nothing is judged. */
@@ -91,18 +93,32 @@ class SmoothingWatchTest {
         assertEquals(SmoothingWatch.Step.LeaveTheChip, second(10f, level = 0, canLeaveTheChip = true))
     }
 
-    /** The last step: nothing smaller is left and no other engine, so this film plays without smoothing. */
-    @Test fun atTheLowestLevelElsewhereSmoothingGoesOffForTheFilm() {
+    /** The last step: nothing smaller is left and no other engine. After a second deep fall this film plays without smoothing. */
+    @Test fun atTheLowestLevelElsewhereSmoothingGoesOffForTheFilmAfterTwoDeepFalls() {
         waited()
         second(10f, level = 0)
+        assertNull(second(10f, level = 0))
+        repeat(4) { assertNull(second(10f, level = 0)) } // three seconds of waiting, then one hard one
         assertEquals(SmoothingWatch.Step.Off, second(10f, level = 0))
     }
 
     /** Only when the engine itself was the cause: a film that arrives slowly keeps its smoothing. */
     @Test fun theLastStepIsNotTakenForAFilmThatArrivesSlowly() {
         waited()
-        second(10f, level = 0, inputs = 12)
-        assertNull(second(10f, level = 0, inputs = 12))
+        repeat(60) { assertNull(second(10f, level = 0, inputs = 12)) }
+    }
+
+    /** Nearly 60 is nearly smooth: a film that only misses a few pictures at the smallest size keeps its smoothing. */
+    @Test fun theLastStepIsNotTakenForAFilmThatPlaysNearlyEvenly() {
+        waited()
+        repeat(300) { assertNull(second(57f, level = 0)) }
+        repeat(60) { assertNull(second(48f, level = 0)) } // falls, but not deep ones
+    }
+
+    /** Smoothing is switched off by a film's name: a smaller copy that struggles must not take it from the film itself. */
+    @Test fun theLastStepIsNotTakenWhileASmallerCopyPlays() {
+        waited()
+        repeat(60) { assertNull(second(10f, level = 0, fullSize = false)) }
     }
 
     @Test fun aPauseAnotherSpeedAnEngineWithoutPicturesAndAJumpEachStartTheWaitAnew() {
@@ -188,6 +204,41 @@ class SmoothingWatchTest {
         assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = 0), slowAtTheTop(inputs = 12))
     }
 
+    /** The worker stood still for the whole second and made nothing: its waiting isn't counted until it ends, so what it made tells. */
+    @Test fun anEngineThatMadeNoPicturesCallsNoSizeFailed() {
+        waited()
+        second(10f, level = 3, target = 3, film = fourK, made = 5)
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = 0), second(10f, level = 3, target = 3, film = fourK, made = 5))
+    }
+
+    /** The size called failed is the one the engine really worked in, which can still be the one before a step. */
+    @Test fun theSizeCalledFailedIsTheOneTheEngineWorkedIn() {
+        waited()
+        second(10f, level = 2, target = 3, film = fourK, engine = 2560 to 1280)
+        assertEquals(SmoothingWatch.Step.Down(to = 1, fps = 10, failedPixels = topSizeOfFourK),
+            second(10f, level = 2, target = 3, film = fourK, engine = 2560 to 1280))
+    }
+
+    @Test fun theFilmsRateCountsFromNineTenthsOfIt() {
+        waited()
+        slowAtTheTop(inputs = 22)
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = topSizeOfFourK), slowAtTheTop(inputs = 22))
+        watch = SmoothingWatch()
+        waited()
+        slowAtTheTop(inputs = 21)
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = 0), slowAtTheTop(inputs = 21))
+    }
+
+    @Test fun theWorkerMayHaveWaitedAFifthOfTheSecond() {
+        waited()
+        slowAtTheTop(workerWaitMs = 200f)
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = topSizeOfFourK), slowAtTheTop(workerWaitMs = 200f))
+        watch = SmoothingWatch()
+        waited()
+        slowAtTheTop(workerWaitMs = 201f)
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = 0), slowAtTheTop(workerWaitMs = 201f))
+    }
+
     @Test fun whereTheFilmsRateIsNotKnownTwentyPicturesASecondCountAsItsRate() {
         waited()
         slowAtTheTop(inputs = 20, filmFps = 0f)
@@ -221,6 +272,15 @@ class SmoothingWatchTest {
         repeat(119) { second(60f, level = 1, target = 3) }
         assertNull(second(40f, level = 1, target = 3))
         repeat(119) { assertNull(second(60f, level = 1, target = 3)) }
+        assertEquals(SmoothingWatch.Step.Up(to = 2), second(60f, level = 1, target = 3))
+    }
+
+    /** The two calm minutes are two minutes without a break: a pause starts them anew. */
+    @Test fun aPauseEndsTheCalm() {
+        waited()
+        repeat(119) { second(60f, level = 1, target = 3) }
+        assertNull(second(60f, level = 1, target = 3, playing = false))
+        repeat(3 + 119) { assertNull(second(60f, level = 1, target = 3)) }
         assertEquals(SmoothingWatch.Step.Up(to = 2), second(60f, level = 1, target = 3))
     }
 
@@ -260,6 +320,8 @@ class SmoothingWatchTest {
         waited()
         second(10f, level = 3, target = 3, film = small, canLeaveTheChip = true)
         assertEquals(SmoothingWatch.Step.LeaveTheChip, second(10f, level = 3, target = 3, film = small, canLeaveTheChip = true))
+        repeat(4) { second(10f, level = 3, target = 3, film = small) }
+        assertNull(second(10f, level = 3, target = 3, film = small)) // the first deep fall with nothing left
         repeat(4) { second(10f, level = 3, target = 3, film = small) }
         assertEquals(SmoothingWatch.Step.Off, second(10f, level = 3, target = 3, film = small))
     }
@@ -322,6 +384,28 @@ class SmoothingWatchTest {
         repeat(3 + 299) { assertNull(second(60f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK)) }
         assertEquals(SmoothingWatch.Step.Forget, second(60f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK))
         repeat(600) { assertNull(second(60f, level = 3, target = 3, film = fourK)) }
+    }
+
+    /** Heat took the level down during the try: the size was not in use for its five minutes, and stays kept. */
+    @Test fun aTryThatWasCutShortForgetsNothing() {
+        waited()
+        repeat(600) { calmUnderTheTop() }
+        repeat(3 + 100) { assertNull(second(60f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK)) }
+        repeat(1_000) { assertNull(second(60f, level = 2, target = 2, film = fourK, failed = topSizeOfFourK)) }
+        repeat(1_000) { assertNull(second(60f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK)) }
+    }
+
+    /** The next film of the list is of the other kind, or smaller: its calm seconds say nothing about the size that was tried. */
+    @Test fun anotherFilmForgetsNothing() {
+        waited()
+        repeat(600) { second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK, hdr = true) }
+        repeat(3 + 100) { assertNull(second(60f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK, hdr = true)) }
+        repeat(1_000) { assertNull(second(60f, level = 3, target = 3, film = fourK, hdr = false)) }
+        watch = SmoothingWatch()
+        waited()
+        repeat(600) { calmUnderTheTop() }
+        repeat(3 + 100) { assertNull(second(60f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK)) }
+        repeat(1_000) { assertNull(second(60f, level = 3, target = 3, film = fullHd, failed = topSizeOfFourK)) }
     }
 
     /** A size under the one that failed is no risk: the usual two calm minutes are enough. */

@@ -32,6 +32,20 @@ class StuckWatchTest {
         assertNull(looks(16_000, 60, loading = true, loadedAheadMs = 30_000))
     }
 
+    /** The film played on after the jump: a stall much later belongs to the network, not to that jump. */
+    @Test fun aJumpAfterWhichTheFilmPlayedIsOver() {
+        watch.jumped(10_000)
+        assertNull(looks(11_500, 5, playing = true, shown = 60))
+        assertNull(looks(60_000, 30, loading = true, loadedAheadMs = 3_000))
+    }
+
+    /** Pictures in the very second of the jump may be from before it: they don't end the watching. */
+    @Test fun picturesInTheSecondOfTheJumpDoNotEndIt() {
+        watch.jumped(10_000)
+        assertNull(watch.second(10_500, loading = true, loadedAheadMs = 30_000, playing = false, shown = 12))
+        assertEquals("loading", watch.second(14_500, loading = true, loadedAheadMs = 30_000, playing = false, shown = 0))
+    }
+
     /** A film that waits for the network has little loaded: that is no hang of ours. */
     @Test fun aJumpThatWaitsForTheNetworkIsNotWrittenDown() {
         watch.jumped(10_000)
