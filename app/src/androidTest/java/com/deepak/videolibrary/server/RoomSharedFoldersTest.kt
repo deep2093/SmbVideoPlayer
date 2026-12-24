@@ -34,7 +34,8 @@ class RoomSharedFoldersTest {
     private var start = "films"
     private var now = 1_000L
     private val lists = FolderLists(db, key, OldFolderLists(context, "shared-folders-test/none"), background, { mapping }, clock = { now })
-    private val copyFile = File(context.cacheDir, "copy-${UUID.randomUUID()}.json")
+    private val copyFolder = File(context.cacheDir, "copies-${UUID.randomUUID()}").apply { mkdirs() }
+    private val copyFile = File(copyFolder, "copy.json")
     private val copy = FoldersCopy(copyFile) { LibraryBackup(db, "library", key, lists).export() }
     private var attachedAt = 0L
     private var keepCopy: suspend () -> Unit = { copy.keep(attachedAt) }
@@ -45,8 +46,7 @@ class RoomSharedFoldersTest {
     @After fun close() {
         background.cancel()
         db.close()
-        copyFile.delete()
-        File(copyFile.parentFile, copyFile.nameWithoutExtension + "-again.json").delete()
+        copyFolder.deleteRecursively()
     }
 
     private suspend fun film(path: String, serverId: String? = null, group: String? = null) =
@@ -284,33 +284,67 @@ class RoomSharedFoldersTest {
         assertThrows(IOException::class.java) { runBlocking { sink.local() } }
         keepCopy = { copy.keep(attachedAt) }
         sink.local()
-        assertTrue(copyFile.readText().contains("Sample"))
+        assertTrue(copy.text(copy.madeAt().single()).contains("Sample"))
     }
 
     @Test fun oneCopyForEachTimeItIsAttached() = runBlocking {
         lists.changeVirtual { listOf(VirtualSet("v1", "Sample")) }
+        attachedAt = 1_000
         sink.local()
         val first = copy.madeAt().single()
-        val text = copyFile.readText()
+        val text = copy.text(first)
         lists.changeVirtual { it + VirtualSet("v2", "Later") }
         sink.local()
         assertEquals("the server did not answer, and it is tried again", listOf(first), copy.madeAt())
         sink.applyImport(SharedImportResult(emptyMap(), emptyList(), emptyList()))
-        copyFile.delete()
+        attachedAt = 2_000
         sink.local()
-        assertEquals("with a cursor the first time is over", emptyList<Long>(), copy.madeAt())
+        assertEquals("with a cursor the first time is over", listOf(first), copy.madeAt())
 
         // Stopped, went on by itself, and attached again: what was added since is in a copy of its own.
-        copyFile.writeText(text)
-        copyFile.setLastModified(first)
-        attachedAt = first + 1
         db.userFolders().setCursor(ME, null)
         sink.local()
-        assertEquals("the first one stays", text, copyFile.readText())
+        assertEquals("the first one stays", text, copy.text(first))
         val again = copy.madeAt().last()
-        assertEquals(2, copy.madeAt().size)
+        assertEquals(listOf(first, again), copy.madeAt())
         assertTrue(copy.text(again).contains("Later"))
-        assertFalse(copy.text(first).contains("Later"))
+        assertFalse(text.contains("Later"))
+
+        // And once more: the first one and the newest.
+        lists.changeVirtual { it + VirtualSet("v3", "Newest") }
+        attachedAt = 3_000
+        sink.local()
+        assertEquals(2, copy.madeAt().size)
+        assertEquals("the first one stays", text, copy.text(copy.madeAt().first()))
+        assertTrue(copy.text(copy.madeAt().last()).contains("Newest"))
+    }
+
+    /** Android 10 gives a file's time in whole seconds only: attaching, the copy and the next try can all look like one moment. */
+    @Test fun copiesOfOneSecondAreToldApart() = runBlocking {
+        fun wholeSeconds() = copyFolder.listFiles()!!.forEach { it.setLastModified(5_000) }
+        val texts = ArrayDeque(listOf("one", "two", "three"))
+        val copy = FoldersCopy(copyFile) { texts.removeFirst() }
+        copy.keep(5_400)
+        wholeSeconds()
+        copy.keep(5_400)
+        assertEquals("one for one time it was attached", 1, copy.madeAt().size)
+        copy.keep(5_900)
+        wholeSeconds()
+        assertEquals(listOf("one", "two"), copy.madeAt().map(copy::text))
+    }
+
+    /** The names from before the times were in them. */
+    @Test fun olderCopiesAreStillThere() = runBlocking {
+        copyFile.writeText("one")
+        copyFile.setLastModified(5_000)
+        val copy = FoldersCopy(copyFile) { "new" }
+        copy.keep(5_400)
+        assertEquals("it is from this time", listOf(5_000L), copy.madeAt())
+        val again = File(copyFolder, "copy-again.json").apply { writeText("two"); setLastModified(7_000) }
+        assertEquals(listOf("one", "two"), copy.madeAt().map(copy::text))
+        copy.keep(9_000)
+        assertEquals(listOf("one", "new"), copy.madeAt().map(copy::text))
+        assertFalse(again.exists())
     }
 
     /** A new device has nothing to put aside, and Settings > Backup nothing to offer. */
