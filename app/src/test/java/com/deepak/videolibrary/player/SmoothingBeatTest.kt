@@ -132,9 +132,66 @@ class SmoothingBeatTest {
         assertNull(beat.measured)
     }
 
-    @Test fun aRateTheEngineCannotTakeIsRefused() {
-        assertThrows(IllegalStateException::class.java) { rate(120_000) } // 8.3 a second
-        assertThrows(IllegalStateException::class.java) { rate(8_000) } // 125 a second
+    // ---- films the smoothing leaves alone ----
+
+    private fun settled(gapUs: Long, fileRate: Double = 0.0, remembered: Rate? = null): Settled {
+        beat.first(0)
+        return beat.settle(fileRate, gapUs, remembered)
+    }
+
+    /** A rate the engine can't take is no error: the film plays without smoothing. */
+    @Test fun aRateTheEngineCannotTakeIsSaidNotThrown() {
+        assertEquals(Settled.UNSUPPORTED, settled(120_000)) // 8.3 a second
+        assertEquals(Settled.UNSUPPORTED, settled(8_000)) // 125 a second
+        assertEquals(Settled.UNSUPPORTED, settled(8_333, fileRate = 120.0))
+    }
+
+    @Test fun aFilmWhoseFileNamesFiftyOrMoreIsSmoothAlready() {
+        assertEquals(Settled.SMOOTH_ALREADY, settled(20_000, fileRate = 50.0))
+        assertEquals(Settled.SMOOTH_ALREADY, settled(16_683, fileRate = 59.94))
+        assertEquals(Settled.SMOOTH_ALREADY, settled(16_667, fileRate = 60.0))
+    }
+
+    @Test fun slowerFilmsGoToTheEngine() {
+        assertEquals(Settled.ENGINE, settled(41_708, fileRate = 23.976))
+        assertEquals(Settled.ENGINE, settled(33_367, fileRate = 29.97))
+        assertEquals(Settled.ENGINE, settled(20_833, fileRate = 48.0))
+        assertEquals(Settled.ENGINE, settled(42_000))
+    }
+
+    /** One gap in whole milliseconds is 5 to 6 % wide at these rates: 48 and 50 look alike. It doesn't decide. */
+    @Test fun oneGapAloneNeverSaysSmoothAlready() {
+        assertEquals(Settled.ENGINE, settled(20_000))
+        assertEquals(Settled.ENGINE, settled(21_000))
+        assertEquals(Settled.ENGINE, settled(16_000))
+        assertEquals(Settled.ENGINE, settled(17_000))
+    }
+
+    @Test fun aRateMeasuredBeforeDecidesAtOnce() {
+        assertEquals(Settled.SMOOTH_ALREADY, settled(17_000, remembered = Rate(60000, 1001)))
+        assertEquals(Settled.SMOOTH_ALREADY, settled(20_000, remembered = Rate(50, 1)))
+        assertEquals(Settled.ENGINE, settled(21_000, remembered = Rate(48000, 1001)))
+    }
+
+    /** Two seconds of even pictures show the rate well enough for this. */
+    @Test fun twoSecondsOfPicturesSayWhetherAFilmIsSmoothAlready() {
+        assertEquals(true, SmoothingBeatTest().plays(50, 1, seconds = 3).alreadySmooth)
+        assertEquals(true, SmoothingBeatTest().plays(60000, 1001, seconds = 3).alreadySmooth)
+        assertEquals(false, SmoothingBeatTest().plays(48000, 1001, seconds = 3).alreadySmooth)
+        assertEquals(false, SmoothingBeatTest().plays(25, 1, seconds = 3).alreadySmooth)
+        assertEquals(false, SmoothingBeatTest().plays(24000, 1001, seconds = 3).alreadySmooth)
+    }
+
+    @Test fun beforeTwoSecondsNothingIsSaid() = assertEquals(false, plays(60, 1, seconds = 1).alreadySmooth)
+
+    /** A film of 47.952 whose first gap looked like 50 stays with the engine. */
+    @Test fun aFilmTakenForFiftyByItsFirstGapIsNotLeftAloneWrongly() {
+        beat.first(0); beat.settle(0.0, 20_000)
+        assertEquals(50L to 1L, beat.fpsNum to beat.fpsDen)
+        fun at(n: Int) = 20_000 + Math.round((n - 1) * 1001.0 / 48) * 1000 // the second picture 20 ms after the first, then 47.952 a second
+        var n = 1
+        while (at(n) < 3_000_000) { beat.pushes(at(n), count = n); n++ }
+        assertEquals(false, beat.alreadySmooth)
     }
 
     // ---- the grid ----

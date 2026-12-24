@@ -215,6 +215,9 @@ private class NativeSvpShader(
     private var handedOver = 0 // under lock: finished pictures that lie with Media3
     @Volatile private var openStartNs = 0L // when the engine in use began to open
     @Volatile private var run = 0 // its number among all openings
+    private var filmIndex = -1 // which film of the list this stream is
+    private var standsAside = false // the screen was asked to play this film without smoothing: no engine is opened for it
+    private var asideTold = false
     private var provider: GlObjectsProvider? = null
     private val decoderEnd: (Long) -> Unit = { timeUs ->
         synchronized(lock) {
@@ -253,6 +256,7 @@ private class NativeSvpShader(
             if (finished) {
                 stop("restart")
                 controller.measured = null // another film: nothing measured in the one before counts for it
+                standsAside = false
                 count = 0; consumed = 0; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
             }
             synchronized(lock) { check(credit); credit = false }
@@ -266,6 +270,8 @@ private class NativeSvpShader(
                 width = texture.width and -2; height = texture.height and -2
                 check(width > 0 && height > 0)
                 beat.first(timeUs)
+                filmIndex = controller.filmNow
+                asideTold = false
                 provider = glObjectsProvider
                 val ids = IntArray(1); GL.glGenFramebuffers(1, ids, 0); readFbo = ids[0]
                 packedWidth = (width + 3) / 4
@@ -326,13 +332,24 @@ private class NativeSvpShader(
                 NativeSvpTuning.steps.note(SmoothStep.PUSH, System.nanoTime() - pushStart)
             } else {
                 if (handle == 0L) {
-                    beat.settle(controller.fileRate.toDouble(), timeUs, remembered = controller.measured)
+                    val settled = beat.settle(controller.fileRate.toDouble(), timeUs, remembered = controller.measured)
+                    // A film of 50 pictures a second or more, or with a rate the engine can't take, plays without
+                    // smoothing where the player's screen can arrange that. No engine is opened for it, and no more
+                    // pictures are asked for: the screen builds the player anew without this effect.
+                    if (settled != Settled.ENGINE && controller.aside(filmIndex, if (settled == Settled.SMOOTH_ALREADY) "fast" else "rate")) {
+                        standsAside = true
+                        input.onInputFrameProcessed(texture)
+                        return
+                    }
+                    check(settled != Settled.UNSUPPORTED) { "Unsupported source frame rate" }
                     open()
                     NativeSvpStream.push(handle, checkNotNull(first)); first = null
                 }
                 // The picture is snapped to its beat of the film's steady grid: left out, pushed once, or more often to fill missed beats.
                 pushed = beat.pushes(timeUs, count)
                 beat.takeMeasured()?.let { controller.measured = it } // for this film's next opening
+                // Two seconds of pictures showed 50 a second or more: the screen is told once, and smoothing goes on until it acts.
+                if (!asideTold && beat.alreadySmooth) { asideTold = true; controller.aside(filmIndex, "fast") }
                 val pushStart = System.nanoTime()
                 repeat(pushed) {
                     pixels.rewind()
@@ -614,6 +631,7 @@ private class NativeSvpShader(
     }
     override fun flush() {
         stop("flush", reportStuck = true)
+        standsAside = false
         count = 0; consumed = 0; credit = false; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
         input.onFlush(); offerInput()
     }

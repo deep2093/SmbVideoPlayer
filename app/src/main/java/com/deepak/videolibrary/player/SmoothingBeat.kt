@@ -9,6 +9,16 @@ internal data class Rate(val num: Long, val den: Long) {
     val pictureUs: Double get() = 1_000_000.0 * den / num
 }
 
+/** What the second picture settled. */
+internal enum class Settled {
+    /** The film goes through the engine. */
+    ENGINE,
+    /** The film has 50 pictures a second or more: it moves smoothly by itself, and is better left alone. */
+    SMOOTH_ALREADY,
+    /** The engine can't take this rate. */
+    UNSUPPORTED,
+}
+
 /**
  * The beat of a film for the smoothing engine: which rate the film has, on which beat of a steady grid each of its
  * pictures falls, and when each of the engine's sixty outputs a second is shown. No Android and no OpenGL in here, so
@@ -31,6 +41,13 @@ internal class SmoothingBeat {
     @Volatile var measured: Rate? = null
         private set
 
+    /**
+     * Whether two seconds of even pictures have shown 50 a second or more: such a film moves smoothly by itself. One gap
+     * in whole milliseconds can't show it (it is 5 to 6 % wide at these rates).
+     */
+    val alreadySmooth: Boolean get() = averagePerSecond >= SMOOTH_ALREADY
+
+    @Volatile private var averagePerSecond = 0.0 // over the first two seconds of the measuring, 0 before
     private var seenUs = 0L // the picture before
     private var windowFromUs = 0L // the measuring's first picture, and how many came since
     private var windowPictures = 0
@@ -45,6 +62,7 @@ internal class SmoothingBeat {
         seenUs = timeUs
         windowFromUs = timeUs
         windowPictures = 0
+        averagePerSecond = 0.0
     }
 
     /** The measured rate, handed once to whoever keeps it for the film's next opening; null when there is no new one. */
@@ -52,17 +70,24 @@ internal class SmoothingBeat {
 
     /**
      * The second picture, at [timeUs], settles the rate. In this order: the rate the file names ([fileRate], 0 when it
-     * names none); the rate [remembered] from measuring this film before; the gap between the two pictures. Throws when
-     * the engine can't take the rate.
+     * names none); the rate [remembered] from measuring this film before; the gap between the two pictures. A rate of
+     * 50 or more that is known for certain (from the file, or measured before) says the film is smooth already; a rate
+     * guessed from one gap never does.
      */
-    fun settle(fileRate: Double, timeUs: Long, remembered: Rate? = null) {
+    fun settle(fileRate: Double, timeUs: Long, remembered: Rate? = null): Settled {
         val gapUs = timeUs - firstUs
+        val named = fileRate in SLOWEST..FASTEST
         rate = when {
-            fileRate in SLOWEST..FASTEST -> KNOWN.minBy { abs(it.perSecond - fileRate) }.takeIf { abs(it.perSecond - fileRate) < fileRate * 0.01 } ?: Rate(1_000_000, gapUs)
+            named -> KNOWN.minBy { abs(it.perSecond - fileRate) }.takeIf { abs(it.perSecond - fileRate) < fileRate * 0.01 } ?: Rate(1_000_000, gapUs)
             remembered != null -> remembered
             else -> fromGap(gapUs)
         }
-        check((if (fileRate in SLOWEST..FASTEST) fileRate else rate.perSecond) in SLOWEST..FASTEST) { "Unsupported source frame rate" }
+        val known = if (named) fileRate else remembered?.perSecond
+        return when {
+            known != null && known >= SMOOTH_ALREADY -> Settled.SMOOTH_ALREADY
+            (known ?: rate.perSecond) !in SLOWEST..FASTEST -> Settled.UNSUPPORTED
+            else -> Settled.ENGINE
+        }
     }
 
     /**
@@ -88,6 +113,7 @@ internal class SmoothingBeat {
         }
         windowPictures++
         val spanUs = timeUs - windowFromUs
+        if (spanUs >= SMOOTH_US && averagePerSecond == 0.0) averagePerSecond = 1_000_000.0 * windowPictures / spanUs
         if (spanUs < MEASURE_US) return
         val averageUs = spanUs.toDouble() / windowPictures
         KNOWN.minBy { abs(it.pictureUs - averageUs) }.takeIf { abs(it.pictureUs - averageUs) < it.pictureUs * 0.0004 }?.let { measured = it }
@@ -130,6 +156,10 @@ internal class SmoothingBeat {
 
         /** Longest gap (in film pictures, about a second) that is filled by repeating a picture. */
         const val MAX_FILL = 30
+
+        /** From this rate on a film moves smoothly by itself, and how long its pictures are counted to see that. */
+        const val SMOOTH_ALREADY = 49.5
+        const val SMOOTH_US = 2_000_000L
 
         /** How long the pictures are counted before the measured rate is settled. */
         const val MEASURE_US = 4_000_000L

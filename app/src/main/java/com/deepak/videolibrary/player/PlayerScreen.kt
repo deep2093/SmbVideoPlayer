@@ -214,7 +214,13 @@ fun PlayerScreen(
     // Experiment (5 Nov 2026): smooth HDR10, HLG and Dolby Vision videos too, keeping HDR on screen. Off by default.
     val hdrSmoothPref = remember { prefs.getBoolean("experimental_hdr_smoothing", false) }
     NativeSvpTuning.hdrAllowed = hdrSmoothPref
-    val smooth60 = smoothPref && (!hdrVideo || hdrSmoothPref) && !highFpsVideo && smoothFailedPath != playingPath
+    // Films of 50 pictures a second or more move smoothly by themselves, and some rates the engine can't take:
+    // smoothing steps aside for those films too (the saved choice stays). By the film's path: "fast" or "rate".
+    var smoothAside by remember { mutableStateOf(mapOf<String, String>()) }
+    val wouldSmooth = smoothPref && (!hdrVideo || hdrSmoothPref) && !highFpsVideo && smoothFailedPath != playingPath
+    val smooth60 = wouldSmooth && playingPath !in smoothAside
+    // A film that is smooth already keeps the screen mode it had while it went through the smoothing: 60 a second.
+    val asksSixty = wouldSmooth && (playingPath !in smoothAside || smoothAside[playingPath] == "fast")
     val nativeAvailable = remember { NativeSvpStream.available }
     val nativeController = remember { NativeSvpController() }
     // Heat and memory, read now and then for the line a second that smoothing writes.
@@ -317,11 +323,11 @@ fun PlayerScreen(
         }
         onDispose { if (window != null && Build.VERSION.SDK_INT >= 26) window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT }
     }
-    DisposableEffect(activity, smooth60, smoothTargetFps) {
+    DisposableEffect(activity, asksSixty, smoothTargetFps) {
         val window = activity?.window
         val beforeId = window?.attributes?.preferredDisplayModeId ?: 0
-        if (smooth60 && window != null) {
-            val requestedHz = if (smooth60) smoothTargetFps.toFloat() else 60f
+        if (asksSixty && window != null) {
+            val requestedHz = if (asksSixty) smoothTargetFps.toFloat() else 60f
             val display = window.decorView.display
             val current = display?.mode
             val mode = display?.supportedModes
@@ -470,6 +476,22 @@ fun PlayerScreen(
         } else if (effectsUsed[0]) {
             rebuildPlayer()
         }
+    }
+    // The smoothing asks to step aside for a film of the list when the film's pictures show it (the file named no rate).
+    nativeController.films = queue.size
+    val queueNow by rememberUpdatedState(queue)
+    DisposableEffect(nativeController) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        nativeController.onAside = { index, why ->
+            main.post {
+                val path = queueNow.getOrNull(index)?.relativePath
+                if (path != null && path !in smoothAside) {
+                    smoothAside = smoothAside + (path to why)
+                    sayNow(SmoothLog.line("off", "why" to why))
+                }
+            }
+        }
+        onDispose { nativeController.onAside = null }
     }
     // Another list in this screen: what smoothing learned about the film before doesn't count for the new one.
     DisposableEffect(queue) { onDispose { nativeController.forgetFilm() } }
@@ -1169,7 +1191,10 @@ fun PlayerScreen(
                         transfer == androidx.media3.common.C.COLOR_TRANSFER_HLG
                     highFpsVideo = format.frameRate > 61f
                     // For the log: smoothing is chosen and steps aside for this film (once for each film and reason).
-                    val aside = if (!smoothPref || !nativeAvailable) null else if (hdrVideo && !hdrSmoothPref) "hdr" else if (highFpsVideo) "fast" else null
+                    // The file names 50 pictures a second or more: smoothing steps aside before the film's first picture.
+                    val smoothAlready = format.frameRate >= com.deepak.videolibrary.player.SmoothingBeat.SMOOTH_ALREADY
+                    if (smoothAlready && path !in smoothAside) smoothAside = smoothAside + (path to "fast")
+                    val aside = if (!smoothPref || !nativeAvailable) null else if (hdrVideo && !hdrSmoothPref) "hdr" else if (highFpsVideo || smoothAlready) "fast" else null
                     if (aside != null && asideSaid[0] != path to aside) {
                         asideSaid[0] = path to aside
                         sayNow(SmoothLog.line("off", "why" to aside))

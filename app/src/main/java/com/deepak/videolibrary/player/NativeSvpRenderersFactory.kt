@@ -36,6 +36,26 @@ internal class NativeSvpController {
     @Volatile var measured: Rate? = null
     private var filmIndex = -1
 
+    /** Which film of the list the decoder is being fed with now (-1: not known). */
+    val filmNow: Int @Synchronized get() = filmIndex
+
+    /**
+     * Set by the player's screen: smoothing wants to step aside for the film at [index] of the list, because of [why]
+     * ("fast": it has 50 pictures a second or more; "rate": the engine can't take its rate). Called on Media3's threads.
+     */
+    @Volatile var onAside: ((index: Int, why: String) -> Unit)? = null
+
+    /** How many films the screen's list has: only those can step aside. */
+    @Volatile var films = 0
+
+    /** Asks the screen to play the film at [index] without smoothing. False when nobody listens or the film isn't known: then smoothing goes on as it can. */
+    fun aside(index: Int, why: String): Boolean {
+        val listener = onAside ?: return false
+        if (index !in 0 until films) return false
+        listener(index, why)
+        return true
+    }
+
     /** The film at [index] of the list is coming (-1: not known). Another one than before has no measured rate yet. */
     @Synchronized fun film(index: Int) {
         if (index != filmIndex || index < 0) measured = null
