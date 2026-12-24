@@ -34,8 +34,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -101,6 +103,9 @@ class DownloadWorkerTest {
     /** How often the job left the rest to one that Android starts when there is Wi-Fi. */
     private val waitsForWifi = AtomicInteger()
 
+    /** What copies each film, by its path. */
+    private val copying = ConcurrentHashMap<String, Job>()
+
     /** Twelve pieces. */
     private val film = Random(7).nextBytes(12 * PIECE.toInt())
 
@@ -162,11 +167,25 @@ class DownloadWorkerTest {
     private fun job(attempt: Int = 0) = TestListenableWorkerBuilder<DownloadWorker>(app).setRunAttemptCount(attempt)
         .setWorkerFactory(object : WorkerFactory() {
             override fun createWorker(context: Context, name: String, params: WorkerParameters) =
-                DownloadWorker(context, params, { services }, { drive }, { _, item -> server?.takeIf { item.sourcePath !in onlyOnTheDrive } }, driveAgainMs, { mayDownload }, { waitsForWifi.incrementAndGet() })
+                DownloadWorker(context, params, { services }, { drive }, { _, item ->
+                    copying[item.sourcePath] = currentCoroutineContext().job
+                    server?.takeIf { item.sourcePath !in onlyOnTheDrive }
+                }, driveAgainMs, { mayDownload }, { waitsForWifi.incrementAndGet() })
         }).build()
 
     /** One run of the job, as WorkManager starts it. */
     private fun run(attempt: Int = 0): Result = runBlocking { job(attempt).doWork() }
+
+    /** Until the job has stopped copying the film at [path], however fast or slow this machine is. */
+    private fun untilStopped(path: String) = until("$path was stopped") { copying[path]?.let { job -> job.isCancelled && job.children.all { it.isCancelled } } == true }
+
+    private fun until(what: String, isSo: () -> Boolean) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (!isSo()) {
+            if (System.nanoTime() > end) throw AssertionError("Not within 20 s: $what")
+            Thread.sleep(10)
+        }
+    }
 
     private class OnDevice(val uri: Uri, val seenByOthers: Boolean)
 
@@ -225,6 +244,19 @@ class DownloadWorkerTest {
             .header("Content-Range", "bytes $from-${film.size - 1}/${film.size}").build()
     }
 
+    /** The film from [from] on, whole; [then] runs before the bytes that lead to [at]. */
+    private fun sends(from: Long, at: Long, then: () -> Unit): Response {
+        val whole = sends(from)
+        val source = object : ForwardingSource(whole.body!!.source()) {
+            private var place = from
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (place < at && place + byteCount >= at) then()
+                return super.read(sink, byteCount).also { if (it > 0) place += it }
+            }
+        }
+        return whole.newBuilder().body(source.buffer().asResponseBody(null, film.size - from)).build()
+    }
+
     /** The server's film, and the places it was asked for. [answers] gives one answer after the other; the last one stays. */
     private class MadeUpServer(size: Int, vararg answers: (Long) -> Response) {
         val asked = CopyOnWriteArrayList<Long>()
@@ -235,7 +267,7 @@ class DownloadWorkerTest {
     }
 
     /** What an app that was closed in the middle leaves behind: a hidden file and its entry. */
-    private fun unfinished(status: String): Long = runBlocking {
+    private fun unfinished(status: String, there: Int = 1_000): Long = runBlocking {
         val uri = app.contentResolver.insert(
             MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
             ContentValues().apply {
@@ -244,11 +276,11 @@ class DownloadWorkerTest {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             },
         )!!
-        app.contentResolver.openOutputStream(uri)!!.use { it.write(film, 0, 1_000) }
+        app.contentResolver.openOutputStream(uri)!!.use { it.write(film, 0, there) }
         dao.insertAll(
             listOf(
                 DownloadItem(
-                    libraryId = library, sourcePath = PATH, name = "One.mkv", targetFolder = id, size = film.size.toLong(), bytesDone = 1_000, status = status,
+                    libraryId = library, sourcePath = PATH, name = "One.mkv", targetFolder = id, size = film.size.toLong(), bytesDone = there.toLong(), status = status,
                     uri = uri.toString(),
                 ),
             ),
@@ -640,26 +672,27 @@ class DownloadWorkerTest {
         DownloadPrefs.setParallel(app, 2)
         drive.films[PATH] = film
         onlyOnTheDrive += PATH
-        val slow = MadeUpServer(film.size, { from ->
-            val whole = sends(from)
-            val source = object : ForwardingSource(whole.body!!.source()) {
-                override fun read(sink: Buffer, byteCount: Long): Long {
-                    Thread.sleep(5)
-                    return super.read(sink, byteCount)
-                }
+        val hasSome = CountDownLatch(1)
+        val holds = MadeUpServer(film.size, { from ->
+            sends(from, at = 5 * PIECE) {
+                hasSome.countDown()
+                untilStopped("Films/Two.mkv")
             }
-            whole.newBuilder().body(source.buffer().asResponseBody(null, film.size - from)).build()
-        })
-        server = slow.film
+        }, { sends(it) })
+        server = holds.film
         drive.before = {
-            if (it == 6 * PIECE) mayDownload = false
-            Thread.sleep(300)
+            if (it == 3 * PIECE) Thread.sleep(500) // The place is saved in this piece.
+            if (it == 6 * PIECE) {
+                assertTrue(hasSome.await(20, TimeUnit.SECONDS))
+                mayDownload = false
+                untilStopped(PATH)
+            }
         }
         val one = waiting()
         val two = waiting("Films/Two.mkv")
         assertEquals(Result.success(), run())
         assertEquals(listOf(DownloadItem.QUEUED to null, DownloadItem.QUEUED to null), states(one, two))
-        assertTrue("it read on to ${drive.reads.last() / PIECE}", drive.reads.last() <= 10 * PIECE)
+        assertEquals("nothing is read after that", 6 * PIECE, drive.reads.last())
         assertEquals(1, waitsForWifi.get())
         val saved = listOf(one, two).map { row(it)!!.bytesDone }
         assertTrue("both have some of it: $saved", saved.all { it in 1 until film.size.toLong() })
@@ -668,8 +701,43 @@ class DownloadWorkerTest {
         drive.before = {}
         mayDownload = true
         assertEquals(Result.success(), run())
-        assertEquals("both from there", saved, listOf(drive.reads.first(), slow.asked.last()))
+        assertEquals("both from there", saved, listOf(drive.reads.first(), holds.asked.last()))
         assertEquals(listOf(DownloadItem.DONE to null, DownloadItem.DONE to null), states(one, two))
+    }
+
+    /** The Wi-Fi goes when the last bytes are in, and the film isn't noted as done yet: it is afterwards, and nobody is asked for more. */
+    @Test fun aFilmThatWasAllThereWhenTheWifiWentIsDoneLater() = runBlocking {
+        val job = CompletableDeferred<Job>()
+        val whole = MadeUpServer(film.size, { from ->
+            sends(from, at = film.size.toLong()) {
+                mayDownload = false
+                runBlocking { job.await() }.cancel()
+            }
+        })
+        server = whole.film
+        val one = waiting()
+        val run = launch(Dispatchers.Default) { job().doWork() }
+        job.complete(run)
+        run.join()
+        assertEquals(DownloadItem.QUEUED to film.size.toLong(), row(one)!!.let { it.status to it.bytesDone })
+        assertFalse("other apps don't see it yet", onDevice().single().seenByOthers)
+
+        mayDownload = true
+        assertEquals(Result.success(), job().doWork())
+        assertEquals(DownloadItem.DONE to null, states(one).single())
+        assertEquals("the server was asked once", listOf(0L), whole.asked.toList())
+        assertEquals("the drive isn't needed", 0, drive.opened.get())
+        isThere(film)
+    }
+
+    /** The same with a film from the drive. */
+    @Test fun aFilmFromTheDriveThatWasAllThereIsDoneLater() {
+        drive.films[PATH] = film
+        val one = unfinished(DownloadItem.QUEUED, there = film.size)
+        assertEquals(Result.success(), run())
+        assertEquals(DownloadItem.DONE to null, states(one).single())
+        assertEquals("nothing is read", 0, drive.reads.size)
+        isThere(film)
     }
 
     /** The line breaks off with the Wi-Fi. No tries are counted and no longer and longer pauses made for that. */
@@ -697,7 +765,7 @@ class DownloadWorkerTest {
         drive.before = {
             if (it == 3 * PIECE) {
                 waits.countDown()
-                goesOn.await(20, TimeUnit.SECONDS)
+                goesOn.await(60, TimeUnit.SECONDS)
             }
         }
         val one = waiting()
@@ -705,12 +773,12 @@ class DownloadWorkerTest {
         assertTrue(waits.await(20, TimeUnit.SECONDS))
         mayDownload = false
         run.cancel()
-        delay(500)
-        val whileItStillWaited = waitsForWifi.get()
+        until("a new job was asked for") { waitsForWifi.get() > 0 }
+        assertFalse("the old one still waits for the drive", run.isCompleted)
         mayDownload = true
         goesOn.countDown()
         run.join()
-        assertEquals(1 to 1, whileItStillWaited to waitsForWifi.get())
+        assertEquals(1, waitsForWifi.get())
         assertEquals(DownloadItem.QUEUED, row(one)!!.status)
     }
 
@@ -720,13 +788,14 @@ class DownloadWorkerTest {
         drive.films[PATH] = film
         drive.before = {
             began.countDown()
-            Thread.sleep(100)
+            untilStopped(PATH)
         }
         waiting()
         val run = async(Dispatchers.Default) { job().doWork() }
         assertTrue(began.await(20, TimeUnit.SECONDS))
         run.cancel()
         run.join()
+        assertEquals("it was stopped in the first piece", listOf(0L), drive.reads.toList())
         assertEquals(0, waitsForWifi.get())
     }
 
