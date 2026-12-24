@@ -13,7 +13,8 @@ import kotlin.math.abs
  * A step is judged by the size that comes out of it for this film: levels that give the same size are passed over.
  * The size a step down left is the size that failed; the screen keeps it for the device. A film starts below such a
  * size ([startLevel]), and the watch goes up into it again only after ten calm minutes, once for each opened film;
- * when it then holds for five calm minutes it is forgotten.
+ * when it then holds for five calm minutes it is forgotten. When that try fails as well the size is settled: no film
+ * goes up into it again until the screen forgets it, which it does with a new app version.
  */
 internal class SmoothingWatch {
     /** What one second of a film looked like. */
@@ -39,11 +40,16 @@ internal class SmoothingWatch {
         val failedPixels: Long = 0,
         /** The film plays in its own size, not as a smaller copy: only then a calm second counts. */
         val fullSize: Boolean = true,
+        /** The size that failed has failed again when it was tried from below: it is not tried any more. */
+        val failedSettled: Boolean = false,
     )
 
     sealed interface Step {
-        /** One step down, after seconds at about [fps] pictures; [failedPixels]: the points of the size that was left (0: not known). */
-        data class Down(val to: Int, val fps: Int, val failedPixels: Long = 0) : Step
+        /**
+         * One step down, after seconds at about [fps] pictures; [failedPixels]: the points of the size that was left
+         * (0: not known); [settled]: that size had failed before and was being tried again.
+         */
+        data class Down(val to: Int, val fps: Int, val failedPixels: Long = 0, val settled: Boolean = false) : Step
         /** Too slow at the lowest level: on with the processor's engine. */
         object LeaveTheChip : Step
         data class Up(val to: Int) : Step
@@ -76,10 +82,14 @@ internal class SmoothingWatch {
         if (slow >= 3) {
             slow = 0
             playingSince = 0L
+            val triedAndFailed = trying
             trying = false
             val smaller = below(s.level, s.filmWidth, s.filmHeight)
             return when {
-                smaller != null -> { lastStepDown = s.nowMs; Step.Down(smaller, s.shownFps.toInt(), pixelsAt(s.level, s.filmWidth, s.filmHeight)) }
+                smaller != null -> {
+                    lastStepDown = s.nowMs
+                    Step.Down(smaller, s.shownFps.toInt(), pixelsAt(s.level, s.filmWidth, s.filmHeight), settled = triedAndFailed)
+                }
                 s.canLeaveTheChip -> Step.LeaveTheChip
                 else -> null
             }
@@ -89,7 +99,7 @@ internal class SmoothingWatch {
         if (larger != null && s.nowMs - lastStepDown > 180_000L) {
             val failedBefore = s.failedPixels > 0 && pixelsAt(larger, s.filmWidth, s.filmHeight) >= s.failedPixels
             if (!failedBefore && calm >= 120) { calm = 0; playingSince = 0L; return Step.Up(larger) }
-            if (failedBefore && !triedAgain && calm >= TRY_AGAIN_AFTER) {
+            if (failedBefore && !triedAgain && !s.failedSettled && calm >= TRY_AGAIN_AFTER) {
                 calm = 0; playingSince = 0L; triedAgain = true; trying = true
                 return Step.Up(larger)
             }

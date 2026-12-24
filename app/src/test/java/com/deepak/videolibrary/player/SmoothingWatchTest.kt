@@ -18,11 +18,12 @@ class SmoothingWatchTest {
     private fun second(
         fps: Float, level: Int = 2, target: Int = 2, playing: Boolean = true, speed: Float = 1f, fed: Boolean = true,
         canLeaveTheChip: Boolean = false, moved: Long = 1000L, film: Pair<Int, Int> = 0 to 0, failed: Long = 0, fullSize: Boolean = true,
+        settledSize: Boolean = false,
     ): SmoothingWatch.Step? {
         now += 1000L
         position += moved
         return watch.second(SmoothingWatch.Second(now, playing, speed, fed, position, fps, level, target, canLeaveTheChip,
-            film.first, film.second, failed, fullSize))
+            film.first, film.second, failed, fullSize, settledSize))
     }
 
     /** The seconds after a start in which nothing is judged, and one that is judged and counts neither way. */
@@ -188,12 +189,27 @@ class SmoothingWatchTest {
         assertEquals(SmoothingWatch.Step.Up(to = 3), second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK))
     }
 
-    @Test fun andOnlyOnceForAFilm() {
+    /** The try from below failed as well: the step down says that the size is settled, and it isn't gone up into again in this film. */
+    @Test fun aSizeThatFailsAgainAfterItsSecondTryIsSettled() {
         settled()
         repeat(600) { second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK) }
         repeat(10) { second(10f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK) } // eight seconds of waiting, two slow ones
-        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = topSizeOfFourK), second(10f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK))
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = topSizeOfFourK, settled = true),
+            second(10f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK))
         repeat(2_000) { assertNull(second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK)) }
+    }
+
+    /** Settled for this app version: no film goes up into it again, however calm it plays. */
+    @Test fun aSettledSizeIsNotTriedAgain() {
+        settled()
+        repeat(2_000) { assertNull(second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK, settledSize = true)) }
+    }
+
+    /** A first failure is not settled: it can heal by itself. */
+    @Test fun aFirstFailureIsNotSettled() {
+        settled()
+        repeat(2) { second(10f, level = 3, target = 3, film = fourK) }
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = topSizeOfFourK, settled = false), second(10f, level = 3, target = 3, film = fourK))
     }
 
     @Test fun aSizeThatThenHoldsForFiveCalmMinutesIsForgotten() {
