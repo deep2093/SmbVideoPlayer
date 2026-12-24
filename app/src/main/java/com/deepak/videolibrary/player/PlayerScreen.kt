@@ -88,6 +88,7 @@ import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbPlaybackDataSource
 import com.deepak.videolibrary.player.GONE_FROM_THE_DRIVE
 import com.deepak.videolibrary.player.driveSourceFactory
+import com.deepak.videolibrary.player.filmFileFactory
 import com.deepak.videolibrary.player.pickedAfterAnError
 import com.deepak.videolibrary.player.playbackView
 import com.deepak.videolibrary.player.saysOnlyAtHome
@@ -773,7 +774,7 @@ fun PlayerScreen(
             checksFirst = false
             val asksDrive = queue.mapIndexed { i, item -> asksTheDriveFirst(chosen[i].first, item.serverId, state) }
             if (chosen.any { it.second != null } || true in asksDrive) {
-                val serverFactory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(server.streams.client))
+                val serverFactory = filmFileFactory(OkHttpDataSource.Factory(server.streams.client))
                 val pick = vm.qualityPick
                 /** Chosen when the player opens the film (D-152). Whatever goes wrong, it plays at full size. */
                 suspend fun chosenFor(item: VideoEntity, id: String, via: Address, original: MediaSource): MediaSource = try {
@@ -1741,7 +1742,7 @@ private fun smbSourceFactory(context: Context, profile: SmbProfile) = driveSourc
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private fun phoneSourceFactory(context: Context) =
-    ProgressiveMediaSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(context))
+    filmFileFactory(androidx.media3.datasource.DefaultDataSource.Factory(context))
 
 /** Today's source for a queue item: a video stored on this phone plays from the phone, everything else over SMB. */
 @androidx.annotation.OptIn(UnstableApi::class)

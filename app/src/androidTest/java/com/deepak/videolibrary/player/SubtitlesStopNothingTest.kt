@@ -52,7 +52,7 @@ class SubtitlesStopNothingTest {
         }
     }
 
-    private fun fromTheServer() = SubtitlesStopNothing(ProgressiveMediaSource.Factory(line).film())
+    private fun fromTheServer() = SubtitlesStopNothing(filmFileFactory(line).film())
     private fun fromTheDrive() = unlessOnlyAtHome(SubtitlesStopNothing(driveSourceFactory(line).film())) { false }
 
     /** The player looks after each megabyte whether enough is loaded, and this film is smaller than that. */

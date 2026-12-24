@@ -33,7 +33,7 @@ internal fun cantOpen(why: Exception): IOException =
 /** Films from the drive. Media3 tries again after a drop, but not for a film that is gone. */
 @OptIn(UnstableApi::class)
 internal fun driveSourceFactory(drive: DataSource.Factory): ProgressiveMediaSource.Factory =
-    ProgressiveMediaSource.Factory(drive).setLoadErrorHandlingPolicy(
+    filmFileFactory(drive).setLoadErrorHandlingPolicy(
         object : DefaultLoadErrorHandlingPolicy() {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
                 if ((loadErrorInfo.exception as? DataSourceException)?.reason == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) C.TIME_UNSET

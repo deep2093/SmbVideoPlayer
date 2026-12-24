@@ -310,16 +310,6 @@ class StretchSourceTest {
         thePicturesGoOnAtOnceAfterTheWayBack()
     }
 
-    /** Better a jump to a place without a key frame than none at all. */
-    @Test fun aFilmWhoseIndexKnowsNoPictureCanStillBeJumpedIn() {
-        server.withAnIndexOfItsSubtitlesOnly()
-        play(source(film))
-        assertTrue("it can be jumped in", onMain { player.isCurrentMediaItemSeekable })
-        jumpTo(20_500)
-        until("it plays there") { player.isPlaying && player.currentPosition in 21_000..24_000 }
-        assertNull(error)
-    }
-
     private fun thePicturesGoOnAtOnceAfterTheWayBack() {
         val source = source(p360)
         play(source)

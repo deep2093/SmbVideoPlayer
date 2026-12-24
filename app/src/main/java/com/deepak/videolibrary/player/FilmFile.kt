@@ -22,7 +22,7 @@ private const val CUE_TRACK_POSITIONS = 0xB7
 private const val CUE_TRACK = 0xF7
 private const val CUE_CLUSTER_POSITION = 0xF1
 
-/** A film's own file, for a film that goes on in it: where its index leads to, a picture begins. */
+/** Every film's own file, from the server, the drive or the phone: where its index leads to, a picture begins (D-211). */
 @OptIn(UnstableApi::class)
 internal fun filmFileFactory(data: DataSource.Factory): ProgressiveMediaSource.Factory {
     val usual = DefaultExtractorsFactory()
@@ -36,9 +36,9 @@ internal fun filmFileFactory(data: DataSource.Factory): ProgressiveMediaSource.F
 private fun Array<Extractor>.withPictureIndex(): Array<Extractor> = map { if (it is MatroskaExtractor) PictureIndexExtractor() else it }.toTypedArray()
 
 /**
- * An MKV file's index may have an entry for every subtitle, and Media3 (1.6.1) takes each for a place where a picture begins. There
- * the pictures began seconds later or earlier than the film went on. This one tells it only the entries of the film's picture; all
- * of them when there is none, or when the index comes before the tracks.
+ * An MKV file's index may have an entry for every subtitle, and Media3 (1.6.1) takes each for a place where a picture begins. After
+ * a jump there, an opening or a cut of Auto's, one picture from seconds ahead stood until the film had come to it. This reader tells
+ * Media3 only the entries of the film's picture; all of them when there is none, or when the index comes before the tracks.
  */
 @OptIn(UnstableApi::class)
 private class PictureIndexExtractor : MatroskaExtractor(DefaultSubtitleParserFactory()) {

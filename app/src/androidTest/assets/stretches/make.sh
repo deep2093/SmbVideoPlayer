@@ -23,6 +23,8 @@ $F -f lavfi -i smptebars=size=1280x720:rate=25:duration=36 -f lavfi -i sine=freq
 rm mot.srt word.srt
 # The same in blocks of a second, as many tools write them: a word's place in the index leads to a block without a key frame.
 $F -i own-subtitle.mkv -map 0 -c copy -cluster_time_limit 1000 short-blocks.mkv
+# And with the index before the film instead of at its end.
+$F -i own-subtitle.mkv -map 0 -c copy -cluster_time_limit 1000 -cues_to_front 1 index-in-front.mkv
 for size in 640x360 426x240; do
   mkdir -p "$size"
   $F -copyts -i film.mkv -map 0:v -map 0:a:0 -vf "scale=${size/x/:}" -c:v libx264 -preset slow -crf 38 -pix_fmt yuv420p -bf 2 -x264-params open-gop=0 \
