@@ -566,7 +566,13 @@ fun PlayerScreen(
             ).line()
             lastDropped = droppedNow
             android.util.Log.i(SmoothLog.TAG, logLine)
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GpuPlaybackReport.log(context, clock.format(java.util.Date()) + " " + logLine) }
+            // What happened once in this second (the engine opened, closed, said something) goes into the file before the second's own line.
+            val stamp = clock.format(java.util.Date())
+            val notes = NativeSvpTuning.notes.take()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                notes.forEach { GpuPlaybackReport.log(context, "$stamp $it") }
+                GpuPlaybackReport.log(context, "$stamp $logLine")
+            }
             val fed = inputsNow - lastInputs > 0
             lastOutputs = outputsNow
             lastPictures = picturesNow

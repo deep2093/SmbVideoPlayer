@@ -22,7 +22,14 @@ internal object SmoothLog {
         }.toMap()
     }
 
+    /** A line of [kind] with its [pairs]. A space inside a value becomes a low line, so that a value stays one word. */
+    fun line(kind: String, vararg pairs: Pair<String, Any>): String =
+        "$WORD $kind v=$VERSION" + pairs.joinToString("") { " ${it.first}=${it.second.toString().replace(' ', '_')}" }
+
     fun decimal(value: Double, places: Int): String = String.format(Locale.ROOT, "%.${places}f", value)
+
+    /** Nanoseconds as milliseconds with one decimal. */
+    fun msOf(ns: Long): String = decimal(ns / 1e6, 1)
 
     /** Microseconds as milliseconds with one decimal; a dash for "nothing to say". */
     fun ms(us: Long?): String = if (us == null) "-" else decimal(us / 1000.0, 1)
@@ -32,6 +39,26 @@ internal object SmoothLog {
 
     /** How much a counter of Media3 grew since [before]. It starts anew with a new decoder: then all of [now] is new. */
     fun since(before: Int, now: Int): Int = if (now >= before) now - before else now
+}
+
+/**
+ * Lines about things that happen once (the engine opens, closes, says something), kept until the loop that writes the
+ * report's file takes them. Noted on the smoothing's own threads, which must not wait for a file. Without a reader only
+ * the newest [keep] stay; [said] counts all that were ever noted.
+ */
+internal class SmoothNotes(private val keep: Int = 64) {
+    private val lines = java.util.ArrayDeque<String>()
+    var said = 0
+        @Synchronized get
+        private set
+
+    @Synchronized fun add(line: String) {
+        if (said < Int.MAX_VALUE) said++
+        lines.addLast(line)
+        while (lines.size > keep) lines.removeFirst()
+    }
+
+    @Synchronized fun take(): List<String> = lines.toList().also { lines.clear() }
 }
 
 /** What an engine was opened with: the size it works at and what it was asked to run on ("OpenCL" or "CPU"). */

@@ -68,6 +68,10 @@ internal object NativeSvpTuning {
     val inputs = java.util.concurrent.atomic.AtomicLong()
     val outputs = java.util.concurrent.atomic.AtomicLong()
     val newPictures = java.util.concurrent.atomic.AtomicLong()
+    /** Lines about what happens once (the engine opens, gives its first picture, closes), for the report's file. */
+    val notes = SmoothNotes()
+    /** Writes such a [line] into Android's log and keeps it for the report's file. Waits for nothing. */
+    fun say(line: String) { android.util.Log.i(SmoothLog.TAG, line); notes.add(line) }
     /** How long each of the smoothing's own steps takes: the longest and the sum of a second, for the line a second. */
     val steps = StepTimes()
 
@@ -206,6 +210,7 @@ private class NativeSvpShader(
     private val textures = mutableListOf<GlTextureInfo>()
     private val free = java.util.ArrayDeque<GlTextureInfo>()
     private var handedOver = 0 // under lock: finished pictures that lie with Media3
+    @Volatile private var openStartNs = 0L // when the engine in use began to open
     private var provider: GlObjectsProvider? = null
     private val decoderEnd: (Long) -> Unit = { timeUs ->
         synchronized(lock) {
@@ -242,7 +247,7 @@ private class NativeSvpShader(
     override fun queueInputFrame(glObjectsProvider: GlObjectsProvider, texture: GlTextureInfo, timeUs: Long) {
         try {
             if (finished) {
-                stop()
+                stop("restart")
                 count = 0; consumed = 0; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
             }
             synchronized(lock) { check(credit); credit = false }
@@ -384,8 +389,10 @@ private class NativeSvpShader(
             useGpu -> NativeSvpTuning.GPU_CREDIT
             else -> NativeSvpTuning.CPU_CREDIT
         }
+        openStartNs = System.nanoTime()
         handle = NativeSvpStream.create(directory, width, height, fpsNum, fpsDen, useGpu, threads, ahead)
         check(handle != 0L)
+        val createdNs = System.nanoTime()
         // Finished frames are enlarged to the requested size (never shrunk), keeping the picture's shape.
         outWidth = width
         outHeight = height
@@ -407,6 +414,9 @@ private class NativeSvpShader(
             val texture = checkNotNull(provider).createBuffersForTexture(GlUtil.createTexture(outWidth, outHeight, hdr), outWidth, outHeight)
             textures.add(texture); free.add(texture)
         }
+        NativeSvpTuning.say(SmoothLog.line("open", "ms" to SmoothLog.msOf(System.nanoTime() - openStartNs),
+            "engineMs" to SmoothLog.msOf(createdNs - openStartNs), "size" to "${width}x$height", "backend" to backend,
+            "threads" to threads, "ahead" to ahead, "outputs" to outputs, "hdr" to (if (hdr) 1 else 0), "rate" to "$fpsNum/$fpsDen"))
     }
     private fun startWorker() {
         val display = EGL14.eglGetCurrentDisplay()
@@ -534,6 +544,8 @@ private class NativeSvpShader(
                     if (!active) break
                     synchronized(lock) { NativeSvpTuning.waiting.set(++handedOver) }
                     output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, firstUs + index * 1_000_000L / 60) else firstUs + index * 1_000_000L / 60)
+                    if (index == 0) NativeSvpTuning.say(SmoothLog.line("first", "ms" to SmoothLog.msOf(System.nanoTime() - openStartNs),
+                        "renderMs" to SmoothLog.msOf(drawStart - renderStart)))
                     index++
                     synchronized(lock) { consumed = minOf(count, (index.toLong() * fpsNum / (60 * fpsDen)).toInt()) }
                     offerInput()
@@ -582,7 +594,9 @@ private class NativeSvpShader(
             if (worker == null) startWorker()
         } catch (e: Throwable) { fail(e) }
     }
-    private fun stop(reportStuck: Boolean = false) {
+    private fun stop(why: String, reportStuck: Boolean = false) {
+        val stopStartNs = System.nanoTime()
+        val hadEngine = handle != 0L
         active = false
         if (handle != 0L) NativeSvpStream.cancel(handle)
         synchronized(lock) { lock.notifyAll() }
@@ -592,7 +606,11 @@ private class NativeSvpShader(
         running?.join(1500)
         val stuck = running?.isAlive == true
         worker = null
+        val joinedNs = System.nanoTime()
         if (handle != 0L) { if (!stuck) NativeSvpStream.close(handle); handle = 0 }
+        if (hadEngine) NativeSvpTuning.say(SmoothLog.line("close", "ms" to SmoothLog.msOf(System.nanoTime() - stopStartNs),
+            "joinMs" to SmoothLog.msOf(joinedNs - stopStartNs), "engineMs" to SmoothLog.msOf(System.nanoTime() - joinedNs),
+            "stuck" to (if (stuck) 1 else 0), "why" to why))
         // A worker that did not stop within 1.5 s is stuck in the graphics driver, and every later seek would wait the
         // same 1.5 s on Media3's video thread. Report it once as a lasting failure so the player turns smoothing off
         // for this video instead of retrying.
@@ -605,11 +623,11 @@ private class NativeSvpShader(
         readFbo = 0; first = null; readback = null
     }
     override fun flush() {
-        stop(reportStuck = true)
+        stop("flush", reportStuck = true)
         count = 0; consumed = 0; credit = false; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
         input.onFlush(); offerInput()
     }
-    override fun release() { controller.unbind(decoderEnd); stop() }
+    override fun release() { controller.unbind(decoderEnd); stop("release") }
 }
 
 /**
