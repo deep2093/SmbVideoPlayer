@@ -217,13 +217,13 @@ private class NativeSvpShader(
     @Volatile private var openStartNs = 0L // when the engine in use began to open
     @Volatile private var run = 0 // its number among all openings
     private var filmIndex = -1 // which film of the list this stream is
-    private var standsAside = false // the screen was asked to play this film without smoothing: no engine is opened for it
+    @Volatile private var standsAside = false // the engine can't take this film's rate and the screen was asked to play it without smoothing
     private var asideTold = false
     private var provider: GlObjectsProvider? = null
     private val decoderEnd: (Long) -> Unit = { timeUs ->
         synchronized(lock) {
             requestedEndUs = timeUs
-            if (active && count > 0 && lastUs >= timeUs) {
+            if (active && count > 0 && lastUs >= timeUs && !standsAside) {
                 if (handle == 0L) fail(IllegalStateException("Native smoothing requires two decoded frames"))
                 else { ended = true; NativeSvpStream.end(handle) }
             }
@@ -256,7 +256,6 @@ private class NativeSvpShader(
         try {
             if (finished) {
                 stop("restart")
-                controller.measured = null // another film: nothing measured in the one before counts for it
                 standsAside = false
                 count = 0; consumed = 0; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
             }
@@ -335,15 +334,17 @@ private class NativeSvpShader(
             } else {
                 if (handle == 0L) {
                     val settled = beat.settle(controller.fileRate.toDouble(), timeUs, remembered = controller.measured)
-                    // A film of about 60 pictures a second, or with a rate the engine can't take, plays without
-                    // smoothing where the player's screen can arrange that. No engine is opened for it, and no more
-                    // pictures are asked for: the screen builds the player anew without this effect.
-                    if (settled != Settled.ENGINE && controller.aside(filmIndex, if (settled == Settled.SMOOTH_ALREADY) "fast" else "rate")) {
+                    // A film of about 60 pictures a second plays without smoothing where the player's screen can arrange
+                    // that: the screen is told once, and the engine goes on until the screen has built the player anew.
+                    if (settled == Settled.SMOOTH_ALREADY && !asideTold) { asideTold = true; controller.aside(filmIndex, "fast") }
+                    // A rate the engine can't take: no engine can be opened. Where the screen can play the film without
+                    // smoothing, no more pictures are asked for until it has built the player anew; else it is an error.
+                    if (settled == Settled.UNSUPPORTED) {
+                        check(controller.aside(filmIndex, "rate")) { "Unsupported source frame rate" }
                         standsAside = true
                         input.onInputFrameProcessed(texture)
                         return
                     }
-                    check(settled != Settled.UNSUPPORTED) { "Unsupported source frame rate" }
                     open()
                     NativeSvpStream.push(handle, checkNotNull(first)); first = null
                 }
@@ -351,7 +352,7 @@ private class NativeSvpShader(
                 // before it has filled the beats that were missed.
                 val push = beat.pushes(timeUs, count)
                 pushed = push.before + push.now
-                beat.takeMeasured()?.let { controller.measured = it } // for this film's next opening
+                beat.takeMeasured()?.let { controller.measuredFor(filmIndex, it) } // for this film's next opening
                 // Two seconds of pictures showed about 60 a second: the screen is told once, and smoothing goes on until it acts.
                 if (!asideTold && beat.alreadySmooth) { asideTold = true; controller.aside(filmIndex, "fast") }
                 val pushStart = System.nanoTime()
@@ -607,7 +608,7 @@ private class NativeSvpShader(
     }
     override fun signalEndOfCurrentInputStream() {
         ended = true
-        if (count == 0) { finishStream(); return }
+        if (count == 0 || standsAside) { finishStream(); return }
         try {
             if (handle == 0L) { open(); NativeSvpStream.push(handle, checkNotNull(first)); first = null }
             NativeSvpStream.end(handle)

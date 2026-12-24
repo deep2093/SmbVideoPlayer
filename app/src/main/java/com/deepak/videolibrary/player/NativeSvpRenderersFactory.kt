@@ -34,9 +34,18 @@ internal class NativeSvpController {
      * jump, another quality level, a new player at the same film), and forgotten when another film comes.
      */
     @Volatile var measured: Rate? = null
+        private set
     private var filmIndex = -1
 
-    /** Which film of the list the decoder is being fed with now (-1: not known). */
+    /**
+     * The smoothing measured [rate] in the film at [index] of the list. The film before still measures its last
+     * pictures when the next one's pictures come already: what isn't for the film that comes now is not kept.
+     */
+    @Synchronized fun measuredFor(index: Int, rate: Rate) {
+        if (index >= 0 && index == filmIndex) measured = rate
+    }
+
+    /** Which film of the list the pictures that come out of the decoder now belong to (-1: not known). */
     val filmNow: Int @Synchronized get() = filmIndex
 
     /**
@@ -56,7 +65,7 @@ internal class NativeSvpController {
         return true
     }
 
-    /** The film at [index] of the list is coming (-1: not known). Another one than before has no measured rate yet. */
+    /** The pictures of the film at [index] of the list come now (-1: not known). Another one than before has no measured rate yet. */
     @Synchronized fun film(index: Int) {
         if (index != filmIndex || index < 0) measured = null
         filmIndex = index
@@ -86,6 +95,10 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             .setEventHandler(eventHandler).setEventListener(eventListener)
             .setMaxDroppedFramesToNotify(50)) {
             private var lastCompositionUs = C.TIME_UNSET
+            // Which film's pictures come out of the decoder. The decoder is fed with the next film of a list well before
+            // the last pictures of this one are through: those films wait here until their own pictures come.
+            private val readAhead = java.util.ArrayDeque<Int>()
+            private var noStreamYet = true
             private val plainDevice: Boolean by lazy { !hasDolbyVisionDecoder() } // looked up only for a film that needs it
 
             /** The HEVC picture inside a Dolby Vision [format] that this device can't play as it is; null when it can, or has none. */
@@ -125,15 +138,24 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 super.onProcessedStreamChange()
                 controller.reset()
                 lastCompositionUs = C.TIME_UNSET
+                readAhead.poll()?.let { controller.film(it) } // from here on the pictures are the next film's
             }
-            // Which film of the list is coming: what was measured in another one doesn't count for it.
+            // A film of the list begins to be read. The first one since the renderer was switched on is the one whose
+            // pictures come; a later one waits until Media3 says that its pictures come (onProcessedStreamChange), which
+            // it may say inside this very call.
             override fun onStreamChanged(formats: Array<Format>, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaSource.MediaPeriodId) {
-                controller.film(runCatching { timeline.getPeriodByUid(mediaPeriodId.periodUid, Timeline.Period()).windowIndex }.getOrDefault(-1))
+                val index = runCatching { timeline.getPeriodByUid(mediaPeriodId.periodUid, Timeline.Period()).windowIndex }.getOrDefault(-1)
+                if (noStreamYet) { noStreamYet = false; controller.film(index) } else readAhead.add(index)
                 super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+            }
+            override fun onDisabled() {
+                readAhead.clear(); noStreamYet = true
+                super.onDisabled()
             }
             override fun onPositionReset(positionUs: Long, joining: Boolean) {
                 controller.reset(); lastCompositionUs = C.TIME_UNSET
                 controller.lateness.reset()
+                readAhead.clear() // as Media3 does: what was read ahead is read anew after a jump
                 super.onPositionReset(positionUs, joining)
             }
             // Media3 asks this at every look at the waiting picture, with how early it truly is. That number is noted;

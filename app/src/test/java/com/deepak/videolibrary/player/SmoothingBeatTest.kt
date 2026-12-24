@@ -13,9 +13,9 @@ class SmoothingBeatTest {
     private val beat = SmoothingBeat()
 
     /** The rate after two pictures, [gapUs] apart, of a file that names [fileRate] (0: none). */
-    private fun rate(gapUs: Long, fileRate: Double = 0.0): Pair<Long, Long> {
+    private fun rate(gapUs: Long, fileRate: Double = 0.0, remembered: Rate? = null): Pair<Long, Long> {
         beat.first(1_000_000)
-        beat.settle(fileRate, 1_000_000 + gapUs)
+        beat.settle(fileRate, 1_000_000 + gapUs, remembered)
         return beat.fpsNum to beat.fpsDen
     }
 
@@ -83,6 +83,9 @@ class SmoothingBeatTest {
         assertEquals(Rate(30, 1), SmoothingBeatTest().plays(30, 1, seconds = 5).measured)
         assertEquals(Rate(30000, 1001), SmoothingBeatTest().plays(30000, 1001, seconds = 5).measured)
         assertEquals(Rate(25, 1), SmoothingBeatTest().plays(25, 1, seconds = 5).measured)
+        assertEquals(Rate(48, 1), SmoothingBeatTest().plays(48, 1, seconds = 5).measured)
+        assertEquals(Rate(48000, 1001), SmoothingBeatTest().plays(48000, 1001, seconds = 5).measured)
+        assertEquals(Rate(50, 1), SmoothingBeatTest().plays(50, 1, seconds = 5).measured)
         assertEquals(Rate(60, 1), SmoothingBeatTest().plays(60, 1, seconds = 5).measured)
         assertEquals(Rate(60000, 1001), SmoothingBeatTest().plays(60000, 1001, seconds = 5).measured)
     }
@@ -106,6 +109,16 @@ class SmoothingBeatTest {
         beat.first(500_000_000)
         beat.settle(0.0, 500_041_000, remembered = Rate(24, 1))
         assertEquals(24L to 1L, beat.fpsNum to beat.fpsDen)
+    }
+
+    /**
+     * A film can change its rate on the way (two parts joined): what was measured in one part isn't trusted where the
+     * gap between two pictures says otherwise.
+     */
+    @Test fun aMeasuredRateThatTheGapContradictsIsNotUsed() {
+        assertEquals(30000L to 1001L, rate(33_000, remembered = Rate(24000, 1001)))
+        assertEquals(24L to 1L, rate(42_000, remembered = Rate(24, 1))) // 42 ms fits a picture of 24 to a millisecond
+        assertEquals(Settled.ENGINE, settled(33_000, remembered = Rate(60000, 1001)))
     }
 
     @Test fun theFilesOwnRateCountsBeforeAMeasuredOne() {
@@ -150,6 +163,25 @@ class SmoothingBeatTest {
     @Test fun aFilmWhoseFileNamesAboutSixtyIsSmoothAlready() {
         assertEquals(Settled.SMOOTH_ALREADY, settled(16_683, fileRate = 59.94))
         assertEquals(Settled.SMOOTH_ALREADY, settled(16_667, fileRate = 60.0))
+    }
+
+    @Test fun theLimitsOfSmoothAlready() {
+        assertEquals(Settled.ENGINE, settled(17_000, fileRate = 58.9))
+        assertEquals(Settled.SMOOTH_ALREADY, settled(17_000, fileRate = 59.0))
+        assertEquals(Settled.SMOOTH_ALREADY, settled(16_400, fileRate = 61.0))
+        assertEquals(Settled.UNSUPPORTED, settled(15_000, fileRate = 66.7)) // above what the engine takes, by the file and by the gap
+    }
+
+    @Test fun ratesTheFileNamesALittleBesideAKnownOne() {
+        assertEquals(24000L to 1001L, rate(41_708, fileRate = 23.98))
+        assertEquals(30000L to 1001L, rate(33_367, fileRate = 29.970030))
+        assertEquals(25L to 1L, rate(40_000, fileRate = 25.0001))
+    }
+
+    /** A file that names no rate says 0 or -1: the gap decides, as for an MKV. */
+    @Test fun noRateFromTheFileIsNoRate() {
+        assertEquals(24000L to 1001L, rate(42_000, fileRate = 0.0))
+        assertEquals(24000L to 1001L, rate(42_000, fileRate = -1.0))
     }
 
     /**
@@ -251,12 +283,35 @@ class SmoothingBeatTest {
 
     /** Outputs of the pictures before the hole still wait in the engine: they keep their own times. */
     @Test fun aMovedGridDoesNotShiftThePicturesBeforeIt() {
-        val film = film(25, 1) // 2.4 outputs for each film picture
+        val film = film(25, 1) // 2.4 outputs for each film picture; picture 1 is the last before the hole
         film.pushes(40 * 40_000L, count = 2)
         assertEquals(0L, film.outputUs(0))
-        assertEquals(66_666L, film.outputUs(4)) // between film pictures 1 and 2: still the old grid
-        assertEquals(1_520_000L + 5 * 1_000_000L / 60, film.outputUs(5)) // the first output from film picture 2 on: the new grid
+        assertEquals(33_333L, film.outputUs(2)) // the last output up to picture 1: the old grid
         assertEquals(1_520_000L + 600 * 1_000_000L / 60, film.outputUs(600))
+    }
+
+    /**
+     * The outputs between the picture before the hole and the one behind it are blends towards the later picture. They
+     * belong just before it, on the new grid: on the old one a picture that is mostly the later one would stand for the
+     * whole length of the hole.
+     */
+    @Test fun theBlendsAcrossAHoleAreShownJustBeforeThePictureBehindIt() {
+        val film = film(25, 1)
+        film.pushes(40 * 40_000L, count = 2) // the picture behind the hole, at 1.6 s, stands on beat 2
+        assertEquals(1_520_000L + 3 * 1_000_000L / 60, film.outputUs(3))
+        assertEquals(1_520_000L + 4 * 1_000_000L / 60, film.outputUs(4))
+        assertEquals(1_520_000L + 5 * 1_000_000L / 60, film.outputUs(5))
+        assertEquals(true, film.outputUs(3) > 1_500_000 && film.outputUs(5) > 1_600_000)
+    }
+
+    @Test fun theSameWithAFilmOf23976() {
+        val film = film(24000, 1001) // 2.5025 outputs for each film picture
+        val behind = 5_000_000L
+        film.pushes(behind, count = 2)
+        val grid = behind - Math.round(2 * 1001 * 1_000_000.0 / 24000)
+        assertEquals(grid, film.firstUs)
+        assertEquals(33_333L, film.outputUs(2))
+        assertEquals(grid + 3 * 1_000_000L / 60, film.outputUs(3))
     }
 
     @Test fun afterAMoveTheEndIsCountedOnTheNewGrid() {
@@ -282,12 +337,29 @@ class SmoothingBeatTest {
         assertEquals(time - 2_000 * 40_000L, film.firstUs)
     }
 
-    /** The file's own average of an uneven film is the grid, not its first gap. */
-    @Test fun anAverageTheFileNamesIsTheGrid() {
-        assertEquals(27_500L to 1_000L, rate(33_000, fileRate = 27.5))
-        assertEquals(Settled.ENGINE, settled(33_000, fileRate = 27.5))
-        assertEquals(15_000L to 1_000L, rate(70_000, fileRate = 15.0))
+    /**
+     * An uneven film (a phone's camera that left pictures out) names its average. Its first gap may be a hole, which is
+     * too slow a grid: pictures would fall on beats already filled and be left out. So the average is the grid then.
+     */
+    @Test fun anUnevenFilmWhoseFirstGapIsAHoleGetsItsAverageAsTheGrid() {
+        assertEquals(27_500L to 1_000L, rate(66_000, fileRate = 27.5))
+        assertEquals(Settled.ENGINE, settled(66_000, fileRate = 27.5))
     }
+
+    /**
+     * And the other way round: the average is lower than the camera's own beat, because pictures are missing. Where the
+     * first gap shows the faster beat, that one is the grid, so that no picture is left out; the holes are filled.
+     */
+    @Test fun whereTheFirstGapShowsAFasterBeatThanTheAverageItIsTheGrid() {
+        assertEquals(30L to 1L, rate(33_333, fileRate = 27.5))
+        assertEquals(30000L to 1001L, rate(33_367, fileRate = 27.5))
+    }
+
+    /** Two pictures of an uneven film can lie closer together than the engine takes as a rate: then the average is the grid. */
+    @Test fun aFirstGapFasterThanTheEngineTakesIsNotTheGrid() = assertEquals(27_500L to 1_000L, rate(5_000, fileRate = 27.5))
+
+    /** An even film whose file names a wrong average (its last picture counted too long) keeps the rate its pictures have. */
+    @Test fun anEvenFilmWithAnOddAverageKeepsItsPicturesRate() = assertEquals(24000L to 1001L, rate(41_708, fileRate = 23.5))
 
     // ---- what comes out ----
 

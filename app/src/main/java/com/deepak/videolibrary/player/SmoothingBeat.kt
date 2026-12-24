@@ -88,25 +88,38 @@ internal class SmoothingBeat {
 
     /**
      * The second picture, at [timeUs], settles the rate. In this order: the rate the file names ([fileRate], 0 when it
-     * names none); the rate [remembered] from measuring this film before; the gap between the two pictures. A rate of
+     * names none); the rate [remembered] from measuring this film before, where the gap doesn't contradict it (a film can
+     * change its rate on the way); the gap between the two pictures. A rate of
      * about 60 that is known for certain (from the file, or measured before) says the film is smooth already; a rate
      * guessed from one gap never does.
      */
     fun settle(fileRate: Double, timeUs: Long, remembered: Rate? = null): Settled {
         val gapUs = timeUs - firstUs
         val named = fileRate in SLOWEST..FASTEST
+        val trusted = remembered?.takeIf { abs(it.pictureUs - gapUs) < 1000.0 }
         rate = when {
-            // A rate beside no known one is the file's average of an uneven film (a phone's camera): that is its grid.
-            named -> KNOWN.minBy { abs(it.perSecond - fileRate) }.takeIf { abs(it.perSecond - fileRate) < fileRate * 0.01 } ?: Rate(Math.round(fileRate * 1000), 1000)
-            remembered != null -> remembered
+            named -> KNOWN.minBy { abs(it.perSecond - fileRate) }.takeIf { abs(it.perSecond - fileRate) < fileRate * 0.01 } ?: unevenGrid(fileRate, gapUs)
+            trusted != null -> trusted
             else -> fromGap(gapUs)
         }
-        val known = if (named) fileRate else remembered?.perSecond
+        val known = if (named) fileRate else trusted?.perSecond
         return when {
             known != null && known >= SMOOTH_ALREADY -> Settled.SMOOTH_ALREADY
             (known ?: rate.perSecond) !in SLOWEST..FASTEST -> Settled.UNSUPPORTED
             else -> Settled.ENGINE
         }
+    }
+
+    /**
+     * The grid of a film whose file names a rate beside every known one: the average of an uneven film (a phone's camera
+     * that left pictures out), or a wrong figure for an even one. Of that average and the rate the first gap shows, the
+     * faster one is the grid: on a grid slower than the pictures really come, pictures fall on beats already filled and
+     * are left out, while a faster grid only has beats to fill. A gap faster than the engine takes doesn't count.
+     */
+    private fun unevenGrid(fileRate: Double, gapUs: Long): Rate {
+        val average = Rate(Math.round(fileRate * 1000), 1000)
+        val shown = fromGap(gapUs).takeIf { it.perSecond <= FASTEST } ?: return average
+        return if (shown.perSecond > average.perSecond) shown else average
     }
 
     /**
@@ -151,8 +164,9 @@ internal class SmoothingBeat {
         measure(timeUs)
         val slot = Math.round((timeUs - firstUs) * fpsNum.toDouble() / (fpsDen * 1_000_000.0)).toInt()
         if (slot - count > MAX_FILL) {
-            // The first output that lies on this picture or behind it begins the new grid.
-            val fromOutput = ((count.toLong() * OUTPUT_RATE * fpsDen + fpsNum - 1) / fpsNum).toInt()
+            // The new grid begins with the first output behind the picture before the gap: the outputs between the two
+            // pictures are blends towards this one, and belong just before it, not right behind the earlier one.
+            val fromOutput = (maxOf(count - 1, 0).toLong() * OUTPUT_RATE * fpsDen / fpsNum).toInt() + 1
             gridList = (gridList + Grid(fromOutput, timeUs - Math.round(count * fpsDen * 1_000_000.0 / fpsNum))).takeLast(GRIDS)
             return Push.ONCE
         }
