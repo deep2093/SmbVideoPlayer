@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.ui.res.stringResource
+import com.deepak.videolibrary.player.SubtitlesStopNothing
 import com.deepak.videolibrary.player.frameRateLine
 import com.deepak.videolibrary.player.pausesFor
 import com.deepak.videolibrary.player.startQueue
@@ -832,7 +833,7 @@ fun PlayerScreen(
                             return@mapIndexed if (asksDrive[i]) unlessOnlyAtHome(local) { onlyAtHome(item) } else local
                         }
                         val stream = MediaItem.fromUri(url.toString())
-                        val original = serverFactory.createMediaSource(stream)
+                        val original = SubtitlesStopNothing(serverFactory.createMediaSource(stream))
                         if (playsOriginalAtOnce(via, pick, item.relativePath in fellBack, noPicture.originalShows(item.relativePath))) original
                         else ChosenSource(stream) { chosenFor(item, id, via, original) }
                     },
@@ -1761,7 +1762,7 @@ private fun localMediaSource(
         .appendQueryParameter("path", item.relativePath)
         .appendQueryParameter("size", item.size.toString())
         .build()
-    return smb.createMediaSource(MediaItem.fromUri(uri))
+    return SubtitlesStopNothing(smb.createMediaSource(MediaItem.fromUri(uri)))
 }
 
 /** The speeds the speed button steps through, starting from normal. */
