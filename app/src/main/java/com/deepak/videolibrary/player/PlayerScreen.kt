@@ -577,20 +577,29 @@ fun PlayerScreen(
         var lastDropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
         nativeController.lateness.take() // what was gathered before this loop began belongs to no second of it
         NativeSvpTuning.steps.take()
-        // The app's memory, read every ten seconds, never on the main thread.
+        // The app's and the device's memory and the clock speeds, read every second, never on the main thread.
         val pageBytes = runCatching { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) }.getOrDefault(4096L)
+        fun text(path: String): String? = runCatching { java.io.File(path).readText() }.getOrNull()
+        val cpuFiles = List(Runtime.getRuntime().availableProcessors()) { "/sys/devices/system/cpu/cpu$it/cpufreq/scaling_cur_freq" }
+        // The graphics chip's clock stands in another place on each family of chips, and most devices don't tell an app.
+        var gpuFile: String? = null
         fun readMemory() {
-            deviceNotes.rssMb = SmoothLog.rssMb(runCatching { java.io.File("/proc/self/statm").readText() }.getOrDefault(""), pageBytes)
+            deviceNotes.rssMb = SmoothLog.rssMb(text("/proc/self/statm").orEmpty(), pageBytes)
             deviceNotes.nativeMb = (android.os.Debug.getNativeHeapAllocatedSize() / (1024 * 1024)).toInt()
+            deviceNotes.availMb = SmoothLog.availMb(text("/proc/meminfo").orEmpty())
+            deviceNotes.cpuMhz = SmoothLog.mhz(cpuFiles.map { text(it) })
+            deviceNotes.gpuMhz = SmoothLog.mhz(listOfNotNull(gpuFile).map { text(it) })
         }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            gpuFile = (listOf("/sys/class/kgsl/kgsl-3d0/gpuclk", "/sys/kernel/gpu/gpu_clock", "/sys/class/misc/mali0/device/clock") +
+                runCatching { java.io.File("/sys/class/devfreq").list().orEmpty().filter { n -> listOf("mali", "gpu", "kgsl").any { it in n } }.map { "/sys/class/devfreq/$it/cur_freq" } }.getOrDefault(emptyList()))
+                .firstOrNull { text(it)?.trim()?.toLongOrNull() != null }
             readMemory()
             // What smoothing is set to, once for each playback: the numbers behind every line that follows.
             val settingsLine = GpuPlaybackReport.settings(context).line()
             android.util.Log.i(SmoothLog.TAG, settingsLine)
             GpuPlaybackReport.log(context, settingsLine)
         }
-        var seconds = 0
         GpuPlaybackReport.log(context, "--- playback session ${java.util.Date()} ---")
         var lastCount = nativeFrames.get()
         var lastAt = SystemClock.elapsedRealtime()
@@ -640,7 +649,7 @@ fun PlayerScreen(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 notes.forEach { GpuPlaybackReport.log(context, "$stamp $it") }
                 GpuPlaybackReport.log(context, "$stamp $logLine")
-                if (++seconds % 10 == 0) readMemory()
+                readMemory()
             }
             val fed = inputsNow - lastInputs > 0
             lastOutputs = outputsNow

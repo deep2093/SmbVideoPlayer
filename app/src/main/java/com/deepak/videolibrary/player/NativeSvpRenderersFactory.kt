@@ -99,6 +99,11 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             // the last pictures of this one are through: those films wait here until their own pictures come.
             private val readAhead = java.util.ArrayDeque<Int>()
             private var noStreamYet = true
+            // For Android's log: what Media3 does with the stream (at most 300 lines for one player).
+            private var said = 0
+            private fun say(vararg pairs: Pair<String, Any>) {
+                if (said++ < 300) android.util.Log.i(SmoothLog.TAG, SmoothLog.line("stream", *pairs))
+            }
             private val plainDevice: Boolean by lazy { !hasDolbyVisionDecoder() } // looked up only for a film that needs it
 
             /** The HEVC picture inside a Dolby Vision [format] that this device can't play as it is; null when it can, or has none. */
@@ -123,6 +128,7 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             // Told in step with the decoder's pictures, for each stream anew: the rate its file names.
             override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
                 controller.fileRate = format.frameRate.takeIf { it > 0f } ?: 0f
+                say("what" to "format", "rate" to SmoothLog.decimal(controller.fileRate.toDouble(), 3), "size" to "${format.width}x${format.height}")
                 super.onOutputFormatChanged(format, mediaFormat)
             }
             override fun onProcessedOutputBuffer(presentationTimeUs: Long) {
@@ -130,6 +136,7 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 super.onProcessedOutputBuffer(presentationTimeUs)
             }
             override fun renderToEndOfStream() {
+                say("what" to "end")
                 if (lastCompositionUs != C.TIME_UNSET) controller.end(lastCompositionUs)
                 super.renderToEndOfStream()
             }
@@ -138,6 +145,7 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 super.onProcessedStreamChange()
                 controller.reset()
                 lastCompositionUs = C.TIME_UNSET
+                say("what" to "pictures", "film" to (readAhead.peek()?.toString() ?: "-"))
                 readAhead.poll()?.let { controller.film(it) } // from here on the pictures are the next film's
             }
             // A film of the list begins to be read. The first one since the renderer was switched on is the one whose
@@ -145,6 +153,7 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             // it may say inside this very call.
             override fun onStreamChanged(formats: Array<Format>, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaSource.MediaPeriodId) {
                 val index = runCatching { timeline.getPeriodByUid(mediaPeriodId.periodUid, Timeline.Period()).windowIndex }.getOrDefault(-1)
+                say("what" to "read", "film" to index, "first" to (if (noStreamYet) 1 else 0))
                 if (noStreamYet) { noStreamYet = false; controller.film(index) } else readAhead.add(index)
                 super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
             }
@@ -156,6 +165,7 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 controller.reset(); lastCompositionUs = C.TIME_UNSET
                 controller.lateness.reset()
                 readAhead.clear() // as Media3 does: what was read ahead is read anew after a jump
+                say("what" to "jump", "joining" to (if (joining) 1 else 0))
                 super.onPositionReset(positionUs, joining)
             }
             // Media3 asks this at every look at the waiting picture, with how early it truly is. That number is noted;
