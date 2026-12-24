@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,7 +23,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The app's own renderer hears from Media3 how early each picture is, in a film that really plays: straight to the screen,
- * and through a picture effect, which is the way the smoothing takes. The film plays on as before.
+ * and through a picture effect, which is the way the smoothing takes. The film plays on as before. It also tells a jump
+ * to the count of what the smoothing's worker does while the jump is under way.
  */
 @OptIn(UnstableApi::class)
 class LatenessInThePlayerTest {
@@ -94,5 +96,22 @@ class LatenessInThePlayerTest {
         val identity = GlUtil.create4x4IdentityMatrix()
         plays(GlMatrixTransformation { identity })
         judged()
+    }
+
+    /** The count of what the smoothing's worker does during a jump begins with the jump itself: the renderer tells it. */
+    @Test fun aJumpIsToldOnce() {
+        val identity = GlUtil.create4x4IdentityMatrix()
+        plays(GlMatrixTransformation { identity })
+        val before = controller.stale.jumps
+        assertTrue("the film's start is told as well: $before", before >= 1)
+
+        onMain { player.seekTo(1_000); player.play() }
+        val end = SystemClock.elapsedRealtime() + 20_000
+        while (onMain { player.currentPosition } !in 2_000..4_000) {
+            check(SystemClock.elapsedRealtime() < end) { "The film doesn't play on after the jump (state ${onMain { player.playbackState }}, error $error)" }
+            Thread.sleep(20)
+        }
+        onMain { player.pause() }
+        assertEquals("one jump, told once", before + 1, controller.stale.jumps)
     }
 }
