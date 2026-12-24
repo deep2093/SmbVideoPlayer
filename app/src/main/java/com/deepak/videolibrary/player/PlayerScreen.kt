@@ -580,6 +580,7 @@ fun PlayerScreen(
         var stallsBefore = stallCount()
         var lastOutputs = NativeSvpTuning.outputs.get()
         var lastNewInputs = NativeSvpTuning.newInputs.get()
+        var lastSkipped = NativeSvpTuning.skipped.get()
         var lastPictures = NativeSvpTuning.newPictures.get()
         var lastInputs = NativeSvpTuning.inputs.get()
         var lastDropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
@@ -631,6 +632,7 @@ fun PlayerScreen(
             val onAdrenoGpu = NativeSvpTuning.lastAdreno && onGpu
             val outputsNow = NativeSvpTuning.outputs.get()
             val newInputsNow = NativeSvpTuning.newInputs.get()
+            val skippedNow = NativeSvpTuning.skipped.get()
             val picturesNow = NativeSvpTuning.newPictures.get()
             val inputsNow = NativeSvpTuning.inputs.get()
             val droppedNow = player.videoDecoderCounters?.also { it.ensureUpdated() }?.droppedBufferCount ?: 0
@@ -652,6 +654,7 @@ fun PlayerScreen(
                 heat = deviceNotes.heat, headroom = deviceNotes.headroom, rssMb = deviceNotes.rssMb, nativeMb = deviceNotes.nativeMb,
                 availMb = deviceNotes.availMb, cpuMhz = deviceNotes.cpuMhz, gpuMhz = deviceNotes.gpuMhz, asks = NativeSvpTuning.asking,
                 newInputs = (newInputsNow - lastNewInputs).toInt(),
+                skipped = (skippedNow - lastSkipped).toInt(),
             ).line()
             lastDropped = droppedNow
             android.util.Log.i(SmoothLog.TAG, logLine)
@@ -696,6 +699,7 @@ fun PlayerScreen(
             val fed = taken > 0
             lastOutputs = outputsNow
             lastNewInputs = newInputsNow
+            lastSkipped = skippedNow
             lastPictures = picturesNow
             lastInputs = inputsNow
             val stallsNow = if (onAdrenoGpu) stallCount() else stallsBefore
