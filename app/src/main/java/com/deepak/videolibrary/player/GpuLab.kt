@@ -221,6 +221,20 @@ internal object GpuLabRunner {
             }
         }
         val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
+        return checkNotNull(answer(lines)) { "The check measured no level" }
+    }
+
+    /**
+     * The check's answer from the lines of its log: "<highest level that kept up>|<what was measured>". The check
+     * measures 900p, 1080p and 1440p in turn; 720p is never measured and counts as workable. A level that hung while
+     * it was measured didn't keep up. No answer when nothing was measured at all: a check that could not run says
+     * nothing about the device, and nothing is stored for it.
+     */
+    fun answer(lines: List<String>): String? {
+        val measured = lines.any { Regex("level=\\d \\S+ (PASS|FAIL)").containsMatchIn(it) }
+        val begun = lines.indexOfFirst { it.contains("testing ") }
+        val hungWhileMeasuring = begun >= 0 && lines.drop(begun).any { it.contains("HANG") }
+        if (!measured && !hungWhileMeasuring) return null
         val passed = lines.mapNotNull { Regex("level=(\\d) \\S+ PASS").find(it)?.groupValues?.get(1)?.toIntOrNull() }
         val max = passed.maxOrNull() ?: 0
         val details = lines.filter { it.contains("level=") || it.contains("HANG") || it.contains("error") }
@@ -289,7 +303,7 @@ internal object GpuPlaybackReport {
     fun log(context: Context, line: String) {
         runCatching {
             val file = playbackLog(context)
-            if (file.length() > 2_000_000L) file.delete()
+            if (file.length() > 8_000_000L) file.delete() // about four hours of smoothing, a line a second
             file.appendText(line + "\n")
         }
     }
@@ -313,6 +327,21 @@ internal object GpuPlaybackReport {
         }
     }
 
+    /** What smoothing is set to on this device, read from where the player's settings and the device check keep it. */
+    fun settings(context: Context): SmoothSettings {
+        val prefs = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
+        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(0L)
+        return SmoothSettings(
+            on = prefs.getBoolean("experimental_smooth_60fps", false),
+            quality = prefs.getInt("native_quality", 2).coerceIn(0, 3),
+            powerMode = prefs.getInt("native_power_mode", 1).coerceIn(0, 2),
+            hdrTest = prefs.getBoolean("experimental_hdr_smoothing", false),
+            check = com.deepak.videolibrary.ui.GpuQualityStore.read(context),
+            gpuGivenUp = prefs.getBoolean("native_gpu_failed_$version", false),
+            stalls = prefs.getInt("native_gpu_stalls_$version", 0),
+        )
+    }
+
     /** Builds the report, saves it to Downloads and returns its URI for sharing. */
     fun save(context: Context): Uri? = runCatching {
         fun tail(file: File, lines: Int): String {
@@ -325,6 +354,7 @@ internal object GpuPlaybackReport {
             appendLine("App version code: ${runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrNull()}")
             appendLine("GPU on Snapdragon: ${NativeSvpTuning.adrenoGpu}; last stream: ${NativeSvpTuning.lastStream}")
             appendLine("Last video: ${NativeSvpTuning.lastVideoInfo}")
+            settings(context).reportLines().forEach { appendLine(it) }
             appendLine()
             appendLine("===== normal playback, no smoothing (one line a second) =====")
             append(NativeSvpTuning.normalLogText())

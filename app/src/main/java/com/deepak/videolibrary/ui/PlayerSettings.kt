@@ -36,7 +36,7 @@ internal fun PlayerSettings(smoothing: Boolean = NativeSvpStream.available) {
         if (smoothing) {
             // The highest size this device kept up with in its check; the top one (1440p) is offered from 1080p on, as
             // 1080p smoothing enlarged and sharpened to the screen. Not checked yet: as after a check that passed 1080p.
-            val allowed = remember { (GpuQualityStore.read(context)?.substringBefore('|')?.toIntOrNull() ?: 2).coerceIn(0, 3) }
+            val allowed = remember { com.deepak.videolibrary.player.SmoothingWatch.allowedByCheck(GpuQualityStore.read(context)) }
             val top = if (allowed >= 2) 3 else allowed
             var quality by remember { mutableIntStateOf(prefs.getInt("native_quality", 2).coerceIn(0, 3)) }
             RowPick(

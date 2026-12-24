@@ -278,6 +278,47 @@ static void report(ThreadState *stuck, const char *why) { // lock held
     if (stuck->polled && origin(stuck->polled)) { describe_event(stuck->polled, line, sizeof line); emit(line); }
     emit("=== end of stall report ===");
 }
+
+// ---- what the chip answers ------------------------------------------------------------------------------------------
+// A line for Android's log in the form the player's own lines have ("Smooth60 <kind> v=1 key=value ..."), under the
+// player's tag, so that one reader finds both. With to_file also appended to the trace file, which the playback report shows.
+static void smooth_line(const char *text, int to_file) {
+    __android_log_write(ANDROID_LOG_INFO, "NativeSvp", text);
+    if (to_file && trace_path[0]) {
+        FILE *f = fopen(trace_path, "a");
+        if (f) { fputs(text, f); fputc('\n', f); fclose(f); }
+    }
+}
+// Every error code a call returns is counted for its call and code, and written down the first five times and then at
+// every doubling, so that a call failing at each picture can't fill the log.
+#define MAX_FAILS 64
+typedef struct { const char *call; cl_int rc; long n; } Fail;
+static Fail fails[MAX_FAILS];
+static int fail_count;
+static void failed(const char *call, cl_int rc) {
+    long n = 0;
+    pthread_mutex_lock(&lock);
+    int i = 0;
+    while (i < fail_count && !(fails[i].rc == rc && strcmp(fails[i].call, call) == 0)) i++;
+    if (i == fail_count && fail_count < MAX_FAILS) { fails[i].call = call; fails[i].rc = rc; fails[i].n = 0; fail_count++; }
+    if (i < fail_count) n = ++fails[i].n;
+    note("ERROR %s rc=%d", call, rc);
+    pthread_mutex_unlock(&lock);
+    if (n > 0 && (n <= 5 || (n & (n - 1)) == 0)) {
+        char line[160];
+        snprintf(line, sizeof line, "Smooth60 chip v=1 call=%s rc=%d n=%ld", call, rc, n);
+        smooth_line(line, 1);
+    }
+}
+// For a call that returns its code, and for one that hands it out through a pointer. Asked only after end(), so that
+// writing a line down never counts as time spent inside the call. The engine may leave that pointer
+// out; the wrapper then asks for the code itself, which changes nothing for the engine.
+static cl_int checked(const char *call, cl_int rc) {
+    if (rc < 0) failed(call, rc);
+    return rc;
+}
+#define ERR_OUT cl_int own_err = 0; cl_int *e = err ? err : &own_err
+
 static void *watchdog(void *unused) {
     (void)unused;
     for (;;) {
@@ -327,15 +368,15 @@ static void load(void) {
 // ---- forwarding ---------------------------------------------------------------------------------------------------
 EXPORT cl_int clGetPlatformIDs(cl_uint n, H *platforms, cl_uint *count) {
     READY(clGetPlatformIDs, CL_PLATFORM_NOT_FOUND_KHR)
-    return real_clGetPlatformIDs(n, platforms, count);
+    return checked("clGetPlatformIDs", real_clGetPlatformIDs(n, platforms, count));
 }
 EXPORT cl_int clGetDeviceIDs(H platform, cl_ulong type, cl_uint n, H *devices, cl_uint *count) {
     READY(clGetDeviceIDs, -1)
-    return real_clGetDeviceIDs(platform, type, n, devices, count);
+    return checked("clGetDeviceIDs", real_clGetDeviceIDs(platform, type, n, devices, count));
 }
 EXPORT cl_int clGetDeviceInfo(H device, cl_uint param, size_t size, void *value, size_t *ret) {
     READY(clGetDeviceInfo, -1)
-    return real_clGetDeviceInfo(device, param, size, value, ret);
+    return checked("clGetDeviceInfo", real_clGetDeviceInfo(device, param, size, value, ret));
 }
 EXPORT H clCreateContext(const intptr_t *props, cl_uint n, const H *devices, void (*notify)(const char *, const void *, size_t, void *), void *user, cl_int *err) {
     READY(clCreateContext, NULL)
@@ -347,11 +388,16 @@ EXPORT H clCreateContext(const intptr_t *props, cl_uint n, const H *devices, voi
         snprintf(line, sizeof line, "cl_trace: device=%s driver=%s version=%s", name, driver, version);
         emit(line);
     }
-    return real_clCreateContext(props, n, devices, notify, user, err);
+    ERR_OUT;
+    H context = real_clCreateContext(props, n, devices, notify, user, e);
+    checked("clCreateContext", *e);
+    return context;
 }
 EXPORT H clCreateCommandQueue(H context, H device, cl_ulong props, cl_int *err) {
     READY(clCreateCommandQueue, NULL)
-    H q = real_clCreateCommandQueue(context, device, props, err);
+    ERR_OUT;
+    H q = real_clCreateCommandQueue(context, device, props, e);
+    checked("clCreateCommandQueue", *e);
     pthread_mutex_lock(&lock);
     int i = queue_add(q);
     note("create Q%d props=0x%llx", i, (unsigned long long)props);
@@ -360,22 +406,31 @@ EXPORT H clCreateCommandQueue(H context, H device, cl_ulong props, cl_int *err) 
 }
 EXPORT H clCreateProgramWithSource(H context, cl_uint count, const char **strings, const size_t *lengths, cl_int *err) {
     READY(clCreateProgramWithSource, NULL)
-    return real_clCreateProgramWithSource(context, count, strings, lengths, err);
+    ERR_OUT;
+    H program = real_clCreateProgramWithSource(context, count, strings, lengths, e);
+    checked("clCreateProgramWithSource", *e);
+    return program;
 }
 EXPORT cl_int clBuildProgram(H program, cl_uint n, const H *devices, const char *options, void (*notify)(H, void *), void *user) {
     READY(clBuildProgram, -1)
     begin("clBuildProgram", program, NULL);
+    int64_t build_start = now_ns();
     cl_int rc = real_clBuildProgram(program, n, devices, options, notify, user);
     end();
-    return rc;
+    char line[96];
+    snprintf(line, sizeof line, "Smooth60 build v=1 ms=%.1f rc=%d", (now_ns() - build_start) / 1e6, rc);
+    smooth_line(line, 0); // the log only: a build comes with every opening of the engine
+    return checked("clBuildProgram", rc);
 }
 EXPORT cl_int clGetProgramBuildInfo(H program, H device, cl_uint param, size_t size, void *value, size_t *ret) {
     READY(clGetProgramBuildInfo, -1)
-    return real_clGetProgramBuildInfo(program, device, param, size, value, ret);
+    return checked("clGetProgramBuildInfo", real_clGetProgramBuildInfo(program, device, param, size, value, ret));
 }
 EXPORT H clCreateKernel(H program, const char *name, cl_int *err) {
     READY(clCreateKernel, NULL)
-    H k = real_clCreateKernel(program, name, err);
+    ERR_OUT;
+    H k = real_clCreateKernel(program, name, e);
+    checked("clCreateKernel", *e);
     pthread_mutex_lock(&lock);
     if (k && kernel_count < MAX_KERNELS) {
         kernels[kernel_count].kernel = k;
@@ -387,19 +442,28 @@ EXPORT H clCreateKernel(H program, const char *name, cl_int *err) {
 }
 EXPORT cl_int clGetKernelWorkGroupInfo(H kernel, H device, cl_uint param, size_t size, void *value, size_t *ret) {
     READY(clGetKernelWorkGroupInfo, -1)
-    return real_clGetKernelWorkGroupInfo(kernel, device, param, size, value, ret);
+    return checked("clGetKernelWorkGroupInfo", real_clGetKernelWorkGroupInfo(kernel, device, param, size, value, ret));
 }
 EXPORT H clCreateBuffer(H context, cl_ulong flags, size_t size, void *host, cl_int *err) {
     READY(clCreateBuffer, NULL)
-    return real_clCreateBuffer(context, flags, size, host, err);
+    ERR_OUT;
+    H mem = real_clCreateBuffer(context, flags, size, host, e);
+    checked("clCreateBuffer", *e);
+    return mem;
 }
 EXPORT H clCreateImage(H context, cl_ulong flags, const void *format, const void *desc, void *host, cl_int *err) {
     READY(clCreateImage, NULL)
-    return real_clCreateImage(context, flags, format, desc, host, err);
+    ERR_OUT;
+    H image = real_clCreateImage(context, flags, format, desc, host, e);
+    checked("clCreateImage", *e);
+    return image;
 }
 EXPORT H clCreateImage2D(H context, cl_ulong flags, const void *format, size_t w, size_t h, size_t pitch, void *host, cl_int *err) {
     READY(clCreateImage2D, NULL)
-    return real_clCreateImage2D(context, flags, format, w, h, pitch, host, err);
+    ERR_OUT;
+    H image = real_clCreateImage2D(context, flags, format, w, h, pitch, host, e);
+    checked("clCreateImage2D", *e);
+    return image;
 }
 EXPORT cl_int clEnqueueReadBuffer(H q, H mem, cl_uint blocking, size_t offset, size_t size, void *ptr, cl_uint nw, const H *waits, H *event) {
     READY(clEnqueueReadBuffer, -1)
@@ -407,6 +471,7 @@ EXPORT cl_int clEnqueueReadBuffer(H q, H mem, cl_uint blocking, size_t offset, s
     if (blocking) begin("clEnqueueReadBuffer(blocking)", q, nw ? waits[0] : NULL);
     cl_int rc = real_clEnqueueReadBuffer(q, mem, blocking, offset, size, ptr, nw, waits, event);
     if (blocking) end();
+    checked("clEnqueueReadBuffer", rc);
     char what[64];
     snprintf(what, sizeof what, "read %zu B%s waits=%u", size, blocking ? " blocking" : "", nw);
     enqueued(q, event, what);
@@ -418,6 +483,7 @@ EXPORT cl_int clEnqueueWriteBuffer(H q, H mem, cl_uint blocking, size_t offset, 
     if (blocking) begin("clEnqueueWriteBuffer(blocking)", q, NULL);
     cl_int rc = real_clEnqueueWriteBuffer(q, mem, blocking, offset, size, ptr, nw, waits, event);
     if (blocking) end();
+    checked("clEnqueueWriteBuffer", rc);
     char what[64];
     snprintf(what, sizeof what, "write %zu B%s waits=%u", size, blocking ? " blocking" : "", nw);
     enqueued(q, event, what);
@@ -429,6 +495,7 @@ EXPORT cl_int clEnqueueReadBufferRect(H q, H mem, cl_uint blocking, const size_t
     if (blocking) begin("clEnqueueReadBufferRect(blocking)", q, NULL);
     cl_int rc = real_clEnqueueReadBufferRect(q, mem, blocking, buffer_origin, host_origin, region, buffer_row, buffer_slice, host_row, host_slice, ptr, nw, waits, event);
     if (blocking) end();
+    checked("clEnqueueReadBufferRect", rc);
     enqueued(q, event, blocking ? "read rect blocking" : "read rect");
     return rc;
 }
@@ -438,6 +505,7 @@ EXPORT cl_int clEnqueueWriteImage(H q, H image, cl_uint blocking, const size_t *
     if (blocking) begin("clEnqueueWriteImage(blocking)", q, NULL);
     cl_int rc = real_clEnqueueWriteImage(q, image, blocking, origin, region, row, slice, ptr, nw, waits, event);
     if (blocking) end();
+    checked("clEnqueueWriteImage", rc);
     char what[64];
     snprintf(what, sizeof what, "write image %zux%zu%s waits=%u", region ? region[0] : 0, region ? region[1] : 0, blocking ? " blocking" : "", nw);
     enqueued(q, event, what);
@@ -446,6 +514,7 @@ EXPORT cl_int clEnqueueWriteImage(H q, H image, cl_uint blocking, const size_t *
 EXPORT cl_int clEnqueueFillBuffer(H q, H mem, const void *pattern, size_t pattern_size, size_t offset, size_t size, cl_uint nw, const H *waits, H *event) {
     READY(clEnqueueFillBuffer, -1)
     cl_int rc = real_clEnqueueFillBuffer(q, mem, pattern, pattern_size, offset, size, nw, waits, event);
+    checked("clEnqueueFillBuffer", rc);
     enqueued(q, event, "fill buffer");
     return rc;
 }
@@ -453,14 +522,17 @@ EXPORT void *clEnqueueMapBuffer(H q, H mem, cl_uint blocking, cl_ulong flags, si
     READY(clEnqueueMapBuffer, NULL)
     if (flush_on_wait && blocking) flush_everything();
     if (blocking) begin("clEnqueueMapBuffer(blocking)", q, nw ? waits[0] : NULL);
-    void *p = real_clEnqueueMapBuffer(q, mem, blocking, flags, offset, size, nw, waits, event, err);
+    ERR_OUT;
+    void *p = real_clEnqueueMapBuffer(q, mem, blocking, flags, offset, size, nw, waits, event, e);
     if (blocking) end();
+    checked("clEnqueueMapBuffer", *e);
     enqueued(q, event, blocking ? "map blocking" : "map");
     return p;
 }
 EXPORT cl_int clEnqueueNDRangeKernel(H q, H kernel, cl_uint dims, const size_t *offset, const size_t *global, const size_t *local, cl_uint nw, const H *waits, H *event) {
     READY(clEnqueueNDRangeKernel, -1)
     cl_int rc = real_clEnqueueNDRangeKernel(q, kernel, dims, offset, global, local, nw, waits, event);
+    checked("clEnqueueNDRangeKernel", rc);
     char what[64];
     pthread_mutex_lock(&lock);
     snprintf(what, sizeof what, "kernel %s %zux%zu local=%s waits=%u rc=%d", kernel_name(kernel), global ? global[0] : 0,
@@ -471,7 +543,7 @@ EXPORT cl_int clEnqueueNDRangeKernel(H q, H kernel, cl_uint dims, const size_t *
 }
 EXPORT cl_int clSetKernelArg(H kernel, cl_uint index, size_t size, const void *value) {
     READY(clSetKernelArg, -1)
-    return real_clSetKernelArg(kernel, index, size, value);
+    return checked("clSetKernelArg", real_clSetKernelArg(kernel, index, size, value));
 }
 EXPORT cl_int clFinish(H q) {
     READY(clFinish, -1)
@@ -482,11 +554,13 @@ EXPORT cl_int clFinish(H q) {
     begin("clFinish", q, NULL);
     cl_int rc = real_clFinish(q);
     end();
+    checked("clFinish", rc);
     return rc;
 }
 EXPORT cl_int clFlush(H q) {
     READY(clFlush, -1)
     cl_int rc = real_clFlush(q);
+    checked("clFlush", rc);
     pthread_mutex_lock(&lock);
     int i = queue_index(q);
     if (i >= 0) { queues[i].flushes++; queues[i].unflushed = 0; queues[i].last_flush = now_ns(); }
@@ -502,20 +576,22 @@ EXPORT cl_int clWaitForEvents(cl_uint n, const H *events_list) {
     begin("clWaitForEvents", NULL, n ? events_list[0] : NULL);
     cl_int rc = real_clWaitForEvents(n, events_list);
     end();
+    checked("clWaitForEvents", rc);
     return rc;
 }
 EXPORT cl_int clGetEventInfo(H event, cl_uint param, size_t size, void *value, size_t *ret) {
     READY(clGetEventInfo, -1)
     if (flush_on_wait && param == CL_EVENT_COMMAND_EXECUTION_STATUS) flush_everything();
     cl_int rc = real_clGetEventInfo(event, param, size, value, ret);
+    checked("clGetEventInfo", rc);
     if (param == CL_EVENT_COMMAND_EXECUTION_STATUS && value && size >= sizeof(cl_int)) {
         cl_int status = *(cl_int *)value;
         pthread_mutex_lock(&lock);
         ThreadState *t = me();
         if (status <= 0 || rc != 0) { t->polled = NULL; }
         else if (t->polled != event) { t->polled = event; t->poll_since = now_ns(); t->reported = 0; note("poll event status=%d", status); }
-        if (status < 0) note("event error status=%d", status);
         pthread_mutex_unlock(&lock);
+        if (rc == 0 && status < 0) failed("event", status); // only a status the call really filled in
     }
     return rc;
 }
@@ -526,13 +602,14 @@ EXPORT cl_int clReleaseEvent(H event) {
     if (o) o->event = NULL;
     for (int i = 0; i < MAX_THREADS; i++) if (threads[i].polled == event) threads[i].polled = NULL;
     pthread_mutex_unlock(&lock);
-    return real_clReleaseEvent(event);
+    return checked("clReleaseEvent", real_clReleaseEvent(event));
 }
 EXPORT cl_int clReleaseMemObject(H mem) {
     READY(clReleaseMemObject, -1)
     begin("clReleaseMemObject", mem, NULL);
     cl_int rc = real_clReleaseMemObject(mem);
     end();
+    checked("clReleaseMemObject", rc);
     return rc;
 }
 EXPORT cl_int clReleaseCommandQueue(H q) {
@@ -547,6 +624,7 @@ EXPORT cl_int clReleaseCommandQueue(H q) {
     begin("clReleaseCommandQueue", q, NULL);
     cl_int rc = real_clReleaseCommandQueue(q);
     end();
+    checked("clReleaseCommandQueue", rc);
     return rc;
 }
 EXPORT cl_int clReleaseKernel(H kernel) {
@@ -554,6 +632,7 @@ EXPORT cl_int clReleaseKernel(H kernel) {
     begin("clReleaseKernel", kernel, NULL);
     cl_int rc = real_clReleaseKernel(kernel);
     end();
+    checked("clReleaseKernel", rc);
     return rc;
 }
 EXPORT cl_int clReleaseProgram(H program) {
@@ -561,5 +640,6 @@ EXPORT cl_int clReleaseProgram(H program) {
     begin("clReleaseProgram", program, NULL);
     cl_int rc = real_clReleaseProgram(program);
     end();
+    checked("clReleaseProgram", rc);
     return rc;
 }
