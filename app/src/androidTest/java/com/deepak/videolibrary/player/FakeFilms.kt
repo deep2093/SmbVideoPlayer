@@ -69,15 +69,16 @@ class FakeFilms {
         files["film.mkv"] = asset("short-blocks.mkv")
     }
 
-    /** The same, and its index leads to its subtitles only: the picture's entries belong to a track that isn't there. */
-    fun withAnIndexOfItsSubtitlesOnly() {
+    /** The same, and its index leads to its subtitles, and to no more than the first [pictures] key frames: the others belong to a track that isn't there. */
+    fun withAnIndexOfItsSubtitles(pictures: Int = 0) {
         val film = asset("short-blocks.mkv")
         val text = String(film, Charsets.ISO_8859_1)
         val ofThePicture = "\u00F7\u0081\u0001"
         var at = text.indexOf(ofThePicture, text.lastIndexOf(INDEX))
         check(at > 0)
+        var entry = 0
         while (at > 0) {
-            film[at + 2] = 9
+            if (entry++ >= pictures) film[at + 2] = 9
             at = text.indexOf(ofThePicture, at + 1)
         }
         files["film.mkv"] = film

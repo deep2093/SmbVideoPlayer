@@ -126,8 +126,21 @@ class FilmFileTest {
 
     /** Better a jump to a place without a key frame than none at all. */
     @Test fun aFilmWhoseIndexKnowsNoPictureCanBeJumpedIn() {
-        server.withAnIndexOfItsSubtitlesOnly()
+        server.withAnIndexOfItsSubtitles()
         playsAndJumps()
+    }
+
+    /** Its last key frame by the index is that of its beginning. A jump doesn't read all that lies between, as if it were a film of two hours. */
+    @Test fun aJumpFarBehindTheLastPictureInTheIndexReadsLittle() {
+        server.withAnIndexOfItsSubtitles(pictures = 1)
+        open()
+        until("it plays, with enough loaded") { player.currentPosition > 1_000 && !player.isLoading }
+        val before = server.sent["film.mkv"]!!
+        jump(30_500)
+        until("it plays there") { player.isPlaying && player.currentPosition in 31_000..34_000 }
+        val read = server.sent["film.mkv"]!! - before
+        assertTrue("$read bytes of 377,404", read < 150_000)
+        assertNull(error)
     }
 
     private fun playsAndJumps() {
