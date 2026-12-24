@@ -59,6 +59,10 @@ internal object NativeSvpTuning {
 
     /** What the last native stream actually runs with, for the on-screen overlay. */
     @Volatile var lastStream: String? = null
+    /** The same for the line a second: the size the engine works at and what it was asked to run on. */
+    @Volatile var lastEngine: EngineFacts? = null
+    /** Finished pictures that lie with Media3 now and are neither shown nor thrown away yet. */
+    val waiting = java.util.concurrent.atomic.AtomicInteger()
 
     /** Running counters for the playback report: input frames, output frames, outputs that differ from the previous one. */
     val inputs = java.util.concurrent.atomic.AtomicLong()
@@ -203,6 +207,7 @@ private class NativeSvpShader(
     private var inputConverter: GlProgram? = null
     private val textures = mutableListOf<GlTextureInfo>()
     private val free = java.util.ArrayDeque<GlTextureInfo>()
+    private var handedOver = 0 // under lock: finished pictures that lie with Media3
     private var provider: GlObjectsProvider? = null
     private val decoderEnd: (Long) -> Unit = { timeUs ->
         synchronized(lock) {
@@ -388,6 +393,7 @@ private class NativeSvpShader(
             }
         }
         val backend = if (useGpu) "OpenCL" else "CPU"
+        NativeSvpTuning.lastEngine = EngineFacts(width, height, backend)
         NativeSvpTuning.lastStream = "${width}x$height $backend · $threads threads · $ahead ahead" +
             (if (outWidth != width) " → ${outWidth}x$outHeight sharp" else "") +
             (if (hdr) " · HDR (PQ 8-bit)" else "")
@@ -518,6 +524,7 @@ private class NativeSvpShader(
                     GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
                     GL.glFinish(); GlUtil.checkGlError()
                     if (!active) break
+                    synchronized(lock) { NativeSvpTuning.waiting.set(++handedOver) }
                     output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, firstUs + index * 1_000_000L / 60) else firstUs + index * 1_000_000L / 60)
                     index++
                     synchronized(lock) { consumed = minOf(count, (index.toLong() * fpsNum / (60 * fpsDen)).toInt()) }
@@ -544,7 +551,10 @@ private class NativeSvpShader(
     }
     override fun releaseOutputFrame(texture: GlTextureInfo) {
         synchronized(lock) {
-            if (active && textures.contains(texture) && !free.contains(texture)) { free.add(texture); lock.notifyAll() }
+            if (active && textures.contains(texture) && !free.contains(texture)) {
+                free.add(texture); lock.notifyAll()
+                NativeSvpTuning.waiting.set(--handedOver)
+            }
         }
     }
     private fun finishStream() {
@@ -580,6 +590,7 @@ private class NativeSvpShader(
         // for this video instead of retrying.
         if (stuck && reportStuck) errorExecutor.execute { errors.onError(VideoFrameProcessingException(IllegalStateException(STUCK_MESSAGE))) }
         textures.forEach { it.release() }; textures.clear(); free.clear()
+        synchronized(lock) { handedOver = 0; NativeSvpTuning.waiting.set(0) }
         if (readFbo != 0) GL.glDeleteFramebuffers(1, intArrayOf(readFbo), 0)
         if (packedTexture != 0) GL.glDeleteTextures(1, intArrayOf(packedTexture), 0)
         inputConverter?.delete(); inputConverter = null; packedTexture = 0

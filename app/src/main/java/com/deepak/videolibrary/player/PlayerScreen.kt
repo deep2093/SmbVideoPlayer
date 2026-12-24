@@ -84,6 +84,8 @@ import com.deepak.videolibrary.player.NativeSvpRenderersFactory
 import com.deepak.videolibrary.player.NativeSvpSpeedCheck
 import com.deepak.videolibrary.player.NativeSvpTuning
 import com.deepak.videolibrary.player.GpuPlaybackReport
+import com.deepak.videolibrary.player.SmoothLog
+import com.deepak.videolibrary.player.SmoothSecond
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbPlaybackDataSource
 import com.deepak.videolibrary.player.GONE_FROM_THE_DRIVE
@@ -522,6 +524,7 @@ fun PlayerScreen(
         var lastOutputs = NativeSvpTuning.outputs.get()
         var lastPictures = NativeSvpTuning.newPictures.get()
         var lastInputs = NativeSvpTuning.inputs.get()
+        var lastDropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
         GpuPlaybackReport.log(context, "--- playback session ${java.util.Date()} ---")
         var lastCount = nativeFrames.get()
         var lastAt = SystemClock.elapsedRealtime()
@@ -535,7 +538,9 @@ fun PlayerScreen(
             delay(1000)
             val now = SystemClock.elapsedRealtime()
             val count = nativeFrames.get()
-            val fps = (count - lastCount) * 1000f / (now - lastAt).coerceAtLeast(1L)
+            val stretchMs = now - lastAt
+            val shownNow = count - lastCount
+            val fps = shownNow * 1000f / stretchMs.coerceAtLeast(1L)
             lastCount = count
             lastAt = now
             val stream = NativeSvpTuning.lastStream
@@ -544,15 +549,21 @@ fun PlayerScreen(
             val outputsNow = NativeSvpTuning.outputs.get()
             val picturesNow = NativeSvpTuning.newPictures.get()
             val inputsNow = NativeSvpTuning.inputs.get()
-            val logLine = String.format(
-                java.util.Locale.ROOT,
-                "%s state=%d playing=%b pos=%.1fs shown=%.0ffps engineOut=%d newPictures=%d inputs=%d slowest=%.0fms cap=%d %s",
-                clock.format(java.util.Date()),
-                player.playbackState, player.isPlaying, player.currentPosition / 1000.0, fps,
-                outputsNow - lastOutputs, picturesNow - lastPictures, inputsNow - lastInputs,
-                NativeSvpTuning.takeSlowest() / 1e6, sessionCap, stream ?: "-",
-            )
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GpuPlaybackReport.log(context, logLine) }
+            val droppedNow = player.videoDecoderCounters?.also { it.ensureUpdated() }?.droppedBufferCount ?: 0
+            val engine = NativeSvpTuning.lastEngine
+            // What "60" did in this second, for Android's log (the fixed film test reads it) and for the report's file.
+            val logLine = SmoothSecond(
+                ms = stretchMs, state = player.playbackState, playing = player.isPlaying,
+                speed = player.playbackParameters.speed, posS = player.currentPosition / 1000.0,
+                shown = shownNow, engineOut = (outputsNow - lastOutputs).toInt(), newPictures = (picturesNow - lastPictures).toInt(),
+                inputs = (inputsNow - lastInputs).toInt(), dropped = SmoothLog.since(lastDropped, droppedNow),
+                waiting = NativeSvpTuning.waiting.get(), slowestMs = NativeSvpTuning.takeSlowest() / 1e6,
+                level = if (onGpu) currentGpuLevel else currentCpuLevel, cap = sessionCap,
+                width = engine?.width ?: 0, height = engine?.height ?: 0, backend = engine?.backend ?: "-",
+            ).line()
+            lastDropped = droppedNow
+            android.util.Log.i(SmoothLog.TAG, logLine)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GpuPlaybackReport.log(context, clock.format(java.util.Date()) + " " + logLine) }
             val fed = inputsNow - lastInputs > 0
             lastOutputs = outputsNow
             lastPictures = picturesNow

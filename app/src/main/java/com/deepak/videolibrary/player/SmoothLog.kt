@@ -1,0 +1,91 @@
+package com.deepak.videolibrary.player
+
+import java.util.Locale
+
+/**
+ * What "60" writes into Android's log about itself. Every line has the tag [TAG], begins with [WORD] and a second word
+ * that says its kind, and goes on with `key=value` pairs: no spaces inside a value, a dot as the decimal point,
+ * and never a film's name. A reader skips keys it doesn't know.
+ */
+internal object SmoothLog {
+    const val TAG = "NativeSvp"
+    const val WORD = "Smooth60"
+    const val VERSION = 1
+
+    /** The pairs of the line of [kind] inside [text], which may have more before it (a line of Android's log); null when it isn't one. */
+    fun pairs(text: String, kind: String): Map<String, String>? {
+        val start = text.indexOf("$WORD $kind ")
+        if (start < 0) return null
+        return text.substring(start).split(' ').drop(2).mapNotNull { pair ->
+            val at = pair.indexOf('=')
+            if (at <= 0) null else pair.substring(0, at) to pair.substring(at + 1)
+        }.toMap()
+    }
+
+    fun decimal(value: Double, places: Int): String = String.format(Locale.ROOT, "%.${places}f", value)
+
+    /** How much a counter of Media3 grew since [before]. It starts anew with a new decoder: then all of [now] is new. */
+    fun since(before: Int, now: Int): Int = if (now >= before) now - before else now
+}
+
+/** What an engine was opened with: the size it works at and what it was asked to run on ("OpenCL" or "CPU"). */
+internal data class EngineFacts(val width: Int, val height: Int, val backend: String)
+
+/**
+ * One line a second while "60" is on. The counts are for the stretch of [ms] milliseconds, not rates.
+ * [waiting]: finished pictures that lie with Media3 and are neither shown nor thrown away yet.
+ * [slowestMs]: the longest single call of the engine for one output.
+ */
+internal data class SmoothSecond(
+    val ms: Long,
+    val state: Int,
+    val playing: Boolean,
+    val speed: Float,
+    val posS: Double,
+    val shown: Int,
+    val engineOut: Int,
+    val newPictures: Int,
+    val inputs: Int,
+    val dropped: Int,
+    val waiting: Int,
+    val slowestMs: Double,
+    val level: Int,
+    val cap: Int,
+    val width: Int,
+    val height: Int,
+    val backend: String,
+) {
+    fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms state=$state playing=${if (playing) 1 else 0} " +
+        "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
+        "newPictures=$newPictures inputs=$inputs dropped=$dropped waiting=$waiting slowest=${SmoothLog.decimal(slowestMs, 1)} level=$level cap=$cap " +
+        "size=${width}x$height backend=$backend"
+
+    companion object {
+        const val KIND = "sec"
+
+        fun parse(text: String): SmoothSecond? {
+            val pairs = SmoothLog.pairs(text, KIND) ?: return null
+            fun int(key: String) = pairs[key]?.toIntOrNull() ?: 0
+            val size = pairs["size"].orEmpty().split('x').mapNotNull { it.toIntOrNull() }
+            return SmoothSecond(
+                ms = pairs["ms"]?.toLongOrNull() ?: 0L,
+                state = int("state"),
+                playing = pairs["playing"] == "1",
+                speed = pairs["speed"]?.toFloatOrNull() ?: 0f,
+                posS = pairs["pos"]?.toDoubleOrNull() ?: 0.0,
+                shown = int("shown"),
+                engineOut = int("engineOut"),
+                newPictures = int("newPictures"),
+                inputs = int("inputs"),
+                dropped = int("dropped"),
+                waiting = int("waiting"),
+                slowestMs = pairs["slowest"]?.toDoubleOrNull() ?: 0.0,
+                level = int("level"),
+                cap = int("cap"),
+                width = size.getOrElse(0) { 0 },
+                height = size.getOrElse(1) { 0 },
+                backend = pairs["backend"] ?: "-",
+            )
+        }
+    }
+}
