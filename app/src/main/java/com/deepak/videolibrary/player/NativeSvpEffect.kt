@@ -15,7 +15,6 @@ import androidx.media3.effect.GlShaderProgram
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
-import kotlin.math.abs
 
 internal object NativeSvpStream {
     val available: Boolean by lazy { runCatching { System.loadLibrary("skywing_svp_stream") }.isSuccess }
@@ -203,13 +202,12 @@ private class NativeSvpShader(
     private var height = 0
     private var outWidth = 0
     private var outHeight = 0
-    @Volatile private var firstUs = 0L
+    /** The film's rate and grid: on which beat each picture falls, and when each output is shown. */
+    private val beat = SmoothingBeat()
     @Volatile private var lastUs = 0L
     @Volatile private var requestedEndUs = Long.MAX_VALUE
     private var first: ByteBuffer? = null
     private var readback: ByteBuffer? = null
-    private var fpsNum = 24L
-    private var fpsDen = 1L
     private var readFbo = 0
     private var packedTexture = 0
     private var packedWidth = 0
@@ -269,7 +267,7 @@ private class NativeSvpShader(
             if (count == 0) {
                 width = texture.width and -2; height = texture.height and -2
                 check(width > 0 && height > 0)
-                firstUs = timeUs
+                beat.first(timeUs)
                 provider = glObjectsProvider
                 val ids = IntArray(1); GL.glGenFramebuffers(1, ids, 0); readFbo = ids[0]
                 packedWidth = (width + 3) / 4
@@ -330,29 +328,12 @@ private class NativeSvpShader(
                 NativeSvpTuning.steps.note(SmoothStep.PUSH, System.nanoTime() - pushStart)
             } else {
                 if (handle == 0L) {
-                    val hint = NativeSvpTuning.sourceFpsHint.toDouble()
-                    val measured = if (hint in 10.0..61.0) hint else 1_000_000.0 / (timeUs - firstUs)
-                    val rates = listOf(24000L to 1001L, 24L to 1L, 25L to 1L, 28L to 1L, 30000L to 1001L, 30L to 1L, 50L to 1L, 60000L to 1001L, 60L to 1L)
-                    val nearest = rates.minBy { abs(it.first.toDouble() / it.second - measured) }
-                    if (abs(nearest.first.toDouble() / nearest.second - measured) < measured * 0.01) {
-                        fpsNum = nearest.first; fpsDen = nearest.second
-                    } else { fpsNum = 1_000_000; fpsDen = timeUs - firstUs }
-                    check(measured in 10.0..61.0) { "Unsupported source frame rate" }
+                    beat.settle(NativeSvpTuning.sourceFpsHint.toDouble(), timeUs)
                     open()
                     NativeSvpStream.push(handle, checkNotNull(first)); first = null
                 }
-                // Phone cameras record at a varying rate: snap every frame to the nearest beat of a steady grid.
-                // A frame landing on a beat already filled is skipped; missed beats are filled by repeating this
-                // frame. A gap of more than a second is a real discontinuity, which needs a Media3 flush instead.
-                var slot = Math.round((timeUs - firstUs) * fpsNum.toDouble() / (fpsDen * 1_000_000.0)).toInt()
-                if (slot - count > MAX_FILL) {
-                    // A jump forward that Media3 didn't flush (frames skipped while fast-forwarding or catching up,
-                    // or a quick seek). Failing here used to restart the whole player and stall for a few seconds;
-                    // instead the steady grid carries on from this frame.
-                    firstUs = timeUs - Math.round(count * fpsDen * 1_000_000.0 / fpsNum)
-                    slot = count
-                }
-                pushed = if (slot < count) 0 else slot - count + 1
+                // The picture is snapped to its beat of the film's steady grid: left out, pushed once, or more often to fill missed beats.
+                pushed = beat.pushes(timeUs, count)
                 val pushStart = System.nanoTime()
                 repeat(pushed) {
                     pixels.rewind()
@@ -400,7 +381,7 @@ private class NativeSvpShader(
         }
         openStartNs = System.nanoTime()
         run = NativeSvpTuning.runs.incrementAndGet()
-        handle = NativeSvpStream.create(directory, width, height, fpsNum, fpsDen, useGpu, threads, ahead)
+        handle = NativeSvpStream.create(directory, width, height, beat.fpsNum, beat.fpsDen, useGpu, threads, ahead)
         check(handle != 0L)
         val createdNs = System.nanoTime()
         // Finished frames are enlarged to the requested size (never shrunk), keeping the picture's shape.
@@ -418,7 +399,7 @@ private class NativeSvpShader(
         NativeSvpTuning.lastStream = "${width}x$height $backend · $threads threads · $ahead ahead" +
             (if (outWidth != width) " → ${outWidth}x$outHeight sharp" else "") +
             (if (hdr) " · HDR (PQ 8-bit)" else "")
-        android.util.Log.i("NativeSvp", "Stream ${width}x$height source=$fpsNum/$fpsDen output=60 analysis=half backend=$backend threads=$threads ahead=$ahead outputs=$outputs")
+        android.util.Log.i("NativeSvp", "Stream ${width}x$height source=${beat.fpsNum}/${beat.fpsDen} output=60 analysis=half backend=$backend threads=$threads ahead=$ahead outputs=$outputs")
         repeat(outputs) {
             // HDR frames leave as half-float linear light, as Media3 expects between HDR effects.
             val texture = checkNotNull(provider).createBuffersForTexture(GlUtil.createTexture(outWidth, outHeight, hdr), outWidth, outHeight)
@@ -426,7 +407,7 @@ private class NativeSvpShader(
         }
         NativeSvpTuning.say(SmoothLog.line("open", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - openStartNs),
             "engineMs" to SmoothLog.msOf(createdNs - openStartNs), "size" to "${width}x$height", "backend" to backend,
-            "threads" to threads, "ahead" to ahead, "outputs" to outputs, "hdr" to (if (hdr) 1 else 0), "rate" to "$fpsNum/$fpsDen"))
+            "threads" to threads, "ahead" to ahead, "outputs" to outputs, "hdr" to (if (hdr) 1 else 0), "rate" to "${beat.fpsNum}/${beat.fpsDen}"))
     }
     private fun startWorker() {
         val display = EGL14.eglGetCurrentDisplay()
@@ -553,11 +534,11 @@ private class NativeSvpShader(
                     NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart)
                     if (!active) break
                     synchronized(lock) { NativeSvpTuning.waiting.set(++handedOver) }
-                    output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, firstUs + index * 1_000_000L / 60) else firstUs + index * 1_000_000L / 60)
+                    output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, beat.outputUs(index)) else beat.outputUs(index))
                     if (index == 0) NativeSvpTuning.say(SmoothLog.line("first", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - openStartNs),
                         "renderMs" to SmoothLog.msOf(drawStart - renderStart)))
                     index++
-                    synchronized(lock) { consumed = minOf(count, (index.toLong() * fpsNum / (60 * fpsDen)).toInt()) }
+                    synchronized(lock) { consumed = beat.consumed(index, count) }
                     offerInput()
                 }
                 if (active && ended) {
@@ -577,7 +558,7 @@ private class NativeSvpShader(
         }, "SkyWing-native-interpolation").also { it.start() }
     }
     private fun pastEnd(index: Int): Boolean = synchronized(lock) {
-        ended && index > ((lastUs - firstUs) * 60 + 999_999) / 1_000_000
+        ended && beat.pastEnd(index, lastUs)
     }
     override fun releaseOutputFrame(texture: GlTextureInfo) {
         synchronized(lock) {
@@ -672,9 +653,6 @@ private const val HDR_PQ_EOTF =
     "vec3 pqEotf(vec3 e){const float m1=2610./16384.;const float m2=2523./4096.*128.;const float c1=3424./4096.;" +
         "const float c2=2413./4096.*32.;const float c3=2392./4096.*32.;" +
         "vec3 t=pow(clamp(e,0.,1.),vec3(1./m2));t=max(t-c1,0.)/(c2-c3*t);return pow(t,vec3(1./m1));}"
-
-/** Longest gap (in source frames, about a second) the variable-rate snapping fills by repeating a frame. */
-private const val MAX_FILL = 30
 
 /** How far back a picture may be to count as the same once more: one picture, at the lowest rate the engine takes (10 a second). */
 private const val AGAIN_US = 100_000L
