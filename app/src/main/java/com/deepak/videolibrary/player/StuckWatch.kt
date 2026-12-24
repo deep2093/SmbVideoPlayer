@@ -80,13 +80,13 @@ internal class StaleCalls(private val nowNs: () -> Long = System::nanoTime) {
     @Synchronized fun asking() { if (jumping) { asked++; askedAtNs = nowNs() } }
 
     /**
-     * The smoothing's flush, begun at [flushStartNs], has stopped the worker: the counting ends. The line to write if
-     * anything was counted: how often, and how long before the flush began the last time was (below nought: after it began).
+     * The smoothing's flush, begun at [flushStartNs], has stopped the worker: the counting ends. The line to write, once
+     * for every jump, noughts too: how often, and how long before the flush began the last time was (below nought:
+     * after it began).
      */
     @Synchronized fun close(run: Int, flushStartNs: Long): String? {
         if (!jumping) return null
         jumping = false
-        if (handed == 0 && asked == 0) return null
         fun ago(count: Int, atNs: Long) = if (count == 0) "-" else SmoothLog.decimal((flushStartNs - atNs) / 1e6, 1)
         return SmoothLog.line("stale", "run" to run, "handed" to handed, "handedAgoMs" to ago(handed, handedAtNs), "asked" to asked, "askedAgoMs" to ago(asked, askedAtNs))
     }
