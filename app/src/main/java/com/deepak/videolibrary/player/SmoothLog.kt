@@ -71,6 +71,28 @@ internal object SmoothLog {
         return (pages * pageBytes / (1024 * 1024)).toInt()
     }
 
+    /** The device's free memory in MB from Linux's own table (`/proc/meminfo`, the line `MemAvailable`); 0 when it isn't there. */
+    fun availMb(meminfo: String): Int {
+        val line = meminfo.lineSequence().firstOrNull { it.startsWith("MemAvailable:") } ?: return 0
+        return ((line.removePrefix("MemAvailable:").trim().substringBefore(' ').toLongOrNull() ?: 0L) / 1024).toInt()
+    }
+
+    /**
+     * Clock speeds in MHz, one for each of [texts], with commas between: what Linux tells about a processor core or the
+     * graphics chip, in Hz, kHz or MHz. One it doesn't tell (null) or that is no number is a dash; none at all is one dash.
+     */
+    fun mhz(texts: List<String?>): String {
+        if (texts.isEmpty() || texts.all { it?.trim()?.toLongOrNull() == null }) return "-"
+        return texts.joinToString(",") { text ->
+            val value = text?.trim()?.toLongOrNull() ?: return@joinToString "-"
+            when {
+                value >= 10_000_000 -> value / 1_000_000 // Hz
+                value >= 10_000 -> value / 1_000 // kHz
+                else -> value
+            }.toString()
+        }
+    }
+
     /** How much a counter of Media3 grew since [before]. It starts anew with a new decoder: then all of [now] is new. */
     fun since(before: Int, now: Int): Int = if (now >= before) now - before else now
 }
@@ -128,6 +150,11 @@ internal class DeviceNotes {
     /** The app's memory in MB: all of it, and its native heap. */
     @Volatile var rssMb = 0
     @Volatile var nativeMb = 0
+    /** The device's free memory in MB. */
+    @Volatile var availMb = 0
+    /** How fast each processor core and the graphics chip run now, in MHz; a dash where the device doesn't tell an app. */
+    @Volatile var cpuMhz = "-"
+    @Volatile var gpuMhz = "-"
 }
 
 /** What smoothing is set to on this device: the choices in the player's settings, and what the device check stored. */
@@ -210,6 +237,10 @@ internal data class SmoothSecond(
     val headroom: Float? = null,
     val rssMb: Int = 0,
     val nativeMb: Int = 0,
+    /** The device's free memory in MB, and the clock speeds of each processor core and of the graphics chip in MHz ("-": not told). */
+    val availMb: Int = 0,
+    val cpuMhz: String = "-",
+    val gpuMhz: String = "-",
 ) {
     fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms run=$run state=$state playing=${if (playing) 1 else 0} " +
         "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
@@ -219,7 +250,7 @@ internal data class SmoothSecond(
         "picMed=${SmoothLog.ms(late.picMedUs)} late8=${late.late8} late25=${late.late25} forced=${late.forced} " +
         SmoothStep.entries.joinToString(" ") { "${it.key}Max=${SmoothLog.ms(steps[it].maxUs)} ${it.key}Sum=${SmoothLog.ms(steps[it].sumUs)}" } +
         " engineMsgs=$engineMsgs otherMsgs=$otherMsgs heat=$heat headroom=${headroom?.let { SmoothLog.decimal(it.toDouble(), 2) } ?: "-"} " +
-        "rssMb=$rssMb nativeMb=$nativeMb"
+        "rssMb=$rssMb nativeMb=$nativeMb availMb=$availMb cpuMhz=$cpuMhz gpuMhz=$gpuMhz"
 
     companion object {
         const val KIND = "sec"
@@ -260,6 +291,9 @@ internal data class SmoothSecond(
                 headroom = pairs["headroom"]?.toFloatOrNull(),
                 rssMb = int("rssMb"),
                 nativeMb = int("nativeMb"),
+                availMb = int("availMb"),
+                cpuMhz = pairs["cpuMhz"] ?: "-",
+                gpuMhz = pairs["gpuMhz"] ?: "-",
             )
         }
     }

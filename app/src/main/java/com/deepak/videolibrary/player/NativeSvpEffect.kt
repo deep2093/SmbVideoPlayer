@@ -226,7 +226,10 @@ private class NativeSvpShader(
             requestedEndUs = timeUs
             if (active && count > 0 && lastUs >= timeUs) {
                 if (handle == 0L) fail(IllegalStateException("Native smoothing requires two decoded frames"))
-                else { ended = true; NativeSvpStream.end(handle) }
+                else {
+                    ended = true; NativeSvpStream.end(handle)
+                    NativeSvpTuning.say(SmoothLog.line("end", "run" to run, "why" to "decoder", "pictures" to count))
+                }
             }
         }
     }
@@ -367,6 +370,7 @@ private class NativeSvpShader(
                 if (lastUs >= requestedEndUs) {
                     check(handle != 0L) { "Native smoothing requires two decoded frames" }
                     ended = true; NativeSvpStream.end(handle)
+                    NativeSvpTuning.say(SmoothLog.line("end", "run" to run, "why" to "reached", "pictures" to count))
                 }
             }
             input.onInputFrameProcessed(texture)
@@ -561,7 +565,20 @@ private class NativeSvpShader(
                     offerInput()
                 }
                 if (active && ended) {
-                    synchronized(lock) { while (active && free.size < textures.size) lock.wait() }
+                    // The stream can only be finished when every picture is back from Media3. How long that takes is
+                    // written down after 1, 2, 4, 8 ... seconds of waiting.
+                    val waitStart = System.nanoTime()
+                    var said = 0
+                    synchronized(lock) {
+                        while (active && free.size < textures.size) {
+                            lock.wait(1000)
+                            val seconds = ((System.nanoTime() - waitStart) / 1_000_000_000L).toInt()
+                            if (active && free.size < textures.size && seconds >= (1 shl said)) {
+                                said++
+                                NativeSvpTuning.say(SmoothLog.line("endwait", "run" to run, "s" to seconds, "out" to textures.size - free.size))
+                            }
+                        }
+                    }
                     if (active) finishStream()
                 }
             } catch (e: Throwable) { if (active) fail(e) }
@@ -588,6 +605,7 @@ private class NativeSvpShader(
         }
     }
     private fun finishStream() {
+        NativeSvpTuning.say(SmoothLog.line("finish", "run" to run, "pictures" to count))
         finished = true
         output.onCurrentOutputStreamEnded()
         // End-of-stream can consume the last input credit while draining a full queue.
@@ -596,6 +614,7 @@ private class NativeSvpShader(
         if (ready) input.onReadyToAcceptInputFrame()
     }
     override fun signalEndOfCurrentInputStream() {
+        NativeSvpTuning.say(SmoothLog.line("end", "run" to run, "why" to "media3", "pictures" to count, "engine" to (if (handle != 0L) 1 else 0)))
         ended = true
         if (count == 0) { finishStream(); return }
         try {

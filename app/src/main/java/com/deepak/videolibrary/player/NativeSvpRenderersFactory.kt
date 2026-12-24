@@ -1,9 +1,12 @@
 package com.deepak.videolibrary.player
 
 import android.content.Context
+import android.media.MediaFormat
 import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.Timeline
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.FormatHolder
 import androidx.media3.common.util.UnstableApi
@@ -41,6 +44,20 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             .setEventHandler(eventHandler).setEventListener(eventListener)
             .setMaxDroppedFramesToNotify(50)) {
             private var lastCompositionUs = C.TIME_UNSET
+            // For Android's log: what Media3 does with the stream (at most 300 lines for one player).
+            private var said = 0
+            private fun say(vararg pairs: Pair<String, Any>) {
+                if (said++ < 300) android.util.Log.i(SmoothLog.TAG, SmoothLog.line("stream", *pairs))
+            }
+            // A film of the list begins to be read, and the decoder's format is told: both only written down here.
+            override fun onStreamChanged(formats: Array<Format>, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaSource.MediaPeriodId) {
+                say("what" to "read", "film" to runCatching { timeline.getPeriodByUid(mediaPeriodId.periodUid, Timeline.Period()).windowIndex }.getOrDefault(-1))
+                super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+            }
+            override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
+                say("what" to "format", "rate" to SmoothLog.decimal(maxOf(format.frameRate, 0f).toDouble(), 3), "size" to "${format.width}x${format.height}")
+                super.onOutputFormatChanged(format, mediaFormat)
+            }
             private val plainDevice: Boolean by lazy { !hasDolbyVisionDecoder() } // looked up only for a film that needs it
 
             /** The HEVC picture inside a Dolby Vision [format] that this device can't play as it is; null when it can, or has none. */
@@ -67,6 +84,7 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 super.onProcessedOutputBuffer(presentationTimeUs)
             }
             override fun renderToEndOfStream() {
+                say("what" to "end")
                 if (lastCompositionUs != C.TIME_UNSET) controller.end(lastCompositionUs)
                 super.renderToEndOfStream()
             }
@@ -75,10 +93,12 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 super.onProcessedStreamChange()
                 controller.reset()
                 lastCompositionUs = C.TIME_UNSET
+                say("what" to "pictures")
             }
             override fun onPositionReset(positionUs: Long, joining: Boolean) {
                 controller.reset(); lastCompositionUs = C.TIME_UNSET
                 controller.lateness.reset()
+                say("what" to "jump", "joining" to (if (joining) 1 else 0))
                 super.onPositionReset(positionUs, joining)
             }
             // Media3 asks this at every look at the waiting picture, with how early it truly is. That number is noted;
