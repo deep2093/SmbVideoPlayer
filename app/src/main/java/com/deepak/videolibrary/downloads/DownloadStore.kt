@@ -72,8 +72,9 @@ interface DownloadDao {
     @Query("SELECT status FROM downloads WHERE id = :id")
     suspend fun status(id: Long): String?
 
-    @Query("SELECT * FROM downloads WHERE status = 'QUEUED' AND libraryId = :libraryId ORDER BY id LIMIT 1")
-    suspend fun nextQueued(libraryId: String): DownloadItem?
+    /** The next one that waits behind the entry [after]; 0 for the first of all. */
+    @Query("SELECT * FROM downloads WHERE status = 'QUEUED' AND libraryId = :libraryId AND id > :after ORDER BY id LIMIT 1")
+    suspend fun nextQueued(libraryId: String, after: Long): DownloadItem?
 
     @Query("SELECT COUNT(*) FROM downloads WHERE status = 'QUEUED' AND libraryId = :libraryId")
     suspend fun queuedCount(libraryId: String): Int

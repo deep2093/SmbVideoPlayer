@@ -88,7 +88,11 @@ class DownloadWorkerTest {
 
     /** The film as the server has it; null: this library has no server. */
     @Volatile private var server: ServerFilm? = null
+
+    /** What the server doesn't have. */
+    private val onlyOnTheDrive = CopyOnWriteArrayList<String>()
     private val atOnce = DownloadPrefs.parallel(app)
+    private var driveAgainMs = 30_000L
 
     /** Twelve pieces. */
     private val film = Random(7).nextBytes(12 * PIECE.toInt())
@@ -96,6 +100,7 @@ class DownloadWorkerTest {
     private class MadeUpDrive : Drive {
         val films = ConcurrentHashMap<String, ByteArray>()
         val opened = AtomicInteger()
+        val asked = AtomicInteger()
 
         /** Where it was read. */
         val reads = CopyOnWriteArrayList<Long>()
@@ -108,6 +113,7 @@ class DownloadWorkerTest {
         @Volatile var closing: () -> Unit = {}
 
         override fun open() {
+            asked.incrementAndGet()
             refuses?.let { throw it }
             opened.incrementAndGet()
         }
@@ -149,7 +155,7 @@ class DownloadWorkerTest {
     private fun job(attempt: Int = 0) = TestListenableWorkerBuilder<DownloadWorker>(app).setRunAttemptCount(attempt)
         .setWorkerFactory(object : WorkerFactory() {
             override fun createWorker(context: Context, name: String, params: WorkerParameters) =
-                DownloadWorker(context, params, { services }, { drive }, { _, _ -> server })
+                DownloadWorker(context, params, { services }, { drive }, { _, item -> server?.takeIf { item.sourcePath !in onlyOnTheDrive } }, driveAgainMs)
         }).build()
 
     /** One run of the job, as WorkManager starts it. */
@@ -503,6 +509,103 @@ class DownloadWorkerTest {
             dao.stoppedBecause(library, "Why")
         }
         assertEquals(DownloadItem.QUEUED to "Why", row(one)!!.let { it.status to it.error })
+    }
+
+    private fun states(vararg items: Long) = items.map { row(it)!!.status to row(it)!!.error }
+
+    /** Away from home, one file at a time: the first one needs the drive, the server has the two behind it (D-213). */
+    @Test fun aFileThatNeedsTheDriveDoesNotHoldUpThoseFromTheServer() {
+        DownloadPrefs.setParallel(app, 1)
+        drive.films[PATH] = film
+        onlyOnTheDrive += PATH
+        val running = CopyOnWriteArrayList<Int>()
+        val one = waiting()
+        val two = waiting("Films/Two.mkv")
+        val three = waiting("Films/Three.mkv")
+        server = MadeUpServer(film.size, {
+            running += listOf(one, two, three).count { row(it)!!.status == DownloadItem.RUNNING }
+            sends(it)
+        }).film
+        drive.refuses = SocketTimeoutException()
+        assertEquals("the job runs again for the first one", Result.retry(), run())
+        assertEquals(listOf(DownloadItem.QUEUED to null, DownloadItem.DONE to null, DownloadItem.DONE to null), states(one, two, three))
+        assertEquals("one at a time", listOf(1, 1), running.toList())
+        assertEquals("the drive isn't asked for each file", 1, drive.asked.get())
+
+        drive.refuses = null
+        assertEquals(Result.success(), run())
+        assertEquals(DownloadItem.DONE, row(one)!!.status)
+    }
+
+    /** The same when the drive goes away in the middle of a file, which keeps its place. */
+    @Test fun aDropOfTheDriveDoesNotHoldUpThoseFromTheServer() {
+        DownloadPrefs.setParallel(app, 1)
+        dropsBefore(piece = 6)
+        onlyOnTheDrive += PATH
+        server = MadeUpServer(film.size, { sends(it) }).film
+        val one = waiting()
+        val two = waiting("Films/Two.mkv")
+        assertEquals(Result.retry(), run())
+        assertEquals(listOf(DownloadItem.QUEUED to null, DownloadItem.DONE to null), states(one, two))
+        val saved = row(one)!!.bytesDone
+        assertNotEquals("a place was saved", 0L, saved)
+        drive.reads.clear()
+        drive.before = {}
+        assertEquals(Result.success(), run())
+        assertEquals("on from there", saved, drive.reads.first())
+        assertEquals(DownloadItem.DONE, row(one)!!.status)
+    }
+
+    /** The drive is back while a file comes from the server: the one that waited is the next, before those behind it. */
+    @Test fun aFileThatWaitedForTheDriveIsTakenWhenTheDriveIsBack() {
+        DownloadPrefs.setParallel(app, 1)
+        driveAgainMs = 200
+        drive.films[PATH] = film
+        onlyOnTheDrive += PATH
+        drive.refuses = SocketTimeoutException()
+        val one = waiting()
+        val two = waiting("Films/Two.mkv")
+        val three = waiting("Films/Three.mkv")
+        val before = CopyOnWriteArrayList<String?>()
+        server = MadeUpServer(film.size, {
+            before += row(one)!!.status
+            drive.refuses = null
+            Thread.sleep(500)
+            sends(it)
+        }).film
+        assertEquals(Result.success(), run())
+        assertEquals("what it was when the second and the third began", listOf(DownloadItem.QUEUED, DownloadItem.DONE), before.toList())
+        assertEquals(listOf(DownloadItem.DONE, DownloadItem.DONE, DownloadItem.DONE), listOf(one, two, three).map { row(it)!!.status })
+    }
+
+    /** A drive that refuses isn't asked again, and only what needs it says why. */
+    @Test fun aDriveThatRefusesDoesNotStopThoseFromTheServer() {
+        DownloadPrefs.setParallel(app, 1)
+        driveAgainMs = 0
+        onlyOnTheDrive += listOf(PATH, "Films/Four.mkv")
+        server = MadeUpServer(film.size, { sends(it) }).film
+        drive.refuses = SmbSecurityException()
+        val items = listOf(PATH, "Films/Two.mkv", "Films/Three.mkv", "Films/Four.mkv").map { waiting(it) }.toLongArray()
+        assertEquals(Result.failure(), run())
+        val waits = DownloadItem.QUEUED to SmbErrors.describe(SmbSecurityException())
+        assertEquals(listOf(waits, DownloadItem.DONE to null, DownloadItem.DONE to null, waits), states(*items))
+        assertEquals(1, drive.asked.get())
+    }
+
+    /** The server doesn't have the second film after all, and the drive isn't there: it waits as well, and the server isn't asked again and again. */
+    @Test fun whatTheServerDoesNotHaveWaitsForTheDriveToo() {
+        DownloadPrefs.setParallel(app, 1)
+        onlyOnTheDrive += PATH
+        val refuses = MadeUpServer(film.size, { problem(404, "not_found") }, { sends(it) })
+        server = refuses.film
+        drive.refuses = SocketTimeoutException()
+        val one = waiting()
+        val two = waiting("Films/Two.mkv")
+        val three = waiting("Films/Three.mkv")
+        assertEquals(Result.retry(), run())
+        assertEquals(listOf(DownloadItem.QUEUED to null, DownloadItem.QUEUED to null, DownloadItem.DONE to null), states(one, two, three))
+        assertEquals(2, refuses.asked.size)
+        assertEquals(1, drive.asked.get())
     }
 
     /** Away from home it is tried again later, without a word; when the tries are used up it is a reason that stays. */
