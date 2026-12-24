@@ -45,7 +45,7 @@ class ServerSyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val action = syncOutcome(run, queueEmpty = server.nothingWaiting(started), attempt = runAttemptCount + 1)
         run.foldersStopped?.let { Log.w(TAG, "Folders step stopped: $it") }
         run.artworkStopped?.let { Log.w(TAG, "Artwork step stopped: $it") }
-        server.record(SyncStatus(System.currentTimeMillis(), action, removed = action == SyncAction.REMOVED, stopped = run.stopped))
+        server.record(SyncStatus(System.currentTimeMillis(), action, removed = action == SyncAction.REMOVED, stopped = run.stopped, folders = foldersProblem(run)))
         run.stopped?.let { Log.w(TAG, it) }
         return if (action == SyncAction.RETRY) Result.retry() else Result.success()
     }

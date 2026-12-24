@@ -227,15 +227,23 @@ class FolderLists(
 
     // ---- What comes from the server (D-207): nothing of it is written down to go back ----
 
+    /** Folders with rows of their own that came or went, for their covers. */
+    internal class Written(val gone: List<UserFolderEntity>, val made: List<UserFolderEntity>)
+
     /** The folders [before], as [shared] gave them, become [after]; only what differs is written. */
-    internal suspend fun write(before: List<LocalFolder>, after: List<LocalFolder>) = db.withTransaction {
+    internal suspend fun write(before: List<LocalFolder>, after: List<LocalFolder>): Written = db.withTransaction {
+        val gone = ArrayList<UserFolderEntity>()
+        val made = ArrayList<UserFolderEntity>()
         val state = db.libraryState()
         val was = before.associateBy { it.id }
         val now = after.associateBy { it.id }
         val rows = dao.all(person).associateBy { it.folder.sharedId }
         val rules = state.savedCollections(connectionKey).associateBy { it.sharedId }
         for (id in was.keys - now.keys) {
-            rows[id]?.let { dao.remove(it) }
+            rows[id]?.let {
+                dao.remove(it)
+                gone += it.folder
+            }
             rules[id]?.let {
                 state.unhide(HiddenItem(connectionKey, "MATCH", it.id.toString(), it.name))
                 state.deleteMatch(it.id)
@@ -253,24 +261,26 @@ class FolderLists(
             } else {
                 val old = rows[folder.id]
                 val row = UserFolderEntity(old?.folder?.place ?: 0, person, folder.kind, old?.folder?.id ?: folder.id, folder.id, folder.parentId, folder.name, folder.grouped)
+                if (old == null) made += row
                 val place = if (old == null) dao.add(row) else old.folder.place.also { if (row != old.folder) dao.update(row) }
                 val here = old ?: UserFolder(row.copy(place = place), emptyList())
                 val members = FolderMembers(folder.folders, folder.files)
                 entries(members, folder.titles, folder.takenOut).forEach { (what, entries) -> putEntries(here, what, entries) }
             }
         }
+        Written(gone, made)
     }
 
     /**
      * The folders that turned out to be another device's have its [ids] now, and those in [removed] go. The covers here
      * go by this device's own ids, which stay.
      */
-    internal suspend fun giveIds(ids: Map<String, String>, removed: Collection<String>) = db.withTransaction {
+    internal suspend fun giveIds(ids: Map<String, String>, removed: Collection<String>): Written = db.withTransaction {
         val mine = shared()
         val gone = removed.toSet()
         // One that is here already under the new id has everything of both: the next page brings it.
         val taken = mine.mapTo(HashSet()) { it.id } - ids.keys
-        write(mine, mine.filterNot { it.id in gone || ids[it.id] in taken })
+        val written = write(mine, mine.filterNot { it.id in gone || ids[it.id] in taken })
         val rows = dao.all(person).map { it.folder }
         val rules = db.libraryState().savedCollections(connectionKey).filter { it.sharedId in ids }
         // First out of the way, so that two that change places don't meet.
@@ -281,6 +291,7 @@ class FolderLists(
             if (now != row) dao.update(now)
         }
         rules.forEach { dao.setMatchSharedId(it.id, ids.getValue(it.sharedId)) }
+        written
     }
 
     /** The names that wait for a film, read once for a page of films, inside its transaction. */

@@ -135,6 +135,7 @@ private fun ServerDiagnostics(refresh: Int) {
         val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
         Text(com.deepak.videolibrary.server.lastSyncLine(status) { time.format(Date(it)) }, style = MaterialTheme.typography.bodySmall)
         status.stopped?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        status.folders?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (unmatchedPaths.isNotEmpty()) {
             Text("Hidden items the server couldn't match:", style = MaterialTheme.typography.bodySmall)
             unmatchedPaths.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }

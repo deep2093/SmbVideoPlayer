@@ -27,15 +27,15 @@ data class SyncRun(
     /** The shared folders (Phase 6C); null when their step broke off here: then [foldersStopped] is the exception's class. */
     val folders: SharedFolderSyncResult? = null,
     val foldersStopped: String? = null,
-    /** Changes of folders, hidden groups and films' names that wait after this run. */
+    /** Changes of folders, hidden groups and films' names that waited before this run and wait still. */
     val foldersLeft: Int = 0,
 )
 
 /** What the sync job does after a run. */
 enum class SyncAction { SUCCESS, RETRY, REMOVED }
 
-/** The last job's result, for Settings and Diagnostics. */
-data class SyncStatus(val at: Long?, val action: SyncAction?, val removed: Boolean, val stopped: String? = null)
+/** The last job's result, for Settings and Diagnostics. [folders]: why the folders are not on all devices yet ([foldersProblem]). */
+data class SyncStatus(val at: Long?, val action: SyncAction?, val removed: Boolean, val stopped: String? = null, val folders: String? = null)
 
 /** The most tries of one job before it waits for the next trigger (an app open, a tap, the server coming back). */
 const val SYNC_ATTEMPTS = 5
@@ -124,7 +124,7 @@ class SyncAll(
      * films are asked for in the same run. A fault here never holds the library up.
      */
     private val folders: suspend () -> SharedFolderSyncResult? = { null },
-    /** How many changes of theirs still wait. */
+    /** How many of the changes that waited when [folders] began still wait. */
     private val foldersLeft: suspend () -> Int = { 0 },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {

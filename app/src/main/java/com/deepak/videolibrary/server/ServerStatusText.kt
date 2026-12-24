@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.server
 
+import com.skywing.client.skywing.SharedFolderSyncResult
 import com.skywing.client.connect.Address
 import com.skywing.client.connect.ConnectionState
 
@@ -49,10 +50,18 @@ fun keptDismissal(state: ConnectionState?, dismissedFor: ConnectionState?): Conn
 fun lastSyncLine(status: SyncStatus, time: (Long) -> String): String {
     val at = status.at ?: return "Last sync: not yet"
     val result = when (status.action) {
-        SyncAction.SUCCESS -> "done"
+        SyncAction.SUCCESS -> if (status.folders == null) "done" else "done, but not your folders"
         SyncAction.RETRY -> "will try again"
         SyncAction.REMOVED -> "this device was removed"
         null -> "running"
     }
     return "Last sync: ${time(at)}, $result"
+}
+
+/** What Diagnostics says when the folders could not be shared in [run] (Phase 6C); null when they were, or an older server has none. */
+fun foldersProblem(run: SyncRun): String? {
+    val failed = run.folders is SharedFolderSyncResult.Failed && !run.folders.serverTooOld() && !run.folders.isRemoved()
+    if (!failed && run.foldersStopped == null) return null
+    val space = if (run.foldersStopped in setOf("IOException", "SQLiteFullException")) " Check the free space on this device." else ""
+    return "Your folders could not be shared with your other devices yet. The next sync tries again.$space"
 }

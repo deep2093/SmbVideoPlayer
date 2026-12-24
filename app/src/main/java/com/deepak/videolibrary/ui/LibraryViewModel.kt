@@ -392,9 +392,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun hideMatchingFolder(
         folder: MatchFolderEntity,
     ) {
-        viewModelScope.launch {
-            services.folders.change { stateDao.hide(HiddenItem(namespace.value, "MATCH", folder.id.toString(), folder.name)) }
-        }
+        tellIfLost(services.folders.later { services.folders.change { stateDao.hide(HiddenItem(namespace.value, "MATCH", folder.id.toString(), folder.name)) } })
     }
     fun stageMatchingFolder(folder: MatchFolderEntity, cut: Boolean) {
         viewModelScope.launch {
@@ -813,31 +811,29 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     fun hideGroup(
         group: String,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            services.folders.change { stateDao.hide(HiddenItem(namespace.value, "GROUP", group, group)) }
+        val hidden = services.folders.later { services.folders.change { stateDao.hide(HiddenItem(namespace.value, "GROUP", group, group)) } }
+        viewModelScope.launch {
+            saved(hidden)
             coverRevision++
         }
     }
     fun unhide(item: HiddenItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val server = services.server
-            // A whole group or a Custom folder can be shown again here, too: that goes with the folders (Phase 6C).
-            if (server != null) {
-                if (services.folders.change { server.hideWriter.unhide(item) }) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
-            } else {
-                services.folders.change { stateDao.unhide(item) }
-            }
-            coverRevision++
+        // A whole group or a Custom folder can be shown again here, too: that goes with the folders (Phase 6C).
+        showAgain(services.server) { server ->
+            if (server != null) server.hideWriter.unhide(item) else false.also { stateDao.unhide(item) }
         }
     }
     fun unhideAll() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val server = services.server
-            if (server != null) {
-                if (services.folders.change { server.hideWriter.unhideAll() } > 0) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
-            } else {
-                services.folders.change { stateDao.unhideAll(namespace.value) }
-            }
+        showAgain(services.server) { server ->
+            if (server != null) server.hideWriter.unhideAll() > 0 else false.also { stateDao.unhideAll(namespace.value) }
+        }
+    }
+
+    /** Runs [show] as one change; when it gives true, a film's or drive folder's hide waits for the server now. */
+    private fun showAgain(server: com.deepak.videolibrary.server.ServerServices?, show: suspend (com.deepak.videolibrary.server.ServerServices?) -> Boolean) {
+        val shown = services.folders.later { services.folders.change { show(server) } }
+        viewModelScope.launch {
+            if (saved(shown) == true) ServerSyncWorker.enqueue(getApplication(), services.libraryId)
             coverRevision++
         }
     }
@@ -1338,22 +1334,10 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
     }
 
     // ---- Covers of folders you delete are kept under the folder's name and given back if you make it again ----
-    private fun savedCoverKey(kind: String, name: String) = "saved:$kind:" + name.trim().lowercase(java.util.Locale.ROOT)
-
-    /** Moves the cover of [key] (and of keys written as "[key]:…", a Virtual folder's subfolders) to [saved]. */
-    private suspend fun keepCover(key: String, saved: String) {
-        services.artwork.ensureLoaded()
-        services.artwork.moveExact(services.artwork.keysStartingWith(key).map { it to saved + it.removePrefix(key) })
-    }
-
-    /** Gives back covers kept by [keepCover]. */
+    private fun savedCoverKey(kind: String, name: String) = services.folderCovers.savedKey(kind, name)
+    private suspend fun keepCover(key: String, saved: String) = services.folderCovers.keep(key, saved)
     private suspend fun restoreCover(saved: String, key: String) {
-        services.artwork.ensureLoaded()
-        val pairs = services.artwork.keysStartingWith(saved).map { it to key + it.removePrefix(saved) }
-        if (pairs.isNotEmpty()) {
-            services.artwork.moveExact(pairs)
-            coverRevision++
-        }
+        if (services.folderCovers.giveBack(saved, key)) coverRevision++
     }
 
     /** Custom folders added again (by name) get back the covers they had. */
@@ -1475,26 +1459,27 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
      * Changes what an own folder shows from [was] to [now]; [was] is what a list of ticks showed when it opened, so what
      * another device put in or took out meanwhile stays as it is (Phase 6C, D-204). Folders include everything inside them.
      */
-    fun setOwnFolderMembers(id: String, was: FolderMembers, now: FolderMembers) = setMembers(now) { fitted ->
+    fun setOwnFolderMembers(id: String, was: FolderMembers, now: FolderMembers) = setMembers(was, now) { fitted ->
         services.folders.changeCustom { list ->
             list.map { folder -> if (folder.id == id) fitted(folder.members(), was).let { folder.copy(folders = it.folders, files = it.files) } else folder }
         }
     }
 
     /** [change] gets what makes a folder's new members out of its own and the ticked ones at the start; tells when the limits left some out. */
-    private fun setMembers(now: FolderMembers, change: suspend ((FolderMembers, FolderMembers) -> FolderMembers) -> Unit) {
+    private fun setMembers(was: FolderMembers, now: FolderMembers, change: suspend ((FolderMembers, FolderMembers) -> FolderMembers) -> Unit) {
         val ticked = FolderMembers(now.folders.map { it.trim('/') }, now.files.map { it.trim('/') }.filter { it.isNotEmpty() })
         val changed = services.folders.later {
             var leftOut = false
-            change { has, was ->
-                val wanted = has.changed(was, ticked)
+            change { has, opened ->
+                val wanted = has.changed(opened, ticked)
                 wanted.withinLimits(has).also { leftOut = it != wanted }
             }
             leftOut
         }
         viewModelScope.launch {
             if (saved(changed) ?: return@launch) notice = "A folder can hold up to $MAX_FOLDERS drive folders and $MAX_FILES single videos; the rest were left out."
-            scanMembersIfNeeded(ticked)
+            // Only for what was added: a film that is gone from the drive must not start a scan at every change.
+            scanMembersIfNeeded(FolderMembers(ticked.folders - was.folders.toSet(), ticked.files - was.files.toSet()))
         }
     }
 
@@ -1640,7 +1625,7 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
      * Changes the drive folders and single videos a Virtual folder reads, as [setOwnFolderMembers] does. Anything not
      * indexed yet is scanned straight away; the subfolders are generated from what the scan finds.
      */
-    fun setVirtualSetMembers(id: String, was: FolderMembers, now: FolderMembers) = setMembers(now) { fitted ->
+    fun setVirtualSetMembers(id: String, was: FolderMembers, now: FolderMembers) = setMembers(was, now) { fitted ->
         services.folders.changeVirtual { list ->
             list.map { set -> if (set.id == id) fitted(set.members(), was).let { set.copy(folders = it.folders, files = it.files) } else set }
         }
@@ -2218,7 +2203,8 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         val ns = namespace.value
         val out = ArrayList<com.deepak.videolibrary.server.AppNameFolder>()
         for (own in services.folders.customNow()) {
-            out += com.deepak.videolibrary.server.AppNameFolder(ownFolderKey(own.id), own.name, videosForCoverKey(ownFolderKey(own.id)))
+            // The films straight from the folder at hand: videosForCoverKey would read all folders again for each one.
+            out += com.deepak.videolibrary.server.AppNameFolder(ownFolderKey(own.id), own.name, stateDao.videosIn(ownFolderVideos(own)).take(COLLAGE_CHOICES))
         }
         for (folder in stateDao.savedCollections(ns)) {
             val key = com.deepak.videolibrary.artwork.ArtworkKeys.matchFolder(folder.id)

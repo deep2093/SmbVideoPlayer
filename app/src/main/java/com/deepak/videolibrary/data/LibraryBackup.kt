@@ -29,7 +29,8 @@ class LibraryBackup(private val db: LibraryDatabase, private val libraryId: Stri
     /**
      * Brings back what [text] has, and gives how many films it names that the library doesn't have. A folder that is there
      * gets what it lacks, and one that is made new gets new ids: the server would take an old one for a deleted folder.
-     * [foldersOnly] leaves the places in films and the hides of single films and drive folders as they are.
+     * [foldersOnly] only adds: folders, and what a folder lacks. What was chosen since stays: a film's other name, what is
+     * hidden or shown, a folder's subfolders; and the places in films.
      */
     suspend fun restore(text: String, foldersOnly: Boolean = false): Int {
         // The app's own copy of the folders is as large as the library makes it (Phase 6C).
@@ -60,7 +61,8 @@ class LibraryBackup(private val db: LibraryDatabase, private val libraryId: Stri
             val dao = db.libraryState()
             this.folders.changeVirtual { mine ->
                 putBack(mine, virtual, VirtualSet::id, VirtualSet::parentId, VirtualSet::name, make = { set, id, parent -> set.copy(id = id, parentId = parent) }) { here, saved ->
-                    here.copy(
+                    if (foldersOnly) here.copy(folders = (here.folders + saved.folders).distinct(), files = (here.files + saved.files).distinct())
+                    else here.copy(
                         folders = (here.folders + saved.folders).distinct(), files = (here.files + saved.files).distinct(),
                         renames = saved.renames.filterKeys { it !in here.renames }.let { here.renames + it }, hidden = here.hidden + saved.hidden,
                     )
@@ -73,7 +75,7 @@ class LibraryBackup(private val db: LibraryDatabase, private val libraryId: Stri
             }
             val folders = root.getJSONArray("folders"); require(folders.length() <= 100000)
             for(i in 0 until folders.length()) db.dao().createFolder(CustomFolderEntity(name(folders.getString(i))))
-            val mappings = HashMap<String,String>()
+            val mappings = HashMap<String,String>(); val there = HashSet<String>()
             val collections = root.getJSONArray("collections")
             for(i in 0 until collections.length()) {
                 val row = collections.getJSONObject(i)
@@ -82,21 +84,22 @@ class LibraryBackup(private val db: LibraryDatabase, private val libraryId: Stri
                 val existing = dao.savedCollections(key).firstOrNull { it.copy(id=0,sharedId="") == saved.copy(sharedId="") }
                 val id = existing?.id ?: dao.createMatch(saved)
                 mappings[row.getLong("id").toString()] = id.toString()
+                if (existing != null) there += id.toString()
             }
             var skipped = 0
             val assignments = root.getJSONArray("assignments")
             val filed = (0 until assignments.length()).map { assignments.getJSONObject(it) }.groupBy({ it.getString("group") },{ it.getString("path") })
             for((group,paths) in filed) {
-                val here = paths.distinct().chunked(500).flatMap { db.dao().videosByPaths(it) }.map { it.relativePath }
+                val here = paths.distinct().chunked(500).flatMap { db.dao().videosByPaths(it) }
                 skipped += paths.size - here.size
-                this.folders.file(here,group)
+                this.folders.file(here.filter { !foldersOnly || it.customGroup.isNullOrBlank() }.map { it.relativePath },group)
             }
             val hidden = root.getJSONArray("hidden")
             for(i in 0 until hidden.length()) {
                 val row=hidden.getJSONObject(i); val kind=row.getString("kind")
-                if(foldersOnly && kind in setOf("FILE","DIRECTORY")) continue
+                if(foldersOnly && kind != "MATCH") continue
                 val target = if(kind=="MATCH") mappings[row.getString("target")] else row.getString("target")
-                if(target != null) dao.hide(HiddenItem(key,kind,target,row.getString("label")))
+                if(target != null && !(foldersOnly && target in there)) dao.hide(HiddenItem(key,kind,target,row.getString("label")))
             }
             if(foldersOnly) return@change skipped
             // Attached: a place the server has not taken yet is nowhere else, so it stays (Phase 4B).

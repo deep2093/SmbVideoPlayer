@@ -52,6 +52,10 @@ class FoldersNoticeTest {
         assertEquals("1 name is the one from your other device.", foldersNotice(null, left.take(1)))
     }
 
+    @Test fun deletedOnAnotherDevice() {
+        assertEquals("Deleted on your other device, and here now, too: Sample A.", foldersNotice(null, listOf(LeftOut("folder", DELETED, "f", "Sample A"))))
+    }
+
     @Test fun allOfItTogether() {
         val left = listOf(LeftOut("film", "other_name", name = "Mine"), LeftOut("folder", "full", "f", "Sample A"))
         assertEquals(

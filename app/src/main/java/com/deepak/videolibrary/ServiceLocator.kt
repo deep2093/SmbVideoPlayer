@@ -46,6 +46,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     val artwork = com.deepak.videolibrary.artwork.ArtworkRepository(
         artworkContext, artworkDb, com.deepak.videolibrary.artwork.ArtworkPreferences(context, libraryId),
     )
+    val folderCovers = com.deepak.videolibrary.artwork.FolderCovers(artwork)
     val performerSearch = com.deepak.videolibrary.artwork.online.PerformerSearch.default(providerKeys, sceneMetadataPreferences)
     val portraitFetcher = com.deepak.videolibrary.artwork.PortraitFetcher(context, artwork, performerSearch, sceneMetadataPreferences)
 
@@ -213,6 +214,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         onServerSettings = { attachedSettings?.refresh() },
         folders = folders,
         keepFoldersCopy = { foldersCopy.keep(serverAttachment.read()?.attachedAt ?: 0) },
+        onVirtualFolders = folderCovers::virtualFolders,
     ).also { built ->
         attachedSettings = com.deepak.videolibrary.server.AttachedSettings(
             artwork.preferences,

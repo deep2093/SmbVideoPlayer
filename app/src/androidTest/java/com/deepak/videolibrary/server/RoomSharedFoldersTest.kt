@@ -67,7 +67,7 @@ class RoomSharedFoldersTest {
 
     @Test fun onlyTheFirstShareIsNews() = runBlocking {
         val told = ArrayList<FirstShare>()
-        fun telling() = RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() }, onFirstShare = { told += it })
+        fun telling() = RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() }, onImported = { first, _ -> first?.let { told += it } })
         lists.changeVirtual { listOf(VirtualSet("v1", "Sample"), VirtualSet("v2", "Other")) }
         val mine = rows("SELECT sharedId FROM user_folders WHERE id='v1'").single()
         telling().run {
@@ -83,9 +83,51 @@ class RoomSharedFoldersTest {
 
     @Test fun withNothingToShareThereIsNoNews() = runBlocking {
         val told = ArrayList<FirstShare>()
-        RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() }, onFirstShare = { told += it })
+        RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() }, onImported = { first, _ -> first?.let { told += it } })
             .run { local(); applyImport(SharedImportResult(emptyMap(), emptyList(), emptyList())) }
         assertEquals(0, told.size)
+    }
+
+    /** Changed here while this device used no server, and deleted on another one: it goes, but not without a word. */
+    @Test fun aFolderDeletedElsewhereIsNamed() = runBlocking {
+        val notes = ArrayList<String?>()
+        fun telling() = RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() }, onImported = { first, gone -> notes += foldersNotice(first, gone) })
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample"), VirtualSet("v2", "Inside", parentId = "v1"), VirtualSet("v3", "Stays")) }
+        fun shared(id: String) = rows("SELECT sharedId FROM user_folders WHERE id='$id'").single()
+        telling().run { local(); applyImport(SharedImportResult(emptyMap(), listOf(shared("v1"), shared("v2")), emptyList())) }
+        assertTrue(notes.single()!!.endsWith("\nDeleted on your other device, and here now, too: Sample."))
+        assertEquals(listOf("Stays"), lists.virtualNow().map { it.name })
+        telling().run { local(); applyImport(SharedImportResult(emptyMap(), listOf(shared("v3")), emptyList())) }
+        assertEquals("also when it is not the first time", "Deleted on your other device, and here now, too: Stays.", notes.last())
+    }
+
+    /** The covers follow by the folder's id here and its name (see FolderCoversTest). */
+    @Test fun virtualFoldersThatComeAndGoAreTold() = runBlocking {
+        val told = ArrayList<String>()
+        fun telling() = RoomSharedFolders(db, lists, key, mapping, ::scope, { keepCopy() }, onVirtualFolders = { gone, made -> told += "gone $gone made $made" })
+        lists.changeVirtual { listOf(VirtualSet("v1", "Mine")) }
+        val mine = rows("SELECT sharedId FROM user_folders").single()
+        forgetQueue()
+        telling().applyPage(page(folder("s1", "Theirs"), folder("c1", "Own", kind = "custom")))
+        telling().applyPage(page(folder("s1", "Theirs 2")))
+        telling().applyPage(page(folder(mine, removed = true), folder("c1", kind = "custom", removed = true)))
+        telling().run { local(); applyImport(SharedImportResult(emptyMap(), listOf("s1"), emptyList())) }
+        assertEquals(listOf("gone [] made [(s1, Theirs)]", "gone [(v1, Mine)] made []", "gone [(s1, Theirs 2)] made []"), told)
+    }
+
+    /** A folder is made and then filled while the first change is on its way: that is no reason to wait and try again. */
+    @Test fun aChangeMadeDuringTheSyncIsNotLeftOver() = runBlocking {
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample")) }
+        val step = FoldersStep(db) {
+            sink.all().forEach { sink.remove(it.key) }
+            lists.changeVirtual { sets -> sets.map { it.copy(folders = listOf("films/A")) } }
+            com.skywing.client.skywing.SharedFolderSyncResult.Synced(1, 0, emptyList(), false)
+        }
+        step.run()
+        assertEquals("it waits, for the sync job of its own", 1 to 0, step.waiting() to step.left())
+        val refused = FoldersStep(db) { com.skywing.client.skywing.SharedFolderSyncResult.Synced(0, 0, emptyList(), false) }
+        refused.run()
+        assertEquals("one that was there before and could not go is left", 1, refused.left())
     }
 
     @Test fun whatStayedHereHasItsOwnName() = runBlocking {

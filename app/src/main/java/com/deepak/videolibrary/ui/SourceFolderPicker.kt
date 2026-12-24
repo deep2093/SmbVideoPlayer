@@ -248,7 +248,9 @@ internal fun DrivePicker(
  */
 @Composable
 internal fun SourceFolderPicker(vm: LibraryViewModel, existing: List<com.deepak.videolibrary.data.MatchFolderEntity>, onClose: () -> Unit) {
-    val added = remember(existing) { existing.mapNotNull { it.sourcePath?.trim('/') }.toSet() }
+    // The cards the ticks were made of. Another device can add or delete cards while this is open: those stay as they are.
+    val opened = remember { existing }
+    val added = remember { opened.mapNotNull { it.sourcePath?.trim('/') }.toSet() }
     var saving by remember { mutableStateOf(false) }
     LaunchedEffect(vm.organizerError) { if (vm.organizerError != null) saving = false }
     DrivePicker(
@@ -264,7 +266,7 @@ internal fun SourceFolderPicker(vm: LibraryViewModel, existing: List<com.deepak.
     ) { folders, files ->
         vm.addFilesAsOwnFolders(files)
         val covered = { p: String -> folders.any { isWithinFolder(p, it) } }
-        val remove = existing.filter { f -> f.sourcePath != null && !covered(f.sourcePath.trim('/')) }
+        val remove = opened.filter { f -> f.sourcePath != null && !covered(f.sourcePath.trim('/')) }
         val chosen = folders - added
         if (chosen.isEmpty() && remove.isEmpty()) {
             onClose()

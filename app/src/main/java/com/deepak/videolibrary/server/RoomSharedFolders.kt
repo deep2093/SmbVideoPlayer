@@ -8,6 +8,8 @@ import com.deepak.videolibrary.data.HiddenItem
 import com.deepak.videolibrary.data.LibraryDatabase
 import com.deepak.videolibrary.data.ME
 import com.deepak.videolibrary.data.ON_THE_PHONE
+import com.deepak.videolibrary.data.UserFolderEntity
+import com.deepak.videolibrary.data.VIRTUAL
 import com.deepak.videolibrary.data.WaitingFilingEntity
 import com.skywing.api.FiledFilm
 import com.skywing.api.HiddenGroup
@@ -25,13 +27,16 @@ import com.skywing.client.skywing.PendingSharedEdits
 import com.skywing.client.skywing.SharedFolderSink
 import com.skywing.client.skywing.sharedEditsOf
 import com.skywing.client.skywing.toJson
+import com.skywing.client.skywing.SharedFolderSyncResult
 import com.skywing.client.skywing.withIds
+import kotlinx.coroutines.CancellationException
 
 /**
  * The library's side of the shared folders (Phase 6C, D-203, D-207): the kit's queue and sink over the app's own tables.
  * The rules are the kit's; this loads, spells paths as the library's rows are, and saves. Each call is one transaction.
- * [keepCopy] puts this device's folders aside before they first go, when there are any; when it fails, nothing goes. [onFirstShare] is told once
- * they went, when there were any.
+ * [keepCopy] puts this device's folders aside before they first go, when there are any; when it fails, nothing goes. [onImported] is told
+ * when they went for the first time, if there were any, and which of them another device had deleted. [onVirtualFolders] is
+ * told which Virtual folders went and came with what the server sent.
  */
 class RoomSharedFolders(
     private val db: LibraryDatabase,
@@ -40,7 +45,8 @@ class RoomSharedFolders(
     private val mapping: PathMapping,
     private val scope: suspend () -> ServerScope,
     private val keepCopy: suspend () -> Unit,
-    private val onFirstShare: (FirstShare) -> Unit = {},
+    private val onImported: (FirstShare?, gone: List<LeftOut>) -> Unit = { _, _ -> },
+    private val onVirtualFolders: suspend (gone: List<Pair<String, String>>, made: List<Pair<String, String>>) -> Unit = { _, _ -> },
     private val person: String = ME,
 ) : SharedFolderSink,
     PendingSharedEdits {
@@ -91,9 +97,12 @@ class RoomSharedFolders(
     }
 
     override suspend fun applyImport(result: SharedImportResult) {
-        db.withTransaction {
+        var deleted = emptyList<LeftOut>()
+        val written = db.withTransaction {
             lists.takeOver()
-            lists.giveIds(result.ids, result.removed)
+            val removed = result.removed.toSet()
+            deleted = lists.shared().filter { it.id in removed && it.parentId !in removed }.map { LeftOut("folder", DELETED, it.id, it.name) }
+            val written = lists.giveIds(result.ids, result.removed)
             for (waiting in all()) {
                 val edits = waiting.edits.withIds(result.ids)
                 when (edits) {
@@ -103,8 +112,10 @@ class RoomSharedFolders(
                 }
             }
             dao.setCursor(person, "0")
+            written
         }
-        if (firstShare) onFirstShare(FirstShare(result.ids.size))
+        if (firstShare || deleted.isNotEmpty()) onImported(if (firstShare) FirstShare(result.ids.size) else null, deleted)
+        moveCovers(written)
         firstShare = false
     }
 
@@ -123,19 +134,36 @@ class RoomSharedFolders(
 
     override suspend fun applyPage(page: SharedFolderChanges) {
         val library = scope()
-        db.withTransaction {
+        val written = db.withTransaction {
             lists.takeOver()
             // What the queue has a change for goes to the server first, and then the server sends it again.
             val waiting = all().map { it.edits }
-            folders(page, library, waiting.flatMap { it.folders }.mapTo(HashSet()) { it.id })
+            val written = folders(page, library, waiting.flatMap { it.folders }.mapTo(HashSet()) { it.id })
             groups(page.groups, waiting.flatMap { it.groups }.mapTo(HashSet()) { it.name })
             films(page.filed, waiting.flatMap { it.filed }.mapTo(HashSet()) { it.itemId })
             dao.setCursor(person, page.nextCursor)
+            written
+        }
+        written?.let { moveCovers(it) }
+    }
+
+    /** After the step that wrote the folders. A cover that can't be moved is no reason to stop the sync. */
+    private suspend fun moveCovers(written: FolderLists.Written) {
+        fun List<UserFolderEntity>.virtual() = filter { it.kind == VIRTUAL }.map { it.id to it.name }
+        val gone = written.gone.virtual()
+        val made = written.made.virtual()
+        if (gone.isEmpty() && made.isEmpty()) return
+        try {
+            onVirtualFolders(gone, made)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("SharedFolders", "A cover was not moved: ${e.javaClass.simpleName}")
         }
     }
 
-    private suspend fun folders(page: SharedFolderChanges, library: ServerScope, waiting: Set<String>) {
-        if (page.folders.isEmpty()) return
+    private suspend fun folders(page: SharedFolderChanges, library: ServerScope, waiting: Set<String>): FolderLists.Written? {
+        if (page.folders.isEmpty()) return null
         val mine = lists.shared()
         val came = page.folders.filterNot { it.removed || it.id in waiting }.mapTo(HashSet()) { it.id }
         val after = LocalFolders(mapping).afterPage(mine, page.folders, waiting).map { if (it.id in came) library.spelled(it) else it }
@@ -144,7 +172,7 @@ class RoomSharedFolders(
         do {
             val inside = after.filter { it.parentId in gone && it.id !in waiting && it.id !in came }.map { it.id }
         } while (gone.addAll(inside))
-        lists.write(mine, after.filterNot { it.id in gone })
+        return lists.write(mine, after.filterNot { it.id in gone })
     }
 
     /** The lists compare paths letter by letter, so a member is spelled as the library's rows are, where the library has it. */
@@ -175,4 +203,20 @@ class RoomSharedFolders(
         }
         if (later.isNotEmpty()) dao.putWaiting(later)
     }
+}
+
+/** The folders' step of a sync ([sync]), and what is still in their queue. */
+class FoldersStep(db: LibraryDatabase, private val person: String = ME, private val sync: suspend () -> SharedFolderSyncResult) {
+    private val dao = db.userFolders()
+    @Volatile private var last = 0L
+
+    suspend fun run(): SharedFolderSyncResult {
+        last = dao.lastQueued(person) ?: 0
+        return sync()
+    }
+
+    /** Of what waited when the last run began. A change made since has a sync job of its own, so it is no reason to try this one again. */
+    suspend fun left(): Int = dao.queuedUpTo(person, last)
+
+    suspend fun waiting(): Int = dao.queued(person)
 }

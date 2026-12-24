@@ -194,7 +194,29 @@ class LibraryBackupTest {
         assertEquals(virtual.plain(), to.lists.virtualNow().plain())
         assertEquals("Filed", to.db.dao().findVideo("X/1.mp4")!!.customGroup)
         assertEquals(50L, to.db.libraryState().progress("nas/share", "X/1.mp4")!!.positionMs)
-        assertEquals(listOf("GROUP"), to.db.libraryState().savedHidden("nas/share").map { it.kind })
+        assertEquals("what is hidden stays as it is now", emptyList<String>(), to.db.libraryState().savedHidden("nas/share").map { it.kind })
         assertEquals("c5", to.db.serverDao().syncState(FEED_PROGRESS)?.cursor)
+    }
+
+    /** Weeks later: a film has another name, a group and a Custom folder are shown again, a subfolder is back. All of that is newer. */
+    @Test fun foldersOnlyUndoesNoNewerChoice() = withLibraries { from, to ->
+        val key = "nas/share"
+        val video = VideoEntity(relativePath = "X/1.mp4", name = "1.mp4", parentDir = "X", size = 1, modified = 1, groupKey = "x", customGroup = "Then", lastSeenSession = 1, addedAt = 1)
+        val rule = MatchFolderEntity(connectionKey = key, name = "Rule", term = "Rule")
+        from.fill(virtual, custom)
+        from.db.dao().insertVideo(video)
+        val hidden = from.db.libraryState().createMatch(rule)
+        val gone = from.db.libraryState().createMatch(rule.copy(name = "Gone", term = "Gone", sharedId = "gone"))
+        for ((kind, target) in listOf("GROUP" to "g", "MATCH" to "$hidden", "MATCH" to "$gone")) from.db.libraryState().hide(HiddenItem(key, kind, target, "l"))
+        to.fill(virtual.map { it.copy(hidden = emptySet(), renames = emptyMap(), files = emptyList()) }, custom)
+        to.db.dao().insertVideo(video.copy(customGroup = "Now"))
+        to.db.libraryState().createMatch(rule)
+        to.backup.restore(from.backup.export(), foldersOnly = true)
+        assertEquals("Now", to.db.dao().findVideo("X/1.mp4")!!.customGroup)
+        val made = to.db.libraryState().savedCollections(key).single { it.name == "Gone" }
+        assertEquals("only one that was made again is as it was", listOf("MATCH" to "${made.id}"), to.db.libraryState().savedHidden(key).map { it.kind to it.target })
+        val sample = to.lists.virtualNow().single { it.name == "Sample" }
+        assertEquals("a film that is missing comes back", listOf("X/1.mp4"), sample.files)
+        assertEquals("a subfolder that was brought back stays", emptySet<String>() to emptyMap<String, String>(), sample.hidden to sample.renames)
     }
 }

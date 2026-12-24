@@ -4,6 +4,11 @@ import android.app.Application
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,16 +20,21 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.room.withTransaction
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkManager
 import com.deepak.videolibrary.data.FolderMembers
+import com.deepak.videolibrary.data.HiddenItem
 import com.deepak.videolibrary.data.OwnFolder
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.data.VirtualSet
+import com.deepak.videolibrary.scan.ScanWorker
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.settings.SmbSettings
 import com.deepak.videolibrary.ui.LibraryViewModel
 import com.deepak.videolibrary.ui.MatchingFoldersScreen
+import com.deepak.videolibrary.ui.SourceFolderPicker
 import com.deepak.videolibrary.ui.VideoLibraryTheme
 import com.deepak.videolibrary.ui.VirtualFoldersScreen
+import com.skywing.client.skywing.LocalFolder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -160,6 +170,105 @@ class FolderPagesTest {
         waitForText("1 videos")
         runBlocking { services.folders.changeVirtual { l -> l.map { it.copy(files = it.files + "Films/B.mp4") } } }
         waitForText("2 videos")
+    }
+
+    // ---- "Add drive folders": the ticks are from when it opened, the cards can change meanwhile ----
+
+    private fun driveCard(id: String, path: String) = LocalFolder(id = id, kind = "match", name = path.substringAfterLast('/'), source = path, subfolders = true)
+    private fun fromTheServer(change: (List<LocalFolder>) -> List<LocalFolder>) = runBlocking { val now = services.folders.shared(); services.folders.write(now, change(now)) }
+    private fun paths() = saved().map { it.sourcePath }
+
+    /** The window over the cards as they are by now, as the page shows it; it opens when [cards] of them are read. */
+    private fun drivePicker(cards: Int): () -> Boolean {
+        var closed = false
+        rule.setContent {
+            VideoLibraryTheme {
+                val now by vm.matchingFolders.collectAsState()
+                var open by remember { mutableStateOf(false) }
+                if (now.size >= cards) open = true
+                if (open) SourceFolderPicker(vm, now.map { it.folder }) { closed = true }
+            }
+        }
+        rule.waitUntil("the window is there", 10_000) { shows("Choose drive folders") }
+        return { closed }
+    }
+
+    @Test fun cardsThatCameWhileTheDrivePickerWasOpenStay() {
+        fromTheServer { listOf(driveCard("mine", "Films/Mine")) }
+        val closed = drivePicker(1)
+        fromTheServer { it + driveCard("theirs", "Films/Theirs") }
+        rule.waitUntil("the page has both", 10_000) { vm.matchingFolders.value.size == 2 }
+        rule.waitForIdle()
+        rule.onNodeWithText("Done").performClick()
+        rule.waitUntil("it closes", 10_000) { closed() }
+        assertEquals(listOf("Films/Mine", "Films/Theirs"), paths().sortedBy { it })
+    }
+
+    /** One that another device deleted meanwhile doesn't come back as a card for each of its subfolders. */
+    @Test fun aCardThatWentWhileTheDrivePickerWasOpenStaysAway() {
+        fromTheServer { listOf(driveCard("one", "Films/One"), driveCard("two", "Films/Two")) }
+        val closed = drivePicker(2)
+        fromTheServer { list -> list.filter { it.id == "one" } }
+        rule.waitUntil("the page has one", 10_000) { vm.matchingFolders.value.size == 1 }
+        rule.waitForIdle()
+        rule.onNodeWithText("Done").performClick()
+        rule.waitUntil("it closes, as there is nothing to do", 10_000) { closed() }
+        assertEquals(null, vm.organizerError)
+        assertEquals(listOf("Films/One"), paths())
+    }
+
+    /** Opened before the cards were read: nothing is ticked, and that takes nothing out. */
+    @Test fun aDrivePickerThatOpensTooEarlyTakesNothingOut() {
+        val closed = drivePicker(0)
+        fromTheServer { listOf(driveCard("mine", "Films/Mine")) }
+        rule.waitUntil("the page has it", 10_000) { vm.matchingFolders.value.size == 1 }
+        rule.waitForIdle()
+        rule.onNodeWithText("Done").performClick()
+        rule.waitUntil("it closes", 10_000) { closed() }
+        assertEquals(listOf("Films/Mine"), paths())
+    }
+
+    /** No room on the device, say, while a group or a Custom folder is hidden or shown again. */
+    @Test fun aHideThatIsNotSavedIsSaid() {
+        fun sql(text: String) = services.db.openHelper.writableDatabase.execSQL(text)
+        fromTheServer { listOf(driveCard("mine", "Films/Mine")) }
+        val item = HiddenItem(services.connectionKey, "GROUP", "g", "g")
+        runBlocking { services.db.libraryState().hide(item) }
+        sql("CREATE TRIGGER broken BEFORE INSERT ON hidden_items BEGIN SELECT RAISE(ABORT, 'broken'); END")
+        sql("CREATE TRIGGER broken2 BEFORE DELETE ON hidden_items BEGIN SELECT RAISE(ABORT, 'broken'); END")
+        for ((what, act) in listOf<Pair<String, () -> Unit>>(
+            "a group" to { vm.hideGroup("other") }, "a card" to { vm.hideMatchingFolder(saved().single()) },
+            "one shown again" to { vm.unhide(item) }, "all shown again" to { vm.unhideAll() },
+        )) {
+            val folder = saved()
+            check(folder.isNotEmpty())
+            onMain { vm.dismissNotice(); act() }
+            rule.waitUntil(what, 10_000) { vm.notice == "Could not save the change." }
+        }
+    }
+
+    /** Without a server: a film that is gone from the drive must not start a scan at every change of its folder. */
+    @Test fun takingAFilmOutStartsNoScan() {
+        runBlocking { services.folders.changeCustom { listOf(OwnFolder("c1", "Sample", files = listOf("Films/Gone.mp4", "Films/Other.mp4"))) } }
+        val was = FolderMembers(emptyList(), listOf("Films/Gone.mp4", "Films/Other.mp4"))
+        fun scans() = WorkManager.getInstance(app).getWorkInfosForUniqueWork(ScanWorker.name(services.libraryId)).get().size
+        onMain { vm.setOwnFolderMembers("c1", was, FolderMembers(emptyList(), listOf("Films/Gone.mp4"))) }
+        rule.waitUntil("it is out", 10_000) { runBlocking { services.folders.customNow() }.single().files.size == 1 }
+        Thread.sleep(1_000)
+        assertEquals("nothing new to find", 0, scans())
+        onMain { vm.setOwnFolderMembers("c1", FolderMembers(emptyList(), listOf("Films/Gone.mp4")), FolderMembers(listOf("Films/New"), listOf("Films/Gone.mp4"))) }
+        rule.waitUntil("a new drive folder is looked for", 10_000) { scans() > 0 }
+        WorkManager.getInstance(app).cancelUniqueWork(ScanWorker.name(services.libraryId)).result.get()
+    }
+
+    @Test fun theNamesReportHasEveryFoldersFilms() {
+        fun film(name: String) = VideoEntity(relativePath = "Films/$name.mp4", name = "$name.mp4", parentDir = "Films", size = 1, modified = 1, groupKey = name, lastSeenSession = 1, addedAt = 1)
+        val listed = runBlocking {
+            listOf("A", "B", "C").forEach { services.db.dao().insertVideo(film(it)) }
+            services.folders.changeCustom { listOf(OwnFolder("c1", "One", files = listOf("Films/A.mp4")), OwnFolder("c2", "All", listOf("Films")), OwnFolder("c3", "Empty")) }
+            vm.nameFolders()
+        }
+        assertEquals(listOf("One" to 1, "All" to 3), listed.map { it.label to it.videos.size })
     }
 
     /** Two Custom folders may have one name now, as two devices can each make one. A person still can't make a second one here. */

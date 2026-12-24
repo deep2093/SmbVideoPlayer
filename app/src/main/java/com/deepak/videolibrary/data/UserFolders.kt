@@ -134,6 +134,11 @@ internal abstract class UserFolderDao {
     abstract suspend fun queuedEdits(number: Long): String?
     @Query("SELECT COUNT(*) FROM shared_queue WHERE person=:person")
     abstract suspend fun queued(person: String): Int
+    /** The number of the newest entry, and how many up to a number wait still. */
+    @Query("SELECT MAX(number) FROM shared_queue WHERE person=:person")
+    abstract suspend fun lastQueued(person: String): Long?
+    @Query("SELECT COUNT(*) FROM shared_queue WHERE person=:person AND number<=:last")
+    abstract suspend fun queuedUpTo(person: String, last: Long): Int
     @Insert abstract suspend fun enqueue(entry: SharedQueueEntity)
     @Query("UPDATE shared_queue SET edits=:edits WHERE number=:number")
     abstract suspend fun setQueued(number: Long, edits: String)

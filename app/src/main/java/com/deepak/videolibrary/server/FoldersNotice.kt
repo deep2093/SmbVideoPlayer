@@ -10,7 +10,8 @@ data class FirstShare(val together: Int)
  * by the names the person knows. Null: nothing to say.
  */
 fun foldersNotice(first: FirstShare?, left: List<LeftOut>): String? {
-    val (otherName, stayed) = left.partition { it.why == "other_name" }
+    val (deleted, others) = left.partition { it.why == DELETED }
+    val (otherName, stayed) = others.partition { it.why == "other_name" }
     val (outOfFolder, onlyHere) = stayed.partition { it.what in IN_A_FOLDER && it.why != "no_path" }
     return buildList {
         if (first != null) {
@@ -23,6 +24,7 @@ fun foldersNotice(first: FirstShare?, left: List<LeftOut>): String? {
             )
             add("Settings > Backup can put this device's folders back as they were.")
         }
+        namesOf(deleted)?.let { add("Deleted on your other device, and here now, too: $it.") }
         namesOf(onlyHere)?.let { add("Only on this device: $it.") }
         namesOf(outOfFolder)?.let { add("Left out of their folder: $it.") }
         when (otherName.size) {
@@ -32,6 +34,9 @@ fun foldersNotice(first: FirstShare?, left: List<LeftOut>): String? {
         }
     }.joinToString("\n").ifEmpty { null }
 }
+
+/** Of a folder that is not on this device any more, as another one had deleted it; the app's own word beside the server's. */
+internal const val DELETED = "deleted"
 
 /** A drive folder or film in a folder, and a subfolder's made name. */
 private val IN_A_FOLDER = setOf("member", "title")

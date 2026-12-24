@@ -91,6 +91,8 @@ class ServerServices(
     /** The library's Virtual and Custom folders (Phase 6C), and what puts them aside before all devices share them. */
     folders: FolderLists,
     keepFoldersCopy: suspend () -> Unit,
+    /** Virtual folders another device deleted or made, for their covers: id here and name. */
+    onVirtualFolders: suspend (gone: List<Pair<String, String>>, made: List<Pair<String, String>>) -> Unit = { _, _ -> },
 ) {
     private val app = context.applicationContext
     private val job = SupervisorJob()
@@ -125,16 +127,16 @@ class ServerServices(
     /** The folders all devices share (Phase 6C); one for the library, and only once it is attached: it needs the path mapping. */
     private val sharedFolders by lazy {
         val mapping = checkNotNull(attachment.read()).mapping
-        val rows = RoomSharedFolders(db, folders, connectionKey, mapping, scope, keepFoldersCopy, onFirstShare = { attachment.noteFolders(it, emptyList()) })
+        val rows = RoomSharedFolders(db, folders, connectionKey, mapping, scope, keepFoldersCopy, onImported = attachment::noteFolders, onVirtualFolders = onVirtualFolders)
         rows to SharedFolderSync(SharedFoldersApi(session), rows, rows, mapping)
     }
 
     /** The server's last answer: it is from before the shared folders, so their changes wait for its update. */
     @Volatile private var foldersTooOld = false
 
-    private suspend fun syncFolders(): SharedFolderSyncResult {
+    private val foldersStep = FoldersStep(db) {
         val (rows, sync) = sharedFolders
-        return sync.sync().also {
+        sync.sync().also {
             foldersTooOld = it.serverTooOld()
             // Also when it failed on the way: the next sync doesn't name them again.
             attachment.noteFolders(null, rows.named(it.left))
@@ -142,7 +144,7 @@ class ServerServices(
     }
 
     /** Changes of folders that wait to be sent. */
-    suspend fun foldersWaiting(): Int = db.userFolders().queued(com.deepak.videolibrary.data.ME)
+    suspend fun foldersWaiting(): Int = foldersStep.waiting()
 
     /** Which paths the server covers for this library now: the same scope the sinks use (D-081). */
     suspend fun currentScope(): ServerScope = scope()
@@ -376,8 +378,8 @@ class ServerServices(
         progress = { progress.sync() },
         progressLeft = { before -> progress.rows.waiting(before) },
         whereNow = { session.me() }, // without an answer nothing changes
-        folders = ::syncFolders,
-        foldersLeft = ::foldersWaiting,
+        folders = foldersStep::run,
+        foldersLeft = foldersStep::left,
         clock = clock,
     )
 
@@ -402,10 +404,11 @@ class ServerServices(
 
     /**
      * No hide, no folder's change (Phase 6C; with a server too old for them they don't count), no hand choice (Phase 3B) and no position made before [before] (Phase 4B) waits to be sent: a failed sync is
-     * then not tried again at once. After a run [before] is its start, as a film being watched always has a newer save.
+     * then not tried again at once. After a run [before] is its start, as a film being watched always has a newer save, and a
+     * folder that was changed meanwhile has a sync job of its own.
      */
     suspend fun nothingWaiting(before: Long = Long.MAX_VALUE): Boolean =
-        pending.count() == 0 && (foldersTooOld || foldersWaiting() == 0) && pendingChoices.count() == 0 && progress.rows.waiting(before) == 0
+        pending.count() == 0 && (foldersTooOld || (if (before == Long.MAX_VALUE) foldersStep.waiting() else foldersStep.left()) == 0) && pendingChoices.count() == 0 && progress.rows.waiting(before) == 0
 
     /** The server's artwork settings and saved keys as last read; null before the first read. */
     fun savedServerSettings(): ArtworkSettingsReply? = attachment.serverArtSettings()?.let { text ->
@@ -415,7 +418,7 @@ class ServerServices(
     /** Before leaving: the folders' changes (Phase 6C; not before the first sync, nothing is shared then), the waiting taps, the positions (Phase 4B), then the waiting hand choices, each sent once (Phase 3B). */
     suspend fun flushBeforeLeaving() {
         closing = true
-        syncLock.withLock { flushEach({ if (sharedFolders.first.cursor() != null) syncFolders() }, { userDataSync.flush() }, { progress.flush() }, { choices.flush() }) }
+        syncLock.withLock { flushEach({ if (sharedFolders.first.cursor() != null) foldersStep.run() }, { userDataSync.flush() }, { progress.flush() }, { choices.flush() }) }
     }
 
     fun record(status: SyncStatus) {
