@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -27,9 +28,108 @@ class SmoothingBeatTest {
         assertEquals(60L to 1L, rate(17_000, fileRate = 60.0))
     }
 
-    @Test fun withoutARateFromTheFileTheFirstGapDecides() {
-        assertEquals(25L to 1L, rate(40_000))
-        assertEquals(50L to 1L, rate(20_000))
+    /**
+     * Without a rate from the file the first gap decides: the known rate whose picture is as long as the gap, to a
+     * millisecond. An MKV file's times are whole milliseconds, so 41 and 42 ms are both a film of 23.976.
+     */
+    @Test fun aGapInWholeMillisecondsIsTakenForTheKnownRateItFits() {
+        val table = listOf(
+            41_000L to (24000L to 1001L), 42_000L to (24000L to 1001L),
+            33_000L to (30000L to 1001L), 34_000L to (30000L to 1001L),
+            40_000L to (25L to 1L),
+            20_000L to (50L to 1L), 21_000L to (48000L to 1001L),
+            16_000L to (60000L to 1001L), 17_000L to (60000L to 1001L),
+            36_000L to (28L to 1L),
+        )
+        for ((gap, expected) in table) assertEquals("a first gap of $gap", expected, rate(gap))
+    }
+
+    /**
+     * 24 and 23.976 (30 and 29.97, 48 and 47.952, 60 and 59.94) lie 0.1 % apart: whole milliseconds can't tell them
+     * apart, and most films have 1001 below the line, so that one is taken. Times finer than a millisecond can tell.
+     */
+    @Test fun aGapFinerThanAMillisecondTellsTheTwoSistersApart() {
+        val table = listOf(
+            41_667L to (24L to 1L), 41_708L to (24000L to 1001L),
+            33_333L to (30L to 1L), 33_367L to (30000L to 1001L),
+            20_833L to (48L to 1L), 20_854L to (48000L to 1001L),
+            16_667L to (60L to 1L), 16_683L to (60000L to 1001L),
+        )
+        for ((gap, expected) in table) assertEquals("a first gap of $gap", expected, rate(gap))
+    }
+
+    @Test fun aGapThatFitsNoKnownRateIsItsOwnRate() {
+        assertEquals(1_000_000L to 66_000L, rate(66_000)) // 15 a second
+        assertEquals(1_000_000L to 19_000L, rate(19_000)) // a millisecond from 50, and not nearer
+        assertEquals(1_000_000L to 38_000L, rate(38_000))
+    }
+
+    // ---- the rate measured while the film plays ----
+
+    /** Plays [seconds] of a film with [num]/[den] pictures a second whose times are whole milliseconds, as in an MKV file. */
+    private fun plays(num: Long, den: Long, seconds: Int, from: Int = 0, startUs: Long = 0): SmoothingBeat {
+        fun at(n: Int) = startUs + Math.round(n * 1000.0 * den / num) * 1000
+        if (from == 0) { beat.first(at(0)); beat.settle(0.0, at(1)) }
+        val last = (seconds * num / den).toInt()
+        for (n in maxOf(from, 1)..last) beat.pushes(at(n), count = n)
+        return beat
+    }
+
+    @Test fun twoSecondsOfPicturesAreTooFewToTellTheSistersApart() = assertNull(plays(24, 1, seconds = 2).measured)
+
+    @Test fun someSecondsOfPicturesTellTheSistersApart() {
+        assertEquals(Rate(24, 1), SmoothingBeatTest().plays(24, 1, seconds = 5).measured)
+        assertEquals(Rate(24000, 1001), SmoothingBeatTest().plays(24000, 1001, seconds = 5).measured)
+        assertEquals(Rate(30, 1), SmoothingBeatTest().plays(30, 1, seconds = 5).measured)
+        assertEquals(Rate(30000, 1001), SmoothingBeatTest().plays(30000, 1001, seconds = 5).measured)
+        assertEquals(Rate(25, 1), SmoothingBeatTest().plays(25, 1, seconds = 5).measured)
+        assertEquals(Rate(60, 1), SmoothingBeatTest().plays(60, 1, seconds = 5).measured)
+        assertEquals(Rate(60000, 1001), SmoothingBeatTest().plays(60000, 1001, seconds = 5).measured)
+    }
+
+    /** A true 24 in an MKV: taken for 23.976 by its first gap, and known better after some seconds. */
+    @Test fun aTrue24IsTakenFor23976AtFirstAndMeasuredRight() {
+        val film = plays(24, 1, seconds = 5)
+        assertEquals(24000L to 1001L, film.fpsNum to film.fpsDen)
+        assertEquals(Rate(24, 1), film.measured)
+    }
+
+    /** Whoever keeps the measured rate for the film's next opening takes it once. */
+    @Test fun aMeasuredRateIsTakenOnce() {
+        val film = plays(24, 1, seconds = 5)
+        assertEquals(Rate(24, 1), film.takeMeasured())
+        assertNull(film.takeMeasured())
+    }
+
+    /** What was measured is used at the film's next opening (a jump is one), before the first gap is asked. */
+    @Test fun aMeasuredRateIsUsedAtTheNextOpening() {
+        beat.first(500_000_000)
+        beat.settle(0.0, 500_041_000, remembered = Rate(24, 1))
+        assertEquals(24L to 1L, beat.fpsNum to beat.fpsDen)
+    }
+
+    @Test fun theFilesOwnRateCountsBeforeAMeasuredOne() {
+        beat.first(0)
+        beat.settle(25.0, 40_000, remembered = Rate(24, 1))
+        assertEquals(25L to 1L, beat.fpsNum to beat.fpsDen)
+    }
+
+    /** A missing picture makes the average too long: the measuring begins anew behind it. */
+    @Test fun aHoleStartsTheMeasuringAnew() {
+        val film = plays(24, 1, seconds = 3)
+        val behindTheHole = 3 * 24 + 3
+        for (n in behindTheHole..behindTheHole + 2 * 24) film.pushes(Math.round(n * 1000.0 / 24) * 1000, count = n)
+        assertNull("three seconds, a hole, two seconds", film.measured)
+        for (n in behindTheHole + 2 * 24 + 1..behindTheHole + 5 * 24) film.pushes(Math.round(n * 1000.0 / 24) * 1000, count = n)
+        assertEquals(Rate(24, 1), film.measured)
+    }
+
+    /** A phone's camera with gaps of 30 and 36 ms in turn: no known rate, so nothing is said. */
+    @Test fun anUnevenFilmHasNoMeasuredRate() {
+        beat.first(0); beat.settle(0.0, 30_000)
+        var time = 30_000L
+        for (n in 2..300) { time += if (n % 2 == 0) 36_000 else 30_000; beat.pushes(time, count = n) }
+        assertNull(beat.measured)
     }
 
     @Test fun aRateTheEngineCannotTakeIsRefused() {
@@ -98,14 +198,6 @@ class SmoothingBeatAsItWasTest {
         first(0); settle(fileRate, gapUs)
         fpsNum to fpsDen
     }
-
-    @Test fun aFirstGapOf41MsIsTakenForItsOwnRate() = assertEquals(1_000_000L to 41_000L, rate(41_000))
-    @Test fun aFirstGapOf42MsIsTakenFor23976() = assertEquals(24000L to 1001L, rate(42_000))
-    @Test fun aFirstGapOf33MsIsTakenForItsOwnRate() = assertEquals(1_000_000L to 33_000L, rate(33_000))
-    @Test fun aFirstGapOf34MsIsTakenForItsOwnRate() = assertEquals(1_000_000L to 34_000L, rate(34_000))
-    @Test fun aFirstGapOf21MsIsTakenForItsOwnRate() = assertEquals(1_000_000L to 21_000L, rate(21_000))
-    @Test fun aFirstGapOf17MsIsTakenForItsOwnRate() = assertEquals(1_000_000L to 17_000L, rate(17_000))
-    @Test fun aFirstGapOf16MsIsRefused() { assertThrows(IllegalStateException::class.java) { rate(16_000) } }
 
     /** The file's own average of an uneven film is thrown away for the first gap. */
     @Test fun anAverageOf27AndAHalfIsThrownAwayForTheFirstGap() = assertEquals(1_000_000L to 33_000L, rate(33_000, fileRate = 27.5))

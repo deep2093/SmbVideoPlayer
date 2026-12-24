@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.Timeline
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.FormatHolder
 import androidx.media3.common.util.UnstableApi
@@ -19,6 +21,22 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 internal class NativeSvpController {
     /** How late Media3 finds the pictures, noted by the renderer for the line a second. */
     val lateness = Lateness()
+
+    /**
+     * The rate measured while the film played that goes through the smoothing now: used at the film's next opening (a
+     * jump, another quality level, a new player at the same film), and forgotten when another film comes.
+     */
+    @Volatile var measured: Rate? = null
+    private var filmIndex = -1
+
+    /** The film at [index] of the list is coming (-1: not known). Another one than before has no measured rate yet. */
+    @Synchronized fun film(index: Int) {
+        if (index != filmIndex || index < 0) measured = null
+        filmIndex = index
+    }
+
+    /** Another list: the same place in it is another film. */
+    @Synchronized fun forgetFilm() { filmIndex = -1; measured = null }
     private var listener: ((Long) -> Unit)? = null
     private var endUs = Long.MAX_VALUE
     @Synchronized fun bind(callback: (Long) -> Unit) { listener = callback; if (endUs != Long.MAX_VALUE) callback(endUs) }
@@ -75,6 +93,11 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 super.onProcessedStreamChange()
                 controller.reset()
                 lastCompositionUs = C.TIME_UNSET
+            }
+            // Which film of the list is coming: what was measured in another one doesn't count for it.
+            override fun onStreamChanged(formats: Array<Format>, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaSource.MediaPeriodId) {
+                controller.film(runCatching { timeline.getPeriodByUid(mediaPeriodId.periodUid, Timeline.Period()).windowIndex }.getOrDefault(-1))
+                super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
             }
             override fun onPositionReset(positionUs: Long, joining: Boolean) {
                 controller.reset(); lastCompositionUs = C.TIME_UNSET

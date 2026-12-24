@@ -471,6 +471,8 @@ fun PlayerScreen(
             rebuildPlayer()
         }
     }
+    // Another list in this screen: what smoothing learned about the film before doesn't count for the new one.
+    DisposableEffect(queue) { onDispose { nativeController.forgetFilm() } }
     // The engine says on the process's error output when it leaves the graphics chip. That is read while a player with
     // smoothing is on screen, and put back when it goes.
     DisposableEffect(smooth60, nativeAvailable) {

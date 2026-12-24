@@ -255,6 +255,7 @@ private class NativeSvpShader(
         try {
             if (finished) {
                 stop("restart")
+                controller.measured = null // another film: nothing measured in the one before counts for it
                 count = 0; consumed = 0; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
             }
             synchronized(lock) { check(credit); credit = false }
@@ -328,12 +329,13 @@ private class NativeSvpShader(
                 NativeSvpTuning.steps.note(SmoothStep.PUSH, System.nanoTime() - pushStart)
             } else {
                 if (handle == 0L) {
-                    beat.settle(NativeSvpTuning.sourceFpsHint.toDouble(), timeUs)
+                    beat.settle(NativeSvpTuning.sourceFpsHint.toDouble(), timeUs, remembered = controller.measured)
                     open()
                     NativeSvpStream.push(handle, checkNotNull(first)); first = null
                 }
                 // The picture is snapped to its beat of the film's steady grid: left out, pushed once, or more often to fill missed beats.
                 pushed = beat.pushes(timeUs, count)
+                beat.takeMeasured()?.let { controller.measured = it } // for this film's next opening
                 val pushStart = System.nanoTime()
                 repeat(pushed) {
                     pixels.rewind()
