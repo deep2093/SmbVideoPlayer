@@ -221,6 +221,16 @@ internal object GpuLabRunner {
             }
         }
         val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
+        return checkNotNull(answer(lines)) { "The check measured no level" }
+    }
+
+    /**
+     * The check's answer from the lines of its log: "<highest level that kept up>|<what was measured>". No answer
+     * when no level was measured at all: a check that could not run says nothing about the device, and nothing is
+     * stored for it. Where levels were measured and none kept up, 720p is taken as workable.
+     */
+    fun answer(lines: List<String>): String? {
+        if (lines.none { Regex("level=\\d \\S+ (PASS|FAIL)").containsMatchIn(it) }) return null
         val passed = lines.mapNotNull { Regex("level=(\\d) \\S+ PASS").find(it)?.groupValues?.get(1)?.toIntOrNull() }
         val max = passed.maxOrNull() ?: 0
         val details = lines.filter { it.contains("level=") || it.contains("HANG") || it.contains("error") }
