@@ -255,9 +255,9 @@ fun PlayerScreen(
         // The first-run check (run from the main screen) may finish while this screen is closed; pick it up on open.
         gpuCheck = GpuQualityStore.read(context)
     }
-    // HDR experiment: HDR videos may use 1440p without the quality check (the watchdog still steps down if the
-    // phone can't keep up), to see what the phone really manages.
-    val gpuAllowed = if (hdrVideo && hdrSmoothPref) 3 else (gpuCheck?.substringBefore('|')?.toIntOrNull() ?: 2).coerceIn(0, 3)
+    // An HDR film starts at what the device check allowed, like every other film (1080p until the check has run).
+    val gpuAllowed = if (hdrVideo && hdrSmoothPref && NativeSvpTuning.hdrFromTheTop) 3
+        else com.deepak.videolibrary.player.SmoothingWatch.allowedByCheck(gpuCheck)
     var sessionCap by remember { mutableIntStateOf(3) }
     // The film's own size, known from its track. And the size that was too much for this device, kept for HDR films
     // and the others apart, for this app version: a film starts under it.

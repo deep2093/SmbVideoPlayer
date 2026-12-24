@@ -128,6 +128,9 @@ internal object NativeSvpTuning {
     /** Smoothing quality levels: processing size (the picture is fitted inside, keeping its shape). */
     val LEVEL_NAMES = listOf("720p", "900p", "1080p", "1440p")
 
+    /** An HDR film may start at the top level whatever the device check allowed, as it did before. On only to compare. */
+    @Volatile var hdrFromTheTop: Boolean = false
+
     /** A size that was too much for this device is kept, and films start under it. Off only to compare. */
     @Volatile var rememberFailed: Boolean = true
     /**

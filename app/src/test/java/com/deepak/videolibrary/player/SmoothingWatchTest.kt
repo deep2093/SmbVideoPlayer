@@ -337,6 +337,15 @@ class SmoothingWatchTest {
         assertEquals(3, SmoothingWatch.startLevel(target = 3, width = 0, height = 0, failedPixels = topSizeOfFourK)) // size not known yet
     }
 
+    /** What the device check stored allows, for every film alike; 1080p until the check has run. */
+    @Test fun theDeviceChecksAnswerIsTheHighestLevelForEveryFilm() {
+        assertEquals(2, SmoothingWatch.allowedByCheck(null))
+        assertEquals(3, SmoothingWatch.allowedByCheck("3|1440p is the highest level that kept up · level=3 1440p PASS"))
+        assertEquals(0, SmoothingWatch.allowedByCheck("0|720p is the highest level that kept up"))
+        assertEquals(2, SmoothingWatch.allowedByCheck("something else"))
+        assertEquals(3, SmoothingWatch.allowedByCheck("9|"))
+    }
+
     // ---- Heat ----
 
     @Test fun whatHeatAllowsDependsOnThePowerMode() {

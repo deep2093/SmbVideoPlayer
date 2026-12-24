@@ -188,6 +188,9 @@ internal class SmoothingWatch {
             return atItsRate && s.workerWaitMs <= 200f && !s.panelOpen
         }
 
+        /** The highest level the device check's [stored] answer allows, for every film alike; 1080p until the check has run. */
+        fun allowedByCheck(stored: String?): Int = (stored?.substringBefore('|')?.toIntOrNull() ?: 2).coerceIn(0, 3)
+
         /**
          * The highest level Android's heat [status] leaves in the power mode [powerMode]: 0 = Battery (at most 900p,
          * lowered soonest), 1 = Balanced, 2 = Quality (lowered only when the device is getting seriously hot).
