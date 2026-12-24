@@ -217,6 +217,8 @@ fun PlayerScreen(
     val smooth60 = smoothPref && (!hdrVideo || hdrSmoothPref) && !highFpsVideo && smoothFailedPath != playingPath
     val nativeAvailable = remember { NativeSvpStream.available }
     val nativeController = remember { NativeSvpController() }
+    // Heat and memory, read now and then for the line a second that smoothing writes.
+    val deviceNotes = remember { com.deepak.videolibrary.player.DeviceNotes() }
     // CPU smoothing (Adreno phones) runs at 1080p only after this device passed the 1080p speed check for this app
     // version, and drops back to 720p for the session (and later ones) if live playback cannot keep up.
     val versionCode = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(0L) }
@@ -483,12 +485,18 @@ fun PlayerScreen(
         val power = context.getSystemService(android.os.PowerManager::class.java) ?: return@LaunchedEffect
         var calmSince = 0L
         var lastStatus = -1
+        var round = 0
         while (true) {
             batterySaver = power.isPowerSaveMode
             val status = power.currentThermalStatus
+            deviceNotes.heat = status
+            // Android's forecast for ten seconds ahead, asked every ten seconds only: asked often, it answers nothing.
+            if (round++ % 5 == 0 && Build.VERSION.SDK_INT >= 30) {
+                deviceNotes.headroom = runCatching { SmoothLog.forecast(power.getThermalHeadroom(10)) }.getOrNull()
+            }
             if (status != lastStatus) {
                 lastStatus = status
-                GpuPlaybackReport.log(context, "thermal status=$status powerMode=$powerMode batterySaver=$batterySaver")
+                GpuPlaybackReport.log(context, "thermal status=$status powerMode=$powerMode batterySaver=$batterySaver headroom=${deviceNotes.headroom ?: "-"}")
             }
             val allowed = when (powerMode) {
                 2 -> when { status >= 4 -> 0; status >= 3 -> 1; else -> 3 }
@@ -527,6 +535,14 @@ fun PlayerScreen(
         var lastDropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
         nativeController.lateness.take() // what was gathered before this loop began belongs to no second of it
         NativeSvpTuning.steps.take()
+        // The app's memory, read every ten seconds, never on the main thread.
+        val pageBytes = runCatching { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) }.getOrDefault(4096L)
+        fun readMemory() {
+            deviceNotes.rssMb = SmoothLog.rssMb(runCatching { java.io.File("/proc/self/statm").readText() }.getOrDefault(""), pageBytes)
+            deviceNotes.nativeMb = (android.os.Debug.getNativeHeapAllocatedSize() / (1024 * 1024)).toInt()
+        }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readMemory() }
+        var seconds = 0
         GpuPlaybackReport.log(context, "--- playback session ${java.util.Date()} ---")
         var lastCount = nativeFrames.get()
         var lastAt = SystemClock.elapsedRealtime()
@@ -564,6 +580,7 @@ fun PlayerScreen(
                 width = engine?.width ?: 0, height = engine?.height ?: 0, backend = engine?.backend ?: "-",
                 late = nativeController.lateness.take(),
                 engineMsgs = NativeSvpTuning.engineSaid.get(), otherMsgs = com.deepak.videolibrary.player.EngineErrorOutput.others,
+                heat = deviceNotes.heat, headroom = deviceNotes.headroom, rssMb = deviceNotes.rssMb, nativeMb = deviceNotes.nativeMb,
             ).line()
             lastDropped = droppedNow
             android.util.Log.i(SmoothLog.TAG, logLine)
@@ -573,6 +590,7 @@ fun PlayerScreen(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 notes.forEach { GpuPlaybackReport.log(context, "$stamp $it") }
                 GpuPlaybackReport.log(context, "$stamp $logLine")
+                if (++seconds % 10 == 0) readMemory()
             }
             val fed = inputsNow - lastInputs > 0
             lastOutputs = outputsNow

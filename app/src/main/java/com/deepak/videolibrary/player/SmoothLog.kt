@@ -45,6 +45,18 @@ internal object SmoothLog {
     /** [ms] read back; null for the dash and for anything that is no number. */
     fun us(ms: String?): Long? = ms?.toDoubleOrNull()?.let { Math.round(it * 1000.0) }
 
+    /** Android's heat forecast as it is kept: null where the device gives none (Android answers "not a number" then, and when asked too often). */
+    fun forecast(headroom: Float): Float? = headroom.takeUnless { it.isNaN() }
+
+    /**
+     * The app's memory in MB from Linux's own line about the process (`/proc/self/statm`): its second number is the
+     * memory in use, counted in pages of [pageBytes]. 0 when the line can't be read.
+     */
+    fun rssMb(statm: String, pageBytes: Long): Int {
+        val pages = statm.trim().split(' ').getOrNull(1)?.toLongOrNull() ?: return 0
+        return (pages * pageBytes / (1024 * 1024)).toInt()
+    }
+
     /** How much a counter of Media3 grew since [before]. It starts anew with a new decoder: then all of [now] is new. */
     fun since(before: Int, now: Int): Int = if (now >= before) now - before else now
 }
@@ -67,6 +79,17 @@ internal class SmoothNotes(private val keep: Int = 64) {
     }
 
     @Synchronized fun take(): List<String> = lines.toList().also { lines.clear() }
+}
+
+/** What the device says about itself, read now and then and written into every line a second. */
+internal class DeviceNotes {
+    /** Android's heat status, 0 (none) to 6. */
+    @Volatile var heat = 0
+    /** Android's heat forecast for ten seconds ahead (1.0: it will throttle hard); null where the device gives none. */
+    @Volatile var headroom: Float? = null
+    /** The app's memory in MB: all of it, and its native heap. */
+    @Volatile var rssMb = 0
+    @Volatile var nativeMb = 0
 }
 
 /** What an engine was opened with: the size it works at and what it was asked to run on ("OpenCL" or "CPU"). */
@@ -100,6 +123,11 @@ internal data class SmoothSecond(
     /** Messages the engine itself has written since the app's start, and lines of others in the process's error output. */
     val engineMsgs: Int = 0,
     val otherMsgs: Int = 0,
+    /** Android's heat status and forecast, and the app's memory in MB (all of it; its native heap). */
+    val heat: Int = 0,
+    val headroom: Float? = null,
+    val rssMb: Int = 0,
+    val nativeMb: Int = 0,
 ) {
     fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms state=$state playing=${if (playing) 1 else 0} " +
         "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
@@ -108,7 +136,8 @@ internal data class SmoothSecond(
         "looks=${late.looks} lookMin=${SmoothLog.ms(late.lookMinUs)} pics=${late.pics} picMin=${SmoothLog.ms(late.picMinUs)} " +
         "picMed=${SmoothLog.ms(late.picMedUs)} late8=${late.late8} late25=${late.late25} forced=${late.forced} " +
         SmoothStep.entries.joinToString(" ") { "${it.key}Max=${SmoothLog.ms(steps[it].maxUs)} ${it.key}Sum=${SmoothLog.ms(steps[it].sumUs)}" } +
-        " engineMsgs=$engineMsgs otherMsgs=$otherMsgs"
+        " engineMsgs=$engineMsgs otherMsgs=$otherMsgs heat=$heat headroom=${headroom?.let { SmoothLog.decimal(it.toDouble(), 2) } ?: "-"} " +
+        "rssMb=$rssMb nativeMb=$nativeMb"
 
     companion object {
         const val KIND = "sec"
@@ -144,6 +173,10 @@ internal data class SmoothSecond(
                 }),
                 engineMsgs = int("engineMsgs"),
                 otherMsgs = int("otherMsgs"),
+                heat = int("heat"),
+                headroom = pairs["headroom"]?.toFloatOrNull(),
+                rssMb = int("rssMb"),
+                nativeMb = int("nativeMb"),
             )
         }
     }

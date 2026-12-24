@@ -14,12 +14,13 @@ class SmoothSecondTest {
         late = LateSecond(looks = 97, lookMinUs = 38_200, pics = 60, picMinUs = -1_500, picMedUs = 46_000, late8 = 2, late25 = 1, forced = 1),
         steps = StepSecond(listOf(StepTime(4_200, 98_000), StepTime(1_100, 24_000), StepTime(11_000, 610_500), StepTime(5_100, 290_000), StepTime(300, 2_000))),
         engineMsgs = 1, otherMsgs = 4,
+        heat = 1, headroom = 0.62f, rssMb = 612, nativeMb = 410,
     )
     private val written = "Smooth60 sec v=1 ms=1001 state=3 playing=1 speed=1.00 pos=1288.4 shown=60 engineOut=60 newPictures=48 " +
         "inputs=24 dropped=0 waiting=3 level=3 cap=3 size=2560x1280 backend=OpenCL " +
         "looks=97 lookMin=38.2 pics=60 picMin=-1.5 picMed=46.0 late8=2 late25=1 forced=1 " +
         "readMax=4.2 readSum=98.0 pushMax=1.1 pushSum=24.0 renderMax=11.0 renderSum=610.5 drawMax=5.1 drawSum=290.0 waitMax=0.3 waitSum=2.0 " +
-        "engineMsgs=1 otherMsgs=4"
+        "engineMsgs=1 otherMsgs=4 heat=1 headroom=0.62 rssMb=612 nativeMb=410"
 
     @Test fun theLineIsWrittenAsAgreed() = assertEquals(written, second.line())
 
@@ -48,10 +49,30 @@ class SmoothSecondTest {
 
     /** A line of the first row's kind, without the lateness: nothing judged. */
     @Test fun aLineWithoutLatenessIsReadAsNothingJudged() =
-        assertEquals(second.copy(late = LateSecond(), steps = StepSecond(), engineMsgs = 0, otherMsgs = 0), SmoothSecond.parse(written.substringBefore(" looks=")))
+        assertEquals(
+            second.copy(late = LateSecond(), steps = StepSecond(), engineMsgs = 0, otherMsgs = 0, heat = 0, headroom = null, rssMb = 0, nativeMb = 0),
+            SmoothSecond.parse(written.substringBefore(" looks=")),
+        )
+
+    /** Not every device gives a heat forecast, and Android gives none when asked too often: a dash, not a nought. */
+    @Test fun noHeatForecastIsADash() {
+        val without = second.copy(headroom = null)
+        assertEquals(true, " headroom=- " in without.line())
+        assertEquals(without, SmoothSecond.parse(without.line()))
+        assertNull(SmoothLog.forecast(Float.NaN))
+        assertEquals(0.62f, SmoothLog.forecast(0.62f))
+    }
+
+    /** The app's memory as Linux counts it: the second number of the process's own line, in pages of the device's size. */
+    @Test fun theAppsMemoryIsReadFromLinuxsLine() {
+        assertEquals(612, SmoothLog.rssMb("1234567 156672 4321 1 0 99999 0", pageBytes = 4096))
+        assertEquals(612, SmoothLog.rssMb("1234567 39168 4321 1 0 99999 0\n", pageBytes = 16384))
+        assertEquals(0, SmoothLog.rssMb("", pageBytes = 4096))
+        assertEquals(0, SmoothLog.rssMb("no numbers here", pageBytes = 4096))
+    }
 
     @Test fun aLineWithoutStepTimesIsReadAsNought() =
-        assertEquals(second.copy(steps = StepSecond()), SmoothSecond.parse(written.substringBefore(" readMax=") + " engineMsgs=1 otherMsgs=4"))
+        assertEquals(second.copy(steps = StepSecond()), SmoothSecond.parse(written.substringBefore(" readMax=") + " engineMsgs=1 otherMsgs=4 heat=1 headroom=0.62 rssMb=612 nativeMb=410"))
 
     @Test fun otherLinesAreNoSecond() {
         assertNull(SmoothSecond.parse("Stream 2560x1280 source=24000/1001 output=60 analysis=half backend=OpenCL threads=4 ahead=2 outputs=3"))
