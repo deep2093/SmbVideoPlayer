@@ -100,28 +100,37 @@ internal class StaleCalls(private val nowNs: () -> Long = System::nanoTime) {
  * Where the film loads and loads after a jump: as soon as six seconds are loaded and it still loads. The player
  * itself goes on with a second and a half loaded, and with five after a stall, so with six it is not the network it
  * waits for. Where the picture stands: only when it still stands two seconds later (a finished picture that only
- * waits for its time comes within about three seconds), and only for a film that has shown a picture and is not at
- * its end.
+ * waits for its time comes within about three seconds), only for a film that has shown a picture and is not at its
+ * end, only while a picture can be shown at all, and only once the player's place has passed the newest film picture
+ * the engine got. A film whose pictures lie far apart has its next picture ahead of the place: there nothing stands.
  */
 internal class StuckGuard {
     private var loads = false
+    private var watched = false // the watch said that the picture stands, and none has come since
     private var standingSinceMs = -1L
 
     /**
      * One look a second, with [StuckWatch]'s word for it, whether the player says [loading] and how much film is
-     * loaded behind the place, and whether a standing picture can mean anything ([mayStand]). Says "loading" or
-     * "standing" once, when the player is to be built anew.
+     * loaded behind the place, whether a standing picture can mean anything ([mayStand]), and the player's place
+     * beside the time of the newest film picture the engine got, on the same clock. Says "loading" or "standing"
+     * once, when the player is to be built anew.
      */
-    fun second(nowMs: Long, stuck: String?, shown: Int, playing: Boolean, loading: Boolean, loadedAheadMs: Long, mayStand: Boolean): String? {
+    fun second(
+        nowMs: Long, stuck: String?, shown: Int, playing: Boolean, loading: Boolean, loadedAheadMs: Long, mayStand: Boolean,
+        placeUs: Long, newestFilmUs: Long,
+    ): String? {
         if (stuck == "loading") loads = true
         if (loads) {
             if (!loading) loads = false
-            else if (loadedAheadMs >= ENOUGH_LOADED_MS) { loads = false; standingSinceMs = -1L; return "loading" }
+            else if (loadedAheadMs >= ENOUGH_LOADED_MS) { loads = false; watched = false; standingSinceMs = -1L; return "loading" }
         }
-        if (stuck == "standing") { standingSinceMs = if (mayStand) nowMs else -1L; return null }
-        if (standingSinceMs < 0) return null
-        if (shown > 0 || !playing || !mayStand) { standingSinceMs = -1L; return null }
-        if (nowMs - standingSinceMs >= STILL_MS) { standingSinceMs = -1L; return "standing" }
+        if (stuck == "standing") watched = true
+        if (!watched) return null
+        if (shown > 0 || !playing || !mayStand) { watched = false; standingSinceMs = -1L; return null }
+        // The film has no picture for this place yet: the next one the engine holds lies ahead. Nothing stands.
+        if (placeUs <= newestFilmUs) { standingSinceMs = -1L; return null }
+        if (standingSinceMs < 0) { standingSinceMs = nowMs; return null }
+        if (nowMs - standingSinceMs >= STILL_MS) { watched = false; standingSinceMs = -1L; return "standing" }
         return null
     }
 

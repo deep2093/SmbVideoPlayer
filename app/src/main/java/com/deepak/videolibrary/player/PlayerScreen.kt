@@ -673,9 +673,12 @@ fun PlayerScreen(
             if (playingPath != shownFor) { shownFor = playingPath; shownEver = false }
             if (shownNow > 0) shownEver = true
             val length = player.duration
-            val mayStand = shownEver && (length == C.TIME_UNSET || player.currentPosition < length - 10_000L)
+            // Only while a picture can be shown at all: not with the screen off behind the small floating window.
+            val canShow = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            val mayStand = shownEver && canShow && (length == C.TIME_UNSET || player.currentPosition < length - 10_000L)
             val anew = if (NativeSvpTuning.stuckGuard) stuckGuard.second(now, stuck, shownNow, player.isPlaying,
-                player.playbackState == Player.STATE_BUFFERING, player.bufferedPosition - player.currentPosition, mayStand) else null
+                canShow && player.playbackState == Player.STATE_BUFFERING, player.bufferedPosition - player.currentPosition, mayStand,
+                nativeController.placeUs, nativeController.newestFilmUs) else null
             if (anew != null) {
                 val tries = if (smoothRetry.first == playingPath) smoothRetry.second else 0
                 if (tries < 3) {
@@ -718,7 +721,7 @@ fun PlayerScreen(
                 continue
             }
             val step = watch.second(com.deepak.videolibrary.player.SmoothingWatch.Second(
-                nowMs = now, playing = player.isPlaying && stream != null, speed = player.playbackParameters.speed, fed = fed,
+                nowMs = now, playing = player.isPlaying && stream != null && canShow, speed = player.playbackParameters.speed, fed = fed,
                 positionMs = player.currentPosition, shownFps = fps,
                 level = if (onGpu) currentGpuLevel else currentCpuLevel, target = if (onGpu) gpuTarget else cpuTarget,
                 canLeaveTheChip = onAdrenoGpu,

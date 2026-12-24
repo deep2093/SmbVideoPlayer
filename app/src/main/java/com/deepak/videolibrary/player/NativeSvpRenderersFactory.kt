@@ -34,6 +34,10 @@ internal class NativeSvpController {
      */
     @Volatile var fileRate = 0f
 
+    /** The player's place, and the time of the newest film picture the smoothing took, on the same clock (the renderer's, as the effects see it). */
+    @Volatile var placeUs = Long.MIN_VALUE
+    @Volatile var newestFilmUs = Long.MIN_VALUE
+
     /**
      * The rate measured while the film played that goes through the smoothing now: used at the film's next opening (a
      * jump, another quality level, a new player at the same film), and forgotten when another film comes.
@@ -165,6 +169,10 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             override fun onDisabled() {
                 readAhead.clear(); noStreamYet = true
                 super.onDisabled()
+            }
+            override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+                controller.placeUs = positionUs + bufferTimestampAdjustmentUs
+                super.render(positionUs, elapsedRealtimeUs)
             }
             override fun onPositionReset(positionUs: Long, joining: Boolean) {
                 controller.reset(); lastCompositionUs = C.TIME_UNSET

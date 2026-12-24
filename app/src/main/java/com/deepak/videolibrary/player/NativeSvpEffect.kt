@@ -410,6 +410,7 @@ private class NativeSvpShader(
             if (pushed > 0) { readback = previous; previous = pixels }
             synchronized(lock) {
                 lastUs = timeUs
+                controller.newestFilmUs = timeUs
                 count += pushed
                 NativeSvpTuning.inputs.incrementAndGet()
                 if (lastUs >= requestedEndUs) {
@@ -735,6 +736,7 @@ private class NativeSvpShader(
             stop("flush", reportStuck = true)
             // The worker is stopped: what it handed to Media3 or asked of it since Media3 began this jump is written down.
             controller.stale.close(run, flushStartNs)?.let { NativeSvpTuning.say(it) }
+            controller.newestFilmUs = Long.MIN_VALUE
             standsAside = false
             count = 0; consumed = 0; credit = false; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
             NativeSvpTuning.asking = false
