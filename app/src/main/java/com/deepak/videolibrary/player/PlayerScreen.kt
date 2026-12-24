@@ -221,6 +221,8 @@ fun PlayerScreen(
     val deviceNotes = remember { com.deepak.videolibrary.player.DeviceNotes() }
     // For the log: a line when the level in use changes, when smoothing steps aside for a film, and when it starts again after an error.
     val levelNote = remember { com.deepak.videolibrary.player.LevelNote() }
+    // For the log: when a film with smoothing sticks after a jump, where the threads concerned stand is written down once.
+    val stuckWatch = remember { com.deepak.videolibrary.player.StuckWatch() }
     val asideSaid = remember { arrayOfNulls<Pair<String, String>>(1) }
     fun sayNow(line: String) {
         android.util.Log.i(SmoothLog.TAG, line)
@@ -616,9 +618,15 @@ fun PlayerScreen(
                 late = nativeController.lateness.take(),
                 engineMsgs = NativeSvpTuning.engineSaid.get(), otherMsgs = com.deepak.videolibrary.player.EngineErrorOutput.others,
                 heat = deviceNotes.heat, headroom = deviceNotes.headroom, rssMb = deviceNotes.rssMb, nativeMb = deviceNotes.nativeMb,
+                availMb = deviceNotes.availMb, cpuMhz = deviceNotes.cpuMhz, gpuMhz = deviceNotes.gpuMhz, asks = NativeSvpTuning.asking,
             ).line()
             lastDropped = droppedNow
             android.util.Log.i(SmoothLog.TAG, logLine)
+            // A film that sticks: where Media3's threads and the smoothing's worker stand is written down, once, and not from this thread.
+            val stuck = stuckWatch.second(now, player.playbackState == Player.STATE_BUFFERING, player.bufferedPosition - player.currentPosition, player.isPlaying, shownNow)
+            if (stuck != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.deepak.videolibrary.player.ThreadPlaces.lines(stuck).forEach { NativeSvpTuning.say(it) }
+            }
             // What happened once in this second (the engine opened, closed, said something) goes into the file before the second's own line.
             val stamp = clock.format(java.util.Date())
             val notes = NativeSvpTuning.notes.take()
@@ -1136,6 +1144,7 @@ fun PlayerScreen(
                 if (!playWhenReady) reports.now()
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) stuckWatch.jumped(SystemClock.elapsedRealtime())
                 reports.jumped(oldPosition, newPosition, duration)
             }
             override fun onPlaybackSuppressionReasonChanged(reason: Int) {
