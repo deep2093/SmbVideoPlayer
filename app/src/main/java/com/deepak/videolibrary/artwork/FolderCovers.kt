@@ -9,10 +9,13 @@ import java.util.Locale
 class FolderCovers(private val artwork: ArtworkRepository) {
     fun savedKey(kind: String, name: String) = "saved:$kind:" + name.trim().lowercase(Locale.ROOT)
 
-    /** Moves the cover of [key] (and of keys written as "[key]:…", a Virtual folder's subfolders) to [saved]. */
+    /**
+     * Moves the cover of [key] (and of keys written as "[key]:…", a Virtual folder's subfolders) to [saved]. Where one is
+     * kept already, as for two folders of one name, it stays where it is: moving it would delete its picture.
+     */
     suspend fun keep(key: String, saved: String) {
         artwork.ensureLoaded()
-        artwork.moveExact(artwork.keysStartingWith(key).map { it to saved + it.removePrefix(key) })
+        artwork.moveExact(artwork.keysStartingWith(key).map { it to saved + it.removePrefix(key) }.filterNot { (_, to) -> artwork.hasStoredData(to) })
     }
 
     /** Gives back covers kept by [keep]; true when there were any. */

@@ -32,6 +32,17 @@ class FolderCoversTest {
         assertEquals("its subfolders' too, by its name", listOf(true, true, false), kept("vset:s1", "vset:s1:alpha", "vset:other"))
     }
 
+    /** "Season 1" is in two folders, and both go. */
+    @Test fun twoFoldersOfOneNameLoseNoPicture() = runBlocking {
+        services.artwork.ensureLoaded()
+        pick("vset:a")
+        pick("vset:b")
+        covers.virtualFolders(gone = listOf("a" to "Season 1", "b" to "Season 1"), made = emptyList())
+        assertEquals("one is kept by its name, one where it was", listOf(false, true, true), kept("vset:a", "vset:b", covers.savedKey("vset", "Season 1")))
+        covers.virtualFolders(gone = emptyList(), made = listOf("b" to "Season 1"))
+        assertEquals(listOf(true), kept("vset:b"))
+    }
+
     @Test fun aCoverThatIsThereStays() = runBlocking {
         services.artwork.ensureLoaded()
         pick("vset:v1")

@@ -243,6 +243,18 @@ internal fun DrivePicker(
 }
 
 /**
+ * What the drive folders [ticked] mean, when the ticks at the start were of the cards [opened] and the cards are [now]:
+ * the ones to add, and the cards to take off. A folder that got its card meanwhile, from another device, is not new.
+ */
+internal fun driveChoice(
+    opened: List<com.deepak.videolibrary.data.MatchFolderEntity>, now: List<com.deepak.videolibrary.data.MatchFolderEntity>, ticked: Set<String>,
+): Pair<Set<String>, List<com.deepak.videolibrary.data.MatchFolderEntity>> {
+    val cards = (opened + now).mapNotNull { it.sourcePath?.trim('/') }.toSet()
+    val remove = opened.filter { card -> card.sourcePath != null && ticked.none { isWithinFolder(card.sourcePath.trim('/'), it) } }
+    return ticked - cards to remove
+}
+
+/**
  * Choosing drive folders for Custom folders. Each ticked folder shows its sub-folders as separate cards; folders
  * that are already custom folders start ticked, and unticking one removes that card (the drive is not touched).
  */
@@ -265,9 +277,7 @@ internal fun SourceFolderPicker(vm: LibraryViewModel, existing: List<com.deepak.
         onDismiss = onClose,
     ) { folders, files ->
         vm.addFilesAsOwnFolders(files)
-        val covered = { p: String -> folders.any { isWithinFolder(p, it) } }
-        val remove = opened.filter { f -> f.sourcePath != null && !covered(f.sourcePath.trim('/')) }
-        val chosen = folders - added
+        val (chosen, remove) = driveChoice(opened, now = existing, ticked = folders)
         if (chosen.isEmpty() && remove.isEmpty()) {
             onClose()
         } else {
