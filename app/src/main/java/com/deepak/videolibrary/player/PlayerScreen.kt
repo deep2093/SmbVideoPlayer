@@ -601,6 +601,15 @@ fun PlayerScreen(
             val settingsLine = GpuPlaybackReport.settings(context).line()
             android.util.Log.i(SmoothLog.TAG, settingsLine)
             GpuPlaybackReport.log(context, settingsLine)
+            // Android's performance hint: whether this device has it, and whether the chip's way gives it.
+            val paceLine = com.deepak.videolibrary.player.SmoothPace.line(
+                hintRateNs = if (android.os.Build.VERSION.SDK_INT >= 31) runCatching {
+                    context.getSystemService(android.os.PerformanceHintManager::class.java)?.preferredUpdateRateNanos
+                }.getOrNull() else null,
+                hintOnTheChip = NativeSvpTuning.hintOnTheChip,
+            )
+            android.util.Log.i(SmoothLog.TAG, paceLine)
+            GpuPlaybackReport.log(context, paceLine)
         }
         GpuPlaybackReport.log(context, "--- playback session ${java.util.Date()} ---")
         var lastCount = nativeFrames.get()
