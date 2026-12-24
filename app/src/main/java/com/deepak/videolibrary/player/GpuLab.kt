@@ -225,12 +225,16 @@ internal object GpuLabRunner {
     }
 
     /**
-     * The check's answer from the lines of its log: "<highest level that kept up>|<what was measured>". No answer
-     * when no level was measured at all: a check that could not run says nothing about the device, and nothing is
-     * stored for it. Where levels were measured and none kept up, 720p is taken as workable.
+     * The check's answer from the lines of its log: "<highest level that kept up>|<what was measured>". The check
+     * measures 900p, 1080p and 1440p in turn; 720p is never measured and counts as workable. A level that hung while
+     * it was measured didn't keep up. No answer when nothing was measured at all: a check that could not run says
+     * nothing about the device, and nothing is stored for it.
      */
     fun answer(lines: List<String>): String? {
-        if (lines.none { Regex("level=\\d \\S+ (PASS|FAIL)").containsMatchIn(it) }) return null
+        val measured = lines.any { Regex("level=\\d \\S+ (PASS|FAIL)").containsMatchIn(it) }
+        val begun = lines.indexOfFirst { it.contains("testing ") }
+        val hungWhileMeasuring = begun >= 0 && lines.drop(begun).any { it.contains("HANG") }
+        if (!measured && !hungWhileMeasuring) return null
         val passed = lines.mapNotNull { Regex("level=(\\d) \\S+ PASS").find(it)?.groupValues?.get(1)?.toIntOrNull() }
         val max = passed.maxOrNull() ?: 0
         val details = lines.filter { it.contains("level=") || it.contains("HANG") || it.contains("error") }

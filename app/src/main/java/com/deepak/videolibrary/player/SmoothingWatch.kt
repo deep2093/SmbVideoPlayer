@@ -192,8 +192,16 @@ internal class SmoothingWatch {
             return atItsRate && s.workerWaitMs <= 200f && !s.panelOpen
         }
 
-        /** The highest level the device check's [stored] answer allows, for every film alike; 1080p until the check has run. */
-        fun allowedByCheck(stored: String?): Int = (stored?.substringBefore('|')?.toIntOrNull() ?: 2).coerceIn(0, 3)
+        /**
+         * The highest level the device check's [stored] answer allows, for every film alike; 1080p until the check has
+         * run. An earlier version stored "720p" also for a check that could not run: where nothing in the stored text
+         * shows that a level was measured, that is no answer.
+         */
+        fun allowedByCheck(stored: String?): Int {
+            val level = stored?.substringBefore('|')?.toIntOrNull() ?: return 2
+            if (level == 0 && listOf("FAIL", "HANG", "lab process killed").none { it in stored }) return 2
+            return level.coerceIn(0, 3)
+        }
 
         /**
          * The highest level Android's heat [status] leaves in the power mode [powerMode]: 0 = Battery (at most 900p,

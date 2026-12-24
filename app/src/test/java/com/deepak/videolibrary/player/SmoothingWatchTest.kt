@@ -349,7 +349,11 @@ class SmoothingWatchTest {
     @Test fun theDeviceChecksAnswerIsTheHighestLevelForEveryFilm() {
         assertEquals(2, SmoothingWatch.allowedByCheck(null))
         assertEquals(3, SmoothingWatch.allowedByCheck("3|1440p is the highest level that kept up · level=3 1440p PASS"))
-        assertEquals(0, SmoothingWatch.allowedByCheck("0|720p is the highest level that kept up"))
+        assertEquals(0, SmoothingWatch.allowedByCheck("0|720p is the highest level that kept up · level=1 900p FAIL · 41.0 fps"))
+        assertEquals(0, SmoothingWatch.allowedByCheck("0|720p is the highest level that kept up · for 45 s; lab process killed"))
+        // Stored by an earlier version for a check that could not run: no level was measured, so it is no answer.
+        assertEquals(2, SmoothingWatch.allowedByCheck("0|720p is the highest level that kept up · "))
+        assertEquals(2, SmoothingWatch.allowedByCheck("0|720p is the highest level that kept up · level error: Could not open the engine"))
         assertEquals(2, SmoothingWatch.allowedByCheck("something else"))
         assertEquals(3, SmoothingWatch.allowedByCheck("9|"))
     }
