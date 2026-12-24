@@ -52,7 +52,8 @@ internal enum class Ending {
  * before Media3 begins the stream anew (it does so after every jump), then [late] more, then the stream ends once
  * more, as at a film's end or before the next film of a list. With [again] a second jump comes at any moment after
  * Media3 has begun the stream anew. Without [flush] Media3 resets its place and leaves the picture chain alone: then
- * the film goes on where it was, and no picture may be lost.
+ * the film goes on where it was, and no picture may be lost. With [skip] the flush is Media3's own skip to a key
+ * picture: the stream is not begun anew after it, and all film pictures belong to the one that was.
  */
 internal class JumpModel(
     private val hold: Hold,
@@ -60,6 +61,7 @@ internal class JumpModel(
     private val late: Int,
     private val again: Boolean = false,
     private val flush: Boolean = true,
+    private val skip: Boolean = false,
 ) {
     /** A finished picture of the engine: of its [run], the [n]th, made of the film picture [of]. */
     data class Out(val run: Int, val n: Int, val of: In)
@@ -102,7 +104,7 @@ internal class JumpModel(
     private val script: List<Op> = buildList {
         addAll(reset)
         repeat(early) { add(Op.FEED) }
-        add(Op.REGISTER)
+        if (!skip) add(Op.REGISTER)
         if (again && flush) addAll(reset)
         repeat(late) { add(Op.FEED) }
         add(Op.REGISTER); add(Op.SETTLED)

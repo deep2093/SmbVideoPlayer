@@ -11,8 +11,9 @@ import org.junit.Test
  * old one, and the stream comes to its end. That it is the hold that does it is shown by the same model without it.
  */
 class JumpModelTest {
-    private fun found(hold: Hold, early: Int, late: Int = 1, again: Boolean = false, flush: Boolean = true) =
-        JumpModel(hold, early, late, again, flush).tryEveryOrder()
+    private fun found(
+        hold: Hold, early: Int, late: Int = 1, again: Boolean = false, flush: Boolean = true, skip: Boolean = false,
+    ) = JumpModel(hold, early, late, again, flush, skip).tryEveryOrder()
 
     private fun JumpModel.Found.told(what: String) = "$what: $endings in $worlds states\n" +
         Ending.values().filter { it != Ending.PLAYS && it in endings }.joinToString("\n") { "${it.name.lowercase()}${if (it == Ending.WRONG) " $wrongs" else ""}:\n${way(it)}" }
@@ -40,10 +41,25 @@ class JumpModelTest {
         }
     }
 
+    /** Media3's own skip to a key picture flushes the picture chain and doesn't begin the stream anew: the hold is around it as well. */
+    @Test fun withTheHoldASkipToAKeyPicturePlaysOn() {
+        for (early in 0..2) for (late in 1..2) {
+            val found = found(Hold.FULL, early, late, skip = true)
+            assertEquals(found.told("early=$early late=$late"), setOf(Ending.PLAYS), found.endings.keys)
+            assertFalse("early=$early late=$late: a picture of the old place at the last stage", found.lateAtTheLastStage)
+            assertFalse("early=$early late=$late: a film picture of the old place at the engine", found.oldAtTheEngine)
+        }
+    }
+
+    @Test fun withoutTheHoldThePictureMayStandAfterASkip() {
+        val found = found(Hold.NONE, early = 1, skip = true)
+        assertTrue(found.told("a skip"), Ending.STANDS in found.endings)
+    }
+
     /** The two endings counted apart at a second jump are there without the hold as well: they aren't its doing. */
     @Test fun whatGoesAstrayAtASecondJumpDoesSoWithoutTheHoldToo() {
         for (hold in listOf(Hold.NONE, Hold.FULL)) {
-            val endings = (0..2).flatMap { early -> found(hold, early, again = true).endings.keys }.toSet()
+            val endings = (0..2).flatMap { early -> (1..2).flatMap { late -> found(hold, early, late, again = true).endings.keys } }.toSet()
             assertTrue("$hold: $endings", Ending.LOST in endings && Ending.STRAY in endings)
         }
     }
