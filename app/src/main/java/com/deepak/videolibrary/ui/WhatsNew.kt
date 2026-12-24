@@ -19,9 +19,12 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-24-subtitles"
+    const val RELEASE = "2026-12-24-right-picture"
 
     val notes: List<Pair<String, String>> = listOf(
+        "The right picture at once" to "After a jump, and when Auto goes back to the full size, an MKV film goes on with the picture of that place at once.",
+        "Subtitles when the connection breaks off" to "A video with a subtitle on plays on as far as it is loaded, and loads the rest when the connection is back.",
+        "Downloads that don't wait for each other" to "Away from home, videos from SkyWing Server are downloaded even when others in the list wait for your drive. Those keep their place and come when the drive is there again.",
         "SkyWing follows your server" to "When SkyWing Server gets another address in your home, this device learns it by itself and doesn't have to be paired again. The server needs its address for outside your home for that.",
         "When the server restarts" to "A smaller copy waits for the server and then goes on by itself in its size, and Auto stays on. Retry asks the server again.",
         "Plays only at home" to "Away from home, the player says so at once when a video isn't on SkyWing Server and your drive can't be reached.",
