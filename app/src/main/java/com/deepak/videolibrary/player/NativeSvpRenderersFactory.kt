@@ -25,6 +25,8 @@ internal class NativeSvpController {
 
     /** Counts the worker's calls into Media3 while Media3 is busy with a jump, for the log. */
     val stale = StaleCalls()
+    /** Held by the renderer while Media3 resets its place; the smoothing's worker goes through it into Media3. */
+    val gate = JumpGate()
 
     /**
      * The rate the file names for the film whose pictures come out of the decoder now (0: it names none, as every MKV
@@ -170,10 +172,31 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 readAhead.clear() // as Media3 does: what was read ahead is read anew after a jump
                 say("what" to "jump", "joining" to (if (joining) 1 else 0))
                 if (!joining) controller.stale.jumpComes() // Media3 flushes the picture chain in this reset, unless it only joins
-                super.onPositionReset(positionUs, joining)
+                // For the length of that reset the smoothing's worker stays out of Media3, however the reset ends.
+                val held = !joining && NativeSvpTuning.jumpGate
+                if (held) controller.gate.hold()
+                try {
+                    super.onPositionReset(positionUs, joining)
+                } finally {
+                    if (held) controller.gate.open()?.let { android.util.Log.i(SmoothLog.TAG, it) }
+                }
                 say("what" to "jumped") // Media3's own reset, with the flush of the picture chain in it, has come back
                 // The smoothing's own flush ends the counting. Where none ran (no smoothing in this player), it ends here.
                 controller.stale.close(0, System.nanoTime())?.let { android.util.Log.i(SmoothLog.TAG, it) }
+            }
+            // When the pictures are far too late Media3 skips to a key picture by itself, and flushes the decoder and the
+            // picture chain for it: the worker stays out of Media3 for that too.
+            override fun maybeDropBuffersToKeyframe(positionUs: Long, treatDroppedBuffersAsSkipped: Boolean): Boolean {
+                val held = NativeSvpTuning.jumpGate
+                if (held) controller.gate.hold()
+                var skipped = false
+                try {
+                    skipped = super.maybeDropBuffersToKeyframe(positionUs, treatDroppedBuffersAsSkipped)
+                } finally {
+                    val line = if (held) controller.gate.open() else null
+                    if (skipped) { say("what" to "skip"); line?.let { android.util.Log.i(SmoothLog.TAG, it) } }
+                }
+                return skipped
             }
             // Media3 asks this at every look at the waiting picture, with how early it truly is. That number is noted;
             // the answer stays Media3's own.

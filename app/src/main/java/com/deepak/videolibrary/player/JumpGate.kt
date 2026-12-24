@@ -17,6 +17,9 @@ internal class JumpGate(private val nowNs: () -> Long = System::nanoTime) {
     private var quietNs = 0L
     private var kept = 0
 
+    /** A reset holds the gate right now. */
+    val held: Boolean get() = synchronized(lock) { holds > 0 }
+
     /**
      * A reset begins. From now on no call gets through, and this comes back when none is under way any more. Such a
      * call only hands Media3 a task and returns. Interrupted, it stops waiting and keeps the interrupt.

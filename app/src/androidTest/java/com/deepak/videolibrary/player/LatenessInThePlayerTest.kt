@@ -9,13 +9,18 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
+import android.content.Context
+import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlMatrixTransformation
+import androidx.media3.effect.GlShaderProgram
+import androidx.media3.effect.PassthroughShaderProgram
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,7 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * The app's own renderer hears from Media3 how early each picture is, in a film that really plays: straight to the screen,
  * and through a picture effect, which is the way the smoothing takes. The film plays on as before. It also tells a jump
- * to the count of what the smoothing's worker does while the jump is under way.
+ * to the count of what the smoothing's worker does while the jump is under way, and holds the gate that keeps the
+ * worker out of Media3 for as long as Media3 flushes the picture chain.
  */
 @OptIn(UnstableApi::class)
 class LatenessInThePlayerTest {
@@ -105,6 +111,12 @@ class LatenessInThePlayerTest {
         val before = controller.stale.jumps
         assertTrue("the film's start is told as well: $before", before >= 1)
 
+        jumpsBack()
+        assertEquals("one jump, told once", before + 1, controller.stale.jumps)
+    }
+
+    /** Jumps back to the film's first second and lets it play on from there. */
+    private fun jumpsBack() {
         onMain { player.seekTo(1_000); player.play() }
         val end = SystemClock.elapsedRealtime() + 20_000
         while (onMain { player.currentPosition } !in 2_000..4_000) {
@@ -112,6 +124,53 @@ class LatenessInThePlayerTest {
             Thread.sleep(20)
         }
         onMain { player.pause() }
-        assertEquals("one jump, told once", before + 1, controller.stale.jumps)
+    }
+
+    /** A picture effect that changes nothing and looks, each time Media3 flushes it, whether the gate is held. */
+    private class Probe(private val gate: JumpGate) : GlEffect {
+        val flushes = AtomicInteger()
+        val insideAHold = AtomicInteger()
+        override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = object : PassthroughShaderProgram() {
+            override fun flush() {
+                flushes.incrementAndGet()
+                if (gate.held) insideAHold.incrementAndGet()
+                super.flush()
+            }
+        }
+    }
+
+    @Test fun media3FlushesThePictureChainInsideTheHold() {
+        val probe = Probe(controller.gate)
+        plays(probe)
+        val flushesBefore = probe.flushes.get()
+        val insideBefore = probe.insideAHold.get()
+
+        jumpsBack()
+
+        val flushes = probe.flushes.get() - flushesBefore
+        assertTrue("the jump didn't flush the picture effect", flushes >= 1)
+        assertEquals("flushes of the jump that came inside the hold", flushes, probe.insideAHold.get() - insideBefore)
+        assertFalse("the gate is still held after the jump", controller.gate.held)
+        judgedAfterTheJump()
+    }
+
+    /** The trial's switch: with it off the renderer holds nothing, and the film plays on as before. */
+    @Test fun withTheGateSwitchedOffNothingIsHeld() {
+        NativeSvpTuning.jumpGate = false
+        try {
+            val probe = Probe(controller.gate)
+            plays(probe)
+            jumpsBack()
+            assertTrue("the jump didn't flush the picture effect", probe.flushes.get() >= 1)
+            assertEquals(0, probe.insideAHold.get())
+        } finally {
+            NativeSvpTuning.jumpGate = true
+        }
+    }
+
+    /** After the jump the pictures come again: the hold has let go. */
+    private fun judgedAfterTheJump() {
+        val second = controller.lateness.take()
+        assertTrue("${second.pics} pictures were judged after the jump", second.pics >= 10)
     }
 }

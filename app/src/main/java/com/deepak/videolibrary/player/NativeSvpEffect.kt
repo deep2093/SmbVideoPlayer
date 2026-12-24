@@ -135,6 +135,12 @@ internal object NativeSvpTuning {
      */
     @Volatile var hdrAllowed: Boolean = false
 
+    /**
+     * The smoothing's worker stays out of Media3 while Media3 resets its place in a film ([JumpGate]). Off only to
+     * compare the two ways in one app file.
+     */
+    @Volatile var jumpGate: Boolean = true
+
     /** For the playback report: what the last played video was (HDR detection, codec, colour info) and the screen's HDR state. */
     @Volatile var lastVideoInfo: String = "(none yet)"
     /** One line a second while a video plays WITHOUT smoothing (frames shown, dropped, file fps, screen refresh rate); last 180 kept. */
@@ -222,6 +228,7 @@ private class NativeSvpShader(
     @Volatile private var standsAside = false // the engine can't take this film's rate and the screen was asked to play it without smoothing
     private var asideTold = false
     private var provider: GlObjectsProvider? = null
+    private val goesOn: () -> Boolean = { active } // for the gate: the worker's run is not over
     private val decoderEnd: (Long) -> Unit = { timeUs ->
         synchronized(lock) {
             requestedEndUs = timeUs
@@ -249,6 +256,7 @@ private class NativeSvpShader(
         active = false
         if (handle != 0L) NativeSvpStream.cancel(handle)
         synchronized(lock) { lock.notifyAll() }
+        controller.gate.wake()
         errorExecutor.execute { errors.onError(VideoFrameProcessingException(e)) }
     }
     private fun offerInput() {
@@ -570,14 +578,19 @@ private class NativeSvpShader(
                     GL.glFinish(); GlUtil.checkGlError()
                     NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart)
                     if (!active) break
-                    synchronized(lock) { NativeSvpTuning.waiting.set(++handedOver) }
-                    controller.stale.handing()
-                    output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, beat.outputUs(index)) else beat.outputUs(index))
+                    // The worker's calls into Media3 go through the gate: while Media3 resets its place they wait there,
+                    // and a worker that is stopped meanwhile leaves without its call.
+                    val number = index
+                    if (!controller.gate.pass(goesOn) {
+                            synchronized(lock) { NativeSvpTuning.waiting.set(++handedOver) }
+                            controller.stale.handing()
+                            output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, beat.outputUs(number)) else beat.outputUs(number))
+                        }) break
                     if (index == 0) NativeSvpTuning.say(SmoothLog.line("first", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - openStartNs),
                         "renderMs" to SmoothLog.msOf(drawStart - renderStart)))
                     index++
                     synchronized(lock) { consumed = beat.consumed(index, count) }
-                    offerInput()
+                    if (!controller.gate.pass(goesOn) { offerInput() }) break
                 }
                 if (active && ended) {
                     // The stream can only be finished when every picture is back from Media3. How long that takes is
@@ -594,7 +607,7 @@ private class NativeSvpShader(
                             }
                         }
                     }
-                    if (active) finishStream()
+                    controller.gate.pass(goesOn) { finishStream() }
                 }
             } catch (e: Throwable) { if (active) fail(e) }
             finally {
@@ -644,6 +657,7 @@ private class NativeSvpShader(
         active = false
         if (handle != 0L) NativeSvpStream.cancel(handle)
         synchronized(lock) { lock.notifyAll() }
+        controller.gate.wake() // a worker that waits at the gate sees that it is stopped
         // Never wait forever: a worker stuck inside the GPU driver would otherwise freeze Media3's video thread and
         // with it any fallback. A stuck worker and its native stream are abandoned (a small leak) instead.
         val running = worker

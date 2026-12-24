@@ -136,6 +136,14 @@ class JumpGateTest {
         assertTrue(made.get())
     }
 
+    @Test fun itSaysWhetherItIsHeld() {
+        assertFalse(gate.held)
+        gate.hold()
+        assertTrue(gate.held)
+        gate.open()
+        assertFalse(gate.held)
+    }
+
     @Test fun openingWithoutAHoldSaysAndDoesNothing() {
         assertNull(gate.open())
         assertTrue(gate.pass({ true }) {})
