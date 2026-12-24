@@ -19,9 +19,16 @@ class StaleCallsTest {
         assertNull(stale.close(run = 7, flushStartNs = 0))
     }
 
-    @Test fun aJumpInWhichTheWorkerDidNothingSaysNothing() {
+    /** Every jump gets its line, so that no line can't be taken for a count of nought. */
+    @Test fun aJumpInWhichTheWorkerDidNothingIsWrittenWithNoughts() {
         stale.jumpComes()
-        assertNull(stale.close(run = 7, flushStartNs = 5_000_000))
+        assertEquals("Smooth60 stale v=1 run=7 handed=0 handedAgoMs=- asked=0 askedAgoMs=-", stale.close(run = 7, flushStartNs = 5_000_000))
+    }
+
+    @Test fun aJumpIsWrittenOnce() {
+        stale.jumpComes()
+        stale.close(run = 7, flushStartNs = 0)
+        assertNull(stale.close(run = 0, flushStartNs = 0)) // the renderer's own closing, after the smoothing's flush
     }
 
     /** The line says how many pictures were handed over, and how long before the smoothing's flush began the last one was. */
