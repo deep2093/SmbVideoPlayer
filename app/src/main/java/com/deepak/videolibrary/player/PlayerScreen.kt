@@ -229,6 +229,7 @@ fun PlayerScreen(
     val levelNote = remember { com.deepak.videolibrary.player.LevelNote() }
     // For the log: when a film with smoothing sticks after a jump, where the threads concerned stand is written down once.
     val stuckWatch = remember { com.deepak.videolibrary.player.StuckWatch() }
+    val stuckGuard = remember { com.deepak.videolibrary.player.StuckGuard() }
     val asideSaid = remember { arrayOfNulls<Pair<String, String>>(1) }
     fun sayNow(line: String) {
         android.util.Log.i(SmoothLog.TAG, line)
@@ -662,6 +663,22 @@ fun PlayerScreen(
             if (stuck != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 com.deepak.videolibrary.player.ThreadPlaces.lines(stuck).forEach { NativeSvpTuning.say(it) }
             }
+            // A film that sticks is built anew, as after a passing error of the engine: at the same place with smoothing
+            // still on, up to three times for a film; after that the film plays without it.
+            val anew = if (NativeSvpTuning.stuckGuard) stuckGuard.second(now, stuck, shownNow, player.isPlaying) else null
+            if (anew != null) {
+                val tries = if (smoothRetry.first == playingPath) smoothRetry.second else 0
+                if (tries < 3) {
+                    sayNow(SmoothLog.line("retry", "n" to tries + 1, "why" to "stuck-$anew"))
+                    smoothRetry = playingPath to tries + 1
+                } else {
+                    smoothFailedPath = playingPath
+                    sayNow(SmoothLog.line("off", "why" to "stuck-$anew", "tries" to tries))
+                    toast("Smoothing unavailable for this video; using normal playback")
+                }
+                rebuildPlayer()
+                return@LaunchedEffect
+            }
             // What happened once in this second (the engine opened, closed, said something) goes into the file before the second's own line.
             val stamp = clock.format(java.util.Date())
             val notes = NativeSvpTuning.notes.take()
@@ -732,6 +749,13 @@ fun PlayerScreen(
                     levelNote.because("calm")
                     AppDiagnostics.record(context, "native-quality", "up to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
                     toast("Smoothing raised to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
+                }
+                com.deepak.videolibrary.player.SmoothingWatch.Step.Off -> {
+                    // Nothing smaller is left and no other engine: this film plays without smoothing.
+                    smoothFailedPath = playingPath
+                    sayNow(SmoothLog.line("off", "why" to "slow"))
+                    AppDiagnostics.record(context, "native-quality", "too slow at the smallest size, smoothing off for this video")
+                    toast("Smoothing can't keep up with this video; using normal playback")
                 }
                 com.deepak.videolibrary.player.SmoothingWatch.Step.Forget -> {
                     // The size that had been too much holds now: it is no longer kept.

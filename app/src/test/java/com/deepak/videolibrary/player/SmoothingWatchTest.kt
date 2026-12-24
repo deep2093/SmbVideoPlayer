@@ -91,10 +91,18 @@ class SmoothingWatchTest {
         assertEquals(SmoothingWatch.Step.LeaveTheChip, second(10f, level = 0, canLeaveTheChip = true))
     }
 
-    @Test fun atTheLowestLevelElsewhereNothingFollows() {
+    /** The last step: nothing smaller is left and no other engine, so this film plays without smoothing. */
+    @Test fun atTheLowestLevelElsewhereSmoothingGoesOffForTheFilm() {
         waited()
         second(10f, level = 0)
-        assertNull(second(10f, level = 0))
+        assertEquals(SmoothingWatch.Step.Off, second(10f, level = 0))
+    }
+
+    /** Only when the engine itself was the cause: a film that arrives slowly keeps its smoothing. */
+    @Test fun theLastStepIsNotTakenForAFilmThatArrivesSlowly() {
+        waited()
+        second(10f, level = 0, inputs = 12)
+        assertNull(second(10f, level = 0, inputs = 12))
     }
 
     @Test fun aPauseAnotherSpeedAnEngineWithoutPicturesAndAJumpEachStartTheWaitAnew() {
@@ -253,7 +261,7 @@ class SmoothingWatchTest {
         second(10f, level = 3, target = 3, film = small, canLeaveTheChip = true)
         assertEquals(SmoothingWatch.Step.LeaveTheChip, second(10f, level = 3, target = 3, film = small, canLeaveTheChip = true))
         repeat(4) { second(10f, level = 3, target = 3, film = small) }
-        assertNull(second(10f, level = 3, target = 3, film = small))
+        assertEquals(SmoothingWatch.Step.Off, second(10f, level = 3, target = 3, film = small))
     }
 
     @Test fun aStepUpPassesOverLevelsThatGiveTheSameSize() {

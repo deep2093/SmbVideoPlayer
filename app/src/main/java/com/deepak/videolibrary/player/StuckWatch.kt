@@ -92,6 +92,29 @@ internal class StaleCalls(private val nowNs: () -> Long = System::nanoTime) {
     }
 }
 
+/**
+ * What follows when a film with smoothing sticks ([StuckWatch] says when): the player is built anew. At once where the
+ * film loads and loads after a jump. Where the picture stands, only when it still stands two seconds later: a finished
+ * picture that only waits for its time comes within about three seconds.
+ */
+internal class StuckGuard {
+    private var standingSinceMs = -1L
+
+    /** One look a second, with [StuckWatch]'s word for it. Says "loading" or "standing" once, when the player is to be built anew. */
+    fun second(nowMs: Long, stuck: String?, shown: Int, playing: Boolean): String? {
+        if (stuck == "loading") { standingSinceMs = -1L; return "loading" }
+        if (stuck == "standing") { standingSinceMs = nowMs; return null }
+        if (standingSinceMs < 0) return null
+        if (shown > 0 || !playing) { standingSinceMs = -1L; return null }
+        if (nowMs - standingSinceMs >= STILL_MS) { standingSinceMs = -1L; return "standing" }
+        return null
+    }
+
+    private companion object {
+        const val STILL_MS = 2_000L
+    }
+}
+
 /** Where the threads that carry a film's pictures stand: lines for Android's log, class and method names only. */
 internal object ThreadPlaces {
     /** Media3's playback thread, its thread for the picture effects, and the smoothing's worker (with the engine's helpers of its name). */

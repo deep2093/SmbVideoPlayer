@@ -8,7 +8,8 @@ import kotlin.math.abs
  *
  * It counts the pictures that are missing from 60 a second. More than ten missing in each of two seconds in a row,
  * or more than two a second on average over ten seconds, take the level down a step; a single bad second is a hiccup
- * and leads to nothing. At the smallest size a Snapdragon's graphics chip is left for the processor's engine. After
+ * and leads to nothing. At the smallest size a Snapdragon's graphics chip is left for the processor's engine, and
+ * where no other engine is left either the film plays without smoothing. After
  * two calm minutes, and at least three minutes after the last step down, the level comes up a step towards the chosen
  * one. Nothing is judged in the first three seconds after a start, a jump, a pause or a new run of the engine.
  *
@@ -68,6 +69,8 @@ internal class SmoothingWatch {
         data class Up(val to: Int) : Step
         /** The size that had failed holds now: it need not be kept any longer. */
         object Forget : Step
+        /** The last step: too slow by the engine's own doing, nothing smaller is left and no other engine. This film plays without smoothing. */
+        object Off : Step
     }
 
     /** One judged second: the missing pictures that count (a single second counts ten at most), whether the engine was their cause, and what was shown. */
@@ -127,6 +130,7 @@ internal class SmoothingWatch {
                     Step.Down(smaller, fps.toInt(), if (engines) pixelsAt(s.level, s.filmWidth, s.filmHeight) else 0, settled = triedAndFailed && engines)
                 }
                 s.canLeaveTheChip -> Step.LeaveTheChip
+                engines -> Step.Off
                 else -> null
             }
         }
