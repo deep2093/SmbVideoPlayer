@@ -262,6 +262,8 @@ fun PlayerScreen(
     // The film's own size, known from its track. And the size that was too much for this device, kept for HDR films
     // and the others apart, for this app version: a film starts under it.
     var filmSize by remember { mutableStateOf(0 to 0) }
+    // A panel of the player lies over the picture (set further down, where the panels are): such seconds call no size failed.
+    val panelOpen = remember { booleanArrayOf(false) }
     fun failedKey(hdr: Boolean) = "native_failed_pixels_${if (hdr) "hdr" else "sdr"}_$versionCode"
     fun failedPixels(hdr: Boolean) = if (NativeSvpTuning.rememberFailed) prefs.getLong(failedKey(hdr), 0L) else 0L
     // That size failed again when it was tried from below: settled for this app version.
@@ -522,10 +524,11 @@ fun PlayerScreen(
         if (sustained) runCatching { window?.setSustainedPerformanceMode(true) }
         onDispose { if (sustained) runCatching { window?.setSustainedPerformanceMode(false) } }
     }
-    // Quality watchdog for every native mode. After an 8 s grace period, three seconds in a row under 50 shown fps while
-    // playing lowers the level by one (on the same engine); at the lowest level a Snapdragon GPU falls back to the CPU
-    // engine. A stall report from the OpenCL wrapper falls back to the CPU straight away. After two calm minutes (and at
-    // least three minutes after the last step down) it steps back up one level towards the chosen quality.
+    // Quality watchdog for every native mode; its rules are SmoothingWatch's. Nothing is judged in the first three seconds
+    // of playing. More than ten pictures missing from 60 in each of two seconds in a row, or more than two a second over
+    // ten seconds, lower the level by one step (on the same engine); at the smallest size a Snapdragon GPU falls back to
+    // the CPU engine. A stall report from the OpenCL wrapper falls back to the CPU straight away. After two calm minutes
+    // (and at least three minutes after the last step down) it steps back up towards the chosen quality.
     val currentGpuLevel by rememberUpdatedState(gpuLevel)
     val currentCpuLevel by rememberUpdatedState(cpuLevel)
     val gpuTarget by rememberUpdatedState(minOf(quality, gpuAllowed, heatCap, modeCap))
@@ -638,12 +641,13 @@ fun PlayerScreen(
             val levelNow = if (onGpu) currentGpuLevel else currentCpuLevel
             if (stream != null) levelNote.seen(levelNow)?.let { NativeSvpTuning.say(it) }
             // What "60" did in this second, for Android's log (the fixed film test reads it) and for the report's file.
+            val stepTimes = NativeSvpTuning.steps.take()
             val logLine = SmoothSecond(
                 ms = stretchMs, run = NativeSvpTuning.runs.get(), state = player.playbackState, playing = player.isPlaying,
                 speed = player.playbackParameters.speed, posS = player.currentPosition / 1000.0,
                 shown = shownNow, engineOut = (outputsNow - lastOutputs).toInt(), newPictures = (picturesNow - lastPictures).toInt(),
                 inputs = (inputsNow - lastInputs).toInt(), dropped = SmoothLog.since(lastDropped, droppedNow),
-                waiting = NativeSvpTuning.waiting.get(), steps = NativeSvpTuning.steps.take(),
+                waiting = NativeSvpTuning.waiting.get(), steps = stepTimes,
                 level = levelNow, cap = sessionCap,
                 width = engine?.width ?: 0, height = engine?.height ?: 0, backend = engine?.backend ?: "-",
                 late = nativeController.lateness.take(),
@@ -666,7 +670,8 @@ fun PlayerScreen(
                 GpuPlaybackReport.log(context, "$stamp $logLine")
                 readMemory()
             }
-            val fed = inputsNow - lastInputs > 0
+            val taken = (inputsNow - lastInputs).toInt()
+            val fed = taken > 0
             lastOutputs = outputsNow
             lastPictures = picturesNow
             lastInputs = inputsNow
@@ -693,6 +698,9 @@ fun PlayerScreen(
                 filmWidth = filmSize.first, filmHeight = filmSize.second, failedPixels = failedPixels(hdrVideo),
                 fullSize = planned[playingPath]?.plan !is StreamPlan.Converted,
                 failedSettled = prefs.getBoolean(settledKey(hdrVideo), false),
+                // What tells whether the engine itself was the cause of a slow second.
+                run = NativeSvpTuning.runs.get(), inputs = taken, filmFps = nativeController.fileRate,
+                workerWaitMs = stepTimes[com.deepak.videolibrary.player.SmoothStep.WAIT].sumUs / 1000f, panelOpen = panelOpen[0],
             ))
             when (step) {
                 is com.deepak.videolibrary.player.SmoothingWatch.Step.Down -> {
@@ -776,6 +784,7 @@ fun PlayerScreen(
     var showQueue by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showQuality by remember { mutableStateOf(false) }
+    SideEffect { panelOpen[0] = showTracks || showSettings || showQuality }
     fun revealControls() {
         controlsVisible = true
         controlsInteraction++

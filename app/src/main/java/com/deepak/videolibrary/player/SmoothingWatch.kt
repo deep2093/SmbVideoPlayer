@@ -6,15 +6,18 @@ import kotlin.math.abs
  * The watch over the smoothing while a film plays: when its level goes down a step, when it comes up again, and what
  * heat allows. The player's screen asks it once a second and does what it says; nothing of Android is in here.
  *
- * After eight seconds of playing, three seconds in a row under 50 shown pictures take the level down a step; at the
- * lowest level a Snapdragon's graphics chip is left for the processor's engine. After two calm minutes, and at least
- * three minutes after the last step down, the level comes up a step towards the chosen one.
+ * It counts the pictures that are missing from 60 a second. More than ten missing in each of two seconds in a row,
+ * or more than two a second on average over ten seconds, take the level down a step; a single bad second is a hiccup
+ * and leads to nothing. At the smallest size a Snapdragon's graphics chip is left for the processor's engine. After
+ * two calm minutes, and at least three minutes after the last step down, the level comes up a step towards the chosen
+ * one. Nothing is judged in the first three seconds after a start, a jump, a pause or a new run of the engine.
  *
  * A step is judged by the size that comes out of it for this film: levels that give the same size are passed over.
- * The size a step down left is the size that failed; the screen keeps it for the device. A film starts below such a
- * size ([startLevel]), and the watch goes up into it again only after ten calm minutes, once for each opened film;
- * when it then holds for five calm minutes it is forgotten. When that try fails as well the size is settled: no film
- * goes up into it again until the screen forgets it, which it does with a new app version.
+ * The size a step down left is the size that failed, but only when the engine itself was the cause in the seconds
+ * that led to it ([enginesOwn]); the screen keeps it for the device. A film starts below such a size ([startLevel]),
+ * and the watch goes up into it again only after ten calm minutes, once for each opened film; when it then holds for
+ * five calm minutes it is forgotten. When that try fails as well the size is settled: no film goes up into it again
+ * until the screen forgets it, which it does with a new app version.
  */
 internal class SmoothingWatch {
     /** What one second of a film looked like. */
@@ -42,26 +45,41 @@ internal class SmoothingWatch {
         val fullSize: Boolean = true,
         /** The size that failed has failed again when it was tried from below: it is not tried any more. */
         val failedSettled: Boolean = false,
+        /** Which run of the engine this is: a new one starts the wait anew. */
+        val run: Int = 0,
+        /** Film pictures the engine took in this second, and the film's own rate (0: not known). */
+        val inputs: Int = 60,
+        val filmFps: Float = 0f,
+        /** How long the worker waited for a free texture in this second: time in which it had nothing to do. */
+        val workerWaitMs: Float = 0f,
+        /** A panel of the player lies over the picture. */
+        val panelOpen: Boolean = false,
     )
 
     sealed interface Step {
         /**
          * One step down, after seconds at about [fps] pictures; [failedPixels]: the points of the size that was left
-         * (0: not known); [settled]: that size had failed before and was being tried again.
+         * and failed by the engine's own doing (0: not known, or not the engine's doing); [settled]: that size had
+         * failed before and was being tried again.
          */
         data class Down(val to: Int, val fps: Int, val failedPixels: Long = 0, val settled: Boolean = false) : Step
-        /** Too slow at the lowest level: on with the processor's engine. */
+        /** Too slow at the smallest size: on with the processor's engine. */
         object LeaveTheChip : Step
         data class Up(val to: Int) : Step
         /** The size that had failed holds now: it need not be kept any longer. */
         object Forget : Step
     }
 
+    /** One judged second: the missing pictures that count (a single second counts ten at most), whether the engine was their cause, and what was shown. */
+    private class Judged(val missing: Float, val own: Boolean, val fps: Float)
+
     private var playingSince = 0L
-    private var slow = 0
     private var calm = 0
     private var lastStepDown = 0L
     private var lastPosition = -1L
+    private var lastRun = 0
+    private val window = ArrayDeque<Judged>()
+    private var hardBefore: Judged? = null // the second before this one, if more than ten pictures were missing in it
     private var triedAgain = false // a size that failed was gone up into, once for this film
     private var trying = false // and is the size in use now
 
@@ -76,11 +94,29 @@ internal class SmoothingWatch {
         val jumped = lastPosition >= 0 && abs(s.positionMs - lastPosition - 1000L) > 2500L
         lastPosition = s.positionMs
         if (jumped) { rest(); return null }
+        // So does everything else that opens the engine anew: another level, a turned screen, the way back from the background.
+        if (s.run != lastRun) { lastRun = s.run; rest() }
         if (playingSince == 0L) playingSince = s.nowMs
-        if (s.nowMs - playingSince < 8000L) return null
-        if (s.shownFps < 50f) { slow++; calm = 0 } else { slow = 0; if (s.shownFps >= 57f && s.fullSize) calm++ }
-        if (slow >= 3) {
-            slow = 0
+        if (s.nowMs - playingSince < WAIT_MS) return null
+
+        val missing = (60f - s.shownFps).coerceAtLeast(0f)
+        val hard = missing > HARD
+        if (hard) calm = 0 else if (s.shownFps >= CALM_FPS && s.fullSize) calm++
+        val judged = Judged(minOf(missing, HARD), enginesOwn(s), s.shownFps)
+        window.addLast(judged)
+        if (window.size > WINDOW) window.removeFirst()
+        val before = hardBefore
+        hardBefore = if (hard) judged else null
+
+        // Two seconds in a row with more than ten pictures missing, or more than two a second over ten seconds.
+        val fall = hard && before != null
+        val drift = window.size == WINDOW && window.sumOf { it.missing.toDouble() } > DRIFT
+        if (fall || drift) {
+            val engines = (fall && before!!.own && judged.own) ||
+                (drift && window.filter { it.own }.sumOf { it.missing.toDouble() } > DRIFT)
+            val fps = if (fall) (before!!.fps + judged.fps) / 2 else window.sumOf { it.fps.toDouble() }.toFloat() / window.size
+            window.clear()
+            hardBefore = null
             playingSince = 0L
             val triedAndFailed = trying
             trying = false
@@ -88,7 +124,7 @@ internal class SmoothingWatch {
             return when {
                 smaller != null -> {
                     lastStepDown = s.nowMs
-                    Step.Down(smaller, s.shownFps.toInt(), pixelsAt(s.level, s.filmWidth, s.filmHeight), settled = triedAndFailed)
+                    Step.Down(smaller, fps.toInt(), if (engines) pixelsAt(s.level, s.filmWidth, s.filmHeight) else 0, settled = triedAndFailed && engines)
                 }
                 s.canLeaveTheChip -> Step.LeaveTheChip
                 else -> null
@@ -107,10 +143,10 @@ internal class SmoothingWatch {
         return null
     }
 
-    /** The chip's driver stalled and the screen changed the engine: the eight seconds run anew. */
+    /** The chip's driver stalled and the screen changed the engine: the wait runs anew. */
     fun stalled() { playingSince = 0L }
 
-    private fun rest() { playingSince = 0L; slow = 0; calm = 0 }
+    private fun rest() { playingSince = 0L; calm = 0; window.clear(); hardBefore = null }
 
     /** Heat's cap on the level: lowered at once when the device gets warmer, raised a step after ninety calm seconds. */
     class Heat {
@@ -128,9 +164,39 @@ internal class SmoothingWatch {
     }
 
     companion object {
+        /** Nothing is judged for so long after a start, a jump, a pause or a new run of the engine. */
+        const val WAIT_MS = 3000L
+        /** More missing pictures than this make a hard second; and a single second counts no more than this over ten. */
+        const val HARD = 10f
+        /** Seconds looked back over, and the missing pictures in them that are too many. */
+        const val WINDOW = 10
+        const val DRIFT = 20.0
+        /** From here on a second is calm. */
+        const val CALM_FPS = 58f
         /** Calm seconds before a size that failed is gone up into again, and calm seconds it then has to hold to be forgotten. */
         const val TRY_AGAIN_AFTER = 600
         const val FORGET_AFTER = 300
+
+        /**
+         * Whether the engine itself was the cause of what is missing in this second: the film's pictures came at the
+         * film's own rate (20 a second where the rate isn't known), the worker had no time to spare, and no panel
+         * lay over the picture. A film that arrives slowly, or a worker that waits for the screen to give its
+         * pictures back, says nothing about the size.
+         */
+        fun enginesOwn(s: Second): Boolean {
+            val atItsRate = if (s.filmFps > 0f) s.inputs >= 0.9f * s.filmFps else s.inputs >= 20
+            return atItsRate && s.workerWaitMs <= 200f && !s.panelOpen
+        }
+
+        /**
+         * The highest level Android's heat [status] leaves in the power mode [powerMode]: 0 = Battery (at most 900p,
+         * lowered soonest), 1 = Balanced, 2 = Quality (lowered only when the device is getting seriously hot).
+         */
+        fun allowedByHeat(powerMode: Int, status: Int): Int = when (powerMode) {
+            2 -> when { status >= 4 -> 0; status >= 3 -> 1; else -> 3 }
+            1 -> when { status >= 3 -> 0; status >= 2 -> 1; else -> 3 }
+            else -> when { status >= 2 -> 0; else -> 1 }
+        }
 
         /**
          * The size a picture of [width] x [height] is worked in within [box]: fitted in keeping its shape, never
@@ -167,16 +233,6 @@ internal class SmoothingWatch {
         fun startLevel(target: Int, width: Int, height: Int, failedPixels: Long): Int {
             if (failedPixels <= 0 || width <= 0 || height <= 0) return target
             return (target downTo 0).firstOrNull { pixelsAt(it, width, height) < failedPixels } ?: 0
-        }
-
-        /**
-         * The highest level Android's heat [status] leaves in the power mode [powerMode]: 0 = Battery (at most 900p,
-         * lowered soonest), 1 = Balanced, 2 = Quality (lowered only when the device is getting seriously hot).
-         */
-        fun allowedByHeat(powerMode: Int, status: Int): Int = when (powerMode) {
-            2 -> when { status >= 4 -> 0; status >= 3 -> 1; else -> 3 }
-            1 -> when { status >= 3 -> 0; status >= 2 -> 1; else -> 3 }
-            else -> when { status >= 2 -> 0; else -> 1 }
         }
     }
 }
