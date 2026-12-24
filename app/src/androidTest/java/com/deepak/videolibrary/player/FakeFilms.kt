@@ -64,6 +64,48 @@ class FakeFilms {
         files["film.mkv"] = film
     }
 
+    /** The same, written in blocks of a second: most of them have no key frame, and a word's place in the index leads to those as well. */
+    fun withItsOwnSubtitleInShortBlocks() {
+        files["film.mkv"] = asset("short-blocks.mkv")
+    }
+
+    /** The same, and its index leads to its subtitles, and to no more than the first [pictures] key frames: the others belong to a track that isn't there. */
+    fun withAnIndexOfItsSubtitles(pictures: Int = 0) {
+        val film = asset("short-blocks.mkv")
+        val text = String(film, Charsets.ISO_8859_1)
+        val ofThePicture = "\u00F7\u0081\u0001"
+        var at = text.indexOf(ofThePicture, text.lastIndexOf(INDEX))
+        check(at > 0)
+        var entry = 0
+        while (at > 0) {
+            if (entry++ >= pictures) film[at + 2] = 9
+            at = text.indexOf(ofThePicture, at + 1)
+        }
+        files["film.mkv"] = film
+    }
+
+    /** The same without an index. The player leaves out what it doesn't know. */
+    fun withoutAnIndex() {
+        val film = asset("short-blocks.mkv")
+        val text = String(film, Charsets.ISO_8859_1)
+        var at = text.indexOf(INDEX)
+        while (at > 0) {
+            film[at + 3] = 0x6A
+            at = text.indexOf(INDEX, at + 1)
+        }
+        files["film.mkv"] = film
+    }
+
+    /** The same with its index before its tracks. The blocks after them stay where they are. */
+    fun withItsIndexBeforeItsTracks() {
+        val film = asset("index-in-front.mkv")
+        val text = String(film, Charsets.ISO_8859_1)
+        val blocks = text.indexOf("\u001F\u0043\u00B6\u0075\u0001").let { if (it > 0) it else text.indexOf("\u001F\u0043\u00B6\u0075", text.lastIndexOf(INDEX)) }
+        val index = text.lastIndexOf(INDEX, blocks)
+        val tracks = text.lastIndexOf("\u0016\u0054\u00AE\u006B", index)
+        files["film.mkv"] = film.copyOfRange(0, tracks) + film.copyOfRange(index, blocks) + film.copyOfRange(tracks, index) + film.copyOfRange(blocks, film.size)
+    }
+
     /** The same, with its last word half a second after its last picture. */
     fun withASubtitleAfterItsEnd() {
         val film = asset("own-subtitle.mkv")
@@ -104,6 +146,11 @@ class FakeFilms {
     private fun Response.Builder.problem(status: Int, code: String): Response =
         code(status).message("").header("Content-Type", "application/problem+json")
             .body("""{"title":"Sample","status":$status,"code":"$code"}""".toResponseBody("application/problem+json".toMediaType())).build()
+
+    private companion object {
+        /** What an MKV file calls its index (Cues). */
+        const val INDEX = "\u001C\u0053\u00BB\u006B"
+    }
 
     private inner class Sent(private val call: Call, private val name: String, private val file: ByteArray, private var at: Int) : Source {
         override fun read(sink: Buffer, byteCount: Long): Long {

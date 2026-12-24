@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.ui
 
 import androidx.compose.ui.res.stringResource
+import com.deepak.videolibrary.player.SubtitlesStopNothing
 import com.deepak.videolibrary.player.frameRateLine
 import com.deepak.videolibrary.player.pausesFor
 import com.deepak.videolibrary.player.startQueue
@@ -87,6 +88,7 @@ import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbPlaybackDataSource
 import com.deepak.videolibrary.player.GONE_FROM_THE_DRIVE
 import com.deepak.videolibrary.player.driveSourceFactory
+import com.deepak.videolibrary.player.filmFileFactory
 import com.deepak.videolibrary.player.pickedAfterAnError
 import com.deepak.videolibrary.player.playbackView
 import com.deepak.videolibrary.player.saysOnlyAtHome
@@ -772,7 +774,7 @@ fun PlayerScreen(
             checksFirst = false
             val asksDrive = queue.mapIndexed { i, item -> asksTheDriveFirst(chosen[i].first, item.serverId, state) }
             if (chosen.any { it.second != null } || true in asksDrive) {
-                val serverFactory = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(server.streams.client))
+                val serverFactory = filmFileFactory(OkHttpDataSource.Factory(server.streams.client))
                 val pick = vm.qualityPick
                 /** Chosen when the player opens the film (D-152). Whatever goes wrong, it plays at full size. */
                 suspend fun chosenFor(item: VideoEntity, id: String, via: Address, original: MediaSource): MediaSource = try {
@@ -832,7 +834,7 @@ fun PlayerScreen(
                             return@mapIndexed if (asksDrive[i]) unlessOnlyAtHome(local) { onlyAtHome(item) } else local
                         }
                         val stream = MediaItem.fromUri(url.toString())
-                        val original = serverFactory.createMediaSource(stream)
+                        val original = SubtitlesStopNothing(serverFactory.createMediaSource(stream))
                         if (playsOriginalAtOnce(via, pick, item.relativePath in fellBack, noPicture.originalShows(item.relativePath))) original
                         else ChosenSource(stream) { chosenFor(item, id, via, original) }
                     },
@@ -1740,7 +1742,7 @@ private fun smbSourceFactory(context: Context, profile: SmbProfile) = driveSourc
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private fun phoneSourceFactory(context: Context) =
-    ProgressiveMediaSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(context))
+    filmFileFactory(androidx.media3.datasource.DefaultDataSource.Factory(context))
 
 /** Today's source for a queue item: a video stored on this phone plays from the phone, everything else over SMB. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -1761,7 +1763,7 @@ private fun localMediaSource(
         .appendQueryParameter("path", item.relativePath)
         .appendQueryParameter("size", item.size.toString())
         .build()
-    return smb.createMediaSource(MediaItem.fromUri(uri))
+    return SubtitlesStopNothing(smb.createMediaSource(MediaItem.fromUri(uri)))
 }
 
 /** The speeds the speed button steps through, starting from normal. */
