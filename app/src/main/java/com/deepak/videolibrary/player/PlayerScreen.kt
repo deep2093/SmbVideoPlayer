@@ -563,6 +563,7 @@ fun PlayerScreen(
                 level = if (onGpu) currentGpuLevel else currentCpuLevel, cap = sessionCap,
                 width = engine?.width ?: 0, height = engine?.height ?: 0, backend = engine?.backend ?: "-",
                 late = nativeController.lateness.take(),
+                engineMsgs = NativeSvpTuning.engineSaid.get(), otherMsgs = com.deepak.videolibrary.player.EngineErrorOutput.others,
             ).line()
             lastDropped = droppedNow
             android.util.Log.i(SmoothLog.TAG, logLine)

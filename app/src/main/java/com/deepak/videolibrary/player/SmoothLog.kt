@@ -26,6 +26,14 @@ internal object SmoothLog {
     fun line(kind: String, vararg pairs: Pair<String, Any>): String =
         "$WORD $kind v=$VERSION" + pairs.joinToString("") { " ${it.first}=${it.second.toString().replace(' ', '_')}" }
 
+    /** The line for something the engine itself wrote: its own [words] after the kind, as they are. */
+    fun engineLine(words: String): String = "$WORD $ENGINE $words"
+
+    /** The engine's own words inside [text], a line of Android's log; null when it isn't such a line. */
+    fun engineWords(text: String): String? = text.substringAfter("$WORD $ENGINE ", "").ifEmpty { null }
+
+    private const val ENGINE = "engine"
+
     fun decimal(value: Double, places: Int): String = String.format(Locale.ROOT, "%.${places}f", value)
 
     /** Nanoseconds as milliseconds with one decimal. */
@@ -89,6 +97,9 @@ internal data class SmoothSecond(
     val late: LateSecond = LateSecond(),
     /** How long the smoothing's own steps took. */
     val steps: StepSecond = StepSecond(),
+    /** Messages the engine itself has written since the app's start, and lines of others in the process's error output. */
+    val engineMsgs: Int = 0,
+    val otherMsgs: Int = 0,
 ) {
     fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms state=$state playing=${if (playing) 1 else 0} " +
         "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
@@ -96,7 +107,8 @@ internal data class SmoothSecond(
         "size=${width}x$height backend=$backend " +
         "looks=${late.looks} lookMin=${SmoothLog.ms(late.lookMinUs)} pics=${late.pics} picMin=${SmoothLog.ms(late.picMinUs)} " +
         "picMed=${SmoothLog.ms(late.picMedUs)} late8=${late.late8} late25=${late.late25} forced=${late.forced} " +
-        SmoothStep.entries.joinToString(" ") { "${it.key}Max=${SmoothLog.ms(steps[it].maxUs)} ${it.key}Sum=${SmoothLog.ms(steps[it].sumUs)}" }
+        SmoothStep.entries.joinToString(" ") { "${it.key}Max=${SmoothLog.ms(steps[it].maxUs)} ${it.key}Sum=${SmoothLog.ms(steps[it].sumUs)}" } +
+        " engineMsgs=$engineMsgs otherMsgs=$otherMsgs"
 
     companion object {
         const val KIND = "sec"
@@ -130,6 +142,8 @@ internal data class SmoothSecond(
                 steps = StepSecond(SmoothStep.entries.map {
                     StepTime(SmoothLog.us(pairs["${it.key}Max"]) ?: 0L, SmoothLog.us(pairs["${it.key}Sum"]) ?: 0L)
                 }),
+                engineMsgs = int("engineMsgs"),
+                otherMsgs = int("otherMsgs"),
             )
         }
     }

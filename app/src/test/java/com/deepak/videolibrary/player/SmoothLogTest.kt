@@ -27,6 +27,14 @@ class SmoothLogTest {
         assertEquals("1500.0", SmoothLog.msOf(1_500_000_000))
     }
 
+    /** The engine's own words are no pairs: they follow the kind as they are. */
+    @Test fun whatTheEngineSaysIsALineOfItsOwnKind() {
+        val line = SmoothLog.engineLine("open-svpflow: GPU render failed, using the CPU render")
+        assertEquals("Smooth60 engine open-svpflow: GPU render failed, using the CPU render", line)
+        assertEquals("open-svpflow: GPU render failed, using the CPU render", SmoothLog.engineWords("12-24 23:10:01.123 I NativeSvp: $line"))
+        assertNull(SmoothLog.engineWords("Smooth60 sec v=1 ms=1000"))
+    }
+
     private val notes = SmoothNotes(keep = 3)
 
     @Test fun whatWasNotedIsTakenOnceInItsOrder() {

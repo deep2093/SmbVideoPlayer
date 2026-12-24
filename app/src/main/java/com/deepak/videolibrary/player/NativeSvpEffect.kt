@@ -72,6 +72,12 @@ internal object NativeSvpTuning {
     val notes = SmoothNotes()
     /** Writes such a [line] into Android's log and keeps it for the report's file. Waits for nothing. */
     fun say(line: String) { android.util.Log.i(SmoothLog.TAG, line); notes.add(line) }
+    /** How many messages the engine itself has written since the app's start. */
+    val engineSaid = java.util.concurrent.atomic.AtomicInteger()
+    /** The engine wrote [words] to the error output. A flood is thinned out for the log, and counted in full. */
+    fun engineSays(words: String) {
+        if (EngineWords.worthWriting(engineSaid.incrementAndGet())) say(SmoothLog.engineLine(words))
+    }
     /** How long each of the smoothing's own steps takes: the longest and the sum of a second, for the line a second. */
     val steps = StepTimes()
 
@@ -389,6 +395,8 @@ private class NativeSvpShader(
             useGpu -> NativeSvpTuning.GPU_CREDIT
             else -> NativeSvpTuning.CPU_CREDIT
         }
+        // The engine says on the error output when it leaves the graphics chip: from now on that is read.
+        EngineErrorOutput.start(NativeSvpTuning::engineSays)
         openStartNs = System.nanoTime()
         handle = NativeSvpStream.create(directory, width, height, fpsNum, fpsDen, useGpu, threads, ahead)
         check(handle != 0L)
