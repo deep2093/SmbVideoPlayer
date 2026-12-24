@@ -29,6 +29,9 @@ class FakeFilms {
     val calls = ConcurrentHashMap<String, Call>()
     val sent = ConcurrentHashMap<String, Long>()
     val bytesPerSecond = ConcurrentHashMap<String, Int>()
+
+    /** No more than so many bytes of it are sent until this is taken out again: then every machine has the same part of a film loaded. */
+    val atMost = ConcurrentHashMap<String, Long>()
     val lateMs = ConcurrentHashMap<String, Long>()
     val busy = CopyOnWriteArrayList<String>()
     val broken = CopyOnWriteArrayList<String>()
@@ -104,6 +107,7 @@ class FakeFilms {
 
     private inner class Sent(private val call: Call, private val name: String, private val file: ByteArray, private var at: Int) : Source {
         override fun read(sink: Buffer, byteCount: Long): Long {
+            while ((sent[name] ?: 0) >= (atMost[name] ?: Long.MAX_VALUE) && !call.isCanceled()) Thread.sleep(10)
             if (call.isCanceled()) throw IOException("Canceled")
             if (at >= file.size) return -1
             val count = minOf(2_048, byteCount.toInt(), file.size - at)
