@@ -23,13 +23,13 @@ class SmoothingWatchTest {
         fps: Float, level: Int = 2, target: Int = 2, playing: Boolean = true, speed: Float = 1f, fed: Boolean = true,
         canLeaveTheChip: Boolean = false, moved: Long = 1000L, film: Pair<Int, Int> = 0 to 0, failed: Long = 0, fullSize: Boolean = true,
         settledSize: Boolean = false, inputs: Int = 24, filmFps: Float = 24f, workerWaitMs: Float = 0f, panelOpen: Boolean = false,
-        hdr: Boolean = false, made: Int = 60, engine: Pair<Int, Int> = 0 to 0,
+        hdr: Boolean = false, asking: Boolean = false, engine: Pair<Int, Int> = 0 to 0,
     ): SmoothingWatch.Step? {
         now += 1000L
         position += moved
         return watch.second(SmoothingWatch.Second(now, playing, speed, fed, position, fps, level, target, canLeaveTheChip,
             film.first, film.second, failed, fullSize, settledSize, run, inputs, filmFps, workerWaitMs, panelOpen,
-            hdr, made, engine.first, engine.second))
+            hdr, asking, engine.first, engine.second))
     }
 
     /** The three seconds after a start in which nothing is judged. */
@@ -102,10 +102,25 @@ class SmoothingWatchTest {
         assertEquals(SmoothingWatch.Step.Off, second(10f, level = 0))
     }
 
+    /** The two deep falls belong together: one, and another a long while later or after a new run of the engine, don't add up. */
+    @Test fun twoDeepFallsFarApartDoNotAddUp() {
+        waited()
+        second(10f, level = 0)
+        assertNull(second(10f, level = 0))
+        repeat(120) { assertNull(second(60f, level = 0)) }
+        second(10f, level = 0)
+        assertNull(second(10f, level = 0)) // the first one again
+        run++
+        repeat(4) { assertNull(second(10f, level = 0)) }
+        assertNull(second(10f, level = 0)) // and after a new run the first one again
+        repeat(4) { assertNull(second(10f, level = 0)) }
+        assertEquals(SmoothingWatch.Step.Off, second(10f, level = 0))
+    }
+
     /** Only when the engine itself was the cause: a film that arrives slowly keeps its smoothing. */
     @Test fun theLastStepIsNotTakenForAFilmThatArrivesSlowly() {
         waited()
-        repeat(60) { assertNull(second(10f, level = 0, inputs = 12)) }
+        repeat(60) { assertNull(second(10f, level = 0, inputs = 12, asking = true)) }
     }
 
     /** Nearly 60 is nearly smooth: a film that only misses a few pictures at the smallest size keeps its smoothing. */
@@ -169,8 +184,9 @@ class SmoothingWatchTest {
     private val fullHd = 1920 to 1080
     private val topSizeOfFourK = 2560L * 1280
 
-    private fun slowAtTheTop(inputs: Int = 24, filmFps: Float = 24f, workerWaitMs: Float = 0f, panelOpen: Boolean = false) =
-        second(10f, level = 3, target = 3, film = fourK, inputs = inputs, filmFps = filmFps, workerWaitMs = workerWaitMs, panelOpen = panelOpen)
+    /** A slow second at the top size. Where fewer film pictures came than the film has, the engine had asked for one and waited ([asking]) unless said otherwise. */
+    private fun slowAtTheTop(inputs: Int = 24, filmFps: Float = 24f, workerWaitMs: Float = 0f, panelOpen: Boolean = false, asking: Boolean = true) =
+        second(10f, level = 3, target = 3, film = fourK, inputs = inputs, filmFps = filmFps, workerWaitMs = workerWaitMs, panelOpen = panelOpen, asking = asking)
 
     @Test fun slowSecondsOfTheEnginesOwnDoingSayWhichSizeFailed() {
         waited()
@@ -204,11 +220,15 @@ class SmoothingWatchTest {
         assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = 0), slowAtTheTop(inputs = 12))
     }
 
-    /** The worker stood still for the whole second and made nothing: its waiting isn't counted until it ends, so what it made tells. */
-    @Test fun anEngineThatMadeNoPicturesCallsNoSizeFailed() {
+    /**
+     * An engine that is far too slow takes the film's pictures only as fast as it gets through them, so fewer come
+     * than the film has. It had not asked for one and waited, though: the pictures stood in front of it. That is the
+     * engine's own doing.
+     */
+    @Test fun anEngineTooSlowToTakeTheFilmsPicturesCallsItsSizeFailed() {
         waited()
-        second(10f, level = 3, target = 3, film = fourK, made = 5)
-        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = 0), second(10f, level = 3, target = 3, film = fourK, made = 5))
+        slowAtTheTop(inputs = 8, asking = false)
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = topSizeOfFourK), slowAtTheTop(inputs = 8, asking = false))
     }
 
     /** The size called failed is the one the engine really worked in, which can still be the one before a step. */
@@ -359,9 +379,9 @@ class SmoothingWatchTest {
     @Test fun aSecondTryThatAFilmArrivingSlowlySpoiledSettlesNothing() {
         waited()
         repeat(600) { calmUnderTheTop() }
-        repeat(4) { second(10f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK, inputs = 12) }
+        repeat(4) { second(10f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK, inputs = 12, asking = true) }
         assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = 0, settled = false),
-            second(10f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK, inputs = 12))
+            second(10f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK, inputs = 12, asking = true))
     }
 
     /** Settled for this app version: no film goes up into it again, however calm it plays. */

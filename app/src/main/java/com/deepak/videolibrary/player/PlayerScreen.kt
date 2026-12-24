@@ -624,7 +624,8 @@ fun PlayerScreen(
         var lastAt = SystemClock.elapsedRealtime()
         // When the level goes down a step and when it comes up again is the watch's to say.
         val watch = com.deepak.videolibrary.player.SmoothingWatch()
-        var shownEver = false // this player has shown a picture
+        var shownEver = false // this film has shown a picture in this player
+        var shownFor = ""
         fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
         while (true) {
             delay(1000)
@@ -669,6 +670,7 @@ fun PlayerScreen(
             }
             // A film that sticks is built anew, as after a passing error of the engine: at the same place with smoothing
             // still on, up to three times for a film; after that the film plays without it.
+            if (playingPath != shownFor) { shownFor = playingPath; shownEver = false }
             if (shownNow > 0) shownEver = true
             val length = player.duration
             val mayStand = shownEver && (length == C.TIME_UNSET || player.currentPosition < length - 10_000L)
@@ -696,7 +698,6 @@ fun PlayerScreen(
                 readMemory()
             }
             val taken = (inputsNow - lastInputs).toInt()
-            val made = (outputsNow - lastOutputs).toInt()
             val fed = taken > 0
             lastOutputs = outputsNow
             lastPictures = picturesNow
@@ -726,8 +727,11 @@ fun PlayerScreen(
                 failedSettled = prefs.getBoolean(settledKey(hdrVideo), false),
                 // What tells whether the engine itself was the cause of a slow second.
                 run = NativeSvpTuning.runs.get(), inputs = taken, filmFps = nativeController.fileRate,
-                workerWaitMs = stepTimes[com.deepak.videolibrary.player.SmoothStep.WAIT].sumUs / 1000f, panelOpen = panelOpen[0],
-                hdr = hdrVideo, made = made, engineWidth = engine?.width ?: 0, engineHeight = engine?.height ?: 0,
+                // The worker's waiting for a free texture: what ended in this second, and a wait that is still going on.
+                workerWaitMs = stepTimes[com.deepak.videolibrary.player.SmoothStep.WAIT].sumUs / 1000f +
+                    NativeSvpTuning.waitsSinceNs.let { if (it == 0L) 0f else ((System.nanoTime() - it) / 1e6f).coerceIn(0f, 1000f) },
+                panelOpen = panelOpen[0],
+                hdr = hdrVideo, asking = NativeSvpTuning.asking, engineWidth = engine?.width ?: 0, engineHeight = engine?.height ?: 0,
             ))
             when (step) {
                 is com.deepak.videolibrary.player.SmoothingWatch.Step.Down -> {

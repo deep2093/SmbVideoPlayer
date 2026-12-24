@@ -62,6 +62,9 @@ internal object NativeSvpTuning {
     @Volatile var lastEngine: EngineFacts? = null
     /** Whether the smoothing has asked Media3 for a film picture and none has come yet (for the line a second). */
     @Volatile var asking = false
+
+    /** Since when the worker waits for a free texture (0: it doesn't): its waiting is counted when it ends, and this tells of one still going on. */
+    @Volatile var waitsSinceNs = 0L
     /** Finished pictures that lie with Media3 now and are neither shown nor thrown away yet. */
     val waiting = java.util.concurrent.atomic.AtomicInteger()
 
@@ -549,10 +552,13 @@ private class NativeSvpShader(
                 var lastPrint = 0L
                 while (goesOn()) {
                     val waitStart = System.nanoTime()
+                    NativeSvpTuning.waitsSinceNs = waitStart
                     val texture = synchronized(lock) {
                         while (goesOn() && free.isEmpty()) lock.wait()
                         if (goesOn()) free.removeFirst() else null
-                    } ?: break
+                    }
+                    NativeSvpTuning.waitsSinceNs = 0L
+                    if (texture == null) break
                     NativeSvpTuning.steps.note(SmoothStep.WAIT, System.nanoTime() - waitStart)
                     if (pastEnd(index)) { synchronized(lock) { free.add(texture) }; break }
                     val renderStart = System.nanoTime()

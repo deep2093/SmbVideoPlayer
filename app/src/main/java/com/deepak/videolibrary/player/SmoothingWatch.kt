@@ -58,8 +58,8 @@ internal class SmoothingWatch {
         val panelOpen: Boolean = false,
         /** The film is an HDR film: a size that failed is kept for those and for the others apart. */
         val hdr: Boolean = false,
-        /** Pictures the engine made in this second. */
-        val made: Int = 60,
+        /** At the look the engine had asked for a film picture and none had come yet: it waits for the film. */
+        val asking: Boolean = false,
         /** The size the engine really works in; 0 while none is open. */
         val engineWidth: Int = 0,
         val engineHeight: Int = 0,
@@ -96,6 +96,7 @@ internal class SmoothingWatch {
     private var tryingPixels = 0L
     private var tryingHdr = false
     private var deepFalls = 0 // by the engine's own doing where nothing smaller and no other engine is left
+    private var deepFallAtMs = 0L
 
     fun second(s: Second): Step? {
         if (!s.playing) { rest(); return null }
@@ -109,7 +110,7 @@ internal class SmoothingWatch {
         lastPosition = s.positionMs
         if (jumped) { rest(); return null }
         // So does everything else that opens the engine anew: another level, a turned screen, the way back from the background.
-        if (s.run != lastRun) { lastRun = s.run; rest() }
+        if (s.run != lastRun) { lastRun = s.run; deepFalls = 0; rest() }
         if (playingSince == 0L) playingSince = s.nowMs
         if (s.nowMs - playingSince < WAIT_MS) return null
 
@@ -150,7 +151,12 @@ internal class SmoothingWatch {
                 s.canLeaveTheChip -> { deepFalls = 0; Step.LeaveTheChip }
                 // The last step takes smoothing from the whole film: only after two deep falls by the engine's own
                 // doing, in the film's own size. A film that misses a few pictures keeps its smoothing.
-                fall && engines && s.fullSize && fps < OFF_FPS -> if (++deepFalls >= 2) Step.Off else null
+                // The two belong together: in one run of the engine, within a minute.
+                fall && engines && s.fullSize && fps < OFF_FPS -> {
+                    deepFalls = if (deepFalls > 0 && s.nowMs - deepFallAtMs <= DEEP_FALLS_WITHIN_MS) deepFalls + 1 else 1
+                    deepFallAtMs = s.nowMs
+                    if (deepFalls >= 2) Step.Off else null
+                }
                 else -> null
             }
         }
@@ -198,23 +204,24 @@ internal class SmoothingWatch {
         const val DRIFT = 20.0
         /** From here on a second is calm. */
         const val CALM_FPS = 58f
-        /** A fall is deep when fewer pictures than this were shown; and the engine was at work when it made at least so many. */
+        /** A fall is deep when fewer pictures than this were shown; two of them within so long take smoothing from the film. */
         const val OFF_FPS = 45f
-        const val MADE_AT_LEAST = 30
+        const val DEEP_FALLS_WITHIN_MS = 60_000L
         /** Calm seconds before a size that failed is gone up into again, and calm seconds it then has to hold to be forgotten. */
         const val TRY_AGAIN_AFTER = 600
         const val FORGET_AFTER = 300
 
         /**
-         * Whether the engine itself was the cause of what is missing in this second: the film's pictures came at the
-         * film's own rate (20 a second where the rate isn't known), the engine made pictures, its worker had no time
-         * to spare, and no panel lay over the picture. A film that arrives slowly, or a worker that waits for the
-         * screen to give its pictures back, says nothing about the size. (The worker's waiting is counted when it
-         * ends: one that stood still for the whole second shows as an engine that made nothing.)
+         * Whether the engine itself was the cause of what is missing in this second: it did not wait for the film,
+         * its worker had no time to spare, and no panel lay over the picture. It did not wait for the film when the
+         * film's pictures came at the film's own rate (20 a second where the rate isn't known), or when fewer came
+         * and it had not asked for one: an engine that is too slow takes them only as fast as it gets through them.
+         * A film that arrives slowly, or a worker that waits for the screen to give its pictures back, says nothing
+         * about the size.
          */
         fun enginesOwn(s: Second): Boolean {
             val atItsRate = if (s.filmFps > 0f) s.inputs >= 0.9f * s.filmFps else s.inputs >= 20
-            return atItsRate && s.made >= MADE_AT_LEAST && s.workerWaitMs <= 200f && !s.panelOpen
+            return (atItsRate || !s.asking) && s.workerWaitMs <= 200f && !s.panelOpen
         }
 
         /**
