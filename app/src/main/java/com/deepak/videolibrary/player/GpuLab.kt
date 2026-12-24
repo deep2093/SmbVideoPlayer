@@ -313,6 +313,21 @@ internal object GpuPlaybackReport {
         }
     }
 
+    /** What smoothing is set to on this device, read from where the player's settings and the device check keep it. */
+    fun settings(context: Context): SmoothSettings {
+        val prefs = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
+        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(0L)
+        return SmoothSettings(
+            on = prefs.getBoolean("experimental_smooth_60fps", false),
+            quality = prefs.getInt("native_quality", 2).coerceIn(0, 3),
+            powerMode = prefs.getInt("native_power_mode", 1).coerceIn(0, 2),
+            hdrTest = prefs.getBoolean("experimental_hdr_smoothing", false),
+            check = com.deepak.videolibrary.ui.GpuQualityStore.read(context),
+            gpuGivenUp = prefs.getBoolean("native_gpu_failed_$version", false),
+            stalls = prefs.getInt("native_gpu_stalls_$version", 0),
+        )
+    }
+
     /** Builds the report, saves it to Downloads and returns its URI for sharing. */
     fun save(context: Context): Uri? = runCatching {
         fun tail(file: File, lines: Int): String {
@@ -325,6 +340,7 @@ internal object GpuPlaybackReport {
             appendLine("App version code: ${runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrNull()}")
             appendLine("GPU on Snapdragon: ${NativeSvpTuning.adrenoGpu}; last stream: ${NativeSvpTuning.lastStream}")
             appendLine("Last video: ${NativeSvpTuning.lastVideoInfo}")
+            settings(context).reportLines().forEach { appendLine(it) }
             appendLine()
             appendLine("===== normal playback, no smoothing (one line a second) =====")
             append(NativeSvpTuning.normalLogText())

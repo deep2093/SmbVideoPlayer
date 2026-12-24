@@ -92,6 +92,48 @@ internal class DeviceNotes {
     @Volatile var nativeMb = 0
 }
 
+/** What smoothing is set to on this device: the choices in the player's settings, and what the device check stored. */
+internal data class SmoothSettings(
+    val on: Boolean,
+    /** 0 = 720p, 1 = 900p, 2 = 1080p, 3 = 1440p. */
+    val quality: Int,
+    /** 0 = Battery, 1 = Balanced, 2 = Quality. */
+    val powerMode: Int,
+    /** The test switch "Smooth HDR (test)". */
+    val hdrTest: Boolean,
+    /** The device check's stored answer, "<highest level that kept up>|<its numbers>"; null when it never ran. */
+    val check: String?,
+    /** The graphics chip was given up for this app version after stalls (Snapdragon only), and how many were counted. */
+    val gpuGivenUp: Boolean,
+    val stalls: Int,
+) {
+    private val checked: Int? get() = check?.substringBefore('|')?.toIntOrNull()?.takeIf { it in 0..3 }
+
+    /** For the head of the playback report. */
+    fun reportLines(): List<String> = listOf(
+        "Smoothing: ${onOff(on)}; quality ${NativeSvpTuning.LEVEL_NAMES[quality.coerceIn(0, 3)]}; " +
+            "power mode ${POWER_MODES[powerMode.coerceIn(0, 2)]}; Smooth HDR (test) ${onOff(hdrTest)}",
+        when (val level = checked) {
+            null -> if (check == null) "Device check: not run yet (1080p is allowed until then)" else "Device check: stored answer not understood. Stored: $check"
+            else -> "Device check: allows up to ${NativeSvpTuning.LEVEL_NAMES[level]}. Stored: $check"
+        },
+        "Graphics chip given up for this version: ${if (gpuGivenUp) "yes" else "no"}; stalls counted: $stalls",
+    )
+
+    /** For Android's log: the numbers only. */
+    fun line(): String = SmoothLog.line(
+        "settings", "on" to bit(on), "quality" to quality, "powerMode" to powerMode, "hdrTest" to bit(hdrTest),
+        "checked" to (checked?.toString() ?: "-"), "gpuGivenUp" to bit(gpuGivenUp), "stalls" to stalls,
+    )
+
+    private fun onOff(value: Boolean) = if (value) "on" else "off"
+    private fun bit(value: Boolean) = if (value) 1 else 0
+
+    private companion object {
+        val POWER_MODES = listOf("Battery", "Balanced", "Quality")
+    }
+}
+
 /** What an engine was opened with: the size it works at and what it was asked to run on ("OpenCL" or "CPU"). */
 internal data class EngineFacts(val width: Int, val height: Int, val backend: String)
 

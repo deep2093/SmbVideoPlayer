@@ -541,7 +541,13 @@ fun PlayerScreen(
             deviceNotes.rssMb = SmoothLog.rssMb(runCatching { java.io.File("/proc/self/statm").readText() }.getOrDefault(""), pageBytes)
             deviceNotes.nativeMb = (android.os.Debug.getNativeHeapAllocatedSize() / (1024 * 1024)).toInt()
         }
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readMemory() }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            readMemory()
+            // What smoothing is set to, once for each playback: the numbers behind every line that follows.
+            val settingsLine = GpuPlaybackReport.settings(context).line()
+            android.util.Log.i(SmoothLog.TAG, settingsLine)
+            GpuPlaybackReport.log(context, settingsLine)
+        }
         var seconds = 0
         GpuPlaybackReport.log(context, "--- playback session ${java.util.Date()} ---")
         var lastCount = nativeFrames.get()
