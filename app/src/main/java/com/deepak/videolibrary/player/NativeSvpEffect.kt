@@ -133,6 +133,9 @@ internal object NativeSvpTuning {
      * quality level's size; only the finished frame gets bigger and crisper.
      */
     @Volatile var upscaleTarget: IntArray? = null
+
+    /** Android is asked for its sustained performance mode while smoothing runs, where the device has one. Off only to compare. */
+    @Volatile var askSustained: Boolean = true
     /**
      * HDR smoothing experiment (5 Nov 2026). Media3 hands HDR frames to effects as linear BT.2020 light in half-float
      * textures. The engine still works on 8-bit pictures, so each frame is PQ-encoded (the HDR curve, which spends its

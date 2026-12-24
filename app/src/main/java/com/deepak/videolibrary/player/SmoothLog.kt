@@ -39,6 +39,10 @@ internal object SmoothLog {
     /** Nanoseconds as milliseconds with one decimal. */
     fun msOf(ns: Long): String = decimal(ns / 1e6, 1)
 
+    /** Android's sustained performance mode: whether the device has it ([can]), whether smoothing asks for it, and whether it is on now. */
+    fun sustain(can: Boolean, asked: Boolean, on: Boolean): String =
+        line("sustain", "can" to (if (can) 1 else 0), "asked" to (if (asked) 1 else 0), "on" to (if (on) 1 else 0))
+
     /** Microseconds as milliseconds with one decimal; a dash for "nothing to say". */
     fun ms(us: Long?): String = if (us == null) "-" else decimal(us / 1000.0, 1)
 

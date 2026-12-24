@@ -504,11 +504,14 @@ fun PlayerScreen(
         if (reads) com.deepak.videolibrary.player.EngineErrorOutput.start(NativeSvpTuning::engineSays)
         onDispose { if (reads) com.deepak.videolibrary.player.EngineErrorOutput.stop() }
     }
-    // Ask the system for steady (non-throttling-spike) performance while smoothing, where it supports that.
+    // Ask the system for steady (non-throttling-spike) performance while smoothing, where it supports that. Whether the
+    // device has that mode, and whether it was asked for, is written down at each start of the smoothing.
     DisposableEffect(activity, smooth60, nativeAvailable) {
         val window = activity?.window
         val power = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        val sustained = smooth60 && nativeAvailable && window != null && power?.isSustainedPerformanceModeSupported == true
+        val can = power?.isSustainedPerformanceModeSupported == true
+        val sustained = smooth60 && nativeAvailable && window != null && can && NativeSvpTuning.askSustained
+        if (smooth60 && nativeAvailable) sayNow(SmoothLog.sustain(can, NativeSvpTuning.askSustained, sustained))
         if (sustained) runCatching { window?.setSustainedPerformanceMode(true) }
         onDispose { if (sustained) runCatching { window?.setSustainedPerformanceMode(false) } }
     }
