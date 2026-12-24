@@ -23,6 +23,9 @@ internal class NativeSvpController {
     /** How late Media3 finds the pictures, noted by the renderer for the line a second. */
     val lateness = Lateness()
 
+    /** Counts the worker's calls into Media3 while Media3 is busy with a jump, for the log. */
+    val stale = StaleCalls()
+
     /**
      * The rate the file names for the film whose pictures come out of the decoder now (0: it names none, as every MKV
      * file). The renderer tells it in step with the pictures, so that each film of a list has its own; it stays over a jump.
@@ -166,8 +169,11 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 controller.lateness.reset()
                 readAhead.clear() // as Media3 does: what was read ahead is read anew after a jump
                 say("what" to "jump", "joining" to (if (joining) 1 else 0))
+                if (!joining) controller.stale.jumpComes() // Media3 flushes the picture chain in this reset, unless it only joins
                 super.onPositionReset(positionUs, joining)
                 say("what" to "jumped") // Media3's own reset, with the flush of the picture chain in it, has come back
+                // The smoothing's own flush ends the counting. Where none ran (no smoothing in this player), it ends here.
+                controller.stale.close(0, System.nanoTime())?.let { android.util.Log.i(SmoothLog.TAG, it) }
             }
             // Media3 asks this at every look at the waiting picture, with how early it truly is. That number is noted;
             // the answer stays Media3's own.

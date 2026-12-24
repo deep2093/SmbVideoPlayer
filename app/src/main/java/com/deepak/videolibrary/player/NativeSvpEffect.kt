@@ -255,6 +255,7 @@ private class NativeSvpShader(
         val ready = synchronized(lock) {
             if (active && (!ended || finished) && !credit && (finished || count - consumed < creditLimit)) { credit = true; NativeSvpTuning.asking = true; true } else false
         }
+        if (ready) controller.stale.asking()
         if (ready) input.onReadyToAcceptInputFrame()
     }
     override fun queueInputFrame(glObjectsProvider: GlObjectsProvider, texture: GlTextureInfo, timeUs: Long) {
@@ -570,6 +571,7 @@ private class NativeSvpShader(
                     NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart)
                     if (!active) break
                     synchronized(lock) { NativeSvpTuning.waiting.set(++handedOver) }
+                    controller.stale.handing()
                     output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, beat.outputUs(index)) else beat.outputUs(index))
                     if (index == 0) NativeSvpTuning.say(SmoothLog.line("first", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - openStartNs),
                         "renderMs" to SmoothLog.msOf(drawStart - renderStart)))
@@ -669,6 +671,8 @@ private class NativeSvpShader(
         val flushStartNs = System.nanoTime()
         try {
             stop("flush", reportStuck = true)
+            // The worker is stopped: what it handed to Media3 or asked of it since Media3 began this jump is written down.
+            controller.stale.close(run, flushStartNs)?.let { NativeSvpTuning.say(it) }
             standsAside = false
             count = 0; consumed = 0; credit = false; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
             NativeSvpTuning.asking = false

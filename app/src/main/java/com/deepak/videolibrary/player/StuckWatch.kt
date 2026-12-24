@@ -49,6 +49,49 @@ internal class StuckWatch {
     }
 }
 
+/**
+ * Counts what the smoothing's worker does towards Media3 between the moment Media3 begins a jump and the smoothing's own
+ * flush: pictures handed over, and film pictures asked for. Media3 empties its stages one by one in that time, the last
+ * one first and the smoothing's just before the end, so a picture handed over then may lie in a stage that was emptied
+ * already. This only counts: nothing is held back.
+ */
+internal class StaleCalls(private val nowNs: () -> Long = System::nanoTime) {
+    private var jumping = false
+    private var handed = 0
+    private var asked = 0
+    private var handedAtNs = 0L
+    private var askedAtNs = 0L
+
+    /** How many jumps were told. */
+    var jumps = 0
+        @Synchronized get
+        private set
+
+    /** Media3 begins a jump. */
+    @Synchronized fun jumpComes() {
+        jumping = true; jumps++
+        handed = 0; asked = 0
+    }
+
+    /** The worker hands a picture to Media3. */
+    @Synchronized fun handing() { if (jumping) { handed++; handedAtNs = nowNs() } }
+
+    /** The smoothing asks Media3 for a film picture. */
+    @Synchronized fun asking() { if (jumping) { asked++; askedAtNs = nowNs() } }
+
+    /**
+     * The smoothing's flush, begun at [flushStartNs], has stopped the worker: the counting ends. The line to write if
+     * anything was counted: how often, and how long before the flush began the last time was (below nought: after it began).
+     */
+    @Synchronized fun close(run: Int, flushStartNs: Long): String? {
+        if (!jumping) return null
+        jumping = false
+        if (handed == 0 && asked == 0) return null
+        fun ago(count: Int, atNs: Long) = if (count == 0) "-" else SmoothLog.decimal((flushStartNs - atNs) / 1e6, 1)
+        return SmoothLog.line("stale", "run" to run, "handed" to handed, "handedAgoMs" to ago(handed, handedAtNs), "asked" to asked, "askedAgoMs" to ago(asked, askedAtNs))
+    }
+}
+
 /** Where the threads that carry a film's pictures stand: lines for Android's log, class and method names only. */
 internal object ThreadPlaces {
     /** Media3's playback thread, its thread for the picture effects, and the smoothing's worker (with the engine's helpers of its name). */
