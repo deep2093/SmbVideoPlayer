@@ -19,9 +19,10 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-24-shared-folders"
+    const val RELEASE = "2026-12-25-wifi-downloads"
 
     val notes: List<Pair<String, String>> = listOf(
+        "Downloads only over Wi-Fi" to "On the Downloads page you can now choose \"Download films only over Wi-Fi\". Then nothing is downloaded over mobile data or a phone's hotspot, and what waits goes on by itself when there is Wi-Fi. It is off until you switch it on, for each device by itself.",
         "Your folders on every device" to "Virtual and Custom folders you make on one device show on your others too, with the subfolders you renamed or took out and what you hid. The first time, the folders of your devices are put together, and folders with the same name become one. It needs SkyWing Server 0.10.",
         "The right picture at once" to "After a jump, and when Auto goes back to the full size, an MKV film goes on with the picture of that place at once.",
         "Subtitles when the connection breaks off" to "A video with a subtitle on plays on as far as it is loaded, and loads the rest when the connection is back.",

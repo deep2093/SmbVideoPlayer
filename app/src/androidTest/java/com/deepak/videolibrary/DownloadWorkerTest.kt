@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.ListenableWorker.Result
+import androidx.work.NetworkType
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -94,6 +95,12 @@ class DownloadWorkerTest {
     private val atOnce = DownloadPrefs.parallel(app)
     private var driveAgainMs = 30_000L
 
+    /** The person wants downloads over Wi-Fi only; false: there is none now. */
+    @Volatile private var mayDownload = true
+
+    /** How often the job left the rest to one that Android starts when there is Wi-Fi. */
+    private val waitsForWifi = AtomicInteger()
+
     /** Twelve pieces. */
     private val film = Random(7).nextBytes(12 * PIECE.toInt())
 
@@ -155,7 +162,7 @@ class DownloadWorkerTest {
     private fun job(attempt: Int = 0) = TestListenableWorkerBuilder<DownloadWorker>(app).setRunAttemptCount(attempt)
         .setWorkerFactory(object : WorkerFactory() {
             override fun createWorker(context: Context, name: String, params: WorkerParameters) =
-                DownloadWorker(context, params, { services }, { drive }, { _, item -> server?.takeIf { item.sourcePath !in onlyOnTheDrive } }, driveAgainMs)
+                DownloadWorker(context, params, { services }, { drive }, { _, item -> server?.takeIf { item.sourcePath !in onlyOnTheDrive } }, driveAgainMs, { mayDownload }, { waitsForWifi.incrementAndGet() })
         }).build()
 
     /** One run of the job, as WorkManager starts it. */
@@ -606,6 +613,141 @@ class DownloadWorkerTest {
         assertEquals(listOf(DownloadItem.QUEUED to null, DownloadItem.QUEUED to null, DownloadItem.DONE to null), states(one, two, three))
         assertEquals(2, refuses.asked.size)
         assertEquals(1, drive.asked.get())
+    }
+
+    /** "Download films only over Wi-Fi" is on, and there is only mobile data (D-214): nobody is asked for anything. */
+    @Test fun withoutWifiNothingBegins() {
+        drive.films[PATH] = film
+        onlyOnTheDrive += PATH
+        val fromServer = MadeUpServer(film.size, { sends(it) })
+        server = fromServer.film
+        val one = waiting()
+        val two = waiting("Films/Two.mkv")
+        mayDownload = false
+        assertEquals(Result.success(), run())
+        assertEquals(listOf(DownloadItem.QUEUED to null, DownloadItem.QUEUED to null), states(one, two))
+        assertEquals(0 to 0, drive.asked.get() to fromServer.asked.size)
+        assertEquals("a job for Wi-Fi follows", 1, waitsForWifi.get())
+
+        mayDownload = true
+        assertEquals(Result.success(), run())
+        assertEquals(listOf(DownloadItem.DONE to null, DownloadItem.DONE to null), states(one, two))
+        assertEquals(1, waitsForWifi.get())
+    }
+
+    /** The Wi-Fi goes while one comes from the drive and one from the server, and the line holds, as over a VPN. Both keep what they have. */
+    @Test fun whenTheWifiGoesTheyStopAndGoOnLaterFromThere() {
+        DownloadPrefs.setParallel(app, 2)
+        drive.films[PATH] = film
+        onlyOnTheDrive += PATH
+        val slow = MadeUpServer(film.size, { from ->
+            val whole = sends(from)
+            val source = object : ForwardingSource(whole.body!!.source()) {
+                override fun read(sink: Buffer, byteCount: Long): Long {
+                    Thread.sleep(5)
+                    return super.read(sink, byteCount)
+                }
+            }
+            whole.newBuilder().body(source.buffer().asResponseBody(null, film.size - from)).build()
+        })
+        server = slow.film
+        drive.before = {
+            if (it == 6 * PIECE) mayDownload = false
+            Thread.sleep(300)
+        }
+        val one = waiting()
+        val two = waiting("Films/Two.mkv")
+        assertEquals(Result.success(), run())
+        assertEquals(listOf(DownloadItem.QUEUED to null, DownloadItem.QUEUED to null), states(one, two))
+        assertTrue("it read on to ${drive.reads.last() / PIECE}", drive.reads.last() <= 10 * PIECE)
+        assertEquals(1, waitsForWifi.get())
+        val saved = listOf(one, two).map { row(it)!!.bytesDone }
+        assertTrue("both have some of it: $saved", saved.all { it in 1 until film.size.toLong() })
+
+        drive.reads.clear()
+        drive.before = {}
+        mayDownload = true
+        assertEquals(Result.success(), run())
+        assertEquals("both from there", saved, listOf(drive.reads.first(), slow.asked.last()))
+        assertEquals(listOf(DownloadItem.DONE to null, DownloadItem.DONE to null), states(one, two))
+    }
+
+    /** The line breaks off with the Wi-Fi. No tries are counted and no longer and longer pauses made for that. */
+    @Test fun aLineThatGoesWithTheWifiWaitsForWifi() {
+        dropsBefore(piece = 6)
+        val drop = drive.before
+        drive.before = {
+            if (it == 6 * PIECE) mayDownload = false
+            drop(it)
+        }
+        val one = waiting()
+        assertEquals(Result.success(), run())
+        assertEquals(DownloadItem.QUEUED to null, states(one).single())
+        assertEquals(1, waitsForWifi.get())
+    }
+
+    /**
+     * Android stops the job as the Wi-Fi goes, before the job has seen it, and would make a longer pause before it each time. So a new one
+     * takes its place at once, while the old one still waits for the drive.
+     */
+    @Test fun aJobThatIsStoppedWithoutWifiMakesWayForANewOne() = runBlocking {
+        val waits = CountDownLatch(1)
+        val goesOn = CountDownLatch(1)
+        drive.films[PATH] = film
+        drive.before = {
+            if (it == 3 * PIECE) {
+                waits.countDown()
+                goesOn.await(20, TimeUnit.SECONDS)
+            }
+        }
+        val one = waiting()
+        val run = async(Dispatchers.Default) { job().doWork() }
+        assertTrue(waits.await(20, TimeUnit.SECONDS))
+        mayDownload = false
+        run.cancel()
+        delay(500)
+        val whileItStillWaited = waitsForWifi.get()
+        mayDownload = true
+        goesOn.countDown()
+        run.join()
+        assertEquals(1 to 1, whileItStillWaited to waitsForWifi.get())
+        assertEquals(DownloadItem.QUEUED, row(one)!!.status)
+    }
+
+    /** With Wi-Fi, or with the switch off, it is as before: Android goes on with the same job. */
+    @Test fun aJobThatIsStoppedOtherwiseIsLeftToAndroid() = runBlocking {
+        val began = CountDownLatch(1)
+        drive.films[PATH] = film
+        drive.before = {
+            began.countDown()
+            Thread.sleep(100)
+        }
+        waiting()
+        val run = async(Dispatchers.Default) { job().doWork() }
+        assertTrue(began.await(20, TimeUnit.SECONDS))
+        run.cancel()
+        run.join()
+        assertEquals(0, waitsForWifi.get())
+    }
+
+    @Test fun withNothingToDownloadNoJobFollows() {
+        mayDownload = false
+        assertEquals(Result.success(), run())
+        assertEquals(0, waitsForWifi.get())
+    }
+
+    /** Android starts the job when there is any network, or one without a limit (D-214). */
+    @Test fun theJobAsksForTheRightNetwork() {
+        val before = DownloadPrefs.onlyOverWifi(app)
+        try {
+            DownloadPrefs.setOnlyOverWifi(app, false)
+            assertTrue(DownloadPrefs.mayDownload(app))
+            assertEquals(NetworkType.CONNECTED, DownloadWorker.request(app).workSpec.constraints.requiredNetworkType)
+            DownloadPrefs.setOnlyOverWifi(app, true)
+            assertEquals(NetworkType.UNMETERED, DownloadWorker.request(app).workSpec.constraints.requiredNetworkType)
+        } finally {
+            DownloadPrefs.setOnlyOverWifi(app, before)
+        }
     }
 
     /** Away from home it is tried again later, without a word; when the tries are used up it is a reason that stays. */

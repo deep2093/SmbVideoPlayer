@@ -2741,6 +2741,16 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
         com.deepak.videolibrary.downloads.DownloadPrefs.setParallel(getApplication(), clean)
     }
 
+    /** "Download films only over Wi-Fi" (D-214). */
+    var downloadsOnlyOverWifi by mutableStateOf(com.deepak.videolibrary.downloads.DownloadPrefs.onlyOverWifi(app))
+        private set
+
+    fun updateDownloadsOnlyOverWifi(on: Boolean) {
+        downloadsOnlyOverWifi = on
+        com.deepak.videolibrary.downloads.DownloadPrefs.setOnlyOverWifi(getApplication(), on)
+        com.deepak.videolibrary.downloads.DownloadWorker.restart(getApplication())
+    }
+
     /** Starts the queue again (after switching back to a server, or when it stopped on a network problem). */
     fun resumeDownloads() = com.deepak.videolibrary.downloads.DownloadWorker.enqueue(getApplication())
 

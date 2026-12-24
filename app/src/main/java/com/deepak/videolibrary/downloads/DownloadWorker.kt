@@ -16,10 +16,12 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.deepak.videolibrary.ServiceLocator
+import com.deepak.videolibrary.artwork.online.NetworkPolicy
 import com.deepak.videolibrary.server.NotFromServer
 import com.deepak.videolibrary.server.PlaySource
 import com.deepak.videolibrary.server.ServerDownloadSource
@@ -32,12 +34,16 @@ import com.deepak.videolibrary.smb.SmbDrive
 import com.deepak.videolibrary.smb.SmbErrors
 import com.deepak.videolibrary.smb.SmbProfile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,6 +53,7 @@ import okhttp3.Response
 import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -81,6 +88,7 @@ internal suspend fun serverFilm(services: ServiceLocator, item: DownloadItem): S
  * Copies queued files from the server into the device's Download/SkyWing folder, keeping folder structure.
  * One file at a time by default, up to four at once when the user chooses (each over its own connection); the rest
  * wait in the queue. While the drive isn't there, those that need it are passed over and keep their place (D-213).
+ * With "Download films only over Wi-Fi" on, all of them wait while there is only mobile data (D-214).
  * Progress is saved as it goes, so the Downloads screen shows a live bar and an interrupted file continues where it stopped. Nothing on the server is changed.
  */
 class DownloadWorker internal constructor(
@@ -90,6 +98,8 @@ class DownloadWorker internal constructor(
     private val driveOf: (SmbProfile) -> Drive,
     private val fromServer: suspend (ServiceLocator, DownloadItem) -> ServerFilm? = ::serverFilm,
     private val driveAgainMs: Long = 30_000,
+    private val mayDownload: () -> Boolean = { DownloadPrefs.mayDownload(context) },
+    private val waitForWifi: () -> Unit = { restart(context) },
 ) : CoroutineWorker(context, params) {
     /** As WorkManager makes it. */
     constructor(context: Context, params: WorkerParameters) : this(context, params, { ServiceLocator.get(context) }, ::SmbDrive)
@@ -108,7 +118,23 @@ class DownloadWorker internal constructor(
     private val passedOver: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
     /** A run that Android has stopped may still wait for the drive when the next one starts: two never write to one file. */
-    override suspend fun doWork(): Result = oneRun.withLock { copyAll() }
+    override suspend fun doWork(): Result = coroutineScope {
+        var ended = false
+        // Android stops the job with the Wi-Fi, and would make a longer pause before it each time: a new one takes its place at once (D-214).
+        val stopped = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!ended && !mayDownload()) waitForWifi()
+            }
+        }
+        try {
+            oneRun.withLock { copyAll() }
+        } finally {
+            ended = true
+            stopped.cancel()
+        }
+    }
 
     private suspend fun copyAll(): Result {
         val services = library()
@@ -122,6 +148,7 @@ class DownloadWorker internal constructor(
         val libraryId = services.libraryId
         dao.requeueInterrupted(libraryId)
         if (dao.queuedCount(libraryId) == 0) return Result.success()
+        if (!mayDownload()) return waits()
 
         runCatching { setForeground(foreground("Preparing downloads", 0, 0)) }
         // Use the WireGuard tunnel when the server is only reachable through it (same rules as the app's own
@@ -138,13 +165,20 @@ class DownloadWorker internal constructor(
         val profile = services.settings.toProfile(saved)
         val running = ConcurrentHashMap<Long, LongArray>()
         var retryLater = false
+        var noWifi = false
         try {
-            kotlinx.coroutines.coroutineScope {
+            coroutineScope {
                 val finished = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.UNLIMITED)
                 val jobs = HashMap<Long, kotlinx.coroutines.Job>()
                 var lastNotice = 0L
                 while (true) {
                     currentCoroutineContext().ensureActive()
+                    if (!mayDownload()) {
+                        noWifi = true
+                        jobs.values.forEach { it.cancel() }
+                        jobs.values.joinAll()
+                        break
+                    }
                     jobs.entries.removeAll { !it.value.isActive }
                     // The number of files at a time is read each round, so a new setting applies to the next file.
                     val limit = DownloadPrefs.parallel(applicationContext)
@@ -183,6 +217,7 @@ class DownloadWorker internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!mayDownload()) return waits()
             if (SmbErrors.isTransient(e) && runAttemptCount < MAX_ATTEMPTS) return Result.retry()
             // Nothing goes on by itself now: every file that waits says why (D-172).
             dao.stoppedBecause(libraryId, describe(e))
@@ -190,12 +225,20 @@ class DownloadWorker internal constructor(
         } finally {
             hold.release()
         }
+        // Also when the line broke off with the Wi-Fi and was seen first.
+        if (noWifi || !mayDownload()) return waits()
         if (retryLater) return Result.retry()
         val why = driveProblem ?: return Result.success()
         if (SmbErrors.isTransient(why) && runAttemptCount < MAX_ATTEMPTS) return Result.retry()
         // Nothing goes on by itself now: every file that waits says why (D-172).
         dao.stoppedBecause(libraryId, describe(why))
         return Result.failure()
+    }
+
+    /** The queue goes on in a new job when there is Wi-Fi. Trying this one again would come after a pause that gets longer each time. */
+    private fun waits(): Result {
+        waitForWifi()
+        return Result.success()
     }
 
     /** The first one that waits; while the drive isn't there, the first one that the server has. */
@@ -527,15 +570,29 @@ class DownloadWorker internal constructor(
         private const val CHUNK = 256 * 1024
         private const val SAVE_EVERY_MS = 400L
         private const val MAX_ATTEMPTS = 20
+        private const val LOOK_AGAIN_MIN = 5L
         private const val WRITE_FAILED = "Could not write to this device. It may be full."
         private val oneRun = Mutex()
 
+        internal fun request(context: Context): OneTimeWorkRequest = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(if (DownloadPrefs.onlyOverWifi(context)) NetworkType.UNMETERED else NetworkType.CONNECTED).build(),
+            )
+            .apply {
+                // Android would start it at once, again and again.
+                if (DownloadPrefs.onlyOverWifi(context) && NetworkPolicy.onMobileWithoutLimit(context)) setInitialDelay(LOOK_AGAIN_MIN, TimeUnit.MINUTES)
+            }
+            .build()
+
         fun enqueue(context: Context) {
-            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .build()
             // A run already going picks up new files itself; this one follows it in case it was finishing.
-            WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.APPEND_OR_REPLACE, request(context))
+        }
+
+        /** Whatever runs or waits makes way for a job with the choice of now (D-214). A file that is being copied keeps its place. */
+        fun restart(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(context))
         }
     }
 }

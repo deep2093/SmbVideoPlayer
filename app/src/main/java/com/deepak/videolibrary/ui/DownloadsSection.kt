@@ -150,6 +150,7 @@ internal fun DownloadsPage(vm: LibraryViewModel, onClose: () -> Unit) {
         speed.keepOnly(running.map { it.id }.toSet())
         now
     }
+    val waitsForWifi = remember(vm.downloadsOnlyOverWifi, tick) { !DownloadPrefs.mayDownload(context) }
     val active = items.filter { it.active }
     val completed = items.count { it.status == DownloadItem.DONE }
 
@@ -167,6 +168,14 @@ internal fun DownloadsPage(vm: LibraryViewModel, onClose: () -> Unit) {
             })
         }
         ParallelDownloadsSetting(vm, Modifier.padding(vertical = 4.dp).studioPanel(0).padding(horizontal = if (studio) 8.dp else 0.dp))
+        Box(Modifier.padding(vertical = 4.dp).studioPanel(1).padding(horizontal = if (studio) 12.dp else 4.dp)) {
+            SwitchRow(
+                "Download films only over Wi-Fi",
+                "No downloads over mobile data or a phone's hotspot. What waits goes on by itself when there is Wi-Fi.",
+                vm.downloadsOnlyOverWifi,
+                onChange = vm::updateDownloadsOnlyOverWifi,
+            )
+        }
         val waiting = active.count { it.libraryId != vm.currentLibraryId }
         if (waiting > 0) {
             Text(
@@ -189,7 +198,7 @@ internal fun DownloadsPage(vm: LibraryViewModel, onClose: () -> Unit) {
             contentPadding = PaddingValues(top = 8.dp, bottom = if (floatingPadding(vm)) 112.dp else 16.dp),
         ) {
             items(items, key = { it.id }) { item ->
-                DownloadRow(vm, item, if (item.status == DownloadItem.RUNNING && measuredAt > 0) speed.bytesPerSecond(item.id) else null)
+                DownloadRow(vm, item, if (item.status == DownloadItem.RUNNING && measuredAt > 0) speed.bytesPerSecond(item.id) else null, waitsForWifi)
                 if (!studio) HorizontalDivider()
             }
         }
@@ -243,7 +252,13 @@ internal fun FillBar(progress: Float, modifier: Modifier = Modifier) {
 }
 
 /** The line under a file's name; [size] writes out a number of bytes. */
-internal fun downloadStatus(item: DownloadItem, otherServer: Boolean, bytesPerSecond: Double?, size: (Long) -> String): String = when (item.status) {
+internal fun downloadStatus(item: DownloadItem, otherServer: Boolean, bytesPerSecond: Double?, waitsForWifi: Boolean, size: (Long) -> String): String = when {
+    // Not told to have started by a job that was closed in the middle either.
+    waitsForWifi && item.active && !otherServer && item.error == null -> "Waiting for Wi-Fi" + if (item.bytesDone > 0) " · ${(item.fraction * 100).toInt()}%" else ""
+    else -> plainStatus(item, otherServer, bytesPerSecond, size)
+}
+
+private fun plainStatus(item: DownloadItem, otherServer: Boolean, bytesPerSecond: Double?, size: (Long) -> String): String = when (item.status) {
     DownloadItem.QUEUED -> when {
         otherServer -> "Waiting for its server"
         item.error != null -> "Stopped: ${item.error}"
@@ -260,9 +275,9 @@ internal fun downloadStatus(item: DownloadItem, otherServer: Boolean, bytesPerSe
 }
 
 @Composable
-private fun DownloadRow(vm: LibraryViewModel, item: DownloadItem, bytesPerSecond: Double?) {
+private fun DownloadRow(vm: LibraryViewModel, item: DownloadItem, bytesPerSecond: Double?, waitsForWifi: Boolean) {
     val context = LocalContext.current
-    val status = downloadStatus(item, otherServer = item.active && item.libraryId != vm.currentLibraryId, bytesPerSecond) { Formatter.formatShortFileSize(context, it) }
+    val status = downloadStatus(item, otherServer = item.active && item.libraryId != vm.currentLibraryId, bytesPerSecond, waitsForWifi) { Formatter.formatShortFileSize(context, it) }
     val studio = LocalLibraryTheme.current.studio != null
     Row(
         Modifier.fillMaxWidth().padding(vertical = if (studio) 5.dp else 0.dp)
