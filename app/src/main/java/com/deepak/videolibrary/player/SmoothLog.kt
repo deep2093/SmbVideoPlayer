@@ -40,7 +40,6 @@ internal data class EngineFacts(val width: Int, val height: Int, val backend: St
 /**
  * One line a second while "60" is on. The counts are for the stretch of [ms] milliseconds, not rates.
  * [waiting]: finished pictures that lie with Media3 and are neither shown nor thrown away yet.
- * [slowestMs]: the longest single call of the engine for one output.
  */
 internal data class SmoothSecond(
     val ms: Long,
@@ -54,7 +53,6 @@ internal data class SmoothSecond(
     val inputs: Int,
     val dropped: Int,
     val waiting: Int,
-    val slowestMs: Double,
     val level: Int,
     val cap: Int,
     val width: Int,
@@ -62,13 +60,16 @@ internal data class SmoothSecond(
     val backend: String,
     /** How late the pictures are, as Media3 judges them. */
     val late: LateSecond = LateSecond(),
+    /** How long the smoothing's own steps took. */
+    val steps: StepSecond = StepSecond(),
 ) {
     fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms state=$state playing=${if (playing) 1 else 0} " +
         "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
-        "newPictures=$newPictures inputs=$inputs dropped=$dropped waiting=$waiting slowest=${SmoothLog.decimal(slowestMs, 1)} level=$level cap=$cap " +
+        "newPictures=$newPictures inputs=$inputs dropped=$dropped waiting=$waiting level=$level cap=$cap " +
         "size=${width}x$height backend=$backend " +
         "looks=${late.looks} lookMin=${SmoothLog.ms(late.lookMinUs)} pics=${late.pics} picMin=${SmoothLog.ms(late.picMinUs)} " +
-        "picMed=${SmoothLog.ms(late.picMedUs)} late8=${late.late8} late25=${late.late25} forced=${late.forced}"
+        "picMed=${SmoothLog.ms(late.picMedUs)} late8=${late.late8} late25=${late.late25} forced=${late.forced} " +
+        SmoothStep.entries.joinToString(" ") { "${it.key}Max=${SmoothLog.ms(steps[it].maxUs)} ${it.key}Sum=${SmoothLog.ms(steps[it].sumUs)}" }
 
     companion object {
         const val KIND = "sec"
@@ -89,7 +90,6 @@ internal data class SmoothSecond(
                 inputs = int("inputs"),
                 dropped = int("dropped"),
                 waiting = int("waiting"),
-                slowestMs = pairs["slowest"]?.toDoubleOrNull() ?: 0.0,
                 level = int("level"),
                 cap = int("cap"),
                 width = size.getOrElse(0) { 0 },
@@ -100,6 +100,9 @@ internal data class SmoothSecond(
                     pics = int("pics"), picMinUs = SmoothLog.us(pairs["picMin"]), picMedUs = SmoothLog.us(pairs["picMed"]),
                     late8 = int("late8"), late25 = int("late25"), forced = int("forced"),
                 ),
+                steps = StepSecond(SmoothStep.entries.map {
+                    StepTime(SmoothLog.us(pairs["${it.key}Max"]) ?: 0L, SmoothLog.us(pairs["${it.key}Sum"]) ?: 0L)
+                }),
             )
         }
     }

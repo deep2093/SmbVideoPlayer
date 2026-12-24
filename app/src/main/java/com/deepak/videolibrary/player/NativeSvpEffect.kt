@@ -68,10 +68,8 @@ internal object NativeSvpTuning {
     val inputs = java.util.concurrent.atomic.AtomicLong()
     val outputs = java.util.concurrent.atomic.AtomicLong()
     val newPictures = java.util.concurrent.atomic.AtomicLong()
-    /** Slowest single output since the last read, in nanoseconds (read and reset with [takeSlowest]). */
-    private val slowest = java.util.concurrent.atomic.AtomicLong()
-    fun noteRender(ns: Long) { slowest.accumulateAndGet(ns) { a, b -> maxOf(a, b) } }
-    fun takeSlowest(): Long = slowest.getAndSet(0)
+    /** How long each of the smoothing's own steps takes: the longest and the sum of a second, for the line a second. */
+    val steps = StepTimes()
 
     /** Whether the GPU of the last native stream was an Adreno (set on the GL thread). */
     @Volatile var lastAdreno: Boolean = false
@@ -293,6 +291,7 @@ private class NativeSvpShader(
             check(width == texture.width and -2 && height == texture.height and -2) { "Native input size changed without a flush" }
             check(count == 0 || timeUs > lastUs) { "Native input timestamps must increase" }
             val pixels = checkNotNull(readback)
+            val readStart = System.nanoTime()
             GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, readFbo)
             GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, packedTexture, 0)
             check(GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) == GL.GL_FRAMEBUFFER_COMPLETE)
@@ -309,9 +308,12 @@ private class NativeSvpShader(
             if (dither) GL.glEnable(GL.GL_DITHER)
             if (blend) GL.glEnable(GL.GL_BLEND)
             GlUtil.checkGlError()
+            NativeSvpTuning.steps.note(SmoothStep.READ, System.nanoTime() - readStart)
             var pushed = 1
             if (count == 0) {
+                val pushStart = System.nanoTime()
                 first = ByteBuffer.allocateDirect(pixels.capacity()).apply { put(pixels); rewind() }
+                NativeSvpTuning.steps.note(SmoothStep.PUSH, System.nanoTime() - pushStart)
             } else {
                 if (handle == 0L) {
                     val hint = NativeSvpTuning.sourceFpsHint.toDouble()
@@ -337,10 +339,12 @@ private class NativeSvpShader(
                     slot = count
                 }
                 pushed = if (slot < count) 0 else slot - count + 1
+                val pushStart = System.nanoTime()
                 repeat(pushed) {
                     pixels.rewind()
                     NativeSvpStream.push(handle, pixels)
                 }
+                NativeSvpTuning.steps.note(SmoothStep.PUSH, System.nanoTime() - pushStart)
             }
             synchronized(lock) {
                 lastUs = timeUs
@@ -476,16 +480,18 @@ private class NativeSvpShader(
                 var index = 0
                 var lastPrint = 0L
                 while (active) {
+                    val waitStart = System.nanoTime()
                     val texture = synchronized(lock) {
                         while (active && free.isEmpty()) lock.wait()
                         if (active) free.removeFirst() else null
                     } ?: break
+                    NativeSvpTuning.steps.note(SmoothStep.WAIT, System.nanoTime() - waitStart)
                     if (pastEnd(index)) { synchronized(lock) { free.add(texture) }; break }
                     val renderStart = System.nanoTime()
                     if (!NativeSvpStream.render(handle, index, pixels) || !active || pastEnd(index)) {
                         synchronized(lock) { free.add(texture) }; break
                     }
-                    NativeSvpTuning.noteRender(System.nanoTime() - renderStart)
+                    NativeSvpTuning.steps.note(SmoothStep.RENDER, System.nanoTime() - renderStart)
                     NativeSvpTuning.outputs.incrementAndGet()
                     // Cheap picture fingerprint (64 luma samples) to tell new pictures from repeats in the report.
                     var print = 17L
@@ -503,6 +509,7 @@ private class NativeSvpShader(
                             runCatching { session.reportActualWorkDuration(System.nanoTime() - renderStart) }
                         }
                     }
+                    val drawStart = System.nanoTime()
                     var offset = 0
                     for (p in 0..2) {
                         val pw = width shr (if (p == 0) 0 else 1)
@@ -523,6 +530,7 @@ private class NativeSvpShader(
                     converter.bindAttributesAndUniforms()
                     GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
                     GL.glFinish(); GlUtil.checkGlError()
+                    NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart)
                     if (!active) break
                     synchronized(lock) { NativeSvpTuning.waiting.set(++handedOver) }
                     output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, firstUs + index * 1_000_000L / 60) else firstUs + index * 1_000_000L / 60)

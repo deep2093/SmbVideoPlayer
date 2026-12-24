@@ -9,13 +9,15 @@ import org.junit.Test
 class SmoothSecondTest {
     private val second = SmoothSecond(
         ms = 1001, state = 3, playing = true, speed = 1f, posS = 1288.4,
-        shown = 60, engineOut = 60, newPictures = 48, inputs = 24, dropped = 0, waiting = 3, slowestMs = 11.5,
+        shown = 60, engineOut = 60, newPictures = 48, inputs = 24, dropped = 0, waiting = 3,
         level = 3, cap = 3, width = 2560, height = 1280, backend = "OpenCL",
         late = LateSecond(looks = 97, lookMinUs = 38_200, pics = 60, picMinUs = -1_500, picMedUs = 46_000, late8 = 2, late25 = 1, forced = 1),
+        steps = StepSecond(listOf(StepTime(4_200, 98_000), StepTime(1_100, 24_000), StepTime(11_000, 610_500), StepTime(5_100, 290_000), StepTime(300, 2_000))),
     )
     private val written = "Smooth60 sec v=1 ms=1001 state=3 playing=1 speed=1.00 pos=1288.4 shown=60 engineOut=60 newPictures=48 " +
-        "inputs=24 dropped=0 waiting=3 slowest=11.5 level=3 cap=3 size=2560x1280 backend=OpenCL " +
-        "looks=97 lookMin=38.2 pics=60 picMin=-1.5 picMed=46.0 late8=2 late25=1 forced=1"
+        "inputs=24 dropped=0 waiting=3 level=3 cap=3 size=2560x1280 backend=OpenCL " +
+        "looks=97 lookMin=38.2 pics=60 picMin=-1.5 picMed=46.0 late8=2 late25=1 forced=1 " +
+        "readMax=4.2 readSum=98.0 pushMax=1.1 pushSum=24.0 renderMax=11.0 renderSum=610.5 drawMax=5.1 drawSum=290.0 waitMax=0.3 waitSum=2.0"
 
     @Test fun theLineIsWrittenAsAgreed() = assertEquals(written, second.line())
 
@@ -38,13 +40,16 @@ class SmoothSecondTest {
     /** At a pause Media3 judges nothing: the line says so with a dash, not with a nought that would read as "on time". */
     @Test fun nothingJudgedIsADash() {
         val quiet = second.copy(late = LateSecond())
-        assertEquals(true, quiet.line().endsWith(" looks=0 lookMin=- pics=0 picMin=- picMed=- late8=0 late25=0 forced=0"))
+        assertEquals(true, " looks=0 lookMin=- pics=0 picMin=- picMed=- late8=0 late25=0 forced=0 " in quiet.line())
         assertEquals(quiet, SmoothSecond.parse(quiet.line()))
     }
 
     /** A line of the first row's kind, without the lateness: nothing judged. */
     @Test fun aLineWithoutLatenessIsReadAsNothingJudged() =
-        assertEquals(second.copy(late = LateSecond()), SmoothSecond.parse(written.substringBefore(" looks=")))
+        assertEquals(second.copy(late = LateSecond(), steps = StepSecond()), SmoothSecond.parse(written.substringBefore(" looks=")))
+
+    @Test fun aLineWithoutStepTimesIsReadAsNought() =
+        assertEquals(second.copy(steps = StepSecond()), SmoothSecond.parse(written.substringBefore(" readMax=")))
 
     @Test fun otherLinesAreNoSecond() {
         assertNull(SmoothSecond.parse("Stream 2560x1280 source=24000/1001 output=60 analysis=half backend=OpenCL threads=4 ahead=2 outputs=3"))
