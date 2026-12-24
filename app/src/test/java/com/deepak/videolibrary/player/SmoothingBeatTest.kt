@@ -146,20 +146,29 @@ class SmoothingBeatTest {
         assertEquals(Settled.UNSUPPORTED, settled(8_333, fileRate = 120.0))
     }
 
-    @Test fun aFilmWhoseFileNamesFiftyOrMoreIsSmoothAlready() {
-        assertEquals(Settled.SMOOTH_ALREADY, settled(20_000, fileRate = 50.0))
+    /** A film that fits a screen of 60 already has nothing to win from the engine. */
+    @Test fun aFilmWhoseFileNamesAboutSixtyIsSmoothAlready() {
         assertEquals(Settled.SMOOTH_ALREADY, settled(16_683, fileRate = 59.94))
         assertEquals(Settled.SMOOTH_ALREADY, settled(16_667, fileRate = 60.0))
+    }
+
+    /**
+     * A film of 50 stays with the engine: on a screen of 60 it would double a picture ten times a second without it.
+     * So does one of 48.
+     */
+    @Test fun aFilmOfFiftyStaysWithTheEngine() {
+        assertEquals(Settled.ENGINE, settled(20_000, fileRate = 50.0))
+        assertEquals(Settled.ENGINE, settled(20_833, fileRate = 48.0))
+        assertEquals(Settled.ENGINE, settled(20_000, remembered = Rate(50, 1)))
     }
 
     @Test fun slowerFilmsGoToTheEngine() {
         assertEquals(Settled.ENGINE, settled(41_708, fileRate = 23.976))
         assertEquals(Settled.ENGINE, settled(33_367, fileRate = 29.97))
-        assertEquals(Settled.ENGINE, settled(20_833, fileRate = 48.0))
         assertEquals(Settled.ENGINE, settled(42_000))
     }
 
-    /** One gap in whole milliseconds is 5 to 6 % wide at these rates: 48 and 50 look alike. It doesn't decide. */
+    /** One gap in whole milliseconds is 6 % wide at 60: it could be a film of 56 as well. It doesn't decide. */
     @Test fun oneGapAloneNeverSaysSmoothAlready() {
         assertEquals(Settled.ENGINE, settled(20_000))
         assertEquals(Settled.ENGINE, settled(21_000))
@@ -169,14 +178,15 @@ class SmoothingBeatTest {
 
     @Test fun aRateMeasuredBeforeDecidesAtOnce() {
         assertEquals(Settled.SMOOTH_ALREADY, settled(17_000, remembered = Rate(60000, 1001)))
-        assertEquals(Settled.SMOOTH_ALREADY, settled(20_000, remembered = Rate(50, 1)))
+        assertEquals(Settled.SMOOTH_ALREADY, settled(16_000, remembered = Rate(60, 1)))
         assertEquals(Settled.ENGINE, settled(21_000, remembered = Rate(48000, 1001)))
     }
 
     /** Two seconds of even pictures show the rate well enough for this. */
     @Test fun twoSecondsOfPicturesSayWhetherAFilmIsSmoothAlready() {
-        assertEquals(true, SmoothingBeatTest().plays(50, 1, seconds = 3).alreadySmooth)
+        assertEquals(true, SmoothingBeatTest().plays(60, 1, seconds = 3).alreadySmooth)
         assertEquals(true, SmoothingBeatTest().plays(60000, 1001, seconds = 3).alreadySmooth)
+        assertEquals(false, SmoothingBeatTest().plays(50, 1, seconds = 3).alreadySmooth)
         assertEquals(false, SmoothingBeatTest().plays(48000, 1001, seconds = 3).alreadySmooth)
         assertEquals(false, SmoothingBeatTest().plays(25, 1, seconds = 3).alreadySmooth)
         assertEquals(false, SmoothingBeatTest().plays(24000, 1001, seconds = 3).alreadySmooth)
@@ -184,11 +194,11 @@ class SmoothingBeatTest {
 
     @Test fun beforeTwoSecondsNothingIsSaid() = assertEquals(false, plays(60, 1, seconds = 1).alreadySmooth)
 
-    /** A film of 47.952 whose first gap looked like 50 stays with the engine. */
-    @Test fun aFilmTakenForFiftyByItsFirstGapIsNotLeftAloneWrongly() {
-        beat.first(0); beat.settle(0.0, 20_000)
-        assertEquals(50L to 1L, beat.fpsNum to beat.fpsDen)
-        fun at(n: Int) = 20_000 + Math.round((n - 1) * 1001.0 / 48) * 1000 // the second picture 20 ms after the first, then 47.952 a second
+    /** A film of 50 whose first gap after a jump looked like 60 (17 ms between two of its pictures can't be, but 16 of a 56 could) stays with the engine. */
+    @Test fun aFilmTakenForSixtyByItsFirstGapIsNotLeftAloneWrongly() {
+        beat.first(0); beat.settle(0.0, 17_000)
+        assertEquals(60000L to 1001L, beat.fpsNum to beat.fpsDen)
+        fun at(n: Int) = 17_000 + (n - 1) * 18_000L // the second picture 17 ms after the first, then about 55.6 a second
         var n = 1
         while (at(n) < 3_000_000) { beat.pushes(at(n), count = n); n++ }
         assertEquals(false, beat.alreadySmooth)

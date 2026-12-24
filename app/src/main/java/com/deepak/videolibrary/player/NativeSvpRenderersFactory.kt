@@ -41,7 +41,7 @@ internal class NativeSvpController {
 
     /**
      * Set by the player's screen: smoothing wants to step aside for the film at [index] of the list, because of [why]
-     * ("fast": it has 50 pictures a second or more; "rate": the engine can't take its rate). Called on Media3's threads.
+     * ("fast": it has about 60 pictures a second already; "rate": the engine can't take its rate). Called on Media3's threads.
      */
     @Volatile var onAside: ((index: Int, why: String) -> Unit)? = null
 

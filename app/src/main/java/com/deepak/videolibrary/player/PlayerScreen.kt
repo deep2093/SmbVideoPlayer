@@ -214,7 +214,7 @@ fun PlayerScreen(
     // Experiment (5 Nov 2026): smooth HDR10, HLG and Dolby Vision videos too, keeping HDR on screen. Off by default.
     val hdrSmoothPref = remember { prefs.getBoolean("experimental_hdr_smoothing", false) }
     NativeSvpTuning.hdrAllowed = hdrSmoothPref
-    // Films of 50 pictures a second or more move smoothly by themselves, and some rates the engine can't take:
+    // Films of about 60 pictures a second fit the screen already, and some rates the engine can't take:
     // smoothing steps aside for those films too (the saved choice stays). By the film's path: "fast" or "rate".
     var smoothAside by remember { mutableStateOf(mapOf<String, String>()) }
     val wouldSmooth = smoothPref && (!hdrVideo || hdrSmoothPref) && !highFpsVideo && smoothFailedPath != playingPath
@@ -1191,7 +1191,7 @@ fun PlayerScreen(
                         transfer == androidx.media3.common.C.COLOR_TRANSFER_HLG
                     highFpsVideo = format.frameRate > 61f
                     // For the log: smoothing is chosen and steps aside for this film (once for each film and reason).
-                    // The file names 50 pictures a second or more: smoothing steps aside before the film's first picture.
+                    // The file names about 60 pictures a second: smoothing steps aside before the film's first picture.
                     val smoothAlready = format.frameRate >= com.deepak.videolibrary.player.SmoothingBeat.SMOOTH_ALREADY
                     if (smoothAlready && path !in smoothAside) smoothAside = smoothAside + (path to "fast")
                     val aside = if (!smoothPref || !nativeAvailable) null else if (hdrVideo && !hdrSmoothPref) "hdr" else if (highFpsVideo || smoothAlready) "fast" else null

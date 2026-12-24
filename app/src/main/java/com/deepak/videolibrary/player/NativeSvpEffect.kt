@@ -335,7 +335,7 @@ private class NativeSvpShader(
             } else {
                 if (handle == 0L) {
                     val settled = beat.settle(controller.fileRate.toDouble(), timeUs, remembered = controller.measured)
-                    // A film of 50 pictures a second or more, or with a rate the engine can't take, plays without
+                    // A film of about 60 pictures a second, or with a rate the engine can't take, plays without
                     // smoothing where the player's screen can arrange that. No engine is opened for it, and no more
                     // pictures are asked for: the screen builds the player anew without this effect.
                     if (settled != Settled.ENGINE && controller.aside(filmIndex, if (settled == Settled.SMOOTH_ALREADY) "fast" else "rate")) {
@@ -352,7 +352,7 @@ private class NativeSvpShader(
                 val push = beat.pushes(timeUs, count)
                 pushed = push.before + push.now
                 beat.takeMeasured()?.let { controller.measured = it } // for this film's next opening
-                // Two seconds of pictures showed 50 a second or more: the screen is told once, and smoothing goes on until it acts.
+                // Two seconds of pictures showed about 60 a second: the screen is told once, and smoothing goes on until it acts.
                 if (!asideTold && beat.alreadySmooth) { asideTold = true; controller.aside(filmIndex, "fast") }
                 val pushStart = System.nanoTime()
                 if (push.before > 0) {

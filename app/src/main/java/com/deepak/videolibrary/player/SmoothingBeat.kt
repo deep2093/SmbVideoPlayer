@@ -21,7 +21,7 @@ internal data class Push(val before: Int, val now: Int) {
 internal enum class Settled {
     /** The film goes through the engine. */
     ENGINE,
-    /** The film has 50 pictures a second or more: it moves smoothly by itself, and is better left alone. */
+    /** The film has about 60 pictures a second: it fits the screen already, and the engine has nothing to add. */
     SMOOTH_ALREADY,
     /** The engine can't take this rate. */
     UNSUPPORTED,
@@ -50,8 +50,8 @@ internal class SmoothingBeat {
         private set
 
     /**
-     * Whether two seconds of even pictures have shown 50 a second or more: such a film moves smoothly by itself. One gap
-     * in whole milliseconds can't show it (it is 5 to 6 % wide at these rates).
+     * Whether two seconds of even pictures have shown about 60 a second: such a film fits the screen already. One gap
+     * in whole milliseconds can't show it (it is 6 % wide at this rate).
      */
     val alreadySmooth: Boolean get() = averagePerSecond >= SMOOTH_ALREADY
 
@@ -89,7 +89,7 @@ internal class SmoothingBeat {
     /**
      * The second picture, at [timeUs], settles the rate. In this order: the rate the file names ([fileRate], 0 when it
      * names none); the rate [remembered] from measuring this film before; the gap between the two pictures. A rate of
-     * 50 or more that is known for certain (from the file, or measured before) says the film is smooth already; a rate
+     * about 60 that is known for certain (from the file, or measured before) says the film is smooth already; a rate
      * guessed from one gap never does.
      */
     fun settle(fileRate: Double, timeUs: Long, remembered: Rate? = null): Settled {
@@ -193,8 +193,12 @@ internal class SmoothingBeat {
         /** How many grids are kept at most: only the outputs still waiting in the engine need an older one. */
         const val GRIDS = 8
 
-        /** From this rate on a film moves smoothly by itself, and how long its pictures are counted to see that. */
-        const val SMOOTH_ALREADY = 49.5
+        /**
+         * From this rate on a film fits a screen of 60 already (59.94 and 60), and how long its pictures are counted to
+         * see that. A film of 48 or 50 is below it on purpose: without the engine a screen of 60 would double one of
+         * its pictures ten times a second.
+         */
+        const val SMOOTH_ALREADY = 59.0
         const val SMOOTH_US = 2_000_000L
 
         /** How long the pictures are counted before the measured rate is settled. */
