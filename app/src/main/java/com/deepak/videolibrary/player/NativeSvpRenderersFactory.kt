@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.player
 
 import android.content.Context
+import android.media.MediaFormat
 import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -21,6 +22,12 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 internal class NativeSvpController {
     /** How late Media3 finds the pictures, noted by the renderer for the line a second. */
     val lateness = Lateness()
+
+    /**
+     * The rate the file names for the film whose pictures come out of the decoder now (0: it names none, as every MKV
+     * file). The renderer tells it in step with the pictures, so that each film of a list has its own; it stays over a jump.
+     */
+    @Volatile var fileRate = 0f
 
     /**
      * The rate measured while the film played that goes through the smoothing now: used at the film's next opening (a
@@ -79,6 +86,11 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                     formatHolder.format = insteadOf(mediaCodecSelector, format) ?: if (coloured != format && plainDevice) coloured else format
                 }
                 return super.onInputFormatChanged(formatHolder)
+            }
+            // Told in step with the decoder's pictures, for each stream anew: the rate its file names.
+            override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
+                controller.fileRate = format.frameRate.takeIf { it > 0f } ?: 0f
+                super.onOutputFormatChanged(format, mediaFormat)
             }
             override fun onProcessedOutputBuffer(presentationTimeUs: Long) {
                 lastCompositionUs = presentationTimeUs + bufferTimestampAdjustmentUs

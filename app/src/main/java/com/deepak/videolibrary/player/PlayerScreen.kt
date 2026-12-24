@@ -1174,7 +1174,6 @@ fun PlayerScreen(
                         asideSaid[0] = path to aside
                         sayNow(SmoothLog.line("off", "why" to aside))
                     }
-                    NativeSvpTuning.sourceFpsHint = if (format.frameRate > 0f) format.frameRate else 0f
                     AppDiagnostics.record(context, "hdr", "hdr=$hdrVideo dolbyVision=$dolby transfer=$transfer codecs=$codecs")
                     val ci = format.colorInfo
                     val screen = activity?.window

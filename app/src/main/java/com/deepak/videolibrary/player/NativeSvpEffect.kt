@@ -135,9 +135,6 @@ internal object NativeSvpTuning {
 
     /** For the playback report: what the last played video was (HDR detection, codec, colour info) and the screen's HDR state. */
     @Volatile var lastVideoInfo: String = "(none yet)"
-    /** The frame rate the file says it has (0 when unknown). Phone-camera videos vary from frame to frame, so the
-     *  file's own figure is a better beat to snap frames to than the gap between the first two frames. */
-    @Volatile var sourceFpsHint: Float = 0f
     /** One line a second while a video plays WITHOUT smoothing (frames shown, dropped, file fps, screen refresh rate); last 180 kept. */
     private val normalLog = java.util.ArrayDeque<String>()
     @Synchronized fun logNormal(line: String) { normalLog.addLast(line); while (normalLog.size > 180) normalLog.removeFirst() }
@@ -329,7 +326,7 @@ private class NativeSvpShader(
                 NativeSvpTuning.steps.note(SmoothStep.PUSH, System.nanoTime() - pushStart)
             } else {
                 if (handle == 0L) {
-                    beat.settle(NativeSvpTuning.sourceFpsHint.toDouble(), timeUs, remembered = controller.measured)
+                    beat.settle(controller.fileRate.toDouble(), timeUs, remembered = controller.measured)
                     open()
                     NativeSvpStream.push(handle, checkNotNull(first)); first = null
                 }

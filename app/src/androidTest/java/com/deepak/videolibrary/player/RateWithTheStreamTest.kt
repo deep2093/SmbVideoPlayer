@@ -30,6 +30,9 @@ class RateWithTheStreamTest {
     /** Pictures and sound, 25 pictures a second, 36 s long; an MKV file, which names no rate. */
     private val film = instrumentation.context.assets.open("stretches/film.mkv").use { it.readBytes() }
 
+    /** Its first 12 s in an MP4 file, which names the rate. */
+    private val withRate = instrumentation.context.assets.open("stretches/with-rate.mp4").use { it.readBytes() }
+
     @Volatile private var error: PlaybackException? = null
     private var player: ExoPlayer? = null
 
@@ -45,11 +48,11 @@ class RateWithTheStreamTest {
         return result!!.getOrThrow()
     }
 
-    private fun source(): MediaSource =
-        ProgressiveMediaSource.Factory { ByteArrayDataSource(film) }.createMediaSource(MediaItem.fromUri("https://server.test/film.mkv"))
+    private fun source(bytes: ByteArray = film): MediaSource =
+        ProgressiveMediaSource.Factory { ByteArrayDataSource(bytes) }.createMediaSource(MediaItem.fromUri("https://server.test/film"))
 
     /** A new player for a list of two films, at [index] of it. */
-    private fun opens(index: Int) = onMain {
+    private fun opens(index: Int, films: List<MediaSource> = listOf(source(), source()), fromMs: Long = 5_000) = onMain {
         player?.release()
         // Android's own decoder, as in StretchSourceTest.
         val renderers = NativeSvpRenderersFactory(instrumentation.targetContext, controller).setMediaCodecSelector { mime, secure, tunneling ->
@@ -60,7 +63,7 @@ class RateWithTheStreamTest {
                 override fun onPlayerError(e: PlaybackException) { error = e }
             })
             setVideoSurface(screen.surface)
-            setMediaSources(listOf(source(), source()), index, 5_000)
+            setMediaSources(films, index, fromMs)
             prepare()
             play()
         }
@@ -107,6 +110,31 @@ class RateWithTheStreamTest {
         controller.measured = Rate(25, 1)
         playsTo(1, 500)
         assertNull(controller.measured)
+    }
+
+    // ---- the rate the file names ----
+
+    /** The renderer hears each film's own rate when its pictures come: no film is started with the rate of the one before. */
+    @Test fun aFilmThatNamesItsRateTellsItAndTheMkvAfterItTellsNone() {
+        opens(0, listOf(source(withRate), source()), fromMs = 0); playsTo(0, 1_000)
+        assertEquals(25f, controller.fileRate, 0.01f)
+        onMain { player!!.seekTo(1, 5_000) }
+        playsTo(1, 5_500)
+        assertEquals(0f, controller.fileRate, 0f)
+    }
+
+    @Test fun anMkvTellsNoneAndTheFilmThatComesByItselfAfterItTellsItsOwn() {
+        opens(0, listOf(source(), source(withRate)), fromMs = 34_000); playsTo(0, 34_200)
+        assertEquals(0f, controller.fileRate, 0f)
+        playsTo(1, 500)
+        assertEquals(25f, controller.fileRate, 0.01f)
+    }
+
+    @Test fun aJumpInsideTheFilmKeepsItsRate() {
+        opens(0, listOf(source(withRate), source()), fromMs = 0); playsTo(0, 1_000)
+        onMain { player!!.seekTo(8_000) }
+        playsTo(0, 8_500)
+        assertEquals(25f, controller.fileRate, 0.01f)
     }
 
     @Test fun aNewPlayerAtTheOtherFilmForgetsIt() {

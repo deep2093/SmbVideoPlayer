@@ -25,6 +25,8 @@ rm mot.srt word.srt
 $F -i own-subtitle.mkv -map 0 -c copy -cluster_time_limit 1000 short-blocks.mkv
 # And with the index before the film instead of at its end.
 $F -i own-subtitle.mkv -map 0 -c copy -cluster_time_limit 1000 -cues_to_front 1 index-in-front.mkv
+# The film's first 12 s, picture only, in an MP4 file: that kind of file names its rate, an MKV file doesn't (RateWithTheStreamTest).
+$F -i film.mkv -map 0:v -t 12 -c copy with-rate.mp4
 for size in 640x360 426x240; do
   mkdir -p "$size"
   $F -copyts -i film.mkv -map 0:v -map 0:a:0 -vf "scale=${size/x/:}" -c:v libx264 -preset slow -crf 38 -pix_fmt yuv420p -bf 2 -x264-params open-gop=0 \
