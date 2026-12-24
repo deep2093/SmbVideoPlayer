@@ -24,9 +24,9 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkManager
+import com.deepak.videolibrary.data.FolderMembers
 import com.deepak.videolibrary.data.OriginalRootStore
 import com.deepak.videolibrary.data.OwnFolder
-import com.deepak.videolibrary.data.OwnFolderStore
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.data.VirtualGroups
 import com.deepak.videolibrary.data.VirtualSet
@@ -43,7 +43,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -89,8 +88,6 @@ class MergeWindowTest {
 
     @After fun forget() {
         WorkManager.getInstance(app).cancelUniqueWork(TransferWorker.name(id))
-        services.virtualSets.save(drive, emptyList())
-        OwnFolderStore(app).save(drive, emptyList())
         OriginalRootStore(app).save(drive, emptyList())
         services.stopServer()
         services.serverAttachment.clear()
@@ -109,8 +106,10 @@ class MergeWindowTest {
 
     private fun waitFor(what: String, condition: () -> Boolean) = rule.waitUntil(what, 30_000) { condition() }
 
-    private fun virtual(id: String): VirtualSet = services.virtualSets.load(drive).first { it.id == id }
-    private fun own(id: String): OwnFolder = OwnFolderStore(app).load(drive).first { it.id == id }
+    /** What is saved once everything asked for until now is done. */
+    private fun sets(): List<VirtualSet> = runBlocking { services.folders.later { services.folders.virtualNow() }.await() }
+    private fun virtual(id: String): VirtualSet = sets().first { it.id == id }
+    private fun own(id: String): OwnFolder = runBlocking { services.folders.later { services.folders.customNow() }.await() }.first { it.id == id }
 
     /** The name folders of a Virtual folder as its page shows them. */
     private fun shownIn(set: VirtualSet): Map<String, List<String>> = runBlocking {
@@ -130,7 +129,7 @@ class MergeWindowTest {
     }
 
     @Test fun whatAVirtualFolderHasStaysInIt() {
-        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, listOf("Films/Old"), emptyList()) } }
+        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, FolderMembers(emptyList(), emptyList()), FolderMembers(listOf("Films/Old"), emptyList())) } }
         select("Films/Comedy - Top.mp4")
         onMain { vm.mergeIntoVirtual(movies) }
         waitFor("it is added") { vm.notice == "Added 1 video to Movies." }
@@ -138,7 +137,7 @@ class MergeWindowTest {
     }
 
     @Test fun aVideoGoesIntoTheNameFolderChosen() {
-        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, listOf("Films/Old"), emptyList()) } }
+        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, FolderMembers(emptyList(), emptyList()), FolderMembers(listOf("Films/Old"), emptyList())) } }
         select("Films/Comedy - Top.mp4")
         onMain { vm.mergeIntoVirtual(movies, "Action") }
         waitFor("it is added") { vm.notice == "Added 1 video to Movies › Action. Your other folders file it under Action too." }
@@ -147,7 +146,7 @@ class MergeWindowTest {
 
     /** A Custom folder shows its drive folders as cards, so a folder's videos go into a name folder one by one. */
     @Test fun aFoldersVideosGoIntoANameFolderOfACustomFolder() {
-        val mine = onMain { vm.createOwnFolder("Mine")!!.also { vm.setOwnFolderMembers(it, emptyList(), listOf("Films/Old/Action - Three.mp4")) } }
+        val mine = onMain { vm.createOwnFolder("Mine")!!.also { vm.setOwnFolderMembers(it, FolderMembers(emptyList(), emptyList()), FolderMembers(emptyList(), listOf("Films/Old/Action - Three.mp4"))) } }
         select("Films/New")
         onMain { vm.mergeIntoCustom(mine, "Action") }
         waitFor("it is added") { vm.notice == "Added 1 folder to Mine › Action. Your other folders file them under Action too." }
@@ -160,7 +159,7 @@ class MergeWindowTest {
 
     /** Nothing can be filed under a name for videos the library doesn't know yet: it says so and changes nothing. */
     @Test fun aNameFolderNeedsVideosTheLibraryKnows() {
-        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, listOf("Films/Old"), emptyList()) } }
+        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, FolderMembers(emptyList(), emptyList()), FolderMembers(listOf("Films/Old"), emptyList())) } }
         select("Films/Unseen")
         onMain { vm.mergeIntoVirtual(movies, "Action") }
         waitFor("it says so") { vm.notice?.startsWith("No videos are known in there yet") == true }
@@ -178,11 +177,11 @@ class MergeWindowTest {
 
     /** More than a folder can hold: nothing is left out without a word, and what was ticked stays ticked. */
     @Test fun tooManyAtOnceChangesNothing() {
-        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, listOf("Films/Old"), emptyList()) } }
+        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, FolderMembers(emptyList(), emptyList()), FolderMembers(listOf("Films/Old"), emptyList())) } }
         val many = (1..501).map { "Many/$it.mp4" }.toTypedArray()
         select(*many)
         onMain { vm.mergeIntoVirtual(movies) }
-        assertTrue(vm.notice, vm.notice!!.startsWith("Movies can hold up to"))
+        waitFor("it says so") { vm.notice?.startsWith("Movies can hold up to") == true }
         assertEquals(listOf("Films/Old") to emptyList<String>(), virtual(movies).let { it.folders to it.files })
         assertEquals(501, vm.selectedPaths.size)
     }
@@ -193,11 +192,11 @@ class MergeWindowTest {
         waitFor("it is added") { vm.notice == "Added 1 folder to Fresh." }
         select("Films/Old")
         onMain { vm.mergeIntoNewFolder(section = 1, name = "fresh") }
-        waitFor("it is added to the same one") { services.virtualSets.load(drive).singleOrNull()?.folders?.size == 2 }
-        val fresh = services.virtualSets.load(drive).single()
+        waitFor("it is added to the same one") { sets().singleOrNull()?.folders?.size == 2 }
+        val fresh = sets().single()
         select("Films/Comedy - Top.mp4")
         onMain { vm.mergeIntoNewFolder(section = 1, name = "Inside", parentId = fresh.id) }
-        waitFor("a folder inside it") { services.virtualSets.load(drive).any { it.parentId == fresh.id && it.files == listOf("Films/Comedy - Top.mp4") } }
+        waitFor("a folder inside it") { sets().any { it.parentId == fresh.id && it.files == listOf("Films/Comedy - Top.mp4") } }
     }
 
     // ---- Original folders: the real files ----
@@ -222,11 +221,12 @@ class MergeWindowTest {
 
     /** After a move on the drive the folder sections still show what they did. */
     @Test fun theFolderSectionsFollowAMove() {
-        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, listOf("Films/New"), listOf("Films/Comedy - Top.mp4")) } }
-        val mine = onMain { vm.createOwnFolder("Mine")!!.also { vm.setOwnFolderMembers(it, listOf("Films/New/Deep"), listOf("Films/New/Drama - One.mp4")) } }
+        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, FolderMembers(emptyList(), emptyList()), FolderMembers(listOf("Films/New"), listOf("Films/Comedy - Top.mp4"))) } }
+        val mine = onMain { vm.createOwnFolder("Mine")!!.also { vm.setOwnFolderMembers(it, FolderMembers(emptyList(), emptyList()), FolderMembers(listOf("Films/New/Deep"), listOf("Films/New/Drama - One.mp4"))) } }
         onMain { vm.setOriginalRoots(listOf("Films/New", "Films/Old")) }
         waitFor("both are listed") { vm.originalRoots.value.size == 2 }
         onMain { services.moveInFolderLists(drive, "Films/New", "Films/Old/New") }
+        runBlocking { services.folders.later { services.folders.moved("Films/New", "Films/Old/New") }.await() }
         assertEquals(listOf("Films/Old/New") to listOf("Films/Comedy - Top.mp4"), virtual(movies).let { it.folders to it.files })
         assertEquals(listOf("Films/Old/New/Deep") to listOf("Films/Old/New/Drama - One.mp4"), own(mine).let { it.folders to it.files })
         // It lies in another folder of the list now, which shows it.
@@ -244,7 +244,7 @@ class MergeWindowTest {
     private fun waitForText(text: String) = waitFor("'$text' shows") { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
     @Test fun itAsksForTheSectionTheFolderAndTheFolderInside() {
-        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, listOf("Films/Old"), emptyList()) } }
+        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, FolderMembers(emptyList(), emptyList()), FolderMembers(listOf("Films/Old"), emptyList())) } }
         onMain { vm.createVirtualSet("Best", parentId = movies) }
         rule.setContent { VideoLibraryTheme { FileClipboardBar(vm) } }
         select("Films/Comedy - Top.mp4")
@@ -288,7 +288,7 @@ class MergeWindowTest {
         rule.onNode(hasSetTextAction()).performTextInput("Fresh")
         rule.onNodeWithText("Create").performClick()
         waitFor("it is added") { vm.notice == "Added 1 folder to Fresh." }
-        assertEquals(listOf("Fresh" to listOf("Films/New")), services.virtualSets.load(drive).map { it.name to it.folders })
+        assertEquals(listOf("Fresh" to listOf("Films/New")), sets().map { it.name to it.folders })
     }
 
     /** The drive doesn't answer here: the window says so, and there is nothing to press that would move a file. */
@@ -335,7 +335,7 @@ class MergeWindowTest {
 
     /** Every theme, by day and by night. With `-e mergePictures true` each step's picture is kept for looking at. */
     @Test fun everyLookShowsEveryStep() {
-        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, listOf("Films"), emptyList()) } }
+        val movies = onMain { vm.createVirtualSet("Movies")!!.also { vm.setVirtualSetMembers(it, FolderMembers(emptyList(), emptyList()), FolderMembers(listOf("Films"), emptyList())) } }
         onMain { vm.createVirtualSet("Best", parentId = movies) }
         onMain { vm.createVirtualSet("Holidays") }
         onMain { vm.setOriginalRoots(listOf("Films")) }

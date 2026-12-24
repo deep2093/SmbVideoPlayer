@@ -243,12 +243,26 @@ internal fun DrivePicker(
 }
 
 /**
+ * What the drive folders [ticked] mean, when the ticks at the start were of the cards [opened] and the cards are [now]:
+ * the ones to add, and the cards to take off. A folder that got its card meanwhile, from another device, is not new.
+ */
+internal fun driveChoice(
+    opened: List<com.deepak.videolibrary.data.MatchFolderEntity>, now: List<com.deepak.videolibrary.data.MatchFolderEntity>, ticked: Set<String>,
+): Pair<Set<String>, List<com.deepak.videolibrary.data.MatchFolderEntity>> {
+    val cards = (opened + now).mapNotNull { it.sourcePath?.trim('/') }.toSet()
+    val remove = opened.filter { card -> card.sourcePath != null && ticked.none { isWithinFolder(card.sourcePath.trim('/'), it) } }
+    return ticked - cards to remove
+}
+
+/**
  * Choosing drive folders for Custom folders. Each ticked folder shows its sub-folders as separate cards; folders
  * that are already custom folders start ticked, and unticking one removes that card (the drive is not touched).
  */
 @Composable
 internal fun SourceFolderPicker(vm: LibraryViewModel, existing: List<com.deepak.videolibrary.data.MatchFolderEntity>, onClose: () -> Unit) {
-    val added = remember(existing) { existing.mapNotNull { it.sourcePath?.trim('/') }.toSet() }
+    // The cards the ticks were made of. Another device can add or delete cards while this is open: those stay as they are.
+    val opened = remember { existing }
+    val added = remember { opened.mapNotNull { it.sourcePath?.trim('/') }.toSet() }
     var saving by remember { mutableStateOf(false) }
     LaunchedEffect(vm.organizerError) { if (vm.organizerError != null) saving = false }
     DrivePicker(
@@ -263,9 +277,7 @@ internal fun SourceFolderPicker(vm: LibraryViewModel, existing: List<com.deepak.
         onDismiss = onClose,
     ) { folders, files ->
         vm.addFilesAsOwnFolders(files)
-        val covered = { p: String -> folders.any { isWithinFolder(p, it) } }
-        val remove = existing.filter { f -> f.sourcePath != null && !covered(f.sourcePath.trim('/')) }
-        val chosen = folders - added
+        val (chosen, remove) = driveChoice(opened, now = existing, ticked = folders)
         if (chosen.isEmpty() && remove.isEmpty()) {
             onClose()
         } else {

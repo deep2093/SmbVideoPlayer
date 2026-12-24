@@ -115,9 +115,9 @@ private fun ServerDiagnostics(refresh: Int) {
     val server = services.server ?: return
     val status by server.status.collectAsState()
     val unmatchedPaths by server.importUnmatched.collectAsState()
-    val counts by produceState<Pair<Int, Int>?>(null, refresh, status) {
+    val counts by produceState<Triple<Int, Int, Int>?>(null, refresh, status) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            services.db.serverDao().unmatchedVideoCount() to server.pending.count()
+            Triple(services.db.serverDao().unmatchedVideoCount(), server.pending.count(), server.foldersWaiting())
         }
     }
     val history = com.deepak.videolibrary.server.artworkHistoryLine(
@@ -126,14 +126,16 @@ private fun ServerDiagnostics(refresh: Int) {
     )
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("SkyWing Server", style = MaterialTheme.typography.titleSmall)
-        counts?.let { (videos, hides) ->
+        counts?.let { (videos, hides, folders) ->
             Text("Videos the server doesn't have: $videos", style = MaterialTheme.typography.bodySmall)
             if (hides > 0) Text("Hides waiting to be sent: $hides", style = MaterialTheme.typography.bodySmall)
+            if (folders > 0) Text("Folder changes waiting to be sent: $folders", style = MaterialTheme.typography.bodySmall)
         }
         Text(history, style = MaterialTheme.typography.bodySmall)
         val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
         Text(com.deepak.videolibrary.server.lastSyncLine(status) { time.format(Date(it)) }, style = MaterialTheme.typography.bodySmall)
         status.stopped?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        status.folders?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (unmatchedPaths.isNotEmpty()) {
             Text("Hidden items the server couldn't match:", style = MaterialTheme.typography.bodySmall)
             unmatchedPaths.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }

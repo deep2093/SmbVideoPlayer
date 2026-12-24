@@ -136,7 +136,7 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
                                 "MOVE" -> {
                                     // Before the operation is written down as done, so it isn't left out when the app is stopped here.
                                     withContext(Dispatchers.Main) { services.moveInFolderLists(key, source, destination) }
-                                    services.db.withTransaction {
+                                    services.folders.change {
                                         for (video in state.under(source)) {
                                             val path = destination + video.relativePath.removePrefix(source)
                                             val name = path.substringAfterLast('/')
@@ -145,6 +145,7 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
                                         state.moveProgress(key, source, destination)
                                         state.moveHidden(key, source, destination)
                                         state.moveSourceFolders(key, source, destination)
+                                        services.folders.moved(source, destination)
                                         state.journalPhase(operationId, "DONE")
                                     }
                                     // Covers chosen for this folder (and its sub-folders) follow the rename or move.

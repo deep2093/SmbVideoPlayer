@@ -8,6 +8,7 @@ import com.deepak.videolibrary.scan.ScanRepository
 import com.deepak.videolibrary.settings.*
 import com.deepak.videolibrary.thumbs.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
@@ -20,16 +21,13 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     }
     val db: LibraryDatabase = Room.databaseBuilder(context, LibraryDatabase::class.java,
         if (legacy) "library.db" else "library-$libraryId.db")
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
-    val virtualSets = VirtualSetStore(context)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
     /** Custom folders of videos a scan removed, given back when the file returns (renamed, moved back, re-cased). */
     val keptAssignments = KeptAssignments(File(artworkContext.filesDir, "kept-assignments.json"))
-    private fun virtualRoots(key: String): List<String> =
-        virtualSets.load(key).flatMap { set -> set.folders + set.files.map { it.substringBeforeLast('/', "") } }.distinct()
     val scanRepository = ScanRepository(
         db,
         context.getSharedPreferences("scan-owners-$libraryId", Context.MODE_PRIVATE),
-        ::virtualRoots,
+        { folders.roots() },
         keptAssignments,
     )
     val thumbnails = ThumbnailGenerator(artworkContext, db) { server != null }
@@ -48,6 +46,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     val artwork = com.deepak.videolibrary.artwork.ArtworkRepository(
         artworkContext, artworkDb, com.deepak.videolibrary.artwork.ArtworkPreferences(context, libraryId),
     )
+    val folderCovers = com.deepak.videolibrary.artwork.FolderCovers(artwork)
     val performerSearch = com.deepak.videolibrary.artwork.online.PerformerSearch.default(providerKeys, sceneMetadataPreferences)
     val portraitFetcher = com.deepak.videolibrary.artwork.PortraitFetcher(context, artwork, performerSearch, sceneMetadataPreferences)
 
@@ -61,6 +60,32 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
     )
     /** Where attached settings changes are sent from (they outlive a screen). Declared before [server]. */
     private val settingsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** The Virtual and Custom folders of this library (Phase 6C, D-203). */
+    val folders = FolderLists(
+        db, connectionKey, OldFolderLists(context, connectionKey), settingsScope,
+        mapping = { serverAttachment.read()?.mapping },
+        onQueued = { com.deepak.videolibrary.server.ServerSyncWorker.enqueue(appContext, libraryId) },
+        earlier = EarlierLibrary(context, connectionKey, libraryId) { id ->
+            context.getDatabasePath(if (registry.getString("legacy_library", null) == id) "library.db" else "library-$id.db")
+        },
+    )
+
+    /** This device's folders from before all devices shared them (Phase 6C, D-206); made right before they first go. */
+    val foldersCopy = FoldersCopy(File(artworkContext.filesDir, "folders-before-sharing.json")) {
+        LibraryBackup(db, libraryId, connectionKey, folders).export()
+    }
+
+    init {
+        // The lists of an earlier version come over before anybody opens a page; every way in asks for it again.
+        settingsScope.launch {
+            try {
+                folders.takeOver()
+            } catch (e: Exception) {
+                android.util.Log.w("ServiceLocator", "The folder lists did not move: ${e.javaClass.simpleName}")
+            }
+        }
+    }
 
     /** The artwork settings while attached (Phase 3B, D-107); null while not attached. Declared before [server]. */
     @Volatile var attachedSettings: com.deepak.videolibrary.server.AttachedSettings? = null
@@ -91,21 +116,17 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         null
     }
 
-    /** Counts the moves on the drive that [moveInFolderLists] wrote down, so an open Folders page reads its lists again. */
+    /** Counts the moves on the drive that [moveInFolderLists] wrote down, so an open Folders page reads its list again. */
     val folderListsMoved = MutableStateFlow(0)
 
     /**
-     * [from] became [to] on the drive: the Virtual, Custom and Original folders that list it by its path follow it.
-     * On the main thread, where the app's own changes to these lists are made, so neither writes over the other.
+     * [from] became [to] on the drive: the Original folders that list it by its path follow it. On the main thread, where
+     * the app's own changes to that list are made, so neither writes over the other. The other folders: [FolderLists.moved].
      */
     @androidx.annotation.MainThread
     fun moveInFolderLists(key: String, from: String, to: String) {
-        fun List<String>.moved() = map { movedPath(it, from, to) }
-        virtualSets.save(key, virtualSets.load(key).map { it.copy(folders = it.folders.moved(), files = it.files.moved()) })
-        val own = OwnFolderStore(artworkContext)
-        own.save(key, own.load(key).map { it.copy(folders = it.folders.moved(), files = it.files.moved()) })
         val originals = OriginalRootStore(artworkContext)
-        originals.save(key, OriginalRootStore.normalize(originals.load(key).moved()))
+        originals.save(key, OriginalRootStore.normalize(originals.load(key).map { movedPath(it, from, to) }))
         folderListsMoved.value++
     }
 
@@ -165,7 +186,7 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         val roots = com.deepak.videolibrary.scan.scanRoots(
             SettingsStore.normalizeRoot(identity.rootPath),
             db.libraryState().savedCollections(connectionKey).mapNotNull { it.sourcePath },
-            virtualRoots(connectionKey),
+            folders.roots(),
         )
         return com.deepak.videolibrary.server.ServerScope(mapping, roots, settings.groupingRule(identity))
     }
@@ -191,6 +212,9 @@ class ServiceLocator internal constructor(context: Context, val libraryId: Strin
         },
         nameFolders = { nameFolders?.invoke() },
         onServerSettings = { attachedSettings?.refresh() },
+        folders = folders,
+        keepFoldersCopy = { foldersCopy.keep(serverAttachment.read()?.attachedAt ?: 0) },
+        onVirtualFolders = folderCovers::virtualFolders,
     ).also { built ->
         attachedSettings = com.deepak.videolibrary.server.AttachedSettings(
             artwork.preferences,

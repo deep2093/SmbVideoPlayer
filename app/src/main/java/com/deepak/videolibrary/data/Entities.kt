@@ -112,7 +112,7 @@ data class FolderSummary(val groupKey: String, val count: Int, val thumbsDone: I
 data class DirectorySummary(val path: String, val count: Int, val thumbsDone: Int)
 
 /** An overlapping, automatic collection; membership never rewrites video assignments. */
-@Entity(tableName = "match_folders", indices = [Index(value = ["connectionKey", "name"], unique = true)])
+@Entity(tableName = "match_folders", indices = [Index(value = ["sharedId"], unique = true)])
 data class MatchFolderEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val connectionKey: String,
@@ -120,6 +120,8 @@ data class MatchFolderEntity(
     val term: String,
     @androidx.room.ColumnInfo(defaultValue = "NULL") val sourcePath: String? = null,
     @androidx.room.ColumnInfo(defaultValue = "1") val includeSubfolders: Boolean = true,
+    /** The id all the person's devices have for it (Phase 6C, D-203); [id] is this device's own. */
+    @androidx.room.ColumnInfo(defaultValue = "") val sharedId: String = java.util.UUID.randomUUID().toString(),
 )
 data class MatchFolderRow(
     @androidx.room.Embedded val folder: MatchFolderEntity,

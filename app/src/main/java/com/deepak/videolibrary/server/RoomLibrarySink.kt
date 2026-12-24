@@ -2,6 +2,7 @@ package com.deepak.videolibrary.server
 
 import androidx.room.withTransaction
 import com.deepak.videolibrary.data.AssignmentRow
+import com.deepak.videolibrary.data.FolderLists
 import com.deepak.videolibrary.data.KeptAssignments
 import com.deepak.videolibrary.data.LibraryDatabase
 import com.deepak.videolibrary.data.VideoEntity
@@ -23,6 +24,8 @@ class RoomLibrarySink(
     private val scope: suspend () -> ServerScope,
     private val kept: KeptAssignments,
     private val connectionKey: String,
+    /** Where a film's name waits until the film is here (Phase 6C, D-207). */
+    private val folders: FolderLists? = null,
 ) : LibrarySink {
     private val server = db.serverDao()
     private val videos = db.dao()
@@ -57,7 +60,7 @@ class RoomLibrarySink(
         lateinit var work: Page
         db.withTransaction {
             val saved = savedState()
-            work = Page(current, saved.generation, resyncing)
+            work = Page(current, saved.generation, resyncing, folders?.waitingNames())
             work.folders(page.folders)
             for (id in page.removed.items) server.videoByServerId(id)?.let { work.remove(it) }
             for (id in page.removed.folders) server.deleteFolder(id)
@@ -66,6 +69,7 @@ class RoomLibrarySink(
         }
         kept.settle(work.removed, work.claimed)
         newRows.addAndGet(work.thumbnailsDue)
+        if (work.namesQueued) folders?.askForSync()
     }
 
     override suspend fun finishResync() {
@@ -96,12 +100,19 @@ class RoomLibrarySink(
     }
 
     /** The work of one page, inside its transaction. */
-    private inner class Page(private val scope: ServerScope, private val generation: Long, private val resyncing: Boolean) {
+    private inner class Page(
+        private val scope: ServerScope,
+        private val generation: Long,
+        private val resyncing: Boolean,
+        private val waitingNames: FolderLists.WaitingNames?,
+    ) {
         /** Custom folders of rows this page removed: remembered after the commit. */
         val removed = mutableListOf<AssignmentRow>()
         /** Remembered paths whose folders this page gave out: used up after the commit. */
         val claimed = mutableListOf<String>()
         var thumbnailsDue = 0
+        /** A name given here can go to the server now that it knows the film. */
+        var namesQueued = false
         private val takenRowIds = HashSet<Long>()
         private var placesForgotten = false
         private var unlinkedByKey: Map<String, List<VideoIdPath>>? = null
@@ -193,6 +204,7 @@ class RoomLibrarySink(
                 )
                 thumbnailsDue++
                 newIdAt(target)
+                filmIs(item.id, target)
                 return
             }
             if (p.parked) {
@@ -211,7 +223,14 @@ class RoomLibrarySink(
             )
             if (updated != current) videos.updateVideo(updated)
             if (remake) thumbnailsDue++
-            if (current.serverId != item.id) newIdAt(target)
+            if (current.serverId != item.id) {
+                newIdAt(target)
+                filmIs(item.id, target)
+            }
+        }
+
+        private suspend fun filmIs(itemId: String, path: String) {
+            if (waitingNames?.filmIs(itemId, path) == true) namesQueued = true
         }
 
         /**

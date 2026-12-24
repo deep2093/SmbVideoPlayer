@@ -3,6 +3,7 @@ package com.deepak.videolibrary.server
 import com.skywing.client.connect.ApiResult
 import com.skywing.client.skywing.ImportSummary
 import com.skywing.client.skywing.ProgressSyncResult
+import com.skywing.client.skywing.SharedFolderSyncResult
 import com.skywing.client.skywing.SyncResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -23,13 +24,18 @@ data class SyncRun(
     val progress: ProgressSyncResult? = null,
     /** Positions and removals that waited before this run and wait still: the server could not take them. */
     val progressLeft: Int = 0,
+    /** The shared folders (Phase 6C); null when their step broke off here: then [foldersStopped] is the exception's class. */
+    val folders: SharedFolderSyncResult? = null,
+    val foldersStopped: String? = null,
+    /** Changes of folders, hidden groups and films' names that waited before this run and wait still. */
+    val foldersLeft: Int = 0,
 )
 
 /** What the sync job does after a run. */
 enum class SyncAction { SUCCESS, RETRY, REMOVED }
 
-/** The last job's result, for Settings and Diagnostics. */
-data class SyncStatus(val at: Long?, val action: SyncAction?, val removed: Boolean, val stopped: String? = null)
+/** The last job's result, for Settings and Diagnostics. [folders]: why the folders are not on all devices yet ([foldersProblem]). */
+data class SyncStatus(val at: Long?, val action: SyncAction?, val removed: Boolean, val stopped: String? = null, val folders: String? = null)
 
 /** The most tries of one job before it waits for the next trigger (an app open, a tap, the server coming back). */
 const val SYNC_ATTEMPTS = 5
@@ -37,17 +43,25 @@ const val SYNC_ATTEMPTS = 5
 /**
  * Everything synced → done (a failed import only waits for the next run). A removed or signed-out device → removed. Any
  * other failure → try again while hides or positions wait to be sent, up to [SYNC_ATTEMPTS] tries; else done until the
- * next trigger. A position the server could not take counts as a failure, though the sync went on (Phase 4B, rule 13).
+ * next trigger. A position or a folder's change the server could not take counts as a failure, though the sync went on
+ * (Phase 4B, rule 13). A server from before the shared folders is none: their changes wait for its update (Phase 6C).
  */
 fun syncOutcome(run: SyncRun, queueEmpty: Boolean, attempt: Int): SyncAction {
     if (run.stopped != null) return SyncAction.SUCCESS
     val results = listOfNotNull(run.library, run.userData)
-    if (results.any { it.isRemoved() } || run.progress.isRemoved()) return SyncAction.REMOVED
+    if (results.any { it.isRemoved() } || run.progress.isRemoved() || run.folders.isRemoved()) return SyncAction.REMOVED
     // A failed artwork step is tried again while hides or hand choices wait to be sent (Phase 3B).
     val positionsGone = run.progress !is ProgressSyncResult.Failed && run.progressLeft == 0
-    if (run.library is SyncResult.Synced && run.userData is SyncResult.Synced && run.artworkStopped == null && positionsGone) return SyncAction.SUCCESS
+    if (run.library is SyncResult.Synced && run.userData is SyncResult.Synced && run.artworkStopped == null && positionsGone && run.foldersDone()) return SyncAction.SUCCESS
     return if (!queueEmpty && attempt < SYNC_ATTEMPTS) SyncAction.RETRY else SyncAction.SUCCESS
 }
+
+private fun SyncRun.foldersDone(): Boolean =
+    folders.serverTooOld() || (foldersStopped == null && folders !is SharedFolderSyncResult.Failed && foldersLeft == 0)
+
+/** The server is from before the shared folders (API 1.8): nothing went, and everything stays as it is. */
+fun SharedFolderSyncResult?.serverTooOld(): Boolean =
+    this is SharedFolderSyncResult.Failed && result == ApiResult.Refused("server_too_old")
 
 /** Today's SMB thumbnail job makes a thumbnail for a video unless the library is attached and the server has it (D-110). */
 fun thumbnailsWanted(serverId: String?, attached: Boolean): Boolean = !attached || serverId == null
@@ -82,10 +96,12 @@ internal fun SyncResult.isRemoved(): Boolean = this is SyncResult.Failed && resu
 
 internal fun ProgressSyncResult?.isRemoved(): Boolean = this is ProgressSyncResult.Failed && result.isRemoved()
 
+internal fun SharedFolderSyncResult?.isRemoved(): Boolean = this is SharedFolderSyncResult.Failed && result.isRemoved()
+
 private fun ApiResult<*>.isRemoved(): Boolean = this is ApiResult.DeviceRemoved || this is ApiResult.Unauthenticated
 
 /**
- * The steps of ServerServices.syncAll under its lock: the library sync; while the old hides have not gone up, the
+ * The steps of ServerServices.syncAll under its lock: the shared folders (Phase 6C); the library sync; while the old hides have not gone up, the
  * one-time import (after a library sync that worked, so the server knows the files); then the user-data sync, unless
  * the device was removed; then the positions (Phase 4B). On attach this order keeps every local hide (D-082).
  */
@@ -103,6 +119,13 @@ class SyncAll(
     private val progressLeft: suspend (before: Long) -> Int = { 0 },
     /** Asks the server for its addresses, before anything else: the kit saves a new one, so the device follows a server that moved. */
     private val whereNow: suspend () -> Unit = {},
+    /**
+     * Phase 6C: the shared folders, before the library: what they hold is part of what the library covers (D-207), so its
+     * films are asked for in the same run. A fault here never holds the library up.
+     */
+    private val folders: suspend () -> SharedFolderSyncResult? = { null },
+    /** How many of the changes that waited when [folders] began still wait. */
+    private val foldersLeft: suspend () -> Int = { 0 },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** [withArtwork] false: the library and user-data steps only (the attach screen's first sync, final review I1). */
@@ -115,6 +138,15 @@ class SyncAll(
         val first = lock.withLock {
             try {
                 whereNow()
+                var foldersStopped: String? = null
+                val foldersResult = try {
+                    folders()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    foldersStopped = e.javaClass.simpleName
+                    null
+                }
                 val libraryResult = library()
                 val imported = if (libraryResult is SyncResult.Synced && importNeeded()) import() else null
                 val userDataResult = if (libraryResult.isRemoved()) null else userData()
@@ -124,6 +156,7 @@ class SyncAll(
                 SyncRun(
                     libraryResult, imported, userDataResult, artworkStopped = if (names == null || names is ApiResult.Ok) null else "names",
                     progress = progressResult, progressLeft = left,
+                    folders = foldersResult, foldersStopped = foldersStopped, foldersLeft = foldersLeft(),
                 )
             } catch (e: CancellationException) {
                 throw e

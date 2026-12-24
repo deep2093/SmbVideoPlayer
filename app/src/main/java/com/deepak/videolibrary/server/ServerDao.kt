@@ -195,6 +195,16 @@ abstract class ServerDao {
     @Query("DELETE FROM pending_hides")
     abstract suspend fun clearPendingHides()
 
+    @Query("DELETE FROM shared_queue")
+    abstract suspend fun clearSharedQueue()
+
+    @Query("DELETE FROM waiting_filings")
+    abstract suspend fun clearWaitingFilings()
+
+    /** The row stays: it also says that the lists came over from the preferences. */
+    @Query("UPDATE shared_state SET cursor = NULL")
+    abstract suspend fun forgetSharedCursor()
+
     /** In one transaction: the server's links, marks, queues and tables go; rows, hides, positions and folders stay. */
     @Transaction
     open suspend fun clearServerData() {
@@ -204,5 +214,8 @@ abstract class ServerDao {
         clearSyncStates()
         clearPendingHides()
         clearProgressMarks()
+        clearSharedQueue()
+        clearWaitingFilings()
+        forgetSharedCursor()
     }
 }

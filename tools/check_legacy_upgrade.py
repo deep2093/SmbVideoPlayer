@@ -1,4 +1,5 @@
-"""Exercise the real v3 -> v5 upgrade with the previous signed preview."""
+"""Exercise the real v3 -> v9 upgrade with the previous signed preview."""
+import json
 import sqlite3
 import subprocess
 import tempfile
@@ -6,6 +7,7 @@ import time
 import struct
 import zlib
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 APP = 'com.deepak.videolibrary.preview'
 VIDEO = 'Movies/Tom Cruise - Fixture.mp4'
@@ -71,6 +73,12 @@ png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',1,1,8,2,0,0,0))+chunk
 write('files/thumbs/9001.jpg',png)
 write('shared_prefs/smb_settings.xml',b'<?xml version="1.0" encoding="utf-8"?><map><string name="host">10.0.2.2</string><string name="share">fixtures</string><string name="root"></string><string name="user">vlfixture</string><boolean name="save_password" value="false" /></map>')
 write('shared_prefs/player_prefs.xml',b'<?xml version="1.0" encoding="utf-8"?><map><boolean name="database_history_imported_v3" value="true" /><float name="hold_speed" value="1.75" /></map>')
+def preferences(entries):
+    text=''.join(f'<string name="10.0.2.2/fixtures">{escape(value)}</string>' for value in entries)
+    return f'<?xml version="1.0" encoding="utf-8"?><map>{text}</map>'.encode()
+# The folders you make lay in the preferences until schema 9 (Phase 6C): one of each kind, which the update moves.
+write('shared_prefs/virtual_sets.xml',preferences([json.dumps([{'id':'v1','name':'Sample','folders':['Movies'],'renames':{'tom cruise':'Tommy'},'hidden':['someone'],'files':['Clips/One.mp4'],'parent':None}])]))
+write('shared_prefs/own_folders.xml',preferences([json.dumps([{'id':'c1','name':'By hand','folders':['Shows'],'files':['Clips/Two.mp4'],'parent':None}])]))
 adb('install','-r','preview/base.apk')
 launch()
 for _ in range(40):
@@ -79,11 +87,19 @@ for _ in range(40):
     time.sleep(1)
 else:
     raise AssertionError('Database history migration did not finish')
-time.sleep(5)  # The existing history flag does not prove Room has opened schema 8.
+time.sleep(5)  # The existing history flag does not prove Room has opened schema 9.
 stop()
 with tempfile.TemporaryDirectory() as folder:
     db=database(folder)
-    assert db.execute('PRAGMA user_version').fetchone()[0]==8
+    assert db.execute('PRAGMA user_version').fetchone()[0]==9
+    # Schema 9 (shared folders, Phase 6C): both folders came over from the preferences with everything in them, once;
+    # nothing has been fetched from a server, and nothing waits for one.
+    assert db.execute('SELECT person,kind,id,parentSharedId,name,grouped FROM user_folders ORDER BY place').fetchall()==[('me','virtual','v1',None,'Sample',1),('me','custom','c1',None,'By hand',1)]
+    assert db.execute('SELECT f.id,e.what,e.value,e.title FROM user_folder_entries e JOIN user_folders f ON f.place=e.folder ORDER BY e.place').fetchall()==[
+        ('v1','folder','Movies',None),('v1','file','Clips/One.mp4',None),('v1','title','tom cruise','Tommy'),('v1','out','someone',None),
+        ('c1','folder','Shows',None),('c1','file','Clips/Two.mp4',None)]
+    assert db.execute('SELECT person,cursor FROM shared_state').fetchall()==[('me',None)]
+    assert db.execute('SELECT COUNT(*) FROM shared_queue').fetchone()[0]==0
     # Schema 8 (watch progress, Phase 4B): an upgraded place is neither removed nor waiting for the server.
     assert db.execute('SELECT removedAt,saveUnsent,removalUnsent FROM playback_state WHERE connectionKey=? AND path=?',('10.0.2.2/fixtures',VIDEO)).fetchone()==(0,0,0)
     # Schema 7 (SkyWing Server artwork, Phase 3B): the four artwork tables exist, and an upgraded library is not
@@ -98,4 +114,4 @@ with tempfile.TemporaryDirectory() as folder:
 assert read('files/thumbs/9001.jpg')==png
 assert b'hold_speed' in read('shared_prefs/player_prefs.xml')
 assert b'resume_path_' not in read('shared_prefs/player_prefs.xml')
-print('PASS: real preview upgrade preserves indexed IDs, artwork, assignments, settings and migrates resume history')
+print('PASS: real preview upgrade preserves indexed IDs, artwork, assignments, folders, settings and migrates resume history')

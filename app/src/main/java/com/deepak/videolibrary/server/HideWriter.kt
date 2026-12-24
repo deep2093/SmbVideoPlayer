@@ -8,7 +8,8 @@ import com.skywing.client.skywing.PendingWrite
 
 /**
  * The attached library's hides and unhides (D-082): the app's own row and, for a file or folder the server knows, the
- * pending write, in one transaction. The device clock decides a tap's time (D-073). Group and match hides stay local.
+ * pending write, in one transaction. The device clock decides a tap's time (D-073). Hides of whole groups
+ * and Custom folders go with the folders (Phase 6C, [com.deepak.videolibrary.data.FolderLists]).
  */
 class HideWriter(private val db: LibraryDatabase, private val connectionKey: String, private val clock: () -> Long) {
     private val server = db.serverDao()

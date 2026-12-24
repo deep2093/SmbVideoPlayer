@@ -108,7 +108,7 @@
     <string name="ui_retry_failed_7b6ca4d" formatted="false">Retry failed</string>
     <string name="ui_retry_this_file_a7c5877" formatted="false">Retry this file</string>
     <string name="ui_runs_about_every_12_hours_when_your_server_8ce90d9" formatted="false">Runs about every 12 hours when your server is reachable.</string>
-    <string name="ui_save_collections_assignments_hidden_items__48ef66a" formatted="false">Save collections, assignments, hidden items and playback history. Passwords and videos are excluded. Scan your videos before restoring.</string>
+    <string name="ui_save_collections_assignments_hidden_items__48ef66a" formatted="false">Save your Virtual and Custom folders, assignments, hidden items and playback history. Passwords and videos are excluded. Scan your videos before restoring.</string>
     <string name="ui_save_efc007a" formatted="false">Save</string>
     <string name="ui_save_password_encrypted_with_the_android_k_b38c859" formatted="false">Save password (encrypted with the Android Keystore)</string>
     <string name="ui_scan_sync_33eca10" formatted="false">Downloads &amp; Sync</string>

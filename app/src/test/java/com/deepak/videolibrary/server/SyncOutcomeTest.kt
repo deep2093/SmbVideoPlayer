@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.server
 
 import com.skywing.client.connect.ApiResult
+import com.skywing.client.skywing.SharedFolderSyncResult
 import com.skywing.client.skywing.SyncResult
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -57,5 +58,34 @@ class SyncOutcomeTest {
     @Test fun aStoppedSinkWaitsForTheNextTrigger() {
         val run = SyncRun(failed(ApiResult.ServerError(0, null)), null, null, stopped = "Library sync stopped: IllegalStateException")
         assertEquals(SyncAction.SUCCESS, syncOutcome(run, queueEmpty = false, attempt = 1))
+    }
+
+    // Phase 6C (D-206): the folders.
+
+    private fun withFolders(folders: SharedFolderSyncResult?, left: Int = 0, stopped: String? = null) =
+        SyncRun(synced, null, synced, folders = folders, foldersLeft = left, foldersStopped = stopped)
+    private val foldersSynced = SharedFolderSyncResult.Synced(sent = 0, changed = 0, left = emptyList(), imported = false)
+
+    /** The changes wait for the server's update, for weeks perhaps: no job of its own runs because of that. */
+    @Test fun anOlderServerIsNoReasonToTryAgain() {
+        val tooOld = SharedFolderSyncResult.Failed(ApiResult.Refused("server_too_old"))
+        assertEquals(true, tooOld.serverTooOld())
+        assertEquals(SyncAction.SUCCESS, syncOutcome(withFolders(tooOld, left = 4), queueEmpty = false, attempt = 1))
+        assertEquals(false, foldersSynced.serverTooOld())
+        assertEquals(false, SharedFolderSyncResult.Failed(ApiResult.Unreachable).serverTooOld())
+        assertEquals(false, (null as SharedFolderSyncResult?).serverTooOld())
+    }
+
+    @Test fun aWaitingChangeIsTriedAgain() {
+        assertEquals(SyncAction.SUCCESS, syncOutcome(withFolders(foldersSynced), queueEmpty = false, attempt = 1))
+        assertEquals("the server could not take one now", SyncAction.RETRY, syncOutcome(withFolders(foldersSynced, left = 1), queueEmpty = false, attempt = 1))
+        assertEquals(SyncAction.RETRY, syncOutcome(withFolders(SharedFolderSyncResult.Failed(ApiResult.Unreachable)), queueEmpty = false, attempt = 1))
+        assertEquals(SyncAction.RETRY, syncOutcome(withFolders(null, stopped = "IOException"), queueEmpty = false, attempt = 1))
+        assertEquals("nothing waits", SyncAction.SUCCESS, syncOutcome(withFolders(null, stopped = "IOException"), queueEmpty = true, attempt = 1))
+        assertEquals("five tries, then the next trigger", SyncAction.SUCCESS, syncOutcome(withFolders(foldersSynced, left = 1), queueEmpty = false, attempt = 5))
+    }
+
+    @Test fun aRemovedDeviceIsSeenByTheFoldersStep() {
+        assertEquals(SyncAction.REMOVED, syncOutcome(withFolders(SharedFolderSyncResult.Failed(ApiResult.DeviceRemoved)), queueEmpty = true, attempt = 1))
     }
 }

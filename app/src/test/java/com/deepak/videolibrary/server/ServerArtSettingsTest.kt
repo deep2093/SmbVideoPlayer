@@ -7,6 +7,7 @@ import com.deepak.videolibrary.artwork.ProviderIds
 import com.deepak.videolibrary.metadata.SceneMetadataSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -99,5 +100,23 @@ class ServerArtSettingsTest {
         val (back, _) = ServerArtSettings.fromServer(odd, art, scenes)
         assertEquals(ArtworkMode.EXISTING, back.videoMode)
         assertEquals(PortraitSelection.AUTOMATIC, back.smbFolderSelection)
+    }
+
+    /** Phase 6C (D-202): whose scene a film gets when both services know it. */
+    @Test fun whoseScenesComeFirstGoesBothWays() {
+        val row = ServerArtSettings.toServer(art, scenes.copy(scenesFirst = SceneMetadataSettings.TPDB))
+        assertEquals("tpdb", row.scenesFirst)
+        val back = ServerArtSettings.fromServer(row.copy(scenesFirst = "stashdb"), art, scenes).second
+        assertEquals(SceneMetadataSettings.STASHDB, back.scenesFirst)
+        assertEquals("stashdb", ServerArtSettings.toServer(art, back).scenesFirst)
+    }
+
+    /** A server from before it says nothing of it and refuses a field it doesn't know. */
+    @Test fun anOlderServersSettingsStayWithoutIt() {
+        assertNull(ServerArtSettings.toServer(art, scenes).scenesFirst)
+        val older = ServerArtSettings.toServer(art, scenes)
+        val back = ServerArtSettings.fromServer(older, art, scenes.copy(scenesFirst = SceneMetadataSettings.TPDB)).second
+        assertNull(back.scenesFirst)
+        assertNull(ServerArtSettings.toServer(art, back).scenesFirst)
     }
 }

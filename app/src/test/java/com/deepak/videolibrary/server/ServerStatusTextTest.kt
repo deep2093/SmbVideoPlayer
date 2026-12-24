@@ -77,6 +77,22 @@ class ServerStatusTextTest {
     }
 
     @Test
+    fun foldersThatCouldNotBeSharedAreSaid() {
+        val synced = com.skywing.client.skywing.SyncResult.Synced(pages = 1, changed = 0, removed = 0, resynced = false)
+        fun run(folders: com.skywing.client.skywing.SharedFolderSyncResult?, stopped: String? = null) = SyncRun(synced, null, synced, folders = folders, foldersStopped = stopped)
+        fun failed(result: com.skywing.client.connect.ApiResult<Nothing>) = com.skywing.client.skywing.SharedFolderSyncResult.Failed(result)
+        val line = "Your folders could not be shared with your other devices yet. The next sync tries again."
+        assertEquals(null, foldersProblem(run(com.skywing.client.skywing.SharedFolderSyncResult.Synced(0, 0, emptyList(), false))))
+        assertEquals("an older server has none", null, foldersProblem(run(failed(com.skywing.client.connect.ApiResult.Refused("server_too_old")))))
+        assertEquals("the removed device has its own line", null, foldersProblem(run(failed(com.skywing.client.connect.ApiResult.DeviceRemoved))))
+        assertEquals(line, foldersProblem(run(failed(com.skywing.client.connect.ApiResult.ServerError(500, null)))))
+        assertEquals("$line Check the free space on this device.", foldersProblem(run(null, "IOException")))
+        assertEquals(line, foldersProblem(run(null, "IllegalStateException")))
+        val status = SyncStatus(5, SyncAction.SUCCESS, removed = false, folders = line)
+        assertEquals("Last sync: 8 Dec 12:00, done, but not your folders", lastSyncLine(status) { "8 Dec 12:00" })
+    }
+
+    @Test
     fun lastSyncLines() {
         val at = { _: Long -> "8 Dec 12:00" }
         assertEquals("Last sync: not yet", lastSyncLine(SyncStatus(at = null, action = null, removed = false), at))

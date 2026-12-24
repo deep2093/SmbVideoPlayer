@@ -21,17 +21,55 @@ import androidx.room.RoomDatabase
         com.deepak.videolibrary.server.ServerArtFileEntity::class,
         com.deepak.videolibrary.server.ServerNameEntity::class,
         com.deepak.videolibrary.server.PendingChoiceEntity::class,
+        UserFolderEntity::class,
+        UserFolderEntryEntity::class,
+        SharedQueueEntity::class,
+        WaitingFilingEntity::class,
+        SharedStateEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
     abstract fun libraryState(): LibraryStateDao
+    /** The Virtual folders and the Custom folders filled by hand; [FolderLists] is the only one to use it. */
+    internal abstract fun userFolders(): UserFolderDao
     /** Only used while the library is attached to a SkyWing Server. */
     abstract fun serverDao(): com.deepak.videolibrary.server.ServerDao
     /** The server picture cache and the choice queue (Phase 3B, D-106); only used while attached. */
     abstract fun serverArtDao(): com.deepak.videolibrary.server.ServerArtDao
+}
+
+/**
+ * Phase 6C (D-203): the folders you make live here, no longer in the preferences ([FolderLists] moves them), with what
+ * waits for the server. A Custom folder made of a name or of a drive folder gets the id all devices have, and two may
+ * have the same name now, as two devices can each make one.
+ */
+val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS user_folders (place INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, person TEXT NOT NULL, kind TEXT NOT NULL, " +
+                "id TEXT NOT NULL, sharedId TEXT NOT NULL, parentSharedId TEXT, name TEXT NOT NULL, grouped INTEGER NOT NULL)",
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_user_folders_person_kind_id ON user_folders (person, kind, id)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_user_folders_person_sharedId ON user_folders (person, sharedId)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS user_folder_entries (place INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, folder INTEGER NOT NULL, " +
+                "what TEXT NOT NULL, value TEXT NOT NULL, title TEXT)",
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_user_folder_entries_folder_what_value ON user_folder_entries (folder, what, value)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS shared_queue (number INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, person TEXT NOT NULL, edits TEXT NOT NULL)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS waiting_filings (person TEXT NOT NULL, fromServer INTEGER NOT NULL, film TEXT NOT NULL, name TEXT, " +
+                "at INTEGER NOT NULL, PRIMARY KEY (person, fromServer, film))",
+        )
+        db.execSQL("CREATE TABLE IF NOT EXISTS shared_state (person TEXT NOT NULL PRIMARY KEY, cursor TEXT)")
+        db.execSQL("DROP INDEX IF EXISTS index_match_folders_connectionKey_name")
+        db.execSQL("ALTER TABLE match_folders ADD COLUMN sharedId TEXT NOT NULL DEFAULT ''")
+        db.execSQL("UPDATE match_folders SET sharedId=lower(hex(randomblob(16)))")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_match_folders_sharedId ON match_folders (sharedId)")
+    }
 }
 
 /** Phase 4B (D-124): what the server has not taken of a film's position and its removal from Continue watching. */

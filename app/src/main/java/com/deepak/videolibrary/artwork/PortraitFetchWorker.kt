@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.deepak.videolibrary.data.videosIn
 import com.deepak.videolibrary.ServiceLocator
 import com.deepak.videolibrary.artwork.online.ProviderFailure
 import kotlinx.coroutines.CancellationException
@@ -204,7 +205,7 @@ internal object FolderTargets {
         }
         // Groups of single videos inside Custom folders.
         val customRules = com.deepak.videolibrary.scan.GroupingPrefs.load(services.artworkContext, com.deepak.videolibrary.scan.GroupingPrefs.CUSTOM)
-        for (own in com.deepak.videolibrary.data.OwnFolderStore(services.artworkContext).load(serverKey)) {
+        for (own in services.folders.customNow()) {
             consider("own:${own.id}", own.name)
             if (own.files.isEmpty()) continue
             val videos = own.files.chunked(500).flatMap { dao.videosByPaths(it) }
@@ -212,14 +213,10 @@ internal object FolderTargets {
                 consider(ArtworkKeys.virtualFolder(identity), com.deepak.videolibrary.scan.VirtualNames.display(identity))
             }
         }
-        for (set in services.virtualSets.load(serverKey)) {
+        for (set in services.folders.virtualNow()) {
             consider(ArtworkKeys.virtualSet(set.id), set.name)
             if (set.isEmpty) continue
-            val videos = services.db.libraryState().videoList(
-                com.deepak.videolibrary.data.LibraryQueries.videos(
-                    com.deepak.videolibrary.data.LibraryScope(serverKey, members = set.members()),
-                ),
-            )
+            val videos = services.db.libraryState().videosIn(com.deepak.videolibrary.data.LibraryScope(serverKey, members = set.members()))
             val rules = com.deepak.videolibrary.scan.GroupingPrefs.load(services.artworkContext, com.deepak.videolibrary.scan.GroupingPrefs.VIRTUAL)
             com.deepak.videolibrary.data.VirtualGroups.build(set, videos, rules).forEach { consider(ArtworkKeys.virtualSub(set.id, it.identity), it.title) }
         }

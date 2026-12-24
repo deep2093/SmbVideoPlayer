@@ -12,7 +12,8 @@ import com.skywing.client.skywing.UserDataSink
 
 /**
  * Keeps the library's file and folder hides in step with the server's user-data feed (D-082). A target with a hide or
- * unhide still waiting to be sent is never overwritten by the feed. Group and match hides stay on this device.
+ * unhide still waiting to be sent is never overwritten by the feed. Hides of whole groups and Custom folders
+ * come with the folders ([RoomSharedFolders]).
  */
 class RoomUserDataSink(
     private val db: LibraryDatabase,

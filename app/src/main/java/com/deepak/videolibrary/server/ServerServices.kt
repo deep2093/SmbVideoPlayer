@@ -2,6 +2,7 @@ package com.deepak.videolibrary.server
 
 import android.content.Context
 import android.os.SystemClock
+import com.deepak.videolibrary.data.FolderLists
 import com.deepak.videolibrary.data.KeptAssignments
 import com.deepak.videolibrary.data.LibraryDatabase
 import com.deepak.videolibrary.smb.HostFallback
@@ -53,6 +54,9 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.Request
 import com.skywing.client.skywing.LocalArtwork
+import com.skywing.client.skywing.SharedFolderSync
+import com.skywing.client.skywing.SharedFolderSyncResult
+import com.skywing.client.skywing.SharedFoldersApi
 import com.skywing.client.skywing.ArtworkImport
 import java.io.File
 import kotlinx.coroutines.launch
@@ -84,6 +88,11 @@ class ServerServices(
     private val nameFolders: suspend () -> List<AppNameFolder>? = { null },
     /** The server's artwork settings were read or saved (Phase 3B): the settings screens show them. */
     private val onServerSettings: () -> Unit = {},
+    /** The library's Virtual and Custom folders (Phase 6C), and what puts them aside before all devices share them. */
+    folders: FolderLists,
+    keepFoldersCopy: suspend () -> Unit,
+    /** Virtual folders another device deleted or made, for their covers: id here and name. */
+    onVirtualFolders: suspend (gone: List<Pair<String, String>>, made: List<Pair<String, String>>) -> Unit = { _, _ -> },
 ) {
     private val app = context.applicationContext
     private val job = SupervisorJob()
@@ -110,10 +119,32 @@ class ServerServices(
     fun onNetwork(handle: Long) = playbackHere.on(handle)
     val awayNotes = AwayNoteStore(app.getSharedPreferences(prefsName(libraryId), Context.MODE_PRIVATE))
     val pending = RoomPendingWrites(db)
-    val librarySink = RoomLibrarySink(db, scope, kept, connectionKey)
+    val librarySink = RoomLibrarySink(db, scope, kept, connectionKey, folders)
     val librarySync = LibrarySync(library, librarySink)
     val userDataSync = UserDataSync(userData, RoomUserDataSink(db, scope, connectionKey), pending)
     val hideWriter = HideWriter(db, connectionKey, clock)
+
+    /** The folders all devices share (Phase 6C); one for the library, and only once it is attached: it needs the path mapping. */
+    private val sharedFolders by lazy {
+        val mapping = checkNotNull(attachment.read()).mapping
+        val rows = RoomSharedFolders(db, folders, connectionKey, mapping, scope, keepFoldersCopy, onImported = attachment::noteFolders, onVirtualFolders = onVirtualFolders)
+        rows to SharedFolderSync(SharedFoldersApi(session), rows, rows, mapping)
+    }
+
+    /** The server's last answer: it is from before the shared folders, so their changes wait for its update. */
+    @Volatile private var foldersTooOld = false
+
+    private val foldersStep = FoldersStep(db) {
+        val (rows, sync) = sharedFolders
+        sync.sync().also {
+            foldersTooOld = it.serverTooOld()
+            // Also when it failed on the way: the next sync doesn't name them again.
+            attachment.noteFolders(null, rows.named(it.left))
+        }
+    }
+
+    /** Changes of folders that wait to be sent. */
+    suspend fun foldersWaiting(): Int = foldersStep.waiting()
 
     /** Which paths the server covers for this library now: the same scope the sinks use (D-081). */
     suspend fun currentScope(): ServerScope = scope()
@@ -347,6 +378,8 @@ class ServerServices(
         progress = { progress.sync() },
         progressLeft = { before -> progress.rows.waiting(before) },
         whereNow = { session.me() }, // without an answer nothing changes
+        folders = foldersStep::run,
+        foldersLeft = foldersStep::left,
         clock = clock,
     )
 
@@ -370,21 +403,22 @@ class ServerServices(
     }
 
     /**
-     * No hide, no hand choice (Phase 3B) and no position made before [before] (Phase 4B) waits to be sent: a failed sync is
-     * then not tried again at once. After a run [before] is its start, as a film being watched always has a newer save.
+     * No hide, no folder's change (Phase 6C; with a server too old for them they don't count), no hand choice (Phase 3B) and no position made before [before] (Phase 4B) waits to be sent: a failed sync is
+     * then not tried again at once. After a run [before] is its start, as a film being watched always has a newer save, and a
+     * folder that was changed meanwhile has a sync job of its own.
      */
     suspend fun nothingWaiting(before: Long = Long.MAX_VALUE): Boolean =
-        pending.count() == 0 && pendingChoices.count() == 0 && progress.rows.waiting(before) == 0
+        pending.count() == 0 && (foldersTooOld || (if (before == Long.MAX_VALUE) foldersStep.waiting() else foldersStep.left()) == 0) && pendingChoices.count() == 0 && progress.rows.waiting(before) == 0
 
     /** The server's artwork settings and saved keys as last read; null before the first read. */
     fun savedServerSettings(): ArtworkSettingsReply? = attachment.serverArtSettings()?.let { text ->
         runCatching { SETTINGS_JSON.decodeFromString(ArtworkSettingsReply.serializer(), text) }.getOrNull()
     }
 
-    /** Before leaving: the waiting taps, the positions (Phase 4B), then the waiting hand choices, each sent once (Phase 3B). */
+    /** Before leaving: the folders' changes (Phase 6C; not before the first sync, nothing is shared then), the waiting taps, the positions (Phase 4B), then the waiting hand choices, each sent once (Phase 3B). */
     suspend fun flushBeforeLeaving() {
         closing = true
-        syncLock.withLock { flushEach({ userDataSync.flush() }, { progress.flush() }, { choices.flush() }) }
+        syncLock.withLock { flushEach({ if (sharedFolders.first.cursor() != null) foldersStep.run() }, { userDataSync.flush() }, { progress.flush() }, { choices.flush() }) }
     }
 
     fun record(status: SyncStatus) {

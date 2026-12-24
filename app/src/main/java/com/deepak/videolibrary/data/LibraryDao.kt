@@ -89,9 +89,6 @@ interface LibraryDao {
     @Query("UPDATE videos SET customGroup = :destination WHERE customGroup IS NULL AND groupKey = :from")
     suspend fun assignAutoGroup(from: String, destination: String)
 
-    @Query("UPDATE videos SET customGroup = :destination WHERE id = :videoId")
-    suspend fun assignVideo(videoId: Long, destination: String)
-
     @Query("UPDATE videos SET customGroup = :newName WHERE COALESCE(customGroup, groupKey) = :oldName")
     suspend fun renameAssignments(oldName: String, newName: String)
 

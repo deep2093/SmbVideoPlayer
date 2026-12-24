@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.data.ScanSessionEntity
+import com.deepak.videolibrary.data.VirtualSet
 import com.deepak.videolibrary.scan.ScanStatus
 import com.deepak.videolibrary.settings.SettingsStore
 import com.deepak.videolibrary.ui.LibraryViewModel
@@ -240,6 +241,41 @@ class SettingsScreenTest {
                 assertEquals(false, prefs.getBoolean("smartFraming", true))
                 assertEquals(false, prefs.getBoolean("large", false))
             }
+        }
+    }
+
+    // ---- The folders from before all devices shared them (Phase 6C, D-206) ----
+
+    private val putBack = "Put back the folders from before sharing"
+
+    @Test fun thePutBackRowIsThereOnlyWithACopy() = withSettings { vm ->
+        rule.runOnIdle { vm.ui.settingsSection = "Backup" }
+        rule.waitForIdle()
+        rule.onNodeWithText("Export library").assertIsDisplayed()
+        rule.onAllNodesWithText(putBack).assertCountEquals(0)
+    }
+
+    @Test fun puttingBackAddsOnly() {
+        lateinit var services: ServiceLocator
+        withSettings(prepare = { made ->
+            services = made
+            runBlocking {
+                made.folders.changeVirtual { listOf(VirtualSet("v1", "Sample", listOf("A")), VirtualSet("v2", "Lost")) }
+                made.foldersCopy.keep(0)
+                made.folders.changeVirtual { listOf(VirtualSet("v1", "Sample", listOf("B")), VirtualSet("v3", "New")) }
+            }
+        }) { vm ->
+            rule.runOnIdle { vm.ui.settingsSection = "Backup" }
+            rule.waitForIdle()
+            rule.onNodeWithText(putBack).performScrollTo().performClick()
+            val day = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.ENGLISH).format(java.util.Date(services.foldersCopy.madeAt().single()))
+            rule.onNodeWithText("This device's folders as they were on $day come back. Folders you have now stay.").assertIsDisplayed()
+            assertEquals("nothing before the answer", 2, runBlocking { services.folders.virtualNow() }.size)
+            rule.onNodeWithText("Put back").performClick()
+            rule.waitUntil(10_000) { vm.notice == "The folders from before sharing are back." }
+            val now = runBlocking { services.folders.virtualNow() }
+            assertEquals(listOf("Sample", "New", "Lost"), now.map { it.name })
+            assertEquals(listOf("B", "A"), now.first().folders)
         }
     }
 }

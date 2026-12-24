@@ -146,7 +146,7 @@ internal fun MatchingFoldersScreen(
                 verticalArrangement = Arrangement.spacedBy(GRID_ROW_GAP),
                 contentPadding = PaddingValues(top = 16.dp, bottom = if (floatingPadding(vm)) 112.dp else 16.dp),
             ) {
-                if (folders.isEmpty() && shownOwn.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                if (folders.isEmpty() && shownOwn.isEmpty() && vm.foldersRead) item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (query.isBlank()) "Keep your favourite folders together" else "No custom folders found", style = MaterialTheme.typography.titleMedium)
                         Text(
@@ -208,6 +208,8 @@ internal fun MatchingFoldersScreen(
 /** Picking the drive folders and single files an own folder shows. */
 @Composable
 internal fun OwnFolderContentsPicker(vm: LibraryViewModel, folder: OwnFolder, onClose: () -> Unit) {
+    // What the ticks show at first: another device can change the folder while this is open.
+    val opened = remember { folder.members() }
     DrivePicker(
         vm = vm,
         title = "Choose what ${folder.name} shows",
@@ -218,7 +220,7 @@ internal fun OwnFolderContentsPicker(vm: LibraryViewModel, folder: OwnFolder, on
         initialFiles = folder.files.toSet(),
         onDismiss = onClose,
     ) { folders, files ->
-        vm.setOwnFolderMembers(folder.id, folders, files)
+        vm.setOwnFolderMembers(folder.id, opened, FolderMembers(folders.toList(), files.toList()))
         onClose()
     }
 }
@@ -319,7 +321,7 @@ private fun OwnFolderPage(vm: LibraryViewModel, folder: OwnFolder, allOwn: List<
     val aspect = cardAspect(vm, page)
     var edit by remember { mutableStateOf(false) }
     val files by produceState(emptyList<VideoEntity>(), folder) { value = vm.ownFolderFiles(folder) }
-    val grouped = vm.ownFolderGroupsFiles(folder.id)
+    val grouped = folder.grouped
     // Grouped by the Custom folders switches in Settings > Auto grouping.
     val rules = vm.customGrouping
     val groups = remember(files, rules) { groupByNames(files, rules) }
@@ -363,7 +365,7 @@ private fun OwnFolderPage(vm: LibraryViewModel, folder: OwnFolder, allOwn: List<
                 onRemove = {
                     val dirs = selection.keys.filter { it.startsWith("dir:") }.map { it.removePrefix("dir:") }.toSet()
                     val gone = pathsOf(selection.keys).toSet()
-                    vm.setOwnFolderMembers(folder.id, folder.folders - dirs, folder.files - gone)
+                    vm.setOwnFolderMembers(folder.id, folder.members(), FolderMembers(folder.folders - dirs, folder.files - gone))
                     vm.ui.endSelection(selectPage)
                 },
                 removeLabel = "Take out",
@@ -426,7 +428,7 @@ private fun OwnFolderPage(vm: LibraryViewModel, folder: OwnFolder, allOwn: List<
                         vm, path, aspect, onOpen,
                         selected = vm.ui.tick(selectPage, "dir:$path"),
                         onSelect = { toggle("dir:$path") },
-                        onTakeOut = { vm.setOwnFolderMembers(folder.id, folder.folders - path, folder.files) },
+                        onTakeOut = { vm.setOwnFolderMembers(folder.id, folder.members(), folder.members().copy(folders = folder.folders - path)) },
                     )
                 }
                 if (grouped) {

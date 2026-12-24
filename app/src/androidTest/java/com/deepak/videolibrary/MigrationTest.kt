@@ -13,11 +13,11 @@ class MigrationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     @get:Rule val helper = MigrationTestHelper(instrumentation, LibraryDatabase::class.java)
     @get:Rule val earlyHelper = MigrationTestHelper(instrumentation, "com.deepak.videolibrary.history.v3early.LibraryDatabase", FrameworkSQLiteOpenHelperFactory())
-    private val migrations = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+    private val migrations = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
 
     @Test fun everySupportedVersionPreservesLibrary() {
         for (version in 1..5) {
-            val name = "upgrade-$version-8"
+            val name = "upgrade-$version-9"
             helper.createDatabase(name, version).use { old ->
                 old.execSQL("INSERT INTO videos(id,relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES (42,'Movies/A.mp4','A.mp4','Movies',100,1,'A',1,1,'DONE')")
                 if (version >= 2) {
@@ -30,7 +30,7 @@ class MigrationTest {
                 }
                 if (version >= 4) old.execSQL("INSERT INTO match_folders(connectionKey,name,term) VALUES ('nas/share','Actor','Actor')")
             }
-            helper.runMigrationsAndValidate(name, 8, true, *migrations).use { migrated ->
+            helper.runMigrationsAndValidate(name, 9, true, *migrations).use { migrated ->
                 migrated.query("SELECT id,thumbStatus,customGroup FROM videos").use { c ->
                     assertTrue(c.moveToFirst()); assertEquals(42L,c.getLong(0)); assertEquals("DONE",c.getString(1))
                     if (version >= 2) assertEquals("Favourites", c.getString(2))
@@ -41,7 +41,7 @@ class MigrationTest {
                 }
             }
             val production = Room.databaseBuilder(instrumentation.targetContext, LibraryDatabase::class.java, name).addMigrations(*migrations).build()
-            try { assertEquals(8,production.openHelper.writableDatabase.version) } finally { production.close() }
+            try { assertEquals(9,production.openHelper.writableDatabase.version) } finally { production.close() }
         }
     }
 
@@ -50,16 +50,16 @@ class MigrationTest {
         earlyHelper.createDatabase(name, 3).use { old ->
             old.execSQL("INSERT INTO videos(id,relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus) VALUES (42,'A.mp4','A.mp4','',1,1,'A',1,1,'DONE')")
         }
-        helper.runMigrationsAndValidate(name,8,true,*migrations).use { db ->
+        helper.runMigrationsAndValidate(name,9,true,*migrations).use { db ->
             db.query("SELECT id,thumbError FROM videos").use { c -> assertTrue(c.moveToFirst()); assertEquals(42L,c.getLong(0)); assertTrue(c.isNull(1)) }
         }
     }
 
     @Test fun freshProductionDatabaseOpens() {
-        val name = "fresh-v8"
+        val name = "fresh-v9"
         instrumentation.targetContext.deleteDatabase(name)
         val production = Room.databaseBuilder(instrumentation.targetContext,LibraryDatabase::class.java,name).build()
-        try { assertEquals(8,production.openHelper.writableDatabase.version) } finally { production.close() }
+        try { assertEquals(9,production.openHelper.writableDatabase.version) } finally { production.close() }
     }
 
     @Test fun version5MigratesToSixKeepingEverything() {
@@ -144,6 +144,33 @@ class MigrationTest {
                 assertEquals(1, c.getInt(3)); assertEquals(1_700_000_000_000L, c.getLong(4))
                 assertEquals(0L, c.getLong(5)); assertEquals(0, c.getInt(6)); assertEquals(0, c.getInt(7))
             }
+        }
+    }
+
+    /** Phase 6C (D-203): the folders get their tables, and a Custom folder made of a rule the id all devices have. */
+    @Test fun version8MigratesToNineKeepingEverything() {
+        val name = "upgrade-8-9-folders"
+        helper.createDatabase(name, 8).use { old ->
+            old.execSQL("INSERT INTO videos(id,relativePath,name,parentDir,size,modified,groupKey,lastSeenSession,addedAt,thumbStatus,customGroup) VALUES (7,'Films/B.mkv','B.mkv','Films',200,2,'B',1,5,'DONE','Mine')")
+            for (kind in listOf("FILE", "DIRECTORY", "GROUP", "MATCH")) old.execSQL("INSERT INTO hidden_items(connectionKey,kind,target,label,syncMark) VALUES ('nas/share','$kind','t-$kind','l-$kind',2)")
+            old.execSQL("INSERT INTO playback_state(connectionKey,path,positionMs,durationMs,hidden,updatedAt) VALUES ('nas/share','Films/B.mkv',1000,9000,0,3)")
+            old.execSQL("INSERT INTO match_folders(id,connectionKey,name,term) VALUES (3,'nas/share','Sample','Sample')")
+            old.execSQL("INSERT INTO match_folders(id,connectionKey,name,term,sourcePath,includeSubfolders) VALUES (5,'nas/share','Drive','','Films',0)")
+        }
+        helper.runMigrationsAndValidate(name, 9, true, *migrations).use { db ->
+            fun rows(sql: String) = db.query(sql).use { c -> buildList { while (c.moveToNext()) add((0 until c.columnCount).map { c.getString(it) }) } }
+            assertEquals(listOf(listOf("Films/B.mkv", "Mine")), rows("SELECT relativePath,customGroup FROM videos"))
+            assertEquals(4, rows("SELECT * FROM hidden_items WHERE target='t-'||kind AND label='l-'||kind AND syncMark=2").size)
+            assertEquals(listOf(listOf("1000")), rows("SELECT positionMs FROM playback_state"))
+            assertEquals(
+                listOf(listOf("3", "Sample", "Sample", null, "1"), listOf("5", "Drive", "", "Films", "0")),
+                rows("SELECT id,name,term,sourcePath,includeSubfolders FROM match_folders ORDER BY id"),
+            )
+            val ids = rows("SELECT sharedId FROM match_folders").map { it.single()!! }
+            assertTrue(ids.toString(), ids.all { it.matches(Regex("[0-9a-f]{32}")) } && ids.distinct().size == 2)
+            // Two devices can each make one of the same name.
+            db.execSQL("INSERT INTO match_folders(connectionKey,name,term,sharedId) VALUES ('nas/share','Sample','Sample','another')")
+            for (table in listOf("user_folders", "user_folder_entries", "shared_queue", "waiting_filings", "shared_state")) assertEquals(table, "0", rows("SELECT COUNT(*) FROM $table").single().single())
         }
     }
 }

@@ -201,9 +201,18 @@ internal fun SceneMetadataSettingsSection(vm: LibraryViewModel, onPreviewVideo: 
         ) {
             RowPick(
                 "Try first", listOf("ThePornDB", "StashDB"), if (options.primary == SceneMetadataSettings.TPDB) 0 else 1,
-                note = "For performer portraits. Scenes and posters use ThePornDB only.",
+                note = if (options.scenesFirst == null) "For performer portraits. Scenes and posters use ThePornDB only." else "For performer portraits.",
             ) { index ->
                 prefs.update { it.copy(primary = if (index == 0) SceneMetadataSettings.TPDB else SceneMetadataSettings.STASHDB) }
+            }
+            // Only a server that can choose says which one it is (SkyWing Server 0.10).
+            options.scenesFirst?.let { first ->
+                RowPick(
+                    "Scenes: try first", listOf("ThePornDB", "StashDB"), if (first == SceneMetadataSettings.TPDB) 0 else 1,
+                    note = "When both know a film. Movie posters and a search by name use ThePornDB.",
+                ) { index ->
+                    prefs.update { it.copy(scenesFirst = if (index == 0) SceneMetadataSettings.TPDB else SceneMetadataSettings.STASHDB) }
+                }
             }
             if (!attached) {
                 ProviderKeyRow(vm, SceneMetadataSettings.STASHDB, keyRevision) { keySheet = SceneMetadataSettings.STASHDB }

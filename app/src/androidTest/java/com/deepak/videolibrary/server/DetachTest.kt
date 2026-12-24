@@ -3,16 +3,22 @@ package com.deepak.videolibrary.server
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.data.CustomFolderEntity
+import com.deepak.videolibrary.data.FolderLists
 import com.deepak.videolibrary.data.HiddenItem
 import com.deepak.videolibrary.data.KeptAssignments
 import com.deepak.videolibrary.data.LibraryDatabase
+import com.deepak.videolibrary.data.ME
+import com.deepak.videolibrary.data.OldFolderLists
 import com.deepak.videolibrary.data.PlaybackStateEntity
 import com.deepak.videolibrary.data.VideoEntity
+import com.deepak.videolibrary.data.VirtualSet
 import com.deepak.videolibrary.scan.GroupingRule
 import com.skywing.api.ItemEntry
 import com.skywing.api.LibraryChanges
 import com.skywing.api.ProgressChanges
 import com.skywing.api.RemovedIds
+import com.skywing.api.SharedFolderChanges
+import com.skywing.api.SharedImportResult
 import com.skywing.client.connect.LeaveResult
 import com.skywing.client.skywing.PathMapping
 import kotlinx.coroutines.runBlocking
@@ -160,5 +166,36 @@ class DetachTest {
         // A page of a sync that was on its way.
         rows.applyPage(ProgressChanges(emptyList(), "p:2", hasMore = false))
         assertNull(db.serverDao().syncState(FEED_PROGRESS))
+    }
+
+    /** Phase 6C (D-206): the folders and their shared ids stay, so attaching again doubles nothing; what waited is forgotten. */
+    @Test fun stoppingSendsThenForgets() = runBlocking {
+        val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val lists = FolderLists(db, key, OldFolderLists(context, "detach-test/none"), background, { PathMapping("USB", "") })
+        val shared = RoomSharedFolders(db, lists, key, PathMapping("USB", ""), { scope }, {})
+        attachedLibrary()
+        db.dao().insertVideo(VideoEntity(relativePath = "USB/Films/new.mkv", name = "new.mkv", parentDir = "USB/Films", size = 1, modified = 1, groupKey = "g", lastSeenSession = 1, addedAt = 1))
+        lists.changeVirtual { listOf(VirtualSet("v1", "Sample", listOf("USB/Films"))) }
+        lists.file(listOf("USB/Films/new.mkv"), "Mine")
+        shared.applyImport(SharedImportResult(emptyMap(), emptyList(), emptyList()))
+        val folders = lists.shared()
+        assertEquals(1, shared.all().size)
+        detach().run()
+        assertEquals("the flush comes first", "flush", calls.first())
+        assertEquals(0 to 0, shared.all().size to db.userFolders().waitingFilings(ME).size)
+        assertEquals(folders, lists.shared())
+        assertEquals("Mine", db.dao().findVideo("USB/Films/new.mkv")!!.customGroup)
+    }
+
+    @Test fun attachingAgainStartsWithoutACursor() = runBlocking {
+        val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val lists = FolderLists(db, key, OldFolderLists(context, "detach-test/none"), background)
+        val shared = RoomSharedFolders(db, lists, key, PathMapping("USB", ""), { scope }, {})
+        shared.applyPage(SharedFolderChanges(emptyList(), emptyList(), emptyList(), "e:5", hasMore = false))
+        assertEquals("e:5", shared.cursor())
+        detach().run()
+        assertNull(shared.cursor())
+        // The lists came over from the preferences long ago: that doesn't happen again.
+        assertNotNull(db.userFolders().state(ME))
     }
 }
