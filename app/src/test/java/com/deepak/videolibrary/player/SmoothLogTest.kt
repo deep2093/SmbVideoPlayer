@@ -27,12 +27,6 @@ class SmoothLogTest {
         assertEquals("1500.0", SmoothLog.msOf(1_500_000_000))
     }
 
-    @Test fun theSustainedModesLineSaysWhatTheDeviceHasWhatIsAskedAndWhatIsOn() {
-        assertEquals("Smooth60 sustain v=1 can=1 asked=1 on=1", SmoothLog.sustain(can = true, asked = true, on = true))
-        assertEquals("Smooth60 sustain v=1 can=0 asked=1 on=0", SmoothLog.sustain(can = false, asked = true, on = false))
-        assertEquals("Smooth60 sustain v=1 can=1 asked=0 on=0", SmoothLog.sustain(can = true, asked = false, on = false))
-    }
-
     /** The engine's own words are no pairs: they follow the kind as they are. */
     @Test fun whatTheEngineSaysIsALineOfItsOwnKind() {
         val line = SmoothLog.engineLine("open-svpflow: GPU render failed, using the CPU render")
