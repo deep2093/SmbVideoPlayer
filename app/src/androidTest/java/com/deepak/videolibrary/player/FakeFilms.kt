@@ -64,6 +64,25 @@ class FakeFilms {
         files["film.mkv"] = film
     }
 
+    /** The same, written in blocks of a second: most of them have no key frame, and a word's place in the index leads to those as well. */
+    fun withItsOwnSubtitleInShortBlocks() {
+        files["film.mkv"] = asset("short-blocks.mkv")
+    }
+
+    /** The same, and its index leads to its subtitles only: the picture's entries belong to a track that isn't there. */
+    fun withAnIndexOfItsSubtitlesOnly() {
+        val film = asset("short-blocks.mkv")
+        val text = String(film, Charsets.ISO_8859_1)
+        val ofThePicture = "\u00F7\u0081\u0001"
+        var at = text.indexOf(ofThePicture, text.lastIndexOf("\u001C\u0053\u00BB\u006B"))
+        check(at > 0)
+        while (at > 0) {
+            film[at + 2] = 9
+            at = text.indexOf(ofThePicture, at + 1)
+        }
+        files["film.mkv"] = film
+    }
+
     /** The same, with its last word half a second after its last picture. */
     fun withASubtitleAfterItsEnd() {
         val film = asset("own-subtitle.mkv")

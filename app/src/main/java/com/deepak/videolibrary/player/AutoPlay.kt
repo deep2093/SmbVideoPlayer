@@ -14,7 +14,6 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.TrackGroupArray
 import com.deepak.videolibrary.server.AutoRules
 import com.deepak.videolibrary.server.PlannedStream
@@ -173,7 +172,7 @@ class AutoPlay(
             val client = connections[newestConnection]
             val line = StretchLine(client, meter, client.connectionPool::evictAll)
             return FilmStream(plan, line, suits) {
-                if (plan is StreamPlan.Converted) convertedSource(line, plan.url.toString()) else ProgressiveMediaSource.Factory(line).createMediaSource(item)
+                if (plan is StreamPlan.Converted) convertedSource(line, plan.url.toString()) else filmFileFactory(line).createMediaSource(item)
             }
         }
     }

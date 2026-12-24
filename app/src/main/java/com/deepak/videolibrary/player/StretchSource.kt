@@ -338,7 +338,7 @@ class StretchSource(
 
     private fun cut(change: Coming, next: StretchPeriod) {
         val old = parts.last()
-        // The film's own file starts at a key frame, a copy at each of its pieces.
+        // The film's own file starts at a key frame (filmFileFactory sees to it), a copy at each of its pieces.
         val cutUs = if (change.open.isCopy) change.atUs else next.getAdjustedSeekPositionUs(loadedUs(old) - UNEVEN_US, SeekParameters.PREVIOUS_SYNC)
         hindrance(cutUs)?.let { return if (it == Change.TOO_LATE && change.open.isCopy) startAnew(change) else callOff(change, it) }
         if (!change.open.stream.suits(next.trackGroups)) return callOff(change, Change.REFUSED)

@@ -25,7 +25,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.server.SoundPlace
@@ -73,6 +72,10 @@ class StretchSourceTest {
     private val lengths = CopyOnWriteArrayList<Long>()
     private var lastPlace: Pair<Int, Long>? = null
 
+    /** A picture on the screen: from which place of its stretch, and when it was shown. */
+    private data class Picture(val inStretchMs: Long, val shownAtMs: Long)
+    private val pictures = CopyOnWriteArrayList<Picture>()
+
     private val look = object : Runnable {
         override fun run() {
             val place = player.currentMediaItemIndex to player.currentPosition
@@ -104,7 +107,7 @@ class StretchSourceTest {
     }
 
     private fun fileSource(data: DataSource.Factory, name: String): MediaSource =
-        ProgressiveMediaSource.Factory(data).setContinueLoadingCheckIntervalBytes(16_384).createMediaSource(MediaItem.fromUri("https://server.test/$name"))
+        filmFileFactory(data).setContinueLoadingCheckIntervalBytes(16_384).createMediaSource(MediaItem.fromUri("https://server.test/$name"))
 
     /** For what is asked for next, not for the film's own download. */
     @Volatile private var noNetwork = false
@@ -154,6 +157,7 @@ class StretchSourceTest {
                 }
             })
             if (effects.isNotEmpty()) player.setVideoEffects(effects)
+            player.setVideoFrameMetadataListener { us, atNs, _, _ -> pictures += Picture(us / 1_000, atNs / 1_000_000) }
             player.setVideoSurface(screen.surface)
             player.setMediaSources(sources.toList())
             player.prepare()
@@ -293,6 +297,44 @@ class StretchSourceTest {
         playsPast(lastCutMs())
         itsWordsComeInTime()
         jumpsToTheEnd()
+    }
+
+    /** Back in full size the pictures begin where the cut lies, and go on one after the other. Its index leads to subtitles as well, and no picture begins there. */
+    @Test fun backInFullSizeThePicturesGoOnAtOnce() {
+        server.withItsOwnSubtitle()
+        thePicturesGoOnAtOnceAfterTheWayBack()
+    }
+
+    @Test fun backInFullSizeThePicturesGoOnAtOnceInAFilmOfShortBlocks() {
+        server.withItsOwnSubtitleInShortBlocks()
+        thePicturesGoOnAtOnceAfterTheWayBack()
+    }
+
+    /** Better a jump to a place without a key frame than none at all. */
+    @Test fun aFilmWhoseIndexKnowsNoPictureCanStillBeJumpedIn() {
+        server.withAnIndexOfItsSubtitlesOnly()
+        play(source(film))
+        assertTrue("it can be jumped in", onMain { player.isCurrentMediaItemSeekable })
+        jumpTo(20_500)
+        until("it plays there") { player.isPlaying && player.currentPosition in 21_000..24_000 }
+        assertNull(error)
+    }
+
+    private fun thePicturesGoOnAtOnceAfterTheWayBack() {
+        val source = source(p360)
+        play(source)
+        until("enough for a cut") { player.bufferedPosition > player.currentPosition + 8_000 }
+        assertEquals(Change.MADE, change(source, film))
+        val cut = lastCutMs()
+        playsPast(cut)
+        until("some seconds of it") { player.currentPosition > cut + 4_500 }
+        val seen = pictures.toList()
+        val first = seen.indices.last { it > 0 && seen[it].inStretchMs < seen[it - 1].inStretchMs }
+        val gaps = (first until seen.size).map { seen[it].shownAtMs - seen[it - 1].shownAtMs }
+        val told = "cut at $cut, its first pictures ${seen.drop(first).take(6)}, before them ${seen[first - 1]}, longest gap ${gaps.max()} ms, at ${gaps.indexOf(gaps.max())} of ${gaps.size}"
+        assertEquals("at a key frame: $told", 0L, cut % 4_000)
+        assertTrue("the first picture lies at the cut: $told", seen[first].inStretchMs in 0..80)
+        assertTrue("one after the other: $told", gaps.max() < 400)
     }
 
     /** The film plays what is loaded, and loads on when the line is back. Whether it has to stop is for picture and sound to say, not for its subtitles. */
