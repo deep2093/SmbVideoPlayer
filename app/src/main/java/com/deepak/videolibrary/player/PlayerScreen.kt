@@ -704,6 +704,7 @@ fun PlayerScreen(
                     AppDiagnostics.record(context, "native-quality", "up to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
                     toast("Smoothing raised to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
                 }
+                com.deepak.videolibrary.player.SmoothingWatch.Step.Forget -> Unit // nothing is kept for the device yet
                 null -> Unit
             }
         }

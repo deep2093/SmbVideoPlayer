@@ -748,10 +748,8 @@ internal class NativeSvpScale(
         val cpu = NativeSvpTuning.isAdreno() && !NativeSvpTuning.adrenoGpu
         val box = if (cpu) cpuMax else gpuMax
         // Upright (portrait) videos get the box turned the same way: 1080x1920 instead of squeezing into 1920x1080.
-        val max = if (inputHeight > inputWidth) intArrayOf(box[1], box[0]) else box
-        val scale = minOf(1.0, max[0].toDouble() / inputWidth, max[1].toDouble() / inputHeight)
-        return androidx.media3.common.util.Size(maxOf(4, (inputWidth * scale).toInt() and -4),
-            maxOf(4, (inputHeight * scale).toInt() and -4))
+        val size = SmoothingWatch.fit(box, inputWidth, inputHeight)
+        return androidx.media3.common.util.Size(size[0], size[1])
     }
     override fun getGlMatrixArray(presentationTimeUs: Long): FloatArray = identity
 }

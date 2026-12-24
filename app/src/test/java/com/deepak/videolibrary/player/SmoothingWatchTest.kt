@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.player
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -16,11 +17,12 @@ class SmoothingWatchTest {
     /** One second of a film that plays at its own speed with the engine fed, [fps] pictures shown. */
     private fun second(
         fps: Float, level: Int = 2, target: Int = 2, playing: Boolean = true, speed: Float = 1f, fed: Boolean = true,
-        canLeaveTheChip: Boolean = false, moved: Long = 1000L,
+        canLeaveTheChip: Boolean = false, moved: Long = 1000L, film: Pair<Int, Int> = 0 to 0, failed: Long = 0, fullSize: Boolean = true,
     ): SmoothingWatch.Step? {
         now += 1000L
         position += moved
-        return watch.second(SmoothingWatch.Second(now, playing, speed, fed, position, fps, level, target, canLeaveTheChip))
+        return watch.second(SmoothingWatch.Second(now, playing, speed, fed, position, fps, level, target, canLeaveTheChip,
+            film.first, film.second, failed, fullSize))
     }
 
     /** The seconds after a start in which nothing is judged, and one that is judged and counts neither way. */
@@ -140,6 +142,88 @@ class SmoothingWatchTest {
         watch.stalled()
         repeat(8) { assertNull(second(10f)) }
         assertEquals(SmoothingWatch.Step.Down(to = 1, fps = 10), second(10f))
+    }
+
+    // ---- The size that comes out ----
+
+    private val fourK = 3840 to 1920
+    private val fullHd = 1920 to 1080
+    private val topSizeOfFourK = 2560L * 1280
+
+    @Test fun aPictureIsFittedIntoTheLevelsBoxInFoursAndNeverEnlarged() {
+        assertArrayEquals(intArrayOf(2560, 1280), SmoothingWatch.fit(intArrayOf(2560, 1440), 3840, 1920))
+        assertArrayEquals(intArrayOf(1920, 1080), SmoothingWatch.fit(intArrayOf(2560, 1440), 1920, 1080))
+        assertArrayEquals(intArrayOf(1920, 1012), SmoothingWatch.fit(intArrayOf(1920, 1080), 4096, 2160))
+        assertArrayEquals(intArrayOf(1080, 1920), SmoothingWatch.fit(intArrayOf(1920, 1080), 1080, 1920)) // upright: the box is turned
+        assertArrayEquals(intArrayOf(4, 4), SmoothingWatch.fit(intArrayOf(1280, 720), 2, 2))
+    }
+
+    @Test fun aStepDownPassesOverLevelsThatGiveTheSameSize() {
+        settled()
+        repeat(2) { second(10f, level = 3, target = 3, film = fullHd) }
+        // 1440p and 1080p both give 1920x1080 for this film: the step goes to 900p, and says which size failed.
+        assertEquals(SmoothingWatch.Step.Down(to = 1, fps = 10, failedPixels = 1920L * 1080), second(10f, level = 3, target = 3, film = fullHd))
+    }
+
+    @Test fun whereNoSmallerSizeIsLeftTheLastStepFollows() {
+        val small = 1280 to 720 // every level gives this film its own size
+        settled()
+        repeat(2) { second(10f, level = 3, target = 3, film = small, canLeaveTheChip = true) }
+        assertEquals(SmoothingWatch.Step.LeaveTheChip, second(10f, level = 3, target = 3, film = small, canLeaveTheChip = true))
+        repeat(10) { second(10f, level = 3, target = 3, film = small) }
+        assertNull(second(10f, level = 3, target = 3, film = small))
+    }
+
+    @Test fun aStepUpPassesOverLevelsThatGiveTheSameSize() {
+        settled()
+        repeat(119) { assertNull(second(60f, level = 1, target = 3, film = fullHd)) }
+        assertEquals(SmoothingWatch.Step.Up(to = 2), second(60f, level = 1, target = 3, film = fullHd))
+        // From 1080p to 1440p nothing would change for this film: no step.
+        repeat(600) { assertNull(second(60f, level = 2, target = 3, film = fullHd)) }
+    }
+
+    @Test fun aSizeThatFailedIsGoneUpIntoOnlyAfterTenCalmMinutes() {
+        settled()
+        repeat(599) { assertNull(second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK)) }
+        assertEquals(SmoothingWatch.Step.Up(to = 3), second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK))
+    }
+
+    @Test fun andOnlyOnceForAFilm() {
+        settled()
+        repeat(600) { second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK) }
+        repeat(10) { second(10f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK) } // eight seconds of waiting, two slow ones
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 10, failedPixels = topSizeOfFourK), second(10f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK))
+        repeat(2_000) { assertNull(second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK)) }
+    }
+
+    @Test fun aSizeThatThenHoldsForFiveCalmMinutesIsForgotten() {
+        settled()
+        repeat(600) { second(60f, level = 2, target = 3, film = fourK, failed = topSizeOfFourK) }
+        // Eight seconds of waiting after the step, then 300 calm ones.
+        repeat(8 + 299) { assertNull(second(60f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK)) }
+        assertEquals(SmoothingWatch.Step.Forget, second(60f, level = 3, target = 3, film = fourK, failed = topSizeOfFourK))
+        repeat(600) { assertNull(second(60f, level = 3, target = 3, film = fourK)) }
+    }
+
+    /** A size under the one that failed is no risk: the usual two calm minutes are enough. */
+    @Test fun aSizeUnderTheOneThatFailedComesAfterTwoCalmMinutes() {
+        settled()
+        repeat(119) { assertNull(second(60f, level = 1, target = 3, film = fourK, failed = topSizeOfFourK)) }
+        assertEquals(SmoothingWatch.Step.Up(to = 2), second(60f, level = 1, target = 3, film = fourK, failed = topSizeOfFourK))
+    }
+
+    @Test fun calmSecondsDoNotCountWhileASmallerCopyPlays() {
+        settled()
+        repeat(500) { assertNull(second(60f, level = 1, target = 3, film = fourK, fullSize = false)) }
+    }
+
+    @Test fun aFilmStartsUnderTheSizeThatFailed() {
+        assertEquals(2, SmoothingWatch.startLevel(target = 3, width = 3840, height = 1920, failedPixels = topSizeOfFourK))
+        assertEquals(3, SmoothingWatch.startLevel(target = 3, width = 1920, height = 1080, failedPixels = topSizeOfFourK)) // its top size is smaller
+        assertEquals(3, SmoothingWatch.startLevel(target = 3, width = 3840, height = 1920, failedPixels = 0))
+        assertEquals(1, SmoothingWatch.startLevel(target = 1, width = 3840, height = 1920, failedPixels = topSizeOfFourK))
+        assertEquals(0, SmoothingWatch.startLevel(target = 3, width = 3840, height = 1920, failedPixels = 1))
+        assertEquals(3, SmoothingWatch.startLevel(target = 3, width = 0, height = 0, failedPixels = topSizeOfFourK)) // size not known yet
     }
 
     // ---- Heat ----
