@@ -22,6 +22,19 @@ internal enum class NoSixty(val note: String) {
          */
         fun smooths(sixtyOn: Boolean, kind: NoSixty?, aboveSixty: Boolean, failedOnIt: Boolean): Boolean =
             sixtyOn && kind == null && !aboveSixty && !failedOnIt
+
+        /**
+         * Whether a film steps aside because its file names about 60 pictures a second or more. Only by the rate of
+         * its OWN picture track ([ownRate]); null while a report shows none of this film, and nothing is concluded
+         * then: when the player moves on in a list it still holds the picture format of the film before.
+         */
+        fun alreadySmooth(ownRate: Float?): Boolean = ownRate != null && ownRate >= SmoothingBeat.SMOOTH_ALREADY
+
+        /** Said at a tap on "60" in a film that stepped aside because it has about 60 pictures a second or more. */
+        const val ALREADY_SMOOTH = "This video is already smooth"
+
+        /** Said at a tap on "60" in a film whose rate the engine can't take. */
+        const val NO_RATE = "60 fps smooth isn't available for this video"
     }
 }
 
@@ -50,14 +63,20 @@ internal class NoSixtyNote {
         data object Wait : Tap
         /** A film that can go through "60": the choice is turned over. */
         data object Toggle : Tap
-        /** An HDR or Dolby Vision film: only the note, every time; the choice for other films stays. */
+        /** An HDR or Dolby Vision film, or one that stepped aside: only the note, every time; the choice for other films stays. */
         data class Say(val text: String) : Tap
     }
 
-    /** A tap on "60": by the film's [kind], once that is [known] for the film that plays now. */
-    fun atTap(kind: NoSixty?, known: Boolean): Tap = when {
+    /**
+     * A tap on "60": by the film's [kind], once that is [known] for the film that plays now, and by why smoothing
+     * stepped [aside] for it ("fast": it has about 60 pictures a second already; "rate": the engine can't take its
+     * rate; null: it didn't).
+     */
+    fun atTap(kind: NoSixty?, known: Boolean, aside: String? = null): Tap = when {
         !known -> Tap.Wait
         kind != null -> Tap.Say(kind.note)
+        aside == "fast" -> Tap.Say(NoSixty.ALREADY_SMOOTH)
+        aside == "rate" -> Tap.Say(NoSixty.NO_RATE)
         else -> Tap.Toggle
     }
 }
@@ -74,6 +93,7 @@ internal class FilmPictures {
 
     private val kinds = HashMap<String, NoSixty>()
     private val told = HashSet<String>()
+    private val asides = HashMap<String, String>()
     private val note = NoSixtyNote()
 
     /**
@@ -97,6 +117,11 @@ internal class FilmPictures {
     /** [film]'s kind as far as it is known; null for a film that can go through "60". */
     fun kind(film: String): NoSixty? = kinds[film]
 
+    /** Smoothing stepped aside for [film], because of [why] ("fast" or "rate"). The first reason stays. */
+    fun aside(film: String, why: String) {
+        asides.getOrPut(film) { why }
+    }
+
     /** A tap on "60" while [film] plays. */
-    fun tap(film: String): NoSixtyNote.Tap = note.atTap(kinds[film], known(film))
+    fun tap(film: String): NoSixtyNote.Tap = note.atTap(kinds[film], known(film), asides[film])
 }

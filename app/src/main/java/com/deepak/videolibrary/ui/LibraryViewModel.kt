@@ -2647,7 +2647,10 @@ class LibraryViewModel @JvmOverloads constructor(app: Application, private val s
                 notice = "These files are already downloaded. Existing files stay in their original location."
                 return@launch
             }
-            notice = "Downloading ${pending.size} ${if (pending.size == 1) "file" else "files"} to Download/${com.deepak.videolibrary.downloads.DownloadPaths.ROOT}. Tap the download button at the top to see progress."
+            notice = com.deepak.videolibrary.downloads.DownloadWords.queued(
+                pending.size, com.deepak.videolibrary.downloads.DownloadPaths.ROOT,
+                com.deepak.videolibrary.downloads.DownloadPrefs.mayDownload(getApplication()),
+            )
         }
     }
 

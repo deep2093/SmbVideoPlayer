@@ -519,6 +519,7 @@ fun PlayerScreen(
             main.post {
                 val path = queueNow.getOrNull(index)?.relativePath
                 if (path != null && path !in smoothAside) {
+                    sixty.films.aside(path, why)
                     smoothAside = smoothAside + (path to why)
                     sayNow(SmoothLog.line("off", "why" to why))
                 }
@@ -1321,9 +1322,12 @@ fun PlayerScreen(
                     // Such a film plays in regular mode: said once for each opened film while "60" is on. Only by
                     // what the film's own track list says, never by a format that may be the film before's.
                     if (fromTracks != null) sixty.tracks(path, com.deepak.videolibrary.player.FilmPictures.Track(dolby, hdrVideo), noPicture = false, smoothPref, floating)
-                    highFpsVideo = format.frameRate > 61f
+                    // What is kept for the film (its rate, its size, its place among the films that step aside) is
+                    // taken from its own picture track only: the first report after the player moved on in a list
+                    // shows none, and the format the player holds then is still the film before's.
+                    if (fromTracks != null) highFpsVideo = format.frameRate > 61f
                     // A film starts under the size that was too much for this device with films of its kind.
-                    if (format.width > 0 && format.height > 0) {
+                    if (fromTracks != null && format.width > 0 && format.height > 0) {
                         // The size the engine is given: a film with points that aren't square is widened first.
                         val ratio = format.pixelWidthHeightRatio
                         filmSize = when {
@@ -1348,10 +1352,13 @@ fun PlayerScreen(
                     }
                     // For the log: smoothing is chosen and steps aside for this film (once for each film and reason).
                     // The file names about 60 pictures a second: smoothing steps aside before the film's first picture.
-                    val smoothAlready = format.frameRate >= com.deepak.videolibrary.player.SmoothingBeat.SMOOTH_ALREADY
-                    if (smoothAlready && path !in smoothAside) smoothAside = smoothAside + (path to "fast")
+                    val smoothAlready = com.deepak.videolibrary.player.NoSixty.alreadySmooth(fromTracks?.frameRate)
+                    if (smoothAlready) {
+                        sixty.films.aside(path, "fast")
+                        if (path !in smoothAside) smoothAside = smoothAside + (path to "fast")
+                    }
                     val aside = if (!smoothPref || !nativeAvailable) null else if (hdrVideo || sixty.films.kind(path) != null) "hdr" else if (highFpsVideo || smoothAlready) "fast" else null
-                    if (aside != null && asideSaid[0] != path to aside) {
+                    if (fromTracks != null && aside != null && asideSaid[0] != path to aside) {
                         asideSaid[0] = path to aside
                         sayNow(SmoothLog.line("off", "why" to aside))
                     }
@@ -1917,7 +1924,8 @@ fun PlayerScreen(
                 },
                 smoothOn = smooth60,
                 onSmooth = {
-                    // In an HDR or Dolby Vision film the button only says why it is off; the choice for other films stays.
+                    // In an HDR or Dolby Vision film, and in one that smoothing stepped aside for, the button only says
+                    // why it is off; the choice for other films stays.
                     when (val tap = sixty.films.tap(playingPath)) {
                         is com.deepak.videolibrary.player.NoSixtyNote.Tap.Say -> sixty.note.show(tap.text)
                         com.deepak.videolibrary.player.NoSixtyNote.Tap.Toggle -> {

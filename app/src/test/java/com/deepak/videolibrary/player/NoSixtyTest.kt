@@ -149,4 +149,44 @@ class NoSixtyTest {
         assertTrue(films.known("a"))
         assertEquals(NoSixtyNote.Tap.Toggle, films.tap("a"))
     }
+
+    /** A film steps aside as already smooth by the rate of its OWN picture track: from about 59 pictures a second up. */
+    @Test fun aFilmIsAlreadySmoothByItsOwnTracksRate() {
+        assertTrue(NoSixty.alreadySmooth(59.94f))
+        assertTrue(NoSixty.alreadySmooth(60f))
+        assertTrue(NoSixty.alreadySmooth(120f))
+        assertFalse(NoSixty.alreadySmooth(23.976f))
+        assertFalse(NoSixty.alreadySmooth(50f))
+        assertFalse(NoSixty.alreadySmooth(-1f))
+    }
+
+    /**
+     * When the player moves on in a list, its first report about the next film shows no picture track of that film,
+     * and the player still holds the picture format of the film before. Nothing is concluded for the next film then.
+     */
+    @Test fun withoutItsOwnTrackAFilmIsNeverTakenForSmoothAlready() = assertFalse(NoSixty.alreadySmooth(null))
+
+    /** In a film that stepped aside a tap on "60" only says why; the choice for the other films stays. */
+    @Test fun aTapInAFilmThatSteppedAsideOnlySaysWhy() {
+        val note = NoSixtyNote()
+        repeat(2) { assertEquals(NoSixtyNote.Tap.Say("This video is already smooth"), note.atTap(null, known = true, aside = "fast")) }
+        assertEquals(NoSixtyNote.Tap.Say("60 fps smooth isn't available for this video"), note.atTap(null, known = true, aside = "rate"))
+        // HDR's own note comes first, and a film that has not told its picture waits as before.
+        assertEquals(NoSixtyNote.Tap.Say(NoSixty.HDR.note), note.atTap(NoSixty.HDR, known = true, aside = "fast"))
+        assertEquals(NoSixtyNote.Tap.Wait, note.atTap(null, known = false, aside = "fast"))
+        assertEquals(NoSixtyNote.Tap.Toggle, note.atTap(null, known = true, aside = null))
+    }
+
+    /** The player remembers for each film why it stepped aside: the first reason stays, and other films are not touched. */
+    @Test fun thePlayerRemembersWhyAFilmSteppedAside() {
+        films.told("a", FilmPictures.Track(dolbyVision = false, hdr = false))
+        films.told("b", FilmPictures.Track(dolbyVision = false, hdr = false))
+        assertEquals(NoSixtyNote.Tap.Toggle, films.tap("a"))
+        films.aside("a", "fast")
+        films.aside("a", "rate")
+        assertEquals(NoSixtyNote.Tap.Say("This video is already smooth"), films.tap("a"))
+        assertEquals(NoSixtyNote.Tap.Toggle, films.tap("b"))
+        films.aside("b", "rate")
+        assertEquals(NoSixtyNote.Tap.Say("60 fps smooth isn't available for this video"), films.tap("b"))
+    }
 }

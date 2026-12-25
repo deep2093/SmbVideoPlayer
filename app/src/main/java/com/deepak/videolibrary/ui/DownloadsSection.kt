@@ -394,10 +394,10 @@ internal fun ArtworkProgressStrip(vm: LibraryViewModel) {
         if (copies > 0) add(CurrentActivity("File operations", null, "$copies active"))
         val downloading = downloads.filter { it.active }
         if (downloading.isNotEmpty()) {
-            add(CurrentActivity(
-                "Downloading files", activeProgress(downloads),
-                "${downloading.size} downloading",
-            ))
+            // With "only over Wi-Fi" on and no Wi-Fi the films wait: the strip says so, without a bar.
+            val may = DownloadPrefs.mayDownload(context)
+            val (title, line) = com.deepak.videolibrary.downloads.DownloadWords.strip(downloading.size, may)
+            add(CurrentActivity(title, if (may) activeProgress(downloads) else null, line))
         }
         if (vm.artworkMaintenance) add(CurrentActivity("Updating artwork", null, "Working…"))
     }
