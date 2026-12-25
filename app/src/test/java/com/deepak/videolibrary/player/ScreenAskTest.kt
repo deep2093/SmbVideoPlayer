@@ -58,6 +58,20 @@ class ScreenAskTest {
         for (rate in listOf(25f, 50f, 48f, 23.5f, 0f, -1f)) assertEquals("at $rate", false, filmAsks(rate = rate))
     }
 
+    /** A film of more than 60 pictures a second has the player's own way with the screen (its fastest mode): that stays. */
+    @Test fun aFilmFasterThanSixtyIsLeftToThePlayersOwnWay() {
+        for (rate in listOf(90f, 119.88f, 120f, 61.5f)) assertEquals("at $rate", false, filmAsks(rate = rate, rates = listOf(60f, 120f, 144f)))
+        assertEquals(true, filmAsks(rate = 60f, rates = listOf(60f, 120f, 144f)))
+    }
+
+    /** A run for smooth playback puts the screen's mode back as it always did; another run only when it set one. */
+    @Test fun theModeIsPutBackAsBeforeForSmoothPlaybackAndElseOnlyByARunThatSetOne() {
+        assertEquals(true, ScreenAsk.putsBack(sixty = true, changed = false))
+        assertEquals(true, ScreenAsk.putsBack(sixty = true, changed = true))
+        assertEquals(true, ScreenAsk.putsBack(sixty = false, changed = true))
+        assertEquals(false, ScreenAsk.putsBack(sixty = false, changed = false))
+    }
+
     @Test fun aFilmThatFitsTheScreenDoesNotAsk() {
         assertEquals(false, filmAsks(width = 1920, height = 1080))
         assertEquals(false, filmAsks(width = 2560, height = 1600))
@@ -126,10 +140,14 @@ class ScreenAskTest {
         val rate = PictureRate()
         rate.play(48, 41_708.0)
         val before = rate.rate
-        rate.play(20, 41_708.0, fromUs = 1_000_003_000_000L)
-        rate.play(20, 41_708.0, fromUs = 1_000_900_000_000L)
-        rate.play(20, 41_708.0, fromUs = 1_000_100_000_000L)
+        // Thirty pictures of another rate, then a jump forwards and one backwards: no 48 in a row, so nothing changes.
+        rate.play(30, 40_000.0, fromUs = 1_000_003_000_000L)
+        rate.play(30, 40_000.0, fromUs = 1_000_900_000_000L)
+        rate.play(47, 40_000.0, fromUs = 1_000_100_000_000L)
         assertEquals(before, rate.rate)
+        // The forty-eighth picture after the last jump completes a stretch that began at the jump.
+        rate.picture(1_000_100_000_000L + 47 * 40_000L)
+        assertEquals(25f, rate.rate, 0.005f)
     }
 
     @Test fun aMeasureWithinHalfAPercentChangesNothingAndAnotherRateTakesItsPlace() {

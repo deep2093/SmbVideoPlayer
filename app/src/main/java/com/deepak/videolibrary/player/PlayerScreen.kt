@@ -344,7 +344,7 @@ fun PlayerScreen(
     DisposableEffect(activity, asksSixty, com.deepak.videolibrary.player.ScreenAsk.film(filmSize.first, filmSize.second, fileFps, asksSixty)) {
         val window = activity?.window
         val beforeId = window?.attributes?.preferredDisplayModeId ?: 0
-        // The mode is put back only by a run that set one: another part of the player may have set its own meanwhile.
+        // Whether this run set a mode: a run that is not for "60" puts the old mode back only then (ScreenAsk.putsBack).
         var changed = false
         if (window != null) {
             val display = window.decorView.display
@@ -370,7 +370,7 @@ fun PlayerScreen(
         }
         onDispose {
             com.deepak.videolibrary.player.ScreenAsk.asked = false
-            if (changed && window != null) {
+            if (com.deepak.videolibrary.player.ScreenAsk.putsBack(asksSixty, changed) && window != null) {
                 val params = window.attributes
                 params.preferredDisplayModeId = beforeId
                 window.attributes = params
@@ -1313,7 +1313,10 @@ fun PlayerScreen(
                         val film = "$path ${filmSize.first}x${filmSize.second} ${if (hdrVideo) "hdr" else "sdr"}"
                         if (film != startCapFor) {
                             startCapFor = film
-                            com.deepak.videolibrary.player.ScreenAsk.newFilm() // its rate is measured anew
+                            // Another film: its rate is measured anew, and the rate the last film's file named
+                            // counts no longer, so that the screen's mode is looked at for this film at once.
+                            com.deepak.videolibrary.player.ScreenAsk.newFilm()
+                            fileFps = 0f
                             val failed = failedPixels(hdrVideo)
                             val start = com.deepak.videolibrary.player.SmoothingWatch.startLevel(3, filmSize.first, filmSize.second, failed)
                             if (start != startCap) { startCap = start; levelNote.because("failed") }

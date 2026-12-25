@@ -29,14 +29,25 @@ internal object ScreenAsk {
      * Whether a film that plays without smooth playback asks for the screen's mode nearest 120: a film of [width]
      * by [height] that is larger than the screen ([screenWidth] by [screenHeight], told either way up), whose
      * [rate] goes into 120 to within a hundredth (23.976, 24, 29.97, 30, 60), on a screen that has such a mode among
-     * its [rates], and not while Android's battery saver is on.
+     * its [rates], and not while Android's battery saver is on. A film of more than 60 pictures a second is not
+     * asked for here: the player gives those the screen's fastest mode, as it always did.
      */
     fun filmAsks(width: Int, height: Int, rate: Float, screenWidth: Int, screenHeight: Int, rates: List<Float>, batterySaver: Boolean): Boolean {
-        if (batterySaver || rate <= 0f || near(rates, 120f) == null) return false
+        if (batterySaver || rate <= 0f || rate > FASTEST || near(rates, 120f) == null) return false
         val larger = maxOf(width, height) > maxOf(screenWidth, screenHeight) || minOf(width, height) > minOf(screenWidth, screenHeight)
         val times = 120f / rate
         return larger && Math.round(times) >= 1 && abs(times - Math.round(times)) < 0.01f
     }
+
+    /** Up to this rate a film is one of the usual kind; above it the player has its own way with the screen. */
+    private const val FASTEST = 61f
+
+    /**
+     * Whether a run that looked at the screen's mode puts the old mode back when it ends. A run for smooth playback
+     * ([sixty]) does, as it always did; any other run only when it set a mode itself ([changed]), so that it never
+     * writes over a mode another part of the player has set meanwhile.
+     */
+    fun putsBack(sixty: Boolean, changed: Boolean): Boolean = sixty || changed
 
     @Volatile private var filmWidth = 0
     @Volatile private var filmHeight = 0
