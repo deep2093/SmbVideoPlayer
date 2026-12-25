@@ -561,7 +561,7 @@ fun PlayerScreen(
                 heatCap = cap
                 levelNote.because("heat")
                 AppDiagnostics.record(context, "native-quality", "heat: capped at ${NativeSvpTuning.LEVEL_NAMES[cap]}")
-                android.widget.Toast.makeText(context, "Phone is warm; smoothing lowered to ${NativeSvpTuning.LEVEL_NAMES[cap]}", android.widget.Toast.LENGTH_LONG).show()
+                playerNote.show("Phone is warm; smoothing lowered to ${NativeSvpTuning.LEVEL_NAMES[cap]}")
             } else if (cap > heatCap) {
                 heatCap = cap
                 levelNote.because("heat")
@@ -615,7 +615,8 @@ fun PlayerScreen(
         val watch = com.deepak.videolibrary.player.SmoothingWatch()
         var shownEver = false // this film has shown a picture in this player
         var shownFor = ""
-        fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+        // What the smoothing does by itself is told in the player's own note, which is never cut.
+        fun tell(text: String) = playerNote.show(text)
         while (true) {
             delay(1000)
             val now = SystemClock.elapsedRealtime()
@@ -676,7 +677,7 @@ fun PlayerScreen(
                 } else {
                     smoothFailedPath = playingPath
                     sayNow(SmoothLog.line("off", "why" to "stuck-$anew", "tries" to tries))
-                    toast("Smoothing unavailable for this video; using normal playback")
+                    tell("Smoothing unavailable for this video; using normal playback")
                 }
                 rebuildPlayer()
                 return@LaunchedEffect
@@ -706,7 +707,7 @@ fun PlayerScreen(
                 levelNote.because("stall")
                 watch.stalled()
                 AppDiagnostics.record(context, "native-quality", "GPU stalled, CPU engine")
-                toast("GPU smoothing stalled; switched to the CPU engine")
+                tell("GPU smoothing stalled; switched to the CPU engine")
                 continue
             }
             val step = watch.second(com.deepak.videolibrary.player.SmoothingWatch.Second(
@@ -730,7 +731,7 @@ fun PlayerScreen(
                     sessionCap = step.to
                     levelNote.because("slow")
                     AppDiagnostics.record(context, "native-quality", "down to ${NativeSvpTuning.LEVEL_NAMES[step.to]} at ${step.fps} fps")
-                    toast("Smoothing kept up only at ${step.fps} fps; lowered to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
+                    tell("Smoothing kept up only at ${step.fps} fps; lowered to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
                     // The size that was left is kept for the device: the smallest one that was too much for films of this kind.
                     val kept = failedPixels(hdrVideo)
                     if (NativeSvpTuning.rememberFailed && step.failedPixels > 0 && (kept == 0L || step.failedPixels < kept)) {
@@ -748,21 +749,21 @@ fun PlayerScreen(
                     adrenoGpu = false
                     levelNote.because("slow")
                     AppDiagnostics.record(context, "native-quality", "GPU too slow at lowest level, CPU engine")
-                    toast("GPU smoothing could not keep up even at 720p; switched to the CPU engine")
+                    tell("GPU smoothing could not keep up even at 720p; switched to the CPU engine")
                 }
                 is com.deepak.videolibrary.player.SmoothingWatch.Step.Up -> {
                     sessionCap = step.to
                     if (startCap < step.to) startCap = step.to // the watch goes up into a size that had been too much
                     levelNote.because("calm")
                     AppDiagnostics.record(context, "native-quality", "up to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
-                    toast("Smoothing raised to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
+                    tell("Smoothing raised to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
                 }
                 com.deepak.videolibrary.player.SmoothingWatch.Step.Off -> {
                     // Nothing smaller is left and no other engine: this film plays without smoothing.
                     smoothFailedPath = playingPath
                     sayNow(SmoothLog.line("off", "why" to "slow"))
                     AppDiagnostics.record(context, "native-quality", "too slow at the smallest size, smoothing off for this video")
-                    toast("Smoothing can't keep up with this video; using normal playback")
+                    tell("Smoothing can't keep up with this video; using normal playback")
                 }
                 com.deepak.videolibrary.player.SmoothingWatch.Step.Forget -> {
                     // The size that had been too much holds now: it is no longer kept.
@@ -1356,7 +1357,7 @@ fun PlayerScreen(
                     smoothFailedPath = playingPath
                     sayNow(SmoothLog.line("off", "why" to kind, "tries" to tries))
                     rebuildPlayer()
-                    android.widget.Toast.makeText(context, "Smoothing unavailable for this video; using normal playback", android.widget.Toast.LENGTH_LONG).show()
+                    playerNote.show("Smoothing unavailable for this video; using normal playback")
                     return
                 }
                 // A server stream that fails to load (IO errors, 2000-2999, or a timeout). An HTTP reply is an answer:

@@ -66,8 +66,8 @@ class PlayerNoteTest {
         }
     }
 
-    /** The texts the player shows this way; the longest is the one about a film the smoothing can't keep up with. */
-    private val texts = NoSixty.values().map { it.note } + "Smoothing can't keep up with this video; using normal playback"
+    /** The texts the player shows this way: the two about HDR, and the longest of those about what the smoothing does by itself. */
+    private val texts = NoSixty.values().map { it.note } + "GPU smoothing could not keep up even at 720p; switched to the CPU engine"
 
     /**
      * [content] on a screen of [size], made small enough to fit this one; the tag "screen" is all of it. Only laid out,
