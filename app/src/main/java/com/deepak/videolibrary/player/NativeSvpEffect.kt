@@ -78,6 +78,8 @@ internal object NativeSvpTuning {
     val outputs = java.util.concurrent.atomic.AtomicLong()
     /** The outputs the worker left out because their time had passed, since the app started. */
     val skipped = java.util.concurrent.atomic.AtomicLong()
+    /** The outputs that would have come too late had the worker left none out, those left out among them; for the watch. */
+    val lateWithout = java.util.concurrent.atomic.AtomicLong()
     val newPictures = java.util.concurrent.atomic.AtomicLong()
     /** The film's own pictures that differed from the one before, by the same mark. */
     val newInputs = java.util.concurrent.atomic.AtomicLong()
@@ -513,7 +515,8 @@ private class NativeSvpShader(
                     }
                     NativeSvpTuning.waitsSinceNs = 0L
                     if (texture == null) break
-                    NativeSvpTuning.steps.note(SmoothStep.WAIT, System.nanoTime() - waitStart)
+                    val waitedNs = System.nanoTime() - waitStart
+                    NativeSvpTuning.steps.note(SmoothStep.WAIT, waitedNs)
                     if (pastEnd(index)) { synchronized(lock) { free.add(texture) }; break }
                     if (NativeSvpTuning.skipAhead) {
                         // An output whose time has passed is not made: the worker goes on with the first one that can
@@ -525,7 +528,12 @@ private class NativeSvpShader(
                                 SmoothingPace.lastSafe(index, beat.fpsNum, beat.fpsDen, creditLimit)) to (if (ended) beat.lastOutput(lastUs) else null)
                         }
                         val place = controller.placeSeen
+                        // While it waited for a texture it had time to spare: that makes up for work it saved by leaving out.
+                        catchUp.waited(waitedNs / 1_000)
                         val to = catchUp.next(index, place.us, place.ageUs(System.nanoTime()), costUs, last, lastOfFilm, timeOf)
+                        // For the watch: what is left out, and the output made now if it would have come too late without leaving out.
+                        val late = (to - index) + (if (catchUp.lateWithout) 1 else 0)
+                        if (late > 0) NativeSvpTuning.lateWithout.addAndGet(late.toLong())
                         if (to > index) {
                             // The first time in a run it is written down, with how late the output would have come.
                             if (!saidLeftOut) {

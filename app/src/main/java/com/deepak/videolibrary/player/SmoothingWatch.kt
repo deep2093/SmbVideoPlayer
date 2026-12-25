@@ -6,7 +6,8 @@ import kotlin.math.abs
  * The watch over the smoothing while a film plays: when its level goes down a step, when it comes up again, and what
  * heat allows. The player's screen asks it once a second and does what it says; nothing of Android is in here.
  *
- * It counts the pictures that are missing from 60 a second. More than ten missing in each of two seconds in a row,
+ * It counts the pictures that are missing from 60 a second; where the worker left pictures out because their time had
+ * passed, those that would have come too late without that. More than ten missing in each of two seconds in a row,
  * or more than two a second on average over ten seconds, take the level down a step; a single bad second is a hiccup
  * and leads to nothing. At the smallest size a Snapdragon's graphics chip is left for the processor's engine. Where
  * no other engine is left either, a film that falls deep twice by the engine's own doing, in its own size, plays
@@ -63,6 +64,10 @@ internal class SmoothingWatch {
         /** The size the engine really works in; 0 while none is open. */
         val engineWidth: Int = 0,
         val engineHeight: Int = 0,
+        /** Pictures the worker left out in this second because their time had passed ([SmoothingPace]). */
+        val leftOut: Int = 0,
+        /** Pictures of this second that would have come too late had the worker never left one out, those left out among them. */
+        val lateWithout: Int = 0,
     )
 
     sealed interface Step {
@@ -114,7 +119,11 @@ internal class SmoothingWatch {
         if (playingSince == 0L) playingSince = s.nowMs
         if (s.nowMs - playingSince < WAIT_MS) return null
 
-        val missing = (60f - s.shownFps).coerceAtLeast(0f)
+        // Where the worker left pictures out, the second is judged as it had been without that: every picture that
+        // would have come too late then is missing. So leaving out, which shows more pictures on the way, takes the
+        // level down no later. A second in which nothing was left out is judged by what was shown alone.
+        val without = if (s.leftOut > 0) minOf(s.lateWithout, 60).toFloat() else 0f
+        val missing = maxOf(60f - s.shownFps, without).coerceAtLeast(0f)
         val hard = missing > HARD
         if (hard) calm = 0 else if (s.shownFps >= CALM_FPS && s.fullSize) calm++
         val judged = Judged(minOf(missing, HARD), enginesOwn(s), s.shownFps)

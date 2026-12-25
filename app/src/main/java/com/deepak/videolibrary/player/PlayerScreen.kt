@@ -581,6 +581,7 @@ fun PlayerScreen(
         var lastOutputs = NativeSvpTuning.outputs.get()
         var lastNewInputs = NativeSvpTuning.newInputs.get()
         var lastSkipped = NativeSvpTuning.skipped.get()
+        var lastLateWithout = NativeSvpTuning.lateWithout.get()
         var lastPictures = NativeSvpTuning.newPictures.get()
         var lastInputs = NativeSvpTuning.inputs.get()
         var lastDropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
@@ -633,6 +634,7 @@ fun PlayerScreen(
             val outputsNow = NativeSvpTuning.outputs.get()
             val newInputsNow = NativeSvpTuning.newInputs.get()
             val skippedNow = NativeSvpTuning.skipped.get()
+            val lateWithoutNow = NativeSvpTuning.lateWithout.get()
             val picturesNow = NativeSvpTuning.newPictures.get()
             val inputsNow = NativeSvpTuning.inputs.get()
             val droppedNow = player.videoDecoderCounters?.also { it.ensureUpdated() }?.droppedBufferCount ?: 0
@@ -654,7 +656,7 @@ fun PlayerScreen(
                 heat = deviceNotes.heat, headroom = deviceNotes.headroom, rssMb = deviceNotes.rssMb, nativeMb = deviceNotes.nativeMb,
                 availMb = deviceNotes.availMb, cpuMhz = deviceNotes.cpuMhz, gpuMhz = deviceNotes.gpuMhz, asks = NativeSvpTuning.asking,
                 newInputs = (newInputsNow - lastNewInputs).toInt(),
-                skipped = (skippedNow - lastSkipped).toInt(),
+                skipped = (skippedNow - lastSkipped).toInt(), lateWithout = (lateWithoutNow - lastLateWithout).toInt(),
             ).line()
             lastDropped = droppedNow
             android.util.Log.i(SmoothLog.TAG, logLine)
@@ -699,7 +701,10 @@ fun PlayerScreen(
             val fed = taken > 0
             lastOutputs = outputsNow
             lastNewInputs = newInputsNow
+            val leftOut = (skippedNow - lastSkipped).toInt()
+            val lateWithout = (lateWithoutNow - lastLateWithout).toInt()
             lastSkipped = skippedNow
+            lastLateWithout = lateWithoutNow
             lastPictures = picturesNow
             lastInputs = inputsNow
             val stallsNow = if (onAdrenoGpu) stallCount() else stallsBefore
@@ -732,6 +737,7 @@ fun PlayerScreen(
                     NativeSvpTuning.waitsSinceNs.let { if (it == 0L) 0f else ((System.nanoTime() - it) / 1e6f).coerceIn(0f, 1000f) },
                 panelOpen = panelOpen[0],
                 hdr = hdrVideo, asking = NativeSvpTuning.asking, engineWidth = engine?.width ?: 0, engineHeight = engine?.height ?: 0,
+                leftOut = leftOut, lateWithout = lateWithout,
             ))
             when (step) {
                 is com.deepak.videolibrary.player.SmoothingWatch.Step.Down -> {

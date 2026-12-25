@@ -16,6 +16,27 @@ internal class SmoothingPace {
         private set
 
     /**
+     * The work the worker has saved itself by leaving outputs out, less the time it has waited for a free texture
+     * since: had it left nothing out, it would be behind by so much more, and would have made up for it only while
+     * it had time to spare.
+     */
+    var savedUs = 0L
+        private set
+
+    /** By how much the output that is made now would come late had the worker never left one out; 0 where that can't be told. */
+    var lateWithoutUs = 0L
+        private set
+
+    /**
+     * The output that is made now would have come too late had the worker never left one out. The watch judges a
+     * second in which pictures were left out by these, so that it takes the level down no later than without.
+     */
+    val lateWithout: Boolean get() = lateWithoutUs > LATE_US
+
+    /** The worker waited so long for a free texture: time to spare, in which it makes up for what it saved. */
+    fun waited(us: Long) { savedUs = maxOf(0L, savedUs - us) }
+
+    /**
      * The output to make: [index], or a later one. [placeUs] is the player's place when it last moved, on the clock of
      * the outputs' times ([timeOf]), and [placeAgeUs] how long ago that was ([PlaceSeen]); [costUs] what a picture
      * takes to make right now; [last] the last output the worker may go on with ([lastHeld], [lastSafe]);
@@ -23,13 +44,17 @@ internal class SmoothingPace {
      */
     fun next(index: Int, placeUs: Long, placeAgeUs: Long, costUs: Long, last: Int, lastOfFilm: Int?, timeOf: (Int) -> Long): Int {
         lateUs = 0L
+        lateWithoutUs = 0L
         if (index == 0 || placeUs == Long.MIN_VALUE || placeAgeUs > STANDS_AFTER_US) return index
         val doneUs = placeUs + placeAgeUs + costUs
         lateUs = doneUs - timeOf(index)
-        if (lateUs <= LATE_US || lateUs > FAR_US) return index
-        val end = minOf(last, lastOfFilm ?: Int.MAX_VALUE)
         var to = index
-        while (to < end && timeOf(to) < doneUs + MARGIN_US) to++
+        if (lateUs > LATE_US && lateUs <= FAR_US) {
+            val end = minOf(last, lastOfFilm ?: Int.MAX_VALUE)
+            while (to < end && timeOf(to) < doneUs + MARGIN_US) to++
+            savedUs = minOf(FAR_US, savedUs + (to - index) * costUs)
+        }
+        lateWithoutUs = doneUs - timeOf(to) + savedUs
         return to
     }
 

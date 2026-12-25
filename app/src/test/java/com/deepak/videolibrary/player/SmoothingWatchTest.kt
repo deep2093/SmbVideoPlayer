@@ -24,13 +24,13 @@ class SmoothingWatchTest {
         fps: Float, level: Int = 2, target: Int = 2, playing: Boolean = true, speed: Float = 1f, fed: Boolean = true,
         canLeaveTheChip: Boolean = false, moved: Long = 1000L, film: Pair<Int, Int> = 0 to 0, failed: Long = 0, fullSize: Boolean = true,
         settledSize: Boolean = false, inputs: Int = 24, filmFps: Float = 24f, workerWaitMs: Float = 0f, panelOpen: Boolean = false,
-        hdr: Boolean = false, asking: Boolean = false, engine: Pair<Int, Int> = 0 to 0,
+        hdr: Boolean = false, asking: Boolean = false, engine: Pair<Int, Int> = 0 to 0, leftOut: Int = 0, lateWithout: Int = 0,
     ): SmoothingWatch.Step? {
         now += 1000L
         position += moved
         return watch.second(SmoothingWatch.Second(now, playing, speed, fed, position, fps, level, target, canLeaveTheChip,
             film.first, film.second, failed, fullSize, settledSize, run, inputs, filmFps, workerWaitMs, panelOpen,
-            hdr, asking, engine.first, engine.second))
+            hdr, asking, engine.first, engine.second, leftOut, lateWithout))
     }
 
     /** The three seconds after a start in which nothing is judged. */
@@ -47,6 +47,36 @@ class SmoothingWatchTest {
     @Test fun fiftyPicturesASecondAreNoHardSecond() {
         waited()
         assertNull(second(50f)); assertNull(second(50f))
+    }
+
+    /**
+     * The worker left pictures out and so showed 52 of 60; without that every picture of the second would have come
+     * too late. The second is judged as it had been then, and two of them in a row take the level down.
+     */
+    @Test fun whereTheWorkerLeftPicturesOutTheSecondIsJudgedAsItHadBeenWithoutThat() {
+        waited()
+        assertNull(second(52f, leftOut = 8, lateWithout = 60))
+        assertEquals(SmoothingWatch.Step.Down(to = 1, fps = 52), second(52f, leftOut = 8, lateWithout = 60))
+    }
+
+    /** A few left out once, and what followed them in time: no hard second, whichever way it is counted. */
+    @Test fun aFewPicturesLeftOutAreNoHardSecond() {
+        waited()
+        repeat(5) { assertNull(second(54f, leftOut = 6, lateWithout = 9)) }
+    }
+
+    /** The worker keeps up again and shows every picture: what would have been without leaving out no longer counts. */
+    @Test fun aSecondInWhichNothingWasLeftOutIsJudgedByWhatWasShown() {
+        waited()
+        assertNull(second(52f, leftOut = 8, lateWithout = 60))
+        repeat(30) { assertNull(second(60f, leftOut = 0, lateWithout = 60)) }
+    }
+
+    /** More than was shown can't be missing: a second with pictures left out is never judged better than by what was shown. */
+    @Test fun leavingOutNeverMakesASecondBetterThanWhatWasShown() {
+        waited()
+        assertNull(second(30f, leftOut = 3, lateWithout = 4))
+        assertEquals(SmoothingWatch.Step.Down(to = 1, fps = 30), second(30f, leftOut = 3, lateWithout = 4))
     }
 
     @Test fun aSingleBadSecondIsAHiccupAndLeadsToNothing() {

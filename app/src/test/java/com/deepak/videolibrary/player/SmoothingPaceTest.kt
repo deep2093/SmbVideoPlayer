@@ -97,6 +97,51 @@ class SmoothingPaceTest {
         assertTrue("late afterwards by $lateAfterwards us", lateAfterwards <= 8_000)
     }
 
+    // ---- How late the worker would be had it left nothing out: what the watch judges such a second by ----
+
+    /** The work it saves itself by leaving out is what it would be behind by: three pictures of 15 ms each. */
+    @Test fun leavingOutSavesTheWorkOfThePicturesLeftOut() {
+        assertEquals(13, next(10, placeUs = 1_170_000))
+        assertEquals(45_000L, pace.savedUs)
+        // Output 13 is done at 1,185,000 and due at 1,216,666: 31.7 ms early. Without leaving out it came 13.3 ms late.
+        assertEquals(13_334L, pace.lateWithoutUs)
+        assertTrue(pace.lateWithout)
+    }
+
+    @Test fun aWorkerThatLeftNothingOutIsAsLateAsItIs() {
+        assertEquals(10, next(10, placeUs = 1_150_000)) // done at 1,165,000, due at 1,166,666
+        assertEquals(0L, pace.savedUs)
+        assertEquals(-1_666L, pace.lateWithoutUs)
+        assertFalse(pace.lateWithout)
+    }
+
+    /** While it waits for a free texture it has time to spare: without leaving out it would have made up for it then. */
+    @Test fun waitingForAFreeTextureMakesUpForWhatWasLeftOut() {
+        next(10, placeUs = 1_170_000)
+        pace.waited(30_000)
+        assertEquals(15_000L, pace.savedUs)
+        pace.waited(30_000)
+        assertEquals(0L, pace.savedUs)
+        assertEquals(14, next(14, placeUs = 1_200_000)) // done at 1,215,000, due at 1,233,333
+        assertFalse(pace.lateWithout)
+    }
+
+    /** A worker that never has time to spare stays behind by all it has left out: every picture would have come late. */
+    @Test fun withoutTimeToSpareEveryPictureAfterwardsWouldHaveComeLate() {
+        next(10, placeUs = 1_170_000)
+        assertEquals(14, next(14, placeUs = 1_215_000)) // done at 1,230,000, due at 1,233,333: in time as it is
+        assertEquals(41_667L, pace.lateWithoutUs)
+        assertTrue(pace.lateWithout)
+    }
+
+    /** The first output of a run, and one whose lateness can't be told, would not have come late for all the worker knows. */
+    @Test fun whereTheLatenessCannotBeToldNothingWouldHaveComeLate() {
+        next(0, placeUs = 9_000_000)
+        assertFalse(pace.lateWithout)
+        next(10, placeUs = Long.MIN_VALUE)
+        assertFalse(pace.lateWithout)
+    }
+
     /** What a picture takes at the moment: the first one as it is, then each new one moves it by an eighth. */
     @Test fun whatAPictureTakesFollowsTheLastOnes() {
         assertEquals(16_000, SmoothingPace.cost(before = 0, tookUs = 16_000))
