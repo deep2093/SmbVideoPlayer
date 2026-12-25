@@ -221,7 +221,8 @@ fun PlayerScreen(
     val wouldSmooth = com.deepak.videolibrary.player.NoSixty.smooths(smoothPref, sixty.kind(playingPath, hdrVideo), highFpsVideo, smoothFailedPath == playingPath)
     val smooth60 = wouldSmooth && playingPath !in smoothAside
     // A film that is smooth already keeps the screen mode it had while it went through the smoothing: 60 a second.
-    val asksSixty = wouldSmooth && (playingPath !in smoothAside || smoothAside[playingPath] == "fast")
+    // The screen is asked for 60 only once the film has told its kind: an HDR film is never asked for.
+    val asksSixty = sixty.asksScreen(wouldSmooth && (playingPath !in smoothAside || smoothAside[playingPath] == "fast"), playingPath)
     val nativeAvailable = remember { NativeSvpStream.available }
     val nativeController = remember { NativeSvpController() }
     // Heat and memory, read now and then for the line a second that smoothing writes.
@@ -1955,7 +1956,7 @@ fun PlayerScreen(
         message?.let { warning ->
             PlayerWarning(warning, Modifier.align(Alignment.BottomCenter)) { retryNow() }
         }
-        PlayerNoteHost(sixty.note)
+        SixtyHost(sixty, playingPath)
     }
 }
 

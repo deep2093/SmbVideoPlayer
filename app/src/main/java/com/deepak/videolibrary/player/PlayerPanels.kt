@@ -206,6 +206,20 @@ internal class SixtyOnScreen {
     fun kind(film: String, hdrPicture: Boolean): com.deepak.videolibrary.player.NoSixty? =
         if (hdrPicture) com.deepak.videolibrary.player.NoSixty.HDR else told?.takeIf { it.first == film }?.second
 
+    /** The film that did not tell its kind within its wait: the screen is asked for it all the same. */
+    private var waitedFor by mutableStateOf<String?>(null)
+
+    /**
+     * Whether the screen is asked for 60 now, for a film that is one for "60" ([wants]): only once the film has told
+     * its kind by its own track list, now or at an earlier opening. A film opens before it has told it, and an HDR
+     * film would else be asked for and the ask taken back a moment later. The track list comes before the first
+     * picture; a film that never tells is asked for after [SCREEN_WAIT_MS]. Only the ask waits, not the smoothing.
+     */
+    fun asksScreen(wants: Boolean, film: String): Boolean = wants && (told?.first == film || films.known(film) || waitedFor == film)
+
+    /** [film]'s wait for its kind is over. */
+    fun waited(film: String) { waitedFor = film }
+
     /** [film]'s track list came ([com.deepak.videolibrary.player.FilmPictures.tracks]); its note is shown if one is due. */
     fun tracks(film: String, own: com.deepak.videolibrary.player.FilmPictures.Track?, noPicture: Boolean, sixtyOn: Boolean, floating: Boolean) {
         val say = films.tracks(film, own, noPicture, sixtyOn, floating)
@@ -220,6 +234,22 @@ private fun inFloatingWindow(): Boolean {
     var context = androidx.compose.ui.platform.LocalContext.current
     while (context is android.content.ContextWrapper && context !is com.deepak.videolibrary.MainActivity) context = context.baseContext
     return (context as? com.deepak.videolibrary.MainActivity)?.playbackInPip == true
+}
+
+/** How long the screen's ask for 60 waits for a film to tell its kind. */
+internal const val SCREEN_WAIT_MS = 2_000L
+
+/**
+ * What the player's screen shows and times for "60": its note, and for [film] the wait for its kind before the screen
+ * is asked for 60 ([SixtyOnScreen.asksScreen]). Put last on the player's screen, as the note has to lie over everything.
+ */
+@Composable
+internal fun SixtyHost(sixty: SixtyOnScreen, film: String) {
+    LaunchedEffect(film) {
+        kotlinx.coroutines.delay(SCREEN_WAIT_MS)
+        sixty.waited(film)
+    }
+    PlayerNoteHost(sixty.note)
 }
 
 /**
