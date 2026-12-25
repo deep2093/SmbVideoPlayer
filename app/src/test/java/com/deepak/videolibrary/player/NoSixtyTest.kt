@@ -59,10 +59,8 @@ class NoSixtyTest {
         assertNull(note.atStart("a", NoSixty.DOLBY_VISION, sixtyOn = false, floating = false))
     }
 
-    @Test fun aFilmThatCanGoThroughSixtyHasNoNote() {
+    @Test fun aFilmThatCanGoThroughSixtyHasNoNote() =
         assertNull(note.atStart("a", null, sixtyOn = true, floating = false))
-        assertNull(note.atTap(null))
-    }
 
     /** Not in the small floating window, and not later by itself for that film either. */
     @Test fun inTheSmallFloatingWindowItDoesNotCome() {
@@ -70,11 +68,23 @@ class NoSixtyTest {
         assertNull(note.atStart("a", NoSixty.HDR, sixtyOn = true, floating = false))
     }
 
-    /** A tap on "60" in such a film shows the note every time, whether "60" is on or off. */
+    /** A tap on "60" in such a film only shows the note, every time, whether "60" is on or off. */
     @Test fun aTapOnSixtyInSuchAFilmShowsItEveryTime() {
-        repeat(3) { assertEquals(NoSixty.HDR.note, note.atTap(NoSixty.HDR)) }
-        assertEquals(NoSixty.DOLBY_VISION.note, note.atTap(NoSixty.DOLBY_VISION))
+        repeat(3) { assertEquals(NoSixtyNote.Tap.Say(NoSixty.HDR.note), note.atTap(NoSixty.HDR, known = true)) }
+        assertEquals(NoSixtyNote.Tap.Say(NoSixty.DOLBY_VISION.note), note.atTap(NoSixty.DOLBY_VISION, known = true))
         // A tap does not use up the film's own note.
         assertNotNull(note.atStart("a", NoSixty.HDR, sixtyOn = true, floating = false))
+    }
+
+    @Test fun aTapInAFilmThatCanGoThroughSixtyTurnsTheChoiceOver() =
+        assertEquals(NoSixtyNote.Tap.Toggle, note.atTap(null, known = true))
+
+    /**
+     * In the moment before a film has told its picture, the player still has the film before in mind: a tap then
+     * neither shows a note that may be wrong nor changes the choice in a film that may be HDR.
+     */
+    @Test fun aTapBeforeTheFilmsKindIsKnownDoesNothing() {
+        assertEquals(NoSixtyNote.Tap.Wait, note.atTap(null, known = false))
+        assertEquals(NoSixtyNote.Tap.Wait, note.atTap(NoSixty.HDR, known = false))
     }
 }

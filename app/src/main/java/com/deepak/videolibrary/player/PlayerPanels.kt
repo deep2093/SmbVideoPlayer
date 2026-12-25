@@ -203,7 +203,8 @@ internal fun PlayerNoteHost(state: PlayerNoteState, floating: Boolean, insets: W
         kotlinx.coroutines.delay(PLAYER_NOTE_MS)
         state.over(shown.first)
     }
-    if (!floating) PlayerNoteLayer(shown.second, insets)
+    // A note shown again is a new one on the screen too, so that a screen reader says it again.
+    if (!floating) androidx.compose.runtime.key(shown.first) { PlayerNoteLayer(shown.second, insets) }
 }
 
 /**

@@ -44,6 +44,20 @@ internal class NoSixtyNote {
         return if (floating) null else kind.note
     }
 
-    /** A tap on "60" in the film that plays: the note for a film of such a [kind], every time. */
-    fun atTap(kind: NoSixty?): String? = kind?.note
+    /** What a tap on "60" does in the film that plays. */
+    sealed interface Tap {
+        /** The film has not told its picture yet: nothing, for that moment. */
+        data object Wait : Tap
+        /** A film that can go through "60": the choice is turned over. */
+        data object Toggle : Tap
+        /** An HDR or Dolby Vision film: only the note, every time; the choice for other films stays. */
+        data class Say(val text: String) : Tap
+    }
+
+    /** A tap on "60": by the film's [kind], once that is [known] for the film that plays now. */
+    fun atTap(kind: NoSixty?, known: Boolean): Tap = when {
+        !known -> Tap.Wait
+        kind != null -> Tap.Say(kind.note)
+        else -> Tap.Toggle
+    }
 }
