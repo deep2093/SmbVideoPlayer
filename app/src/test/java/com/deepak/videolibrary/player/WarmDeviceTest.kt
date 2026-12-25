@@ -9,15 +9,15 @@ import org.junit.Test
 
 /** A warm device plays one size smaller before the engine falls behind, and goes up again only where nobody sees it. */
 class WarmDeviceTest {
-    private fun allowed(powerMode: Int, status: Int, chipShare: Float? = null) = SmoothingWatch.allowedByHeat(powerMode, status, chipShare)
+    private fun allowed(powerMode: Int, status: Int, chipShare: Float? = null, cap: Int = 3) = SmoothingWatch.allowedByHeat(powerMode, status, chipShare, cap)
 
     @Test fun `where the chip tells how far it is held back that decides in place of the first sign of warmth`() {
-        // Allowed 902 of 1,300: the larger size stays, at a heat status of 1 or 2 as well.
-        assertEquals(3, allowed(2, 1, 902f / 1300f))
-        assertEquals(3, allowed(2, 2, 902f / 1300f))
-        assertEquals(3, allowed(1, 1, 902f / 1300f))
-        // Allowed 500 to 646 of 1,300: 900p at most, whatever the status says.
-        for (mhz in listOf(500f, 578f, 646f)) for (mode in 1..2) assertEquals("$mhz mode $mode", 1, allowed(mode, 0, mhz / 1300f))
+        // Allowed three quarters of its top clock: the larger size stays, at a heat status of 1 or 2 as well.
+        assertEquals(3, allowed(2, 1, 0.75f))
+        assertEquals(3, allowed(2, 2, 0.75f))
+        assertEquals(3, allowed(1, 1, 0.75f))
+        // Allowed 500 to 902 of 1,300: 900p at most, whatever the status says.
+        for (mhz in listOf(500f, 578f, 646f, 902f)) for (mode in 1..2) assertEquals("$mhz mode $mode", 1, allowed(mode, 0, mhz / 1300f))
     }
 
     @Test fun `a chip that is not held back never raises what the status allows`() {
@@ -27,9 +27,41 @@ class WarmDeviceTest {
         assertEquals(1, allowed(0, 0, 1f))
     }
 
-    @Test fun `held back begins under six tenths of the top clock`() {
-        assertEquals(3, allowed(2, 0, 0.6f))
-        assertEquals(1, allowed(2, 0, 0.59f))
+    @Test fun `held back begins under seven tenths of the top clock`() {
+        assertEquals(3, allowed(2, 0, 0.7f))
+        assertEquals(1, allowed(2, 0, 0.69f))
+    }
+
+    /** A device that was found warm stays so until its chip is allowed 0.85 of its top clock; one that was not is not made warm there. */
+    @Test fun `between the two limits nothing changes`() {
+        for (share in listOf(0.7f, 0.75f, 0.84f)) {
+            assertEquals("not warm before, at $share", 3, allowed(2, 0, share, cap = 3))
+            assertEquals("warm before, at $share", 1, allowed(2, 0, share, cap = 1))
+            assertEquals("lowered further before, at $share", 1, allowed(2, 0, share, cap = 0))
+        }
+        assertEquals(3, allowed(2, 0, 0.85f, cap = 1))
+        assertEquals(1, allowed(2, 0, 0.69f, cap = 3))
+    }
+
+    /** The share has to stand at 0.85 or more for the whole ninety seconds: a dip into the band begins them anew. */
+    @Test fun `warmth ends only after ninety seconds at the upper limit and then at a quiet moment`() {
+        val heat = SmoothingWatch.Heat()
+        var cap = 3
+        fun pass(nowMs: Long, share: Float, quiet: Boolean = true) { cap = heat.cap(nowMs, allowed(2, 0, share, cap), cap, quiet) }
+        pass(1_000, 0.6f)
+        assertEquals(1, cap)
+        pass(100_000, 0.8f)
+        pass(200_000, 0.8f)
+        assertEquals(1, cap)
+        pass(210_000, 0.9f)
+        pass(260_000, 0.8f)
+        pass(270_000, 0.9f)
+        pass(355_000, 0.9f)
+        assertEquals(1, cap)
+        pass(360_001, 0.9f, quiet = false)
+        assertEquals(1, cap)
+        pass(361_000, 0.9f)
+        assertEquals(2, cap)
     }
 
     @Test fun `in the middle of a film the cap stays until the film starts or jumps or stands still`() {

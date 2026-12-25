@@ -557,7 +557,7 @@ fun PlayerScreen(
             }
             // How far the graphics chip is held back, where the device tells an app; never read on the main thread here.
             val chipShare = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.player.DeviceHeat.chipShare() }
-            val allowed = com.deepak.videolibrary.player.SmoothingWatch.allowedByHeat(powerMode, status, chipShare)
+            val allowed = com.deepak.videolibrary.player.SmoothingWatch.allowedByHeat(powerMode, status, chipShare, heatCap)
             if (status != lastStatus || allowed != lastAllowed) {
                 lastStatus = status
                 lastAllowed = allowed
