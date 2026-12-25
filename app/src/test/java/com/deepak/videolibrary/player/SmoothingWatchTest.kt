@@ -1,6 +1,7 @@
 package com.deepak.videolibrary.player
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -326,6 +327,29 @@ class SmoothingWatchTest {
         assertArrayEquals(intArrayOf(1920, 1012), SmoothingWatch.fit(intArrayOf(1920, 1080), 4096, 2160))
         assertArrayEquals(intArrayOf(1080, 1920), SmoothingWatch.fit(intArrayOf(1920, 1080), 1080, 1920)) // upright: the box is turned
         assertArrayEquals(intArrayOf(4, 4), SmoothingWatch.fit(intArrayOf(1280, 720), 2, 2))
+    }
+
+    /**
+     * An upright film at the top level: the turned box would be 2560 high, and the engine takes no picture higher
+     * than 2160. The film is worked in at the size that fits both, in its own shape.
+     */
+    @Test fun anUprightFilmIsNeverWorkedInHigherThanTheEngineTakes() {
+        assertArrayEquals(intArrayOf(1212, 2160), SmoothingWatch.fit(intArrayOf(2560, 1440), 2160, 3840))
+        assertArrayEquals(intArrayOf(1212, 2160), SmoothingWatch.fit(intArrayOf(2560, 1440), 1440, 2560))
+        assertArrayEquals(intArrayOf(1080, 1920), SmoothingWatch.fit(intArrayOf(2560, 1440), 1080, 1920)) // small enough as it is
+    }
+
+    /** Whatever a film's shape and the level: the size worked in is one the engine takes, in fours, and not larger than the film. */
+    @Test fun everySizeWorkedInIsOneTheEngineTakes() {
+        val films = listOf(3840 to 2160, 2160 to 3840, 1440 to 2560, 2560 to 1440, 1080 to 1920, 1920 to 1080, 1080 to 2400, 720 to 1600, 4096 to 2160, 2160 to 4096, 1000 to 1000, 3000 to 3000)
+        for (level in 0..3) for ((width, height) in films) {
+            val size = SmoothingWatch.fit(NativeSvpTuning.levelSize(level), width, height)
+            val what = "level $level, film ${width}x$height: ${size[0]}x${size[1]}"
+            assertTrue(what, size[0] in 4..NativeSvpStream.MAX_WIDTH && size[1] in 4..NativeSvpStream.MAX_HEIGHT)
+            assertTrue(what, size[0] % 4 == 0 && size[1] % 4 == 0)
+            assertTrue(what, size[0] <= width && size[1] <= height)
+            assertTrue("$what: the shape", kotlin.math.abs(size[0].toDouble() / size[1] - width.toDouble() / height) < 0.01)
+        }
     }
 
     @Test fun aStepDownPassesOverLevelsThatGiveTheSameSize() {

@@ -22,6 +22,9 @@ internal object NativeSvpStream {
     external fun create(directory: String, width: Int, height: Int, fpsNum: Long, fpsDen: Long, useGpu: Boolean, threads: Int, ahead: Int): Long
     external fun push(handle: Long, yuv: ByteBuffer)
     external fun render(handle: Long, index: Int, yuv: ByteBuffer): Boolean
+    /** The largest picture the engine's wrapper takes (the check in native_svp_stream.cpp). */
+    const val MAX_WIDTH = 4096
+    const val MAX_HEIGHT = 2160
     external fun end(handle: Long)
     external fun cancel(handle: Long)
     external fun close(handle: Long)
