@@ -121,11 +121,15 @@ class PlayerNoteTest {
             node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
             val layout = layouts.single()
             assertEquals(what, t, layout.layoutInput.text.text)
-            assertFalse(
-                "$what: the text runs over: laid out ${layout.size}, needs ${layout.multiParagraph.width} x ${layout.multiParagraph.height}, " +
-                    "${layout.lineCount} lines, may be ${layout.layoutInput.constraints}, the note ${node.size}",
-                layout.hasVisualOverflow,
-            )
+            val sizes = "laid out ${layout.size}, ${layout.lineCount} lines of ${layout.multiParagraph.height} high, the note ${node.size}"
+            // Not too high for its note, and no line wider than it. (A one-line text is laid out for reading aloud at
+            // the full width it might have had, so that width says nothing; its lines do.)
+            assertFalse("$what: the text is too high: $sizes", layout.didOverflowHeight)
+            for (line in 0 until layout.lineCount) {
+                val wide = layout.getLineRight(line) - layout.getLineLeft(line)
+                // One point of the screen for the rounding of a line's two ends.
+                assertTrue("$what: line $line is $wide wide: $sizes", wide <= node.size.width + 1)
+            }
             assertEquals("$what: the last line ends before the text does", t.length, layout.getLineEnd(layout.lineCount - 1))
             for (line in 0 until layout.lineCount) assertFalse("$what: line $line is cut short", layout.isLineEllipsized(line))
             assertTrue("$what: the text is taller than its note", layout.size.height <= node.size.height && layout.size.width <= node.size.width)
