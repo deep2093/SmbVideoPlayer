@@ -114,6 +114,22 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
                 if (said++ < 300) android.util.Log.i(SmoothLog.TAG, SmoothLog.line("stream", *pairs))
             }
             private val plainDevice: Boolean by lazy { !hasDolbyVisionDecoder() } // looked up only for a film that needs it
+            // Whether this player's pictures go through picture effects (the smoothing): told before the first film.
+            private var throughEffects = false
+
+            override fun handleMessage(messageType: Int, message: Any?) {
+                if (messageType == Renderer.MSG_SET_VIDEO_EFFECTS) throughEffects = (message as? List<*>)?.isNotEmpty() == true
+                super.handleMessage(messageType, message)
+            }
+
+            /** [format] as the effects take it: a film that is not HDR with the ordinary curve ([EffectColours]). */
+            private fun forEffects(format: Format): Format {
+                val colours = format.colorInfo ?: return format
+                val transfer = EffectColours.transferFor(colours.colorSpace, colours.colorRange, colours.colorTransfer)
+                if (transfer == colours.colorTransfer) return format
+                say("what" to "colours", "transfer" to colours.colorTransfer, "as" to transfer, "space" to colours.colorSpace, "range" to colours.colorRange)
+                return format.buildUpon().setColorInfo(colours.buildUpon().setColorTransfer(transfer).build()).build()
+            }
 
             /** The HEVC picture inside a Dolby Vision [format] that this device can't play as it is; null when it can, or has none. */
             private fun insteadOf(selector: MediaCodecSelector, format: Format): Format? = hevcInside(format)
@@ -130,7 +146,9 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             override fun onInputFormatChanged(formatHolder: FormatHolder): DecoderReuseEvaluation? {
                 formatHolder.format?.let { format ->
                     val coloured = withBaseColours(format)
-                    formatHolder.format = insteadOf(mediaCodecSelector, format) ?: if (coloured != format && plainDevice) coloured else format
+                    val decoded = insteadOf(mediaCodecSelector, format) ?: if (coloured != format && plainDevice) coloured else format
+                    // A player with the smoothing hands its pictures to Media3's effects, which take only some colours.
+                    formatHolder.format = if (throughEffects) forEffects(decoded) else decoded
                 }
                 return super.onInputFormatChanged(formatHolder)
             }
