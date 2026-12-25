@@ -297,7 +297,6 @@ fun PlayerScreen(
     var nativeShownFps by remember { mutableStateOf(0f) }
     // 0 = clean, 1 = balanced, 2 = maximum smoothing (legacy backend only).
     var smoothDebug by remember { mutableStateOf(prefs.getBoolean("smooth_60fps_debug", false)) }
-    val smoothTargetFps = 60
     var smoothStrength by remember { mutableStateOf(prefs.getInt("smooth_60fps_strength", 1).coerceIn(0, 2)) }
     // Frame-rate indicator: what the video really plays at, and what the screen shows.
     val showFps = remember { prefs.getBoolean("show_fps_indicator", true) }
@@ -339,25 +338,39 @@ fun PlayerScreen(
         }
         onDispose { if (window != null && Build.VERSION.SDK_INT >= 26) window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT }
     }
-    DisposableEffect(activity, asksSixty, smoothTargetFps) {
+    // The film that plays is told too: a film that plays without "60" and is larger than the screen asks for the mode
+    // nearest 120 where its rate goes into that (ScreenAsk), and the mode is looked at anew when that film's size or
+    // rate changes. While "60" plays the film is no reason to look anew.
+    DisposableEffect(activity, asksSixty, com.deepak.videolibrary.player.ScreenAsk.film(filmSize.first, filmSize.second, fileFps, asksSixty)) {
         val window = activity?.window
         val beforeId = window?.attributes?.preferredDisplayModeId ?: 0
-        if (asksSixty && window != null) {
-            val requestedHz = if (asksSixty) smoothTargetFps.toFloat() else 60f
+        // The mode is put back only by a run that set one: another part of the player may have set its own meanwhile.
+        var changed = false
+        if (window != null) {
             val display = window.decorView.display
             val current = display?.mode
-            val mode = display?.supportedModes
-                ?.filter { current == null || (it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight) }
-                ?.minByOrNull { kotlin.math.abs(it.refreshRate - requestedHz) }
-                ?.takeIf { kotlin.math.abs(it.refreshRate - requestedHz) < 2f }
+            val modes = display?.supportedModes
+                ?.filter { current == null || (it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight) }.orEmpty()
+            val rates = modes.map { it.refreshRate }
+            val filmAsks = !asksSixty && current != null && com.deepak.videolibrary.player.ScreenAsk.asksNow(
+                current.physicalWidth, current.physicalHeight, rates,
+                batterySaver = activity.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true,
+            )
+            val wanted = com.deepak.videolibrary.player.ScreenAsk.wanted(asksSixty, filmAsks, rates)
+            val mode = modes.firstOrNull { it.refreshRate == wanted }
             if (mode != null) {
                 val params = window.attributes
                 params.preferredDisplayModeId = mode.modeId
                 window.attributes = params
+                changed = true
+                com.deepak.videolibrary.player.ScreenAsk.asked = filmAsks
+                if (filmAsks) NativeSvpTuning.say(SmoothLog.line("screen", "ask" to "film", "mode" to SmoothLog.decimal(mode.refreshRate.toDouble(), 2),
+                    "was" to SmoothLog.decimal((display?.refreshRate ?: 0f).toDouble(), 2)))
             }
         }
         onDispose {
-            if (window != null) {
+            com.deepak.videolibrary.player.ScreenAsk.asked = false
+            if (changed && window != null) {
                 val params = window.attributes
                 params.preferredDisplayModeId = beforeId
                 window.attributes = params
@@ -436,9 +449,11 @@ fun PlayerScreen(
                 setVideoEffects(nativeEffects)
                 effectsUsed[0] = true
             }
-            setVideoFrameMetadataListener { _, releaseNs, _, _ ->
+            setVideoFrameMetadataListener { timeUs, releaseNs, _, _ ->
                 nativeFrames.incrementAndGet()
                 auto?.pictures?.shown(releaseNs)
+                // The film's rate is measured from its pictures, for a file that names none.
+                com.deepak.videolibrary.player.ScreenAsk.picture(timeUs)
             }
             // Audio attributes and how calls are handled are set by the effect further down (pausesFor).
             setHandleAudioBecomingNoisy(true)
@@ -799,6 +814,10 @@ fun PlayerScreen(
             val count = counters?.renderedOutputBufferCount ?: 0
             val now = SystemClock.elapsedRealtime()
             if (lastCount in 0..count && now > lastAt && player.isPlaying) decodedFps = (count - lastCount) * 1000f / (now - lastAt)
+            // While a film's own ask of the screen is in force, the player library's own wish for the screen's rate is
+            // left out; for every other film it stays as it is.
+            val rateWish = if (com.deepak.videolibrary.player.ScreenAsk.asked) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+            if (player.videoChangeFrameRateStrategy != rateWish) player.videoChangeFrameRateStrategy = rateWish
             val nativeCount = nativeFrames.get()
             if (lastAt > 0 && now > lastAt && player.isPlaying) nativeShownFps = (nativeCount - lastNativeCount) * 1000f / (now - lastAt)
             lastNativeCount = nativeCount
@@ -1294,6 +1313,7 @@ fun PlayerScreen(
                         val film = "$path ${filmSize.first}x${filmSize.second} ${if (hdrVideo) "hdr" else "sdr"}"
                         if (film != startCapFor) {
                             startCapFor = film
+                            com.deepak.videolibrary.player.ScreenAsk.newFilm() // its rate is measured anew
                             val failed = failedPixels(hdrVideo)
                             val start = com.deepak.videolibrary.player.SmoothingWatch.startLevel(3, filmSize.first, filmSize.second, failed)
                             if (start != startCap) { startCap = start; levelNote.because("failed") }

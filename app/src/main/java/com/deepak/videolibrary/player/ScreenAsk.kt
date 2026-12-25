@@ -1,0 +1,130 @@
+package com.deepak.videolibrary.player
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import kotlin.math.abs
+
+/**
+ * Which rate the player asks the screen for. While smooth playback (60) runs: the screen's mode nearest 60. For a
+ * film that plays without it, is larger than the screen and whose rate goes into 120: the mode nearest 120, where
+ * the screen has one. Each of the film's pictures then stays for a whole number of refreshes, and a refresh the
+ * device misses costs 8 ms instead of the 21 ms of a screen at 48. Every other film leaves the screen as it is.
+ *
+ * It also keeps the film that plays now, for the player's screen, which looks at the screen's mode anew when that
+ * film's size or rate changes.
+ */
+internal object ScreenAsk {
+    /** The rate among the screen's [rates] that lies nearest [hz], when one lies within 2 of it. */
+    private fun near(rates: List<Float>, hz: Float): Float? = rates.minByOrNull { abs(it - hz) }?.takeIf { abs(it - hz) < 2f }
+
+    /**
+     * The rate of the mode to ask for among the screen's [rates] at its size now; null: nothing is asked. With
+     * smooth playback running ([sixty]) the one nearest 60; else, for a film that asks by itself ([film]), the one
+     * nearest 120 and never 60, which would show its pictures unevenly.
+     */
+    fun wanted(sixty: Boolean, film: Boolean, rates: List<Float>): Float? = if (sixty) near(rates, 60f) else if (film) near(rates, 120f) else null
+
+    /**
+     * Whether a film that plays without smooth playback asks for the screen's mode nearest 120: a film of [width]
+     * by [height] that is larger than the screen ([screenWidth] by [screenHeight], told either way up), whose
+     * [rate] goes into 120 to within a hundredth (23.976, 24, 29.97, 30, 60), on a screen that has such a mode among
+     * its [rates], and not while Android's battery saver is on.
+     */
+    fun filmAsks(width: Int, height: Int, rate: Float, screenWidth: Int, screenHeight: Int, rates: List<Float>, batterySaver: Boolean): Boolean {
+        if (batterySaver || rate <= 0f || near(rates, 120f) == null) return false
+        val larger = maxOf(width, height) > maxOf(screenWidth, screenHeight) || minOf(width, height) > minOf(screenWidth, screenHeight)
+        val times = 120f / rate
+        return larger && Math.round(times) >= 1 && abs(times - Math.round(times)) < 0.01f
+    }
+
+    @Volatile private var filmWidth = 0
+    @Volatile private var filmHeight = 0
+    @Volatile private var filmRate = 0f
+    /** The film's own ask is in play: smooth playback does not run. */
+    @Volatile private var counts = false
+    private val shown = PictureRate()
+
+    /** The film's own ask was made and the screen was given a mode for it: the player library's own wish is left out meanwhile. */
+    @Volatile var asked = false
+
+    /**
+     * The player's screen tells the film that plays now: its picture's size, the rate its file names (0: none, as
+     * many files; then the rate measured from its pictures counts, once it is known), and whether smooth playback
+     * runs ([sixty]). What comes back changes when the size or the rate does, so that the screen's mode is looked at
+     * anew. While smooth playback runs it is always the same: the film is no reason to look anew.
+     */
+    fun film(width: Int, height: Int, rate: Float, sixty: Boolean): Int {
+        counts = !sixty
+        filmWidth = width
+        filmHeight = height
+        filmRate = if (rate > 0f) rate else shown.rate
+        return if (counts) 31 * (31 * width + height) + filmRate.toBits() else 0
+    }
+
+    /** Another film begins, or this one in another size: what was measured belongs to the one before. */
+    fun newFilm() = shown.forget()
+
+    /**
+     * A picture of the film's time [timeUs] is shown: the film's rate is measured from these. Not while smooth
+     * playback runs: those are the smoothed pictures.
+     */
+    fun picture(timeUs: Long) { if (counts) shown.picture(timeUs) }
+
+    /** [filmAsks] for the film that was told last. */
+    fun asksNow(screenWidth: Int, screenHeight: Int, rates: List<Float>, batterySaver: Boolean): Boolean =
+        counts && filmAsks(filmWidth, filmHeight, filmRate, screenWidth, screenHeight, rates, batterySaver)
+}
+
+/**
+ * The rate of a film's pictures, measured from the times of those that are shown, for a film whose file names none.
+ * Over [PICTURES] pictures in a row; a jump begins the measure anew, and a stretch in which one step is much longer
+ * than another has a picture left out and tells no rate. What was measured stays until a measure differs from it by
+ * more than half a percent: a few thousandths more or less are the same film.
+ */
+internal class PictureRate {
+    /**
+     * The measured rate in pictures a second; 0 until it is known. Kept so that a screen that reads it is drawn anew
+     * when it becomes known: the pictures tell it from another thread.
+     */
+    var rate by mutableFloatStateOf(0f)
+        private set
+    private var firstUs = NONE
+    private var lastUs = NONE
+    private var shortestUs = Long.MAX_VALUE
+    private var longestUs = 0L
+    private var count = 0
+
+    /** A picture of the film's time [timeUs] is shown. */
+    @Synchronized fun picture(timeUs: Long) {
+        if (lastUs != NONE && (timeUs <= lastUs || timeUs - lastUs > JUMP_US)) count = 0
+        if (count == 0) {
+            firstUs = timeUs
+            shortestUs = Long.MAX_VALUE
+            longestUs = 0L
+        } else {
+            shortestUs = minOf(shortestUs, timeUs - lastUs)
+            longestUs = maxOf(longestUs, timeUs - lastUs)
+        }
+        lastUs = timeUs
+        if (++count < PICTURES) return
+        count = 0
+        // One step half as long again as another: a picture was left out in this stretch.
+        if (longestUs * 2 > shortestUs * 3) return
+        val measured = (PICTURES - 1) * 1_000_000f / (lastUs - firstUs)
+        if (rate == 0f || abs(measured - rate) > rate * 0.005f) rate = measured
+    }
+
+    /** Another film comes: what was measured is the last one's. */
+    @Synchronized fun forget() {
+        if (rate != 0f) rate = 0f
+        count = 0
+        lastUs = NONE
+    }
+
+    private companion object {
+        const val PICTURES = 48
+        const val JUMP_US = 500_000L
+        const val NONE = Long.MIN_VALUE
+    }
+}
