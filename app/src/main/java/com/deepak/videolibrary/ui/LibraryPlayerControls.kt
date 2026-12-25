@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +78,10 @@ internal fun LibraryPlayerControls(
     quality: (@Composable (wide: Boolean) -> Unit)? = null,
     /** While attached: the server's still at a moment, shown above the thumb while dragging (Phase 3B, D-108). */
     stillAt: (suspend (Long) -> android.graphics.Bitmap?)? = null,
+    /** Told where the top bar, the middle buttons and the timeline lie, so that the player's note finds its place between them. */
+    places: PlayerControlPlaces = PlayerControlPlaces.shared,
+    /** What the controls keep clear of: the screen's bars, a camera hole, round corners. */
+    insets: WindowInsets = WindowInsets.safeDrawing,
 ) {
     var scrubbing by remember(title) { mutableStateOf(false) }
     var fraction by remember(title) { mutableFloatStateOf(0f) }
@@ -141,6 +146,7 @@ internal fun LibraryPlayerControls(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 560.dp
+        val area = androidx.compose.ui.unit.IntSize(constraints.maxWidth, constraints.maxHeight)
         // Soft scrims instead of solid bars, so the picture stays visible behind the controls.
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if (wide) 132.dp else 176.dp)
@@ -153,7 +159,7 @@ internal fun LibraryPlayerControls(
 
         // Middle: everything for moving through the video, within reach of either thumb.
         Row(
-            Modifier.align(Alignment.Center).studioEnter(title),
+            Modifier.align(Alignment.Center).onGloballyPositioned { places.middle(it, area) }.studioEnter(title),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (wide) 26.dp else 10.dp),
         ) {
@@ -192,11 +198,11 @@ internal fun LibraryPlayerControls(
         }
 
         Column(
-            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            Modifier.fillMaxSize().windowInsetsPadding(insets),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             // Top: back, title, then lock, queue and options.
-            Column {
+            Column(Modifier.onGloballyPositioned { places.top(it, area) }) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Cinema Glass: round glass on each button's 40dp face (4dp inside its 48dp touch area), where the
                 // button's own clip and ripple are, so taps land as before.
@@ -216,7 +222,8 @@ internal fun LibraryPlayerControls(
             // Bottom: time, slim seek bar, time; then the small buttons.
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
                 if (scrubbing) StillBubble(still, fraction)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // The timeline's own row tells its place: the still above it comes and goes while a finger drags.
+                Row(Modifier.fillMaxWidth().onGloballyPositioned { places.bottom(it, area) }, verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         DateUtils.formatElapsedTime(shownPosition.coerceAtLeast(0) / 1000),
                         color = ink,

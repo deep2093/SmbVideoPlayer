@@ -37,7 +37,7 @@ import java.io.File
 
 /**
  * Pictures of the player's note for a person to look at: the note over a made-up picture with the player's buttons,
- * on a phone upright and sideways and on a tablet. Only when asked for (`-e pictures 1`): it draws at sizes that are
+ * on a phone upright and sideways, on a tablet, and on a small screen sideways. Only when asked for (`-e pictures 1`): it draws at sizes that are
  * not the emulator's own, which GitHub's emulator does not bear. The pictures land in the app's own files folder.
  */
 class PlayerNotePicturesTest {
@@ -49,6 +49,9 @@ class PlayerNotePicturesTest {
             Triple("phone-upright", DpSize(412.dp, 915.dp), NoSixty.HDR.note),
             Triple("phone-sideways", DpSize(915.dp, 412.dp), NoSixty.DOLBY_VISION.note),
             Triple("tablet", DpSize(1280.dp, 800.dp), NoSixty.HDR.note),
+            // A small screen sideways: a short note has its place, a long one finds none and lies over the middle buttons.
+            Triple("small-sideways-short", DpSize(640.dp, 320.dp), "Smoothing is back at 1080p"),
+            Triple("small-sideways-long", DpSize(640.dp, 320.dp), "GPU smoothing could not keep up even at 720p; switched to the CPU engine"),
         )
         var scene by mutableStateOf(scenes.first())
         rule.setContent {

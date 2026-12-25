@@ -2,18 +2,15 @@ package com.deepak.videolibrary.ui
 
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,7 +28,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -244,17 +240,19 @@ internal fun PlayerNoteHost(state: PlayerNoteState, floating: Boolean = inFloati
 /**
  * A short note of the player's own over the picture, in the look of its other readouts. It takes as many lines as
  * it needs and is never cut: it lies inside what [insets] leave (clear of a camera hole and the screen's round
- * corners), in the upper part of the screen, and a screen too narrow for one line gets two or three. TalkBack
- * reads it out when it comes. It takes no taps: what lies under it stays in reach.
+ * corners), and a screen too narrow for one line gets two or three. Its place is between the player's controls
+ * ([NotePlace]): under the top bar, else just above the timeline, as [places] tells where those lie. TalkBack reads
+ * it out when it comes. It takes no taps: what lies under it stays in reach.
  */
 @Composable
-internal fun PlayerNoteLayer(text: String, insets: WindowInsets = WindowInsets.safeDrawing) {
-    Box(Modifier.fillMaxSize().windowInsetsPadding(insets).padding(12.dp), contentAlignment = BiasAlignment(0f, -0.5f)) {
+internal fun PlayerNoteLayer(text: String, insets: WindowInsets = WindowInsets.safeDrawing, places: PlayerControlPlaces = PlayerControlPlaces.shared) {
+    NoteBetweenControls(insets, places) {
         Text(
             text, color = Color.White, textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 420.dp).playerReadout(Color(0xE6101010), 12.dp)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite }.testTag(PLAYER_NOTE_TAG),
+            // What a screen reader and a test take for the note is its whole box, not only its words.
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(PLAYER_NOTE_TAG)
+                .widthIn(max = 420.dp).playerReadout(Color(0xE6101010), 12.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         )
     }
 }
