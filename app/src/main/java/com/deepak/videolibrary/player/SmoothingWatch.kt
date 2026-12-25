@@ -66,8 +66,8 @@ internal class SmoothingWatch {
         val engineHeight: Int = 0,
         /** Pictures the worker left out in this second because their time had passed ([SmoothingPace]). */
         val leftOut: Int = 0,
-        /** Pictures of this second that would have come too late had the worker never left one out, those left out among them. */
-        val lateWithout: Int = 0,
+        /** Pictures that would have come too late had the worker never left one out, those left out among them; as a rate, like [shownFps]. */
+        val lateWithout: Float = 0f,
     )
 
     sealed interface Step {
@@ -120,9 +120,11 @@ internal class SmoothingWatch {
         if (s.nowMs - playingSince < WAIT_MS) return null
 
         // Where the worker left pictures out, the second is judged as it had been without that: every picture that
-        // would have come too late then is missing. So leaving out, which shows more pictures on the way, takes the
-        // level down no later. A second in which nothing was left out is judged by what was shown alone.
-        val without = if (s.leftOut > 0) minOf(s.lateWithout, 60).toFloat() else 0f
+        // would have come too late then is missing. So where it has to leave out second after second, the level
+        // goes down as soon as without leaving out, though more pictures are shown on the way. A second in which
+        // nothing was left out is judged by what was shown alone: a size that is short by a hair, where one is left
+        // out now and then, goes down later, by the rule for ten seconds, or not at all.
+        val without = if (s.leftOut > 0) minOf(s.lateWithout, 60f) else 0f
         val missing = maxOf(60f - s.shownFps, without).coerceAtLeast(0f)
         val hard = missing > HARD
         if (hard) calm = 0 else if (s.shownFps >= CALM_FPS && s.fullSize) calm++

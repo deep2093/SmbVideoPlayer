@@ -7,7 +7,8 @@ import org.junit.Test
 
 /**
  * Leaving pictures out and the watch together, on a small model of the smoothing's worker: finished pictures lie a
- * beat apart, the worker needs a given time for each and works a few pictures ahead, and a picture that is done more
+ * beat apart, the worker needs a given time for each and works a few pictures ahead (four with five textures, two
+ * with three), and a picture that is done more
  * than 8 ms after its time is thrown away, as the player's renderer does. The rule for leaving out ([SmoothingPace])
  * and the watch ([SmoothingWatch]) are the app's own.
  *
@@ -23,7 +24,7 @@ class LeavingOutTest {
      * [seconds] seconds of a film. [workUs] is what a picture takes that is begun at a time; the worker starts
      * [behindUs] behind the player's place, as a new run of the engine does when pictures had piled up.
      */
-    private fun play(seconds: Int, leaveOut: Boolean, behindUs: Long = 0, workUs: (Long) -> Long): List<Seen> {
+    private fun play(seconds: Int, leaveOut: Boolean, behindUs: Long = 0, ahead: Int = 4, workUs: (Long) -> Long): List<Seen> {
         val pace = SmoothingPace()
         val made = IntArray(seconds + 1); val shown = IntArray(seconds + 1); val leftOut = IntArray(seconds + 1); val lateWithout = IntArray(seconds + 1)
         fun at(us: Long) = minOf(seconds.toLong(), us / 1_000_000).toInt()
@@ -32,12 +33,12 @@ class LeavingOutTest {
         var costUs = 0L
         while (nowUs < seconds * 1_000_000L) {
             // The worker works ahead only as far as it has free textures: then it waits for the screen to give one back.
-            val earliest = timeOf(index) - AHEAD_US
+            val earliest = timeOf(index) - ahead * 1_000_000L / 60
             if (nowUs < earliest) { pace.waited(earliest - nowUs); nowUs = earliest }
             if (leaveOut) {
                 val to = pace.next(index, placeUs = nowUs, placeAgeUs = 0, costUs = costUs, last = Int.MAX_VALUE, lastOfFilm = null, timeOf = ::timeOf)
                 leftOut[at(nowUs)] += to - index
-                lateWithout[at(nowUs)] += (to - index) + (if (pace.lateWithout) 1 else 0)
+                lateWithout[at(nowUs)] += pace.lateNow
                 index = to
             }
             val work = workUs(nowUs)
@@ -56,7 +57,7 @@ class LeavingOutTest {
         for ((n, s) in seen.withIndex()) {
             val step = watch.second(SmoothingWatch.Second(
                 nowMs = 100_000L + n * 1000L, playing = true, speed = 1f, fed = true, positionMs = n * 1000L, shownFps = s.shown.toFloat(),
-                level = 2, target = 2, canLeaveTheChip = false, leftOut = s.leftOut, lateWithout = s.lateWithout,
+                level = 2, target = 2, canLeaveTheChip = false, leftOut = s.leftOut, lateWithout = s.lateWithout.toFloat(),
             ))
             if (step is SmoothingWatch.Step.Down) return n
             assertNull("second $n", step)
@@ -100,11 +101,12 @@ class LeavingOutTest {
      * for good and the watch takes the level down after two seconds of it; with leaving out it must not be later.
      */
     @Test fun whereTheSizeIsTooMuchTheWatchStepsDownNoLaterThanWithoutLeavingOut() {
-        for (hardUs in listOf(18_000L, 22_000L, 30_000L)) {
-            val without = stepsDownIn(play(40, leaveOut = false, workUs = tooMuch(hardUs)))
-            val with = stepsDownIn(play(40, leaveOut = true, workUs = tooMuch(hardUs)))
-            assertTrue("a picture takes $hardUs: without $without", without != null && without <= 9)
-            assertTrue("a picture takes $hardUs: with leaving out in second $with, without in $without", with != null && with <= without!!)
+        for (ahead in listOf(2, 4)) for (hardUs in listOf(18_000L, 22_000L, 30_000L)) {
+            val without = stepsDownIn(play(40, leaveOut = false, ahead = ahead, workUs = tooMuch(hardUs)))
+            val with = stepsDownIn(play(40, leaveOut = true, ahead = ahead, workUs = tooMuch(hardUs)))
+            val what = "a picture takes $hardUs, $ahead ahead"
+            assertTrue("$what: without $without", without != null && without <= 9)
+            assertTrue("$what: with leaving out in second $with, without in $without", with != null && with <= without!!)
         }
     }
 
@@ -116,18 +118,19 @@ class LeavingOutTest {
     }
 
     /**
-     * A size that is too much by a hair: a picture takes 17 ms. One picture or two are left out every few seconds and
-     * the rest is in time, so no two seconds in a row are hard; the watch takes the level down by its rule for ten seconds.
+     * A size that is too much by a hair: a picture takes 16.8 or 17 ms. One picture or two are left out every other
+     * second and the rest is in time, so no two seconds in a row are hard. Here the watch is later than without
+     * leaving out, by its rule for ten seconds: by three seconds at most, with 58 of 60 pictures or more shown on the
+     * way, where without leaving out none would be.
      */
-    @Test fun whereTheSizeIsTooMuchByAHairTheWatchStepsDownByItsRuleForTenSeconds() {
-        val seen = play(40, leaveOut = true, workUs = tooMuch(17_000))
-        val step = stepsDownIn(seen)
-        assertTrue("stepped down in second $step", step != null && step <= 22)
-        assertTrue(seen.subList(6, step!!).all { it.shown >= 55 })
-    }
-
-    private companion object {
-        /** How far the worker works ahead: four pictures, the textures it has beside the one on the screen. */
-        const val AHEAD_US = 4 * 1_000_000L / 60
+    @Test fun whereTheSizeIsTooMuchByAHairTheWatchIsALittleLaterAndNearlyEveryPictureIsShown() {
+        for (ahead in listOf(2, 4)) for (hardUs in listOf(16_800L, 17_000L)) {
+            val without = stepsDownIn(play(40, leaveOut = false, ahead = ahead, workUs = tooMuch(hardUs)))
+            val seen = play(40, leaveOut = true, ahead = ahead, workUs = tooMuch(hardUs))
+            val with = stepsDownIn(seen)
+            val what = "a picture takes $hardUs, $ahead ahead: with leaving out in second $with, without in $without"
+            assertTrue(what, with != null && without != null && with - without in 0..3)
+            assertTrue(what, seen.subList(6, with!!).all { it.shown >= 58 })
+        }
     }
 }

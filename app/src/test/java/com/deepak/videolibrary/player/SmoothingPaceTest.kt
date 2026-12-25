@@ -134,6 +134,52 @@ class SmoothingPaceTest {
         assertTrue(pace.lateWithout)
     }
 
+    /** A worker that has kept up for a second, nothing left out, has made up for it in all that matters: it is forgotten. */
+    @Test fun afterASecondOfKeepingUpWhatWasSavedIsForgotten() {
+        next(10, placeUs = 1_170_000)
+        for (i in 14 until 14 + SmoothingPace.KEPT_UP - 1) {
+            assertEquals(i, next(i, placeUs = timeOf(i) - 20_000)) // done 5 ms before its time
+            assertEquals(45_000L, pace.savedUs)
+        }
+        next(14 + SmoothingPace.KEPT_UP - 1, placeUs = timeOf(14 + SmoothingPace.KEPT_UP - 1) - 20_000)
+        assertEquals(0L, pace.savedUs)
+        assertFalse(pace.lateWithout)
+    }
+
+    /** Where it has to leave out again before a second is over, nothing is forgotten: the size is still too much. */
+    @Test fun whileItGoesOnLeavingOutNothingIsForgotten() {
+        next(10, placeUs = 1_170_000)
+        for (i in 14 until 50) next(i, placeUs = timeOf(i) - 20_000)
+        assertTrue(next(50, placeUs = timeOf(50) + 5_000) > 50)
+        val saved = pace.savedUs
+        assertTrue("saved $saved", saved > 45_000L)
+        for (i in 60 until 60 + SmoothingPace.KEPT_UP - 1) next(i, placeUs = timeOf(i) - 20_000)
+        assertEquals(saved, pace.savedUs)
+    }
+
+    /** What one decision counts for the watch: the outputs left out, and the one made now if it would have come late without that. */
+    @Test fun aDecisionCountsWhatItLeftOutAndWhatWouldHaveComeLate() {
+        next(10, placeUs = 1_170_000) // three left out, and output 13 would have come 13 ms late
+        assertEquals(4, pace.lateNow)
+        next(14, placeUs = 1_215_000) // nothing left out; behind by what was saved
+        assertEquals(1, pace.lateNow)
+        assertEquals(0, SmoothingPace().also { it.next(10, 1_150_000, 0, 15_000, 1_000, null, ::timeOf) }.lateNow)
+    }
+
+    /** The two counts are kept as one, so that the player's screen reads both from the same moment. */
+    @Test fun whatWasLeftOutAndWhatWouldHaveComeLateAreReadTogether() {
+        val count = LeftOutCount()
+        val before = count.now()
+        count.add(leftOut = 3, late = 4)
+        count.add(leftOut = 0, late = 1)
+        count.add(leftOut = 0, late = 0)
+        val now = count.now()
+        assertEquals(3, LeftOutCount.leftOut(before, now))
+        assertEquals(5, LeftOutCount.late(before, now))
+        assertEquals(0, LeftOutCount.leftOut(now, count.now()))
+        assertEquals(0, LeftOutCount.late(now, count.now()))
+    }
+
     /** The first output of a run, and one whose lateness can't be told, would not have come late for all the worker knows. */
     @Test fun whereTheLatenessCannotBeToldNothingWouldHaveComeLate() {
         next(0, placeUs = 9_000_000)

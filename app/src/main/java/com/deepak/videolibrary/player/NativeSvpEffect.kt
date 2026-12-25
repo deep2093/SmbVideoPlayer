@@ -76,10 +76,8 @@ internal object NativeSvpTuning {
     /** Running counters for the playback report: input frames, output frames, outputs that differ from the previous one. */
     val inputs = java.util.concurrent.atomic.AtomicLong()
     val outputs = java.util.concurrent.atomic.AtomicLong()
-    /** The outputs the worker left out because their time had passed, since the app started. */
-    val skipped = java.util.concurrent.atomic.AtomicLong()
-    /** The outputs that would have come too late had the worker left none out, those left out among them; for the watch. */
-    val lateWithout = java.util.concurrent.atomic.AtomicLong()
+    /** The outputs the worker left out because their time had passed, and those that would have come too late without that, since the app started. */
+    val leftOut = LeftOutCount()
     val newPictures = java.util.concurrent.atomic.AtomicLong()
     /** The film's own pictures that differed from the one before, by the same mark. */
     val newInputs = java.util.concurrent.atomic.AtomicLong()
@@ -532,8 +530,7 @@ private class NativeSvpShader(
                         catchUp.waited(waitedNs / 1_000)
                         val to = catchUp.next(index, place.us, place.ageUs(System.nanoTime()), costUs, last, lastOfFilm, timeOf)
                         // For the watch: what is left out, and the output made now if it would have come too late without leaving out.
-                        val late = (to - index) + (if (catchUp.lateWithout) 1 else 0)
-                        if (late > 0) NativeSvpTuning.lateWithout.addAndGet(late.toLong())
+                        NativeSvpTuning.leftOut.add(to - index, catchUp.lateNow)
                         if (to > index) {
                             // The first time in a run it is written down, with how late the output would have come.
                             if (!saidLeftOut) {
@@ -541,7 +538,6 @@ private class NativeSvpShader(
                                 NativeSvpTuning.say(SmoothLog.line("skip", "run" to run, "from" to index, "to" to to,
                                     "lateMs" to SmoothLog.msOf(catchUp.lateUs * 1_000), "costMs" to SmoothLog.msOf(costUs * 1_000)))
                             }
-                            NativeSvpTuning.skipped.addAndGet((to - index).toLong())
                             index = to
                             synchronized(lock) { consumed = beat.consumed(index, count) }
                             if (!controller.gate.pass(goesOn) { offerInput() }) { synchronized(lock) { free.add(texture) }; break }

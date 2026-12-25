@@ -18,9 +18,17 @@ internal class SmoothingPace {
     /**
      * The work the worker has saved itself by leaving outputs out, less the time it has waited for a free texture
      * since: had it left nothing out, it would be behind by so much more, and would have made up for it only while
-     * it had time to spare.
+     * it had time to spare. Forgotten once it has kept up for a second with nothing left out ([KEPT_UP]): the watch
+     * is to know whether the size is too much now, not what another speed or a moment long past would have cost.
      */
     var savedUs = 0L
+        private set
+
+    /** The outputs made in a row since one was last left out. */
+    private var keptUp = 0
+
+    /** What the last decision counts for the watch: the outputs it left out, and the one made now if it would have come too late without leaving out. */
+    var lateNow = 0
         private set
 
     /** By how much the output that is made now would come late had the worker never left one out; 0 where that can't be told. */
@@ -45,6 +53,7 @@ internal class SmoothingPace {
     fun next(index: Int, placeUs: Long, placeAgeUs: Long, costUs: Long, last: Int, lastOfFilm: Int?, timeOf: (Int) -> Long): Int {
         lateUs = 0L
         lateWithoutUs = 0L
+        lateNow = 0
         if (index == 0 || placeUs == Long.MIN_VALUE || placeAgeUs > STANDS_AFTER_US) return index
         val doneUs = placeUs + placeAgeUs + costUs
         lateUs = doneUs - timeOf(index)
@@ -54,7 +63,9 @@ internal class SmoothingPace {
             while (to < end && timeOf(to) < doneUs + MARGIN_US) to++
             savedUs = minOf(FAR_US, savedUs + (to - index) * costUs)
         }
+        if (to > index) keptUp = 0 else if (++keptUp >= KEPT_UP) savedUs = 0L
         lateWithoutUs = doneUs - timeOf(to) + savedUs
+        lateNow = (to - index) + (if (lateWithout) 1 else 0)
         return to
     }
 
@@ -75,6 +86,8 @@ internal class SmoothingPace {
         const val STANDS_AFTER_US = 50_000L
         /** The most that one picture counts into what a picture takes: the engine's call can also wait for a film picture. */
         const val MAX_COST_US = 33_333L
+        /** So many outputs made in a row with nothing left out, a second of them, and what was saved before is forgotten. */
+        const val KEPT_UP = 60
         /** The film pictures one arrival can bring into the engine's store: itself and the beats it fills. */
         const val MAX_PUSH = SmoothingBeat.MAX_FILL + 1
 
@@ -107,6 +120,27 @@ internal class SmoothingPace {
             val took = minOf(tookUs, MAX_COST_US)
             return if (before == 0L) took else before + (took - before) / 8
         }
+    }
+}
+
+/**
+ * The outputs the worker left out and those that would have come too late without that, counted as one number, so
+ * that the player's screen reads both from the same moment: a second's pictures left out with what belongs to them.
+ */
+internal class LeftOutCount {
+    private val both = java.util.concurrent.atomic.AtomicLong()
+
+    fun add(leftOut: Int, late: Int) { if (leftOut != 0 || late != 0) both.addAndGet((leftOut.toLong() shl 32) + late) }
+
+    /** Both counts as they stand, to be told apart with [leftOut] and [late]. */
+    fun now(): Long = both.get()
+
+    companion object {
+        /** The outputs left out between two readings. */
+        fun leftOut(from: Long, to: Long): Int = ((to ushr 32) - (from ushr 32)).toInt()
+
+        /** The outputs that would have come too late between two readings, those left out among them. */
+        fun late(from: Long, to: Long): Int = (to - from).toInt()
     }
 }
 
