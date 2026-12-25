@@ -57,7 +57,12 @@ class EnginePassesTest {
         }
     }
 
-    /** In colour: with the margin and the painting-over, every point is what the passes alone give without either. */
+    /**
+     * In colour: with the margin and the painting-over, every point is what the passes alone give without either.
+     * The made-up film keeps each colour over two points each way, as the engine's colour planes do. Where a film
+     * changes colour from its outermost point to the next, the margin's held edge weighs an eighth of that step more
+     * in that one row or column; brightness is the film's own there too.
+     */
     @Test fun inColourTheMarginLeavesEveryPointAsItIs() = onTheChip {
         for ((width, height) in sizes) same(Film(width, height, colour = true), width, height)
     }
