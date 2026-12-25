@@ -49,6 +49,28 @@ class WarmDeviceTest {
         assertEquals(3, heat.cap(190_700, allowed = 3, cap = 2, quiet = true))
     }
 
+    /** Smoothing that is switched on has shown nothing yet: nobody sees the size it begins with. */
+    @Test fun `as smoothing begins the cap is what heat allows now whether that is more or less`() {
+        assertEquals(3, SmoothingWatch.Heat().begin(allowed = 3))
+        assertEquals(1, SmoothingWatch.Heat().begin(allowed = 1))
+    }
+
+    @Test fun `after it began a step up waits its ninety seconds from then`() {
+        val heat = SmoothingWatch.Heat()
+        heat.cap(1_000, allowed = 3, cap = 1, quiet = true)
+        assertEquals(1, heat.begin(allowed = 1))
+        assertEquals(1, heat.cap(95_000, allowed = 3, cap = 1, quiet = true))
+        assertEquals(1, heat.cap(185_000, allowed = 3, cap = 1, quiet = true))
+        assertEquals(2, heat.cap(185_001, allowed = 3, cap = 1, quiet = true))
+    }
+
+    /** A chip that is held back on a device that is not warm is a device that saves power, and the note says so. */
+    @Test fun `the note says whether the device is warm or saves power`() {
+        assertEquals("Phone saves power; smoothing lowered to 900p", DeviceHeat.note(status = 0, level = "900p"))
+        assertEquals("Phone is warm; smoothing lowered to 900p", DeviceHeat.note(status = 1, level = "900p"))
+        assertEquals("Phone is warm; smoothing lowered to 720p", DeviceHeat.note(status = 3, level = "720p"))
+    }
+
     @Test fun `the chip's share is the clock it is allowed over its top clock`() {
         assertEquals(500f / 1300f, DeviceHeat.share(listOf("500000000\n"), listOf("1300000000 902000000 646000000 500000000\n"))!!, 0.001f)
     }

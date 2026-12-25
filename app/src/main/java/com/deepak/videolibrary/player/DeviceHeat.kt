@@ -30,6 +30,13 @@ internal object DeviceHeat {
         return (limit.toFloat() / top).coerceAtMost(1f).takeIf { it >= NO_SHARE }
     }
 
+    /**
+     * The note for a size that heat has made smaller, to the level named [level]. At a heat [status] of 0 the device
+     * is not warm: its graphics chip is held back to save power, and the note says that.
+     */
+    fun note(status: Int, level: String): String =
+        if (status == 0) "Phone saves power; smoothing lowered to $level" else "Phone is warm; smoothing lowered to $level"
+
     /** [share] as the device tells it now: a few small reads of the system's own files. */
     fun chipShare(): Float? = share(ALLOWED.map(::text), STEPS.map(::text))
 

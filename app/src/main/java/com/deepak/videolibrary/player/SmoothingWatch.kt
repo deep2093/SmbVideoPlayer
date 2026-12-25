@@ -198,6 +198,15 @@ internal class SmoothingWatch {
     class Heat {
         private var calmSince = 0L
 
+        /**
+         * The cap as smoothing begins, when a player opens or smoothing is switched on: what heat allows now, more
+         * or less than before, because nothing smoothed has been shown yet. A step up waits its calm time from here.
+         */
+        fun begin(allowed: Int): Int {
+            calmSince = 0L
+            return allowed
+        }
+
         /** The cap from now on, given what heat allows now, what the cap is, and whether now is a [quiet] moment. */
         fun cap(nowMs: Long, allowed: Int, cap: Int, quiet: Boolean): Int {
             if (allowed < cap) { calmSince = 0L; return allowed }

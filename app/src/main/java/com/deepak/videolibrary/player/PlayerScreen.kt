@@ -546,6 +546,7 @@ fun PlayerScreen(
         var lastStatus = -1
         var lastAllowed = -1
         var quiet = true // a player that opens has shown nothing yet
+        var begun = false
         while (true) {
             batterySaver = power.isPowerSaveMode
             val status = power.currentThermalStatus
@@ -563,19 +564,22 @@ fun PlayerScreen(
                 GpuPlaybackReport.log(context, "thermal status=$status powerMode=$powerMode batterySaver=$batterySaver headroom=${deviceNotes.headroom ?: "-"}" +
                     " chipShare=${chipShare?.let { SmoothLog.decimal(it.toDouble(), 2) } ?: "-"} allowed=$allowed")
             }
-            val cap = heat.cap(SystemClock.elapsedRealtime(), allowed, heatCap, quiet)
+            // As smoothing begins (the player opens, or "60" is switched on) nothing smoothed has been shown: the cap
+            // is what heat allows now. After that it comes down at once and goes up only at a quiet moment.
+            val cap = if (begun) heat.cap(SystemClock.elapsedRealtime(), allowed, heatCap, quiet) else heat.begin(allowed)
             if (cap < heatCap) {
                 // The note only where the size that plays gets smaller by it, and once for a film.
                 val smaller = sixty.heat.smaller(cap, NativeSvpTuning.lastStream?.contains("OpenCL") == true)
                 heatCap = cap
                 levelNote.because("heat")
                 AppDiagnostics.record(context, "native-quality", "heat: capped at ${NativeSvpTuning.LEVEL_NAMES[cap]}")
-                if (smaller && sixty.heat.sayWarm()) sixty.note.show("Phone is warm; smoothing lowered to ${NativeSvpTuning.LEVEL_NAMES[cap]}")
+                if (begun && smaller && sixty.heat.sayWarm()) sixty.note.show(com.deepak.videolibrary.player.DeviceHeat.note(status, NativeSvpTuning.LEVEL_NAMES[cap]))
             } else if (cap > heatCap) {
                 heatCap = cap
                 levelNote.because("heat")
                 AppDiagnostics.record(context, "native-quality", "heat: raised to ${NativeSvpTuning.LEVEL_NAMES[heatCap]}")
             }
+            begun = true
             quiet = sixty.heat.await(2000)
         }
     }
