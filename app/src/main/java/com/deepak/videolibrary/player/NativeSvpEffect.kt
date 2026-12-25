@@ -549,10 +549,8 @@ private class NativeSvpShader(
                     }
                     NativeSvpTuning.steps.note(SmoothStep.RENDER, System.nanoTime() - renderStart)
                     NativeSvpTuning.outputs.incrementAndGet()
-                    // Cheap picture fingerprint (64 luma samples) to tell new pictures from repeats in the report.
-                    var print = 17L
-                    val step = maxOf(1, width * height / 64)
-                    for (k in 0 until 64) print = print * 31 + pixels.get(minOf(k * step, width * height - 1))
+                    // A cheap mark of the picture (64 points spread over it) tells new pictures from repeats.
+                    val print = PictureMark.of(pixels, width, height)
                     if (print != lastPrint) { NativeSvpTuning.newPictures.incrementAndGet(); lastPrint = print }
                     if (!useGpu && android.os.Build.VERSION.SDK_INT >= 33) {
                         // Tell the system these threads need a frame every 16.7 ms, so it keeps them on fast cores.
