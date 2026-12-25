@@ -241,6 +241,8 @@ internal data class SmoothSecond(
     val gpuMhz: String = "-",
     /** The smoothing has asked Media3 for a film picture, and none has come yet. */
     val asks: Boolean = false,
+    /** The film's own pictures that differed from the one before ([PictureMark]): few in a film that stands still. */
+    val newInputs: Int = 0,
 ) {
     fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms run=$run state=$state playing=${if (playing) 1 else 0} " +
         "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
@@ -250,7 +252,7 @@ internal data class SmoothSecond(
         "picMed=${SmoothLog.ms(late.picMedUs)} late8=${late.late8} late25=${late.late25} forced=${late.forced} " +
         SmoothStep.entries.joinToString(" ") { "${it.key}Max=${SmoothLog.ms(steps[it].maxUs)} ${it.key}Sum=${SmoothLog.ms(steps[it].sumUs)}" } +
         " engineMsgs=$engineMsgs otherMsgs=$otherMsgs heat=$heat headroom=${headroom?.let { SmoothLog.decimal(it.toDouble(), 2) } ?: "-"} " +
-        "rssMb=$rssMb nativeMb=$nativeMb availMb=$availMb cpuMhz=$cpuMhz gpuMhz=$gpuMhz asks=${if (asks) 1 else 0}"
+        "rssMb=$rssMb nativeMb=$nativeMb availMb=$availMb cpuMhz=$cpuMhz gpuMhz=$gpuMhz asks=${if (asks) 1 else 0} newInputs=$newInputs"
 
     companion object {
         const val KIND = "sec"
@@ -295,6 +297,7 @@ internal data class SmoothSecond(
                 cpuMhz = pairs["cpuMhz"] ?: "-",
                 gpuMhz = pairs["gpuMhz"] ?: "-",
                 asks = pairs["asks"] == "1",
+                newInputs = int("newInputs"),
             )
         }
     }

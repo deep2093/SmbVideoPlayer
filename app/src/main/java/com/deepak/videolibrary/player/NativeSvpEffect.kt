@@ -72,6 +72,8 @@ internal object NativeSvpTuning {
     val inputs = java.util.concurrent.atomic.AtomicLong()
     val outputs = java.util.concurrent.atomic.AtomicLong()
     val newPictures = java.util.concurrent.atomic.AtomicLong()
+    /** The film's own pictures that differed from the one before, by the same mark. */
+    val newInputs = java.util.concurrent.atomic.AtomicLong()
     /** Lines about what happens once (the engine opens, gives its first picture, closes), for the report's file. */
     val notes = SmoothNotes()
     /** Writes such a [line] into Android's log and keeps it for the report's file. Waits for nothing. */
@@ -215,6 +217,7 @@ private class NativeSvpShader(
     @Volatile private var requestedEndUs = Long.MAX_VALUE
     private var first: ByteBuffer? = null
     private var readback: ByteBuffer? = null
+    private var lastInputMark = 0L
     private var previous: ByteBuffer? = null // the picture that went into the engine last, for filling missed beats
     private var readFbo = 0
     private var packedTexture = 0
@@ -344,6 +347,9 @@ private class NativeSvpShader(
             if (blend) GL.glEnable(GL.GL_BLEND)
             GlUtil.checkGlError()
             NativeSvpTuning.steps.note(SmoothStep.READ, System.nanoTime() - readStart)
+            // The film's own picture against the one before: a film that stands still has few new ones.
+            val inputMark = PictureMark.of(pixels, width, height)
+            if (inputMark != lastInputMark) { NativeSvpTuning.newInputs.incrementAndGet(); lastInputMark = inputMark }
             var pushed = 1
             if (count == 0) {
                 val pushStart = System.nanoTime()
