@@ -490,6 +490,7 @@ private class NativeSvpShader(
                 val upscaling = outWidth != width || outHeight != height
                 converter = EnginePasses.outOfYuv(hdr, upscaling, width, height, EngineMargin.POINTS)
                 var index = 0
+                controller.aim.rest() // a new run: its first picture has no picture before it
                 var lastPrint = 0L
                 while (goesOn()) {
                     val waitStart = System.nanoTime()
@@ -548,6 +549,8 @@ private class NativeSvpShader(
                     // The worker's calls into Media3 go through the gate: while Media3 resets its place they wait there,
                     // and a worker that is stopped meanwhile leaves without its call.
                     val number = index
+                    // Where this picture aims within the screen's refresh is counted for the line a second.
+                    controller.aim.picture(beat.outputUs(number), System.nanoTime())
                     if (!controller.gate.pass(goesOn) {
                             synchronized(lock) { NativeSvpTuning.waiting.set(++handedOver) }
                             controller.stale.handing()

@@ -584,6 +584,7 @@ fun PlayerScreen(
         var lastInputs = NativeSvpTuning.inputs.get()
         var lastDropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
         nativeController.lateness.take() // what was gathered before this loop began belongs to no second of it
+        nativeController.aim.forget()
         NativeSvpTuning.steps.take()
         // The app's and the device's memory and the clock speeds, read every second, never on the main thread.
         val pageBytes = runCatching { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) }.getOrDefault(4096L)
@@ -609,6 +610,9 @@ fun PlayerScreen(
             GpuPlaybackReport.log(context, settingsLine)
         }
         GpuPlaybackReport.log(context, "--- playback session ${java.util.Date()} ---")
+        // The screen's refreshes, looked at twice a second as the player's library does: where the smoothing's
+        // pictures aim within a refresh is counted against them.
+        launch { com.deepak.videolibrary.player.RefreshClock.watch(context, nativeController.aim) }
         var lastCount = nativeFrames.get()
         var lastAt = SystemClock.elapsedRealtime()
         // When the level goes down a step and when it comes up again is the watch's to say.
@@ -639,6 +643,9 @@ fun PlayerScreen(
             if (stream != null) levelNote.seen(levelNow)?.let { NativeSvpTuning.say(it) }
             // What "60" did in this second, for Android's log (the fixed film test reads it) and for the report's file.
             val stepTimes = NativeSvpTuning.steps.take()
+            // Where this second's pictures aimed within the screen's refresh.
+            nativeController.aim.speed = player.playbackParameters.speed
+            val aimed = nativeController.aim.second()
             val logLine = SmoothSecond(
                 ms = stretchMs, run = NativeSvpTuning.runs.get(), state = player.playbackState, playing = player.isPlaying,
                 speed = player.playbackParameters.speed, posS = player.currentPosition / 1000.0,
@@ -652,6 +659,7 @@ fun PlayerScreen(
                 heat = deviceNotes.heat, headroom = deviceNotes.headroom, rssMb = deviceNotes.rssMb, nativeMb = deviceNotes.nativeMb,
                 availMb = deviceNotes.availMb, cpuMhz = deviceNotes.cpuMhz, gpuMhz = deviceNotes.gpuMhz, asks = NativeSvpTuning.asking,
                 newInputs = (newInputsNow - lastNewInputs).toInt(),
+                wantSame = aimed.same, wantGaps = aimed.gaps, aimMs = aimed.offNs?.let { SmoothLog.msOf(it) } ?: "-",
             ).line()
             lastDropped = droppedNow
             android.util.Log.i(SmoothLog.TAG, logLine)

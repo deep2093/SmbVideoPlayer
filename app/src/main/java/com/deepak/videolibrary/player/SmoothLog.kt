@@ -243,6 +243,14 @@ internal data class SmoothSecond(
     val asks: Boolean = false,
     /** The film's own pictures that differed from the one before ([PictureMark]): few in a film that stands still. */
     val newInputs: Int = 0,
+    /**
+     * Where the pictures aimed within the screen's refresh ([AimWatch]): how many aimed at the refresh of the picture
+     * before, how many came a whole picture's time or more late (on a screen of 60: left a refresh out), and how far
+     * from a refresh they aimed in the middle, in ms ("-": not known).
+     */
+    val wantSame: Int = 0,
+    val wantGaps: Int = 0,
+    val aimMs: String = "-",
 ) {
     fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms run=$run state=$state playing=${if (playing) 1 else 0} " +
         "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
@@ -252,7 +260,8 @@ internal data class SmoothSecond(
         "picMed=${SmoothLog.ms(late.picMedUs)} late8=${late.late8} late25=${late.late25} forced=${late.forced} " +
         SmoothStep.entries.joinToString(" ") { "${it.key}Max=${SmoothLog.ms(steps[it].maxUs)} ${it.key}Sum=${SmoothLog.ms(steps[it].sumUs)}" } +
         " engineMsgs=$engineMsgs otherMsgs=$otherMsgs heat=$heat headroom=${headroom?.let { SmoothLog.decimal(it.toDouble(), 2) } ?: "-"} " +
-        "rssMb=$rssMb nativeMb=$nativeMb availMb=$availMb cpuMhz=$cpuMhz gpuMhz=$gpuMhz asks=${if (asks) 1 else 0} newInputs=$newInputs"
+        "rssMb=$rssMb nativeMb=$nativeMb availMb=$availMb cpuMhz=$cpuMhz gpuMhz=$gpuMhz asks=${if (asks) 1 else 0} newInputs=$newInputs " +
+        "wantSame=$wantSame wantGaps=$wantGaps aim=$aimMs"
 
     companion object {
         const val KIND = "sec"
@@ -298,6 +307,9 @@ internal data class SmoothSecond(
                 gpuMhz = pairs["gpuMhz"] ?: "-",
                 asks = pairs["asks"] == "1",
                 newInputs = int("newInputs"),
+                wantSame = int("wantSame"),
+                wantGaps = int("wantGaps"),
+                aimMs = pairs["aim"] ?: "-",
             )
         }
     }

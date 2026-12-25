@@ -36,6 +36,8 @@ internal class NativeSvpController {
 
     /** The player's place, and the time of the newest film picture the smoothing took, on the same clock (the renderer's, as the effects see it). */
     @Volatile var placeUs = Long.MIN_VALUE
+    /** Where the smoothing's pictures aim within the screen's refresh, for the line a second. */
+    val aim = AimWatch()
     @Volatile var newestFilmUs = Long.MIN_VALUE
 
     /**
@@ -190,6 +192,7 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             }
             override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
                 controller.placeUs = positionUs + bufferTimestampAdjustmentUs
+                controller.aim.place(controller.placeUs, System.nanoTime())
                 super.render(positionUs, elapsedRealtimeUs)
             }
             override fun onPositionReset(positionUs: Long, joining: Boolean) {
