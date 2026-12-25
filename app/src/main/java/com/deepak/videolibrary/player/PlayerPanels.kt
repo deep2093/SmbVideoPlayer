@@ -195,6 +195,8 @@ internal class PlayerNoteState {
 internal class SixtyOnScreen {
     val note = PlayerNoteState()
     val films = com.deepak.videolibrary.player.FilmPictures()
+    /** The moments in which heat may raise the size again, and whether this film has had its note about warmth. */
+    val heat = com.deepak.videolibrary.player.HeatMoments()
 
     /** The film whose own track list has told its picture last, and its kind. */
     private var told by mutableStateOf<Pair<String, com.deepak.videolibrary.player.NoSixty?>?>(null)

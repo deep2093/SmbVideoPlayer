@@ -243,6 +243,10 @@ internal data class SmoothSecond(
     val asks: Boolean = false,
     /** The film's own pictures that differed from the one before ([PictureMark]): few in a film that stands still. */
     val newInputs: Int = 0,
+    /** The outputs the worker left out because their time had passed: no work was done for them. */
+    val skipped: Int = 0,
+    /** The outputs that would have come too late had none been left out, those left out among them: what the watch judges such a second by. */
+    val lateWithout: Int = 0,
     /**
      * Where the pictures aimed within the screen's refresh ([AimWatch]): how many aimed at the refresh of the picture
      * before, how many came a whole picture's time or more late (on a screen of 60: left a refresh out), and how far
@@ -260,7 +264,7 @@ internal data class SmoothSecond(
         "picMed=${SmoothLog.ms(late.picMedUs)} late8=${late.late8} late25=${late.late25} forced=${late.forced} " +
         SmoothStep.entries.joinToString(" ") { "${it.key}Max=${SmoothLog.ms(steps[it].maxUs)} ${it.key}Sum=${SmoothLog.ms(steps[it].sumUs)}" } +
         " engineMsgs=$engineMsgs otherMsgs=$otherMsgs heat=$heat headroom=${headroom?.let { SmoothLog.decimal(it.toDouble(), 2) } ?: "-"} " +
-        "rssMb=$rssMb nativeMb=$nativeMb availMb=$availMb cpuMhz=$cpuMhz gpuMhz=$gpuMhz asks=${if (asks) 1 else 0} newInputs=$newInputs " +
+        "rssMb=$rssMb nativeMb=$nativeMb availMb=$availMb cpuMhz=$cpuMhz gpuMhz=$gpuMhz asks=${if (asks) 1 else 0} newInputs=$newInputs skipped=$skipped lateWithout=$lateWithout " +
         "wantSame=$wantSame wantGaps=$wantGaps aim=$aimMs"
 
     companion object {
@@ -307,6 +311,8 @@ internal data class SmoothSecond(
                 gpuMhz = pairs["gpuMhz"] ?: "-",
                 asks = pairs["asks"] == "1",
                 newInputs = int("newInputs"),
+                skipped = int("skipped"),
+                lateWithout = int("lateWithout"),
                 wantSame = int("wantSame"),
                 wantGaps = int("wantGaps"),
                 aimMs = pairs["aim"] ?: "-",

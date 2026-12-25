@@ -13,7 +13,8 @@ import org.junit.Test
 class JumpModelTest {
     private fun found(
         hold: Hold, early: Int, late: Int = 1, again: Boolean = false, flush: Boolean = true, endsTwice: Boolean = false, skip: Boolean = false,
-    ) = JumpModel(hold, early, late, again, flush, endsTwice, skip).tryEveryOrder()
+        leavesOut: LeavesOut = LeavesOut.NEVER,
+    ) = JumpModel(hold, early, late, again, flush, endsTwice, skip, leavesOut).tryEveryOrder()
 
     private fun JumpModel.Found.told(what: String) = "$what: $endings in $worlds states\n" +
         Ending.values().filter { it != Ending.PLAYS && it in endings }.joinToString("\n") { "${it.name.lowercase()}${if (it == Ending.WRONG) " $wrongs" else ""}:\n${way(it)}" }
@@ -82,6 +83,61 @@ class JumpModelTest {
             val found = found(hold, early, flush = false)
             assertEquals(found.told("$hold early=$early"), setOf(Ending.PLAYS), found.endings.keys)
         }
+    }
+
+    /**
+     * The worker may leave an output out at any moment before it is made, as it does for one whose time has passed.
+     * Every order still plays on: the pictures shown are some of the new place's, in their order, the first of each
+     * run and the film's last among them, none of the old place, and the stream comes to its end.
+     */
+    @Test fun withTheHoldAWorkerThatLeavesOutputsOutPlaysOn() {
+        var left = false
+        for (early in 0..2) for (late in 1..3) {
+            val found = found(Hold.FULL, early, late, leavesOut = LeavesOut.LATE_ONES)
+            assertEquals(found.told("early=$early late=$late"), setOf(Ending.PLAYS), found.endings.keys)
+            assertFalse("early=$early late=$late: a picture of the old place at the last stage", found.lateAtTheLastStage)
+            assertFalse("early=$early late=$late: a film picture of the old place at the engine", found.oldAtTheEngine)
+            left = left || found.leftOut
+        }
+        assertTrue("in no order an output was left out: the model did not try it", left)
+    }
+
+    /** The same through a second jump at any moment, through Media3's own skip, and when Media3 leaves the picture chain alone. */
+    @Test fun leavingOutputsOutPlaysOnThroughASecondJumpASkipAndAResetWithoutAFlush() {
+        for (early in 0..2) {
+            val again = found(Hold.FULL, early, late = 2, again = true, leavesOut = LeavesOut.LATE_ONES)
+            assertEquals(again.told("again early=$early"), setOf(Ending.PLAYS), again.endings.keys - Ending.LOST - Ending.STRAY)
+            val skip = found(Hold.FULL, early, late = 2, skip = true, leavesOut = LeavesOut.LATE_ONES)
+            assertEquals(skip.told("skip early=$early"), setOf(Ending.PLAYS), skip.endings.keys)
+            val noFlush = found(Hold.FULL, early, flush = false, leavesOut = LeavesOut.LATE_ONES)
+            assertEquals(noFlush.told("no flush early=$early"), setOf(Ending.PLAYS), noFlush.endings.keys)
+            assertTrue("no flush early=$early: no output was left out", noFlush.leftOut)
+        }
+    }
+
+    /** That the check has teeth: a worker that left out the first output of a run as well is found out. */
+    @Test fun aWorkerThatLeftOutTheFirstOutputOfARunWouldBeFoundOut() {
+        val found = found(Hold.FULL, early = 1, late = 2, leavesOut = LeavesOut.THE_FIRST_TOO)
+        assertTrue(found.told("the first too"), Ending.WRONG in found.endings.keys)
+        assertTrue("${found.wrongs}", found.wrongs.any { "began with its picture" in it })
+    }
+
+    /** And one that left out the film's last output: the film would come to its end with a picture missing. */
+    @Test fun aWorkerThatLeftOutTheFilmsLastOutputWouldBeFoundOut() {
+        val found = found(Hold.FULL, early = 1, late = 2, leavesOut = LeavesOut.THE_LAST_TOO)
+        assertTrue(found.told("the last too"), Ending.WRONG in found.endings.keys)
+    }
+
+    /**
+     * What the model finds when Media3 is asked for film pictures without the gate after an output was left out: no
+     * order goes wrong, since the gate is there for the pictures handed over and an ask only lets a film picture in.
+     * So the model cannot tell whether that ask is behind the gate. In the app it is, like all the worker's calls.
+     */
+    @Test fun theModelFindsNoOrderInWhichAnAskWithoutTheGateGoesWrong() {
+        val all = (0..2).flatMap { early -> (1..3).map { late -> found(Hold.FULL, early, late, leavesOut = LeavesOut.WITHOUT_THE_GATE) } }
+        val endings = all.flatMap { it.endings.keys }.toSet()
+        assertEquals(all.joinToString("\n") { it.told("without the gate") }, setOf(Ending.PLAYS), endings)
+        assertTrue("no output was left out", all.any { it.leftOut })
     }
 
     /** The orders are really tried: a jump has thousands of them, and they end in more than one state. */

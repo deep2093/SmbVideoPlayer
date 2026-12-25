@@ -25,6 +25,8 @@ internal object NativeSvpStream {
     /** The largest picture the engine's wrapper takes (the check in native_svp_stream.cpp). */
     const val MAX_WIDTH = 4096
     const val MAX_HEIGHT = 2160
+    /** The film pictures the engine's store keeps (`slots` in native_svp_stream.cpp): an older one is refused. */
+    const val SLOTS = 32
     external fun end(handle: Long)
     external fun cancel(handle: Long)
     external fun close(handle: Long)
@@ -74,6 +76,8 @@ internal object NativeSvpTuning {
     /** Running counters for the playback report: input frames, output frames, outputs that differ from the previous one. */
     val inputs = java.util.concurrent.atomic.AtomicLong()
     val outputs = java.util.concurrent.atomic.AtomicLong()
+    /** The outputs the worker left out because their time had passed, and those that would have come too late without that, since the app started. */
+    val leftOut = LeftOutCount()
     val newPictures = java.util.concurrent.atomic.AtomicLong()
     /** The film's own pictures that differed from the one before, by the same mark. */
     val newInputs = java.util.concurrent.atomic.AtomicLong()
@@ -133,6 +137,8 @@ internal object NativeSvpTuning {
     /** A film with smoothing that sticks is built anew ([StuckGuard]). Off only to compare. */
     @Volatile var stuckGuard: Boolean = true
 
+    /** The worker leaves out an output whose time has passed and goes on with the first that can still be reached. */
+    @Volatile var skipAhead: Boolean = true
     /** A size that was too much for this device is kept, and films start under it. Off only to compare. */
     @Volatile var rememberFailed: Boolean = true
     /**
@@ -204,6 +210,8 @@ private class NativeSvpShader(
     private var count = 0
     private var consumed = 0
     private var creditLimit = NativeSvpTuning.GPU_CREDIT
+    /** The outputs the engine may prepare before they are asked for, on the way this run takes. */
+    @Volatile private var ahead = NativeSvpTuning.GPU_AHEAD
     private var useGpu = true
     @Volatile private var ended = false
     @Volatile private var active = true
@@ -403,7 +411,7 @@ private class NativeSvpShader(
         if (useGpu && adreno) NativeSvpTuning.enableAdrenoFix(appContext)
         val adrenoGpuPath = useGpu && adreno
         val threads = if (useGpu) NativeSvpTuning.GPU_THREADS else NativeSvpTuning.CPU_THREADS
-        val ahead = when {
+        ahead = when {
             adrenoGpuPath -> NativeSvpTuning.ADRENO_GPU_AHEAD
             useGpu -> NativeSvpTuning.GPU_AHEAD
             else -> NativeSvpTuning.CPU_AHEAD
@@ -492,6 +500,11 @@ private class NativeSvpShader(
                 var index = 0
                 controller.aim.rest() // a new run: its first picture has no picture before it
                 var lastPrint = 0L
+                val catchUp = SmoothingPace()
+                val hintDue = OnceFrom(30)
+                val timeOf: (Int) -> Long = beat::outputUs
+                var costUs = 0L
+                var saidLeftOut = false
                 while (goesOn()) {
                     val waitStart = System.nanoTime()
                     NativeSvpTuning.waitsSinceNs = waitStart
@@ -501,8 +514,38 @@ private class NativeSvpShader(
                     }
                     NativeSvpTuning.waitsSinceNs = 0L
                     if (texture == null) break
-                    NativeSvpTuning.steps.note(SmoothStep.WAIT, System.nanoTime() - waitStart)
+                    val waitedNs = System.nanoTime() - waitStart
+                    NativeSvpTuning.steps.note(SmoothStep.WAIT, waitedNs)
                     if (pastEnd(index)) { synchronized(lock) { free.add(texture) }; break }
+                    if (NativeSvpTuning.skipAhead) {
+                        // An output whose time has passed is not made: the worker goes on with the first one that can
+                        // still be reached, never past what the engine holds, what keeps its store in order, or the
+                        // film's end. The film pictures before that one are let go, and Media3 is asked for more,
+                        // through the gate as always.
+                        val (last, lastOfFilm) = synchronized(lock) {
+                            minOf(SmoothingPace.lastHeld(count, beat.fpsNum, beat.fpsDen, ahead),
+                                SmoothingPace.lastSafe(index, beat.fpsNum, beat.fpsDen, creditLimit)) to (if (ended) beat.lastOutput(lastUs) else null)
+                        }
+                        val place = controller.placeSeen
+                        // While it waited for a texture it had time to spare: that makes up for work it saved by leaving out.
+                        catchUp.waited(waitedNs / 1_000)
+                        val to = catchUp.next(index, place.us, place.ageUs(System.nanoTime()), costUs, last, lastOfFilm, timeOf)
+                        // For the watch: what is left out, and the output made now if it would have come too late without leaving out.
+                        NativeSvpTuning.leftOut.add(to - index, catchUp.lateNow)
+                        if (to > index) {
+                            // The first time in a run it is written down, with how late the output would have come.
+                            if (!saidLeftOut) {
+                                saidLeftOut = true
+                                NativeSvpTuning.say(SmoothLog.line("skip", "run" to run, "from" to index, "to" to to,
+                                    "lateMs" to SmoothLog.msOf(catchUp.lateUs * 1_000), "costMs" to SmoothLog.msOf(costUs * 1_000)))
+                            }
+                            index = to
+                            // Pictures left out on purpose are no step of the kind that is counted for the screen's refresh.
+                            controller.aim.rest()
+                            synchronized(lock) { consumed = beat.consumed(index, count) }
+                            if (!controller.gate.pass(goesOn) { offerInput() }) { synchronized(lock) { free.add(texture) }; break }
+                        }
+                    }
                     val renderStart = System.nanoTime()
                     if (!NativeSvpStream.render(handle, index, pixels) || !goesOn() || pastEnd(index)) {
                         synchronized(lock) { free.add(texture) }; break
@@ -514,7 +557,7 @@ private class NativeSvpShader(
                     if (print != lastPrint) { NativeSvpTuning.newPictures.incrementAndGet(); lastPrint = print }
                     if (!useGpu && android.os.Build.VERSION.SDK_INT >= 33) {
                         // Tell the system these threads need a frame every 16.7 ms, so it keeps them on fast cores.
-                        if (hint == null && index == 30) hint = runCatching {
+                        if (hintDue.now(index)) hint = runCatching {
                             val ids = NativeSvpTuning.threadIds("SkyWing-native")
                             appContext.getSystemService(android.os.PerformanceHintManager::class.java)
                                 ?.takeIf { ids.isNotEmpty() }?.createHintSession(ids, 16_666_667L)
@@ -545,6 +588,8 @@ private class NativeSvpShader(
                     GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
                     GL.glFinish(); GlUtil.checkGlError()
                     NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart)
+                    // What a picture takes at the moment, for the outputs to leave out. Not the first: the engine starts up in it.
+                    if (index > 0) costUs = SmoothingPace.cost(costUs, (System.nanoTime() - renderStart) / 1_000)
                     if (!goesOn()) break
                     // The worker's calls into Media3 go through the gate: while Media3 resets its place they wait there,
                     // and a worker that is stopped meanwhile leaves without its call.

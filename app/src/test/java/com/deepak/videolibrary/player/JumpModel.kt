@@ -11,6 +11,19 @@ internal enum class Hold {
 }
 
 /** Where a jump has left the film when no thread can take a step any more. */
+/** Whether the smoothing's worker leaves outputs out before they are made, as it does for one whose time has passed. */
+internal enum class LeavesOut {
+    NEVER,
+    /** As built: never the first of a run, and only when the engine holds what the output needs that it goes on with. */
+    LATE_ONES,
+    /** Not as built, to show that the model would find it out: the first of a run as well. */
+    THE_FIRST_TOO,
+    /** Not as built: the film's last output as well. */
+    THE_LAST_TOO,
+    /** Not as built: Media3 is asked for film pictures without the gate after an output was left out. */
+    WITHOUT_THE_GATE,
+}
+
 internal enum class Ending {
     /** Every film picture of the last place was shown, once and in order, none of an older place, and the stream came to its end. */
     PLAYS,
@@ -55,6 +68,9 @@ internal enum class Ending {
  * the film goes on where it was, and no picture may be lost. With [endsTwice] the stream is ended a second time before
  * a film picture has come, as when a film of a list has no picture to show. With [skip] the flush is Media3's own
  * skip to a key picture: the stream is not begun anew after it, and all film pictures belong to the one that was.
+ * With [leavesOut] the worker may leave an output out at any moment before it is made: then the film plays on when
+ * the pictures shown are some of those expected, in their order, with the first of each run and the film's last
+ * among them.
  */
 internal class JumpModel(
     private val hold: Hold,
@@ -64,6 +80,7 @@ internal class JumpModel(
     private val flush: Boolean = true,
     private val endsTwice: Boolean = false,
     private val skip: Boolean = false,
+    private val leavesOut: LeavesOut = LeavesOut.NEVER,
 ) {
     /** A finished picture of the engine: of its [run], the [n]th, made of the film picture [of]. */
     data class Out(val run: Int, val n: Int, val of: In)
@@ -182,6 +199,9 @@ internal class JumpModel(
         var oldAtTheEngine: Int = 0,
         var streamLost: Boolean = false,
         var strayEnd: Boolean = false,
+        /** The run of the picture shown last, and whether the worker has left an output out. */
+        var lastRunShown: Int = 1,
+        var leftOut: Boolean = false,
         var wrong: String? = null,
     )
 
@@ -196,6 +216,8 @@ internal class JumpModel(
         val wrongs: Set<String>,
         /** For each ending the steps of one order that leads to it. */
         val ways: Map<Ending, List<String>>,
+        /** In some order the worker left an output out. */
+        val leftOut: Boolean = false,
     ) {
         fun way(ending: Ending): String = ways[ending]?.joinToString("\n  ", prefix = "  ") ?: "  (none)"
     }
@@ -207,10 +229,12 @@ internal class JumpModel(
         val wrongs = HashSet<String>()
         var late = false
         var old = false
+        var left = false
         val path = ArrayList<String>()
         fun go(world: World) {
             if (world.lateAtTheLastStage > 0) late = true
             if (world.oldAtTheEngine > 0) old = true
+            if (world.leftOut) left = true
             val moves = if (world.wrong != null) emptyList() else moves(world)
             if (moves.isEmpty()) {
                 val ending = ending(world)
@@ -228,12 +252,12 @@ internal class JumpModel(
         val start = World()
         seen.add(start)
         go(start)
-        return Found(endings, seen.size, late, old, wrongs, ways)
+        return Found(endings, seen.size, late, old, wrongs, ways, left)
     }
 
     private fun ending(w: World): Ending = when {
         w.wrong != null -> Ending.WRONG
-        w.op == script.size && w.shown == expected && w.waiting.isEmpty() && w.handed == 0 && !w.held -> Ending.PLAYS
+        w.op == script.size && asExpected(w.shown) && w.waiting.isEmpty() && w.handed == 0 && !w.held -> Ending.PLAYS
         w.streamLost -> Ending.LOST
         w.strayEnd -> Ending.STRAY
         w.op == script.size -> Ending.WRONG
@@ -256,6 +280,7 @@ internal class JumpModel(
         }
         // The worker.
         if (workerReady(w)) add(move("worker: ${W_NAMES[w.worker]}") { work() })
+        if (mayLeaveOut(w)) add(move("worker: leaves an output out") { leaveOut() })
     }
 
     // ---- The playback thread ----
@@ -365,6 +390,11 @@ internal class JumpModel(
                     val first = waiting.first()
                     waiting = waiting.drop(1)
                     shown = shown + first.of
+                    // With outputs left out: a run still begins with its first picture, which Media3 waits for after a jump.
+                    if (leavesOut != LeavesOut.NEVER && first.run != lastRunShown) {
+                        if (first.n != 0) wrong = "the run ${first.run} began with its picture ${first.n}"
+                        lastRunShown = first.run
+                    }
                     submit(EngineRelease(first))
                     if (waiting.isEmpty() && endedWithWaiting) { endedWithWaiting = false; streamDone() }
                 }
@@ -453,6 +483,18 @@ internal class JumpModel(
     private fun World.endOut() { if (outQueue.isNotEmpty()) outQueue = outQueue + EndMark else submit(LastEnd) }
 
     /** The last stage reports the stream as done: a stream that waits is set up, and film pictures are taken again. */
+    /** Without outputs left out every expected picture is shown; with them some, in their order, the film's last among them. */
+    private fun asExpected(shown: List<In>): Boolean {
+        if (leavesOut == LeavesOut.NEVER) return shown == expected
+        var at = 0
+        for (picture in shown) {
+            while (at < expected.size && expected[at] != picture) at++
+            if (at == expected.size) return false
+            at++
+        }
+        return shown.lastOrNull() == expected.lastOrNull()
+    }
+
     private fun World.streamDone() { if (streamPending) { streamPending = false; submit(Configure) } }
 
     // ---- The smoothing's worker ----
@@ -464,10 +506,23 @@ internal class JumpModel(
         // empty-handed when it is told to stop.
         W_RENDER -> !w.active || w.ended || w.made < w.taken.size - 1
         // JumpGate.pass: waits while the gate is held, and is woken when its run is stopped.
-        W_HAND_GATE, W_ASK_GATE, W_FINISH_GATE -> !w.active || !w.held
+        W_HAND_GATE, W_ASK_GATE, W_FINISH_GATE, W_SKIP_ASK_GATE -> !w.active || !w.held
         W_WAIT -> !w.active || w.handed == 0
         else -> true
     }
+
+    /**
+     * SmoothingPace: an output whose time has passed is not made. Never the first of a run, and only when the engine
+     * holds what the output needs that the worker goes on with (the film picture after it, or the film has ended).
+     */
+    private fun mayLeaveOut(w: World): Boolean = leavesOut != LeavesOut.NEVER && w.worker == W_RENDER && w.active &&
+        w.made >= (if (leavesOut == LeavesOut.THE_FIRST_TOO) 0 else 1) &&
+        w.made + (if (leavesOut == LeavesOut.THE_LAST_TOO) 0 else 1) < (if (w.ended) w.taken.size else w.taken.size - 1)
+
+    /** It goes on with the next output: the engine may let the film pictures before that one go, so Media3 is asked for more, through the gate. */
+    private fun World.leaveOut() { made++; leftOut = true; worker = if (gatedAsk) W_SKIP_ASK_GATE else W_SKIP_ASK }
+
+    private val gatedAsk: Boolean get() = hold != Hold.NONE && leavesOut != LeavesOut.WITHOUT_THE_GATE
 
     private fun World.work() {
         val gated = hold != Hold.NONE
@@ -485,6 +540,9 @@ internal class JumpModel(
             W_HAND -> { handed++; queueOut(Out(run, made, taken[made])); made++; if (gated) under--; worker = if (gated) W_ASK_GATE else W_ASK }
             W_ASK_GATE -> if (!active) worker = W_NONE else { under++; worker = W_ASK }
             W_ASK -> { offer(); if (gated) under--; worker = W_TEXTURE }
+            // After an output was left out the worker still has its free texture, and asks the engine again.
+            W_SKIP_ASK_GATE -> if (!active) worker = W_NONE else { under++; worker = W_SKIP_ASK }
+            W_SKIP_ASK -> { offer(); if (gatedAsk) under--; worker = W_RENDER }
             // An ended stream is finished when every picture is back from Media3.
             W_WAIT -> worker = if (!active) W_NONE else if (gated) W_FINISH_GATE else W_FINISH
             W_FINISH_GATE -> if (!active) worker = W_NONE else { under++; worker = W_FINISH }
@@ -506,8 +564,11 @@ internal class JumpModel(
         private const val W_WAIT = 8
         private const val W_FINISH_GATE = 9
         private const val W_FINISH = 10
+        private const val W_SKIP_ASK_GATE = 11
+        private const val W_SKIP_ASK = 12
         private val W_NAMES = listOf("", "takes a free texture", "the engine makes a picture", "looks whether it goes on",
             "at the gate with a picture", "hands the picture to Media3", "at the gate to ask", "asks Media3 for a film picture",
-            "every picture is back", "at the gate to end the stream", "ends the stream")
+            "every picture is back", "at the gate to end the stream", "ends the stream",
+            "at the gate to ask after leaving an output out", "asks Media3 for a film picture after leaving an output out")
     }
 }

@@ -36,6 +36,8 @@ internal class NativeSvpController {
 
     /** The player's place, and the time of the newest film picture the smoothing took, on the same clock (the renderer's, as the effects see it). */
     @Volatile var placeUs = Long.MIN_VALUE
+    /** The same place with the moment it last changed, for the smoothing's worker, which must know whether the film moves. */
+    @Volatile var placeSeen = PlaceSeen.UNKNOWN
     /** Where the smoothing's pictures aim within the screen's refresh, for the line a second. */
     val aim = AimWatch()
     @Volatile var newestFilmUs = Long.MIN_VALUE
@@ -192,11 +194,13 @@ internal class NativeSvpRenderersFactory(context: Context, private val controlle
             }
             override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
                 controller.placeUs = positionUs + bufferTimestampAdjustmentUs
+                controller.placeSeen = controller.placeSeen.then(controller.placeUs, System.nanoTime())
                 controller.aim.place(controller.placeUs, System.nanoTime())
                 super.render(positionUs, elapsedRealtimeUs)
             }
             override fun onPositionReset(positionUs: Long, joining: Boolean) {
                 controller.reset(); lastCompositionUs = C.TIME_UNSET
+                controller.placeSeen = PlaceSeen.UNKNOWN // the place is another now: not seen to move until it changes again
                 controller.lateness.reset()
                 readAhead.clear() // as Media3 does: what was read ahead is read anew after a jump
                 say("what" to "jump", "joining" to (if (joining) 1 else 0))

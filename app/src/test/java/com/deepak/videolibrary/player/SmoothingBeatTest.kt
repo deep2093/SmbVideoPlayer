@@ -377,6 +377,12 @@ class SmoothingBeatTest {
         assertEquals(10, film.consumed(index = 600, count = 10)) // never more than went in
     }
 
+    @Test fun theFilmsLastOutputIsTheOneAtOrJustAfterItsLastPicture() {
+        val film = film(24, 1)
+        assertEquals(60, film.lastOutput(lastUs = 1_000_000))
+        assertEquals(63, film.lastOutput(lastUs = 1_041_667)) // between two outputs: the one just after it
+    }
+
     @Test fun anOutputPastTheLastPictureIsPastTheEnd() {
         val film = film(24, 1) // the last picture at 1 s is output 60
         assertEquals(false, film.pastEnd(index = 60, lastUs = 1_000_000))

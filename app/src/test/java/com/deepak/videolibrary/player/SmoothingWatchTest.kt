@@ -24,13 +24,13 @@ class SmoothingWatchTest {
         fps: Float, level: Int = 2, target: Int = 2, playing: Boolean = true, speed: Float = 1f, fed: Boolean = true,
         canLeaveTheChip: Boolean = false, moved: Long = 1000L, film: Pair<Int, Int> = 0 to 0, failed: Long = 0, fullSize: Boolean = true,
         settledSize: Boolean = false, inputs: Int = 24, filmFps: Float = 24f, workerWaitMs: Float = 0f, panelOpen: Boolean = false,
-        hdr: Boolean = false, asking: Boolean = false, engine: Pair<Int, Int> = 0 to 0,
+        hdr: Boolean = false, asking: Boolean = false, engine: Pair<Int, Int> = 0 to 0, leftOut: Int = 0, lateWithout: Float = 0f,
     ): SmoothingWatch.Step? {
         now += 1000L
         position += moved
         return watch.second(SmoothingWatch.Second(now, playing, speed, fed, position, fps, level, target, canLeaveTheChip,
             film.first, film.second, failed, fullSize, settledSize, run, inputs, filmFps, workerWaitMs, panelOpen,
-            hdr, asking, engine.first, engine.second))
+            hdr, asking, engine.first, engine.second, leftOut, lateWithout))
     }
 
     /** The three seconds after a start in which nothing is judged. */
@@ -47,6 +47,44 @@ class SmoothingWatchTest {
     @Test fun fiftyPicturesASecondAreNoHardSecond() {
         waited()
         assertNull(second(50f)); assertNull(second(50f))
+    }
+
+    /**
+     * The worker left pictures out and so showed 52 of 60; without that every picture of the second would have come
+     * too late. The second is judged as it had been then, and two of them in a row take the level down.
+     */
+    @Test fun whereTheWorkerLeftPicturesOutTheSecondIsJudgedAsItHadBeenWithoutThat() {
+        waited()
+        assertNull(second(52f, leftOut = 8, lateWithout = 60f))
+        assertEquals(SmoothingWatch.Step.Down(to = 1, fps = 52), second(52f, leftOut = 8, lateWithout = 60f))
+    }
+
+    /** A few left out once, and what followed them in time: no hard second, whichever way it is counted. */
+    @Test fun aFewPicturesLeftOutAreNoHardSecond() {
+        waited()
+        repeat(5) { assertNull(second(54f, leftOut = 6, lateWithout = 9f)) }
+    }
+
+    /** The worker keeps up again and shows every picture: what would have been without leaving out no longer counts. */
+    @Test fun aSecondInWhichNothingWasLeftOutIsJudgedByWhatWasShown() {
+        waited()
+        assertNull(second(52f, leftOut = 8, lateWithout = 60f))
+        repeat(30) { assertNull(second(60f, leftOut = 0, lateWithout = 60f)) }
+    }
+
+    /** More than was shown can't be missing: a second with pictures left out is never judged better than by what was shown. */
+    @Test fun leavingOutNeverMakesASecondBetterThanWhatWasShown() {
+        waited()
+        assertNull(second(30f, leftOut = 3, lateWithout = 4f))
+        assertEquals(SmoothingWatch.Step.Down(to = 1, fps = 30), second(30f, leftOut = 3, lateWithout = 4f))
+    }
+
+    /** The size that failed is told as without leaving out: the engine's own doing, at the size it worked in. */
+    @Test fun aStepDownWithPicturesLeftOutSaysWhichSizeFailed() {
+        waited()
+        assertNull(second(50f, level = 3, target = 3, film = fourK, leftOut = 10, lateWithout = 60f))
+        assertEquals(SmoothingWatch.Step.Down(to = 2, fps = 50, failedPixels = topSizeOfFourK),
+            second(50f, level = 3, target = 3, film = fourK, leftOut = 10, lateWithout = 60f))
     }
 
     @Test fun aSingleBadSecondIsAHiccupAndLeadsToNothing() {
@@ -491,39 +529,40 @@ class SmoothingWatchTest {
 
     @Test fun whatHeatAllowsDependsOnThePowerMode() {
         // Android's heat status 0 to 4; the levels are 0 (720p) to 3 (1440p). Power mode 0 is Battery, 1 Balanced, 2 Quality.
-        assertEquals(listOf(1, 1, 0, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 0, status = it) })
-        assertEquals(listOf(3, 3, 1, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 1, status = it) })
-        assertEquals(listOf(3, 3, 3, 1, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 2, status = it) })
+        // From the first sign of warmth every mode plays 900p at most; a device that gets hot is lowered further.
+        assertEquals(listOf(1, 1, 0, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 0, status = it, chipShare = null) })
+        assertEquals(listOf(3, 1, 1, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 1, status = it, chipShare = null) })
+        assertEquals(listOf(3, 1, 1, 1, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 2, status = it, chipShare = null) })
     }
 
     @Test fun aWarmerDeviceLowersTheLevelAtOnce() {
         val heat = SmoothingWatch.Heat()
-        assertEquals(1, heat.cap(nowMs = 1_000, allowed = 1, cap = 3))
-        assertEquals(0, heat.cap(nowMs = 3_000, allowed = 0, cap = 1))
+        assertEquals(1, heat.cap(nowMs = 1_000, allowed = 1, cap = 3, quiet = false))
+        assertEquals(0, heat.cap(nowMs = 3_000, allowed = 0, cap = 1, quiet = false))
     }
 
     @Test fun aCoolerOneRaisesItAStepAfterNinetyCalmSeconds() {
         val heat = SmoothingWatch.Heat()
-        assertEquals(0, heat.cap(nowMs = 10_000, allowed = 3, cap = 0)) // the calm time begins
-        assertEquals(0, heat.cap(nowMs = 100_000, allowed = 3, cap = 0)) // ninety seconds exactly: not yet
-        assertEquals(1, heat.cap(nowMs = 100_001, allowed = 3, cap = 0))
-        assertEquals(1, heat.cap(nowMs = 102_000, allowed = 3, cap = 1)) // and it begins anew for the next step
-        assertEquals(1, heat.cap(nowMs = 192_000, allowed = 3, cap = 1))
-        assertEquals(2, heat.cap(nowMs = 192_001, allowed = 3, cap = 1))
+        assertEquals(0, heat.cap(nowMs = 10_000, allowed = 3, cap = 0, quiet = true)) // the calm time begins
+        assertEquals(0, heat.cap(nowMs = 100_000, allowed = 3, cap = 0, quiet = true)) // ninety seconds exactly: not yet
+        assertEquals(1, heat.cap(nowMs = 100_001, allowed = 3, cap = 0, quiet = true))
+        assertEquals(1, heat.cap(nowMs = 102_000, allowed = 3, cap = 1, quiet = true)) // and it begins anew for the next step
+        assertEquals(1, heat.cap(nowMs = 192_000, allowed = 3, cap = 1, quiet = true))
+        assertEquals(2, heat.cap(nowMs = 192_001, allowed = 3, cap = 1, quiet = true))
     }
 
     @Test fun itIsRaisedNoFurtherThanHeatAllows() {
         val heat = SmoothingWatch.Heat()
-        heat.cap(nowMs = 10_000, allowed = 1, cap = 0)
-        assertEquals(1, heat.cap(nowMs = 100_001, allowed = 1, cap = 0))
+        heat.cap(nowMs = 10_000, allowed = 1, cap = 0, quiet = true)
+        assertEquals(1, heat.cap(nowMs = 100_001, allowed = 1, cap = 0, quiet = true))
     }
 
     @Test fun whereTheLevelIsWhatHeatAllowsTheCalmTimeBeginsAnew() {
         val heat = SmoothingWatch.Heat()
-        heat.cap(nowMs = 10_000, allowed = 3, cap = 1)
-        assertEquals(1, heat.cap(nowMs = 50_000, allowed = 1, cap = 1))
-        assertEquals(1, heat.cap(nowMs = 101_000, allowed = 3, cap = 1)) // begins here, not at 10 s
-        assertEquals(1, heat.cap(nowMs = 191_000, allowed = 3, cap = 1))
-        assertEquals(2, heat.cap(nowMs = 191_001, allowed = 3, cap = 1))
+        heat.cap(nowMs = 10_000, allowed = 3, cap = 1, quiet = true)
+        assertEquals(1, heat.cap(nowMs = 50_000, allowed = 1, cap = 1, quiet = true))
+        assertEquals(1, heat.cap(nowMs = 101_000, allowed = 3, cap = 1, quiet = true)) // begins here, not at 10 s
+        assertEquals(1, heat.cap(nowMs = 191_000, allowed = 3, cap = 1, quiet = true))
+        assertEquals(2, heat.cap(nowMs = 191_001, allowed = 3, cap = 1, quiet = true))
     }
 }

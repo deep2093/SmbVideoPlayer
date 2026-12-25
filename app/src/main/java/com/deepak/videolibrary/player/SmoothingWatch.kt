@@ -6,7 +6,8 @@ import kotlin.math.abs
  * The watch over the smoothing while a film plays: when its level goes down a step, when it comes up again, and what
  * heat allows. The player's screen asks it once a second and does what it says; nothing of Android is in here.
  *
- * It counts the pictures that are missing from 60 a second. More than ten missing in each of two seconds in a row,
+ * It counts the pictures that are missing from 60 a second; where the worker left pictures out because their time had
+ * passed, those that would have come too late without that. More than ten missing in each of two seconds in a row,
  * or more than two a second on average over ten seconds, take the level down a step; a single bad second is a hiccup
  * and leads to nothing. At the smallest size a Snapdragon's graphics chip is left for the processor's engine. Where
  * no other engine is left either, a film that falls deep twice by the engine's own doing, in its own size, plays
@@ -63,6 +64,10 @@ internal class SmoothingWatch {
         /** The size the engine really works in; 0 while none is open. */
         val engineWidth: Int = 0,
         val engineHeight: Int = 0,
+        /** Pictures the worker left out in this second because their time had passed ([SmoothingPace]). */
+        val leftOut: Int = 0,
+        /** Pictures that would have come too late had the worker never left one out, those left out among them; as a rate, like [shownFps]. */
+        val lateWithout: Float = 0f,
     )
 
     sealed interface Step {
@@ -114,7 +119,13 @@ internal class SmoothingWatch {
         if (playingSince == 0L) playingSince = s.nowMs
         if (s.nowMs - playingSince < WAIT_MS) return null
 
-        val missing = (60f - s.shownFps).coerceAtLeast(0f)
+        // Where the worker left pictures out, the second is judged as it had been without that: every picture that
+        // would have come too late then is missing. So where it has to leave out second after second, the level
+        // goes down as soon as without leaving out, though more pictures are shown on the way. A second in which
+        // nothing was left out is judged by what was shown alone: a size that is short by a hair, where one is left
+        // out now and then, goes down later, by the rule for ten seconds, or not at all.
+        val without = if (s.leftOut > 0) minOf(s.lateWithout, 60f) else 0f
+        val missing = maxOf(60f - s.shownFps, without).coerceAtLeast(0f)
         val hard = missing > HARD
         if (hard) calm = 0 else if (s.shownFps >= CALM_FPS && s.fullSize) calm++
         val judged = Judged(minOf(missing, HARD), enginesOwn(s), s.shownFps)
@@ -179,16 +190,29 @@ internal class SmoothingWatch {
 
     private fun rest() { playingSince = 0L; calm = 0; window.clear(); hardBefore = null }
 
-    /** Heat's cap on the level: lowered at once when the device gets warmer, raised a step after ninety calm seconds. */
+    /**
+     * Heat's cap on the level: lowered at once when the device gets warmer. Raised a step after ninety calm seconds,
+     * and then only at a quiet moment, when a film starts, jumps or stands still: in the middle of a film the change
+     * of size would be seen.
+     */
     class Heat {
         private var calmSince = 0L
 
-        /** The cap from now on, given what heat allows now and what the cap is. */
-        fun cap(nowMs: Long, allowed: Int, cap: Int): Int {
+        /**
+         * The cap as smoothing begins, when a player opens or smoothing is switched on: what heat allows now, more
+         * or less than before, because nothing smoothed has been shown yet. A step up waits its calm time from here.
+         */
+        fun begin(allowed: Int): Int {
+            calmSince = 0L
+            return allowed
+        }
+
+        /** The cap from now on, given what heat allows now, what the cap is, and whether now is a [quiet] moment. */
+        fun cap(nowMs: Long, allowed: Int, cap: Int, quiet: Boolean): Int {
             if (allowed < cap) { calmSince = 0L; return allowed }
             if (allowed == cap) { calmSince = 0L; return cap }
             if (calmSince == 0L) { calmSince = nowMs; return cap }
-            if (nowMs - calmSince <= 90_000L) return cap
+            if (nowMs - calmSince <= 90_000L || !quiet) return cap
             calmSince = 0L
             return minOf(allowed, cap + 1)
         }
@@ -235,14 +259,24 @@ internal class SmoothingWatch {
             return level.coerceIn(0, 3)
         }
 
+        /** A graphics chip that is allowed less than this share of its top clock is held back: the device is warm. */
+        const val HELD_BACK = 0.6f
+
         /**
-         * The highest level Android's heat [status] leaves in the power mode [powerMode]: 0 = Battery (at most 900p,
-         * lowered soonest), 1 = Balanced, 2 = Quality (lowered only when the device is getting seriously hot).
+         * The highest level heat leaves in the power mode [powerMode]: 0 = Battery (at most 900p, lowered soonest),
+         * 1 = Balanced, 2 = Quality (lowered further only when the device is getting seriously hot). A warm device
+         * plays 900p at most in every mode, so that the size is smaller before the engine falls behind. Warm is a
+         * graphics chip that is allowed less than [HELD_BACK] of its top clock ([chipShare]); where the device
+         * doesn't tell an app that (null), Android's heat [status] from 1 on.
          */
-        fun allowedByHeat(powerMode: Int, status: Int): Int = when (powerMode) {
-            2 -> when { status >= 4 -> 0; status >= 3 -> 1; else -> 3 }
-            1 -> when { status >= 3 -> 0; status >= 2 -> 1; else -> 3 }
-            else -> when { status >= 2 -> 0; else -> 1 }
+        fun allowedByHeat(powerMode: Int, status: Int, chipShare: Float?): Int {
+            val byStatus = when (powerMode) {
+                2 -> when { status >= 4 -> 0; status >= 3 -> 1; else -> 3 }
+                1 -> when { status >= 3 -> 0; status >= 2 -> 1; else -> 3 }
+                else -> when { status >= 2 -> 0; else -> 1 }
+            }
+            val warm = if (chipShare != null) chipShare < HELD_BACK else status >= 1
+            return if (warm) minOf(byStatus, 1) else byStatus
         }
 
         /**

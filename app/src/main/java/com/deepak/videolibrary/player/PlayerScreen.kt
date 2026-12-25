@@ -277,10 +277,12 @@ fun PlayerScreen(
     // while Android's battery saver is on), 2 = Quality (lowered only when the phone is getting seriously hot).
     val powerMode = remember { prefs.getInt("native_power_mode", 1).coerceIn(0, 2) }
     var batterySaver by remember { mutableStateOf(false) }
-    var heatCap by remember { mutableIntStateOf(3) }
+    // What heat allows is in force from the film's first picture on: read as the player opens, not a moment later.
+    var heatCap by remember { mutableIntStateOf(com.deepak.videolibrary.player.DeviceHeat.allowedNow(context, powerMode)) }
     val modeCap = if (powerMode == 0 || (powerMode == 1 && batterySaver)) 1 else 3
     val gpuLevel = minOf(minOf(quality, gpuAllowed, sessionCap), minOf(startCap, heatCap, modeCap)).coerceAtLeast(0)
     val cpuLevel = minOf(quality, 0, sessionCap).coerceAtLeast(0)
+    sixty.heat.level = gpuLevel // for the note about warmth: it is due only where heat makes this smaller
     // The top stop: smoothed frames smaller than the screen are enlarged (up to 1440p) with a sharp filter.
     val displayOrientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
     val sharpTarget = remember(displayOrientation) {
@@ -550,39 +552,51 @@ fun PlayerScreen(
     val currentCpuLevel by rememberUpdatedState(cpuLevel)
     val gpuTarget by rememberUpdatedState(minOf(quality, gpuAllowed, heatCap, modeCap))
     val cpuTarget by rememberUpdatedState(minOf(quality, 0))
-    // Heat: lower the smoothing level when Android reports the phone is warming up, raise it again one step at a time
-    // after 90 calm seconds. How early depends on the power mode.
+    // Heat: a warm phone plays 900p at most, lowered at once and before the engine falls behind; a hot one is lowered
+    // further, how early depends on the power mode. Raised again one step at a time after 90 calm seconds, and only
+    // as a film starts, jumps or stands still, where the change of size isn't seen.
     LaunchedEffect(smooth60, nativeAvailable, powerMode) {
         if (!(smooth60 && nativeAvailable)) return@LaunchedEffect
         val power = context.getSystemService(android.os.PowerManager::class.java) ?: return@LaunchedEffect
         val heat = com.deepak.videolibrary.player.SmoothingWatch.Heat()
         var lastStatus = -1
-        var round = 0
+        var lastAllowed = -1
+        var quiet = true // a player that opens has shown nothing yet
+        var begun = false
         while (true) {
             batterySaver = power.isPowerSaveMode
             val status = power.currentThermalStatus
             deviceNotes.heat = status
             // Android's forecast for ten seconds ahead, asked every ten seconds only: asked often, it answers nothing.
-            if (round++ % 5 == 0 && Build.VERSION.SDK_INT >= 30) {
+            if (sixty.heat.forecastDue(SystemClock.elapsedRealtime()) && Build.VERSION.SDK_INT >= 30) {
                 deviceNotes.headroom = runCatching { SmoothLog.forecast(power.getThermalHeadroom(10)) }.getOrNull()
             }
-            if (status != lastStatus) {
+            // How far the graphics chip is held back, where the device tells an app; never read on the main thread here.
+            val chipShare = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.player.DeviceHeat.chipShare() }
+            val allowed = com.deepak.videolibrary.player.SmoothingWatch.allowedByHeat(powerMode, status, chipShare)
+            if (status != lastStatus || allowed != lastAllowed) {
                 lastStatus = status
-                GpuPlaybackReport.log(context, "thermal status=$status powerMode=$powerMode batterySaver=$batterySaver headroom=${deviceNotes.headroom ?: "-"}")
+                lastAllowed = allowed
+                GpuPlaybackReport.log(context, "thermal status=$status powerMode=$powerMode batterySaver=$batterySaver headroom=${deviceNotes.headroom ?: "-"}" +
+                    " chipShare=${chipShare?.let { SmoothLog.decimal(it.toDouble(), 2) } ?: "-"} allowed=$allowed")
             }
-            val allowed = com.deepak.videolibrary.player.SmoothingWatch.allowedByHeat(powerMode, status)
-            val cap = heat.cap(SystemClock.elapsedRealtime(), allowed, heatCap)
+            // As smoothing begins (the player opens, or "60" is switched on) nothing smoothed has been shown: the cap
+            // is what heat allows now. After that it comes down at once and goes up only at a quiet moment.
+            val cap = if (begun) heat.cap(SystemClock.elapsedRealtime(), allowed, heatCap, quiet) else heat.begin(allowed)
             if (cap < heatCap) {
+                // The note only where the size that plays gets smaller by it, and once for a film.
+                val smaller = sixty.heat.smaller(cap, NativeSvpTuning.lastStream?.contains("OpenCL") == true)
                 heatCap = cap
                 levelNote.because("heat")
                 AppDiagnostics.record(context, "native-quality", "heat: capped at ${NativeSvpTuning.LEVEL_NAMES[cap]}")
-                sixty.note.show("Phone is warm; smoothing lowered to ${NativeSvpTuning.LEVEL_NAMES[cap]}")
+                if (begun && smaller && sixty.heat.sayWarm()) sixty.note.show(com.deepak.videolibrary.player.DeviceHeat.note(status, NativeSvpTuning.LEVEL_NAMES[cap]))
             } else if (cap > heatCap) {
                 heatCap = cap
                 levelNote.because("heat")
                 AppDiagnostics.record(context, "native-quality", "heat: raised to ${NativeSvpTuning.LEVEL_NAMES[heatCap]}")
             }
-            delay(2000)
+            begun = true
+            quiet = sixty.heat.await(2000)
         }
     }
     LaunchedEffect(player, smooth60, nativeAvailable) {
@@ -596,6 +610,7 @@ fun PlayerScreen(
         var stallsBefore = stallCount()
         var lastOutputs = NativeSvpTuning.outputs.get()
         var lastNewInputs = NativeSvpTuning.newInputs.get()
+        var lastLeft = NativeSvpTuning.leftOut.now()
         var lastPictures = NativeSvpTuning.newPictures.get()
         var lastInputs = NativeSvpTuning.inputs.get()
         var lastDropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
@@ -651,6 +666,9 @@ fun PlayerScreen(
             val onAdrenoGpu = NativeSvpTuning.lastAdreno && onGpu
             val outputsNow = NativeSvpTuning.outputs.get()
             val newInputsNow = NativeSvpTuning.newInputs.get()
+            val leftNow = NativeSvpTuning.leftOut.now()
+            val leftOut = com.deepak.videolibrary.player.LeftOutCount.leftOut(lastLeft, leftNow)
+            val lateWithout = com.deepak.videolibrary.player.LeftOutCount.late(lastLeft, leftNow)
             val picturesNow = NativeSvpTuning.newPictures.get()
             val inputsNow = NativeSvpTuning.inputs.get()
             val droppedNow = player.videoDecoderCounters?.also { it.ensureUpdated() }?.droppedBufferCount ?: 0
@@ -675,6 +693,7 @@ fun PlayerScreen(
                 heat = deviceNotes.heat, headroom = deviceNotes.headroom, rssMb = deviceNotes.rssMb, nativeMb = deviceNotes.nativeMb,
                 availMb = deviceNotes.availMb, cpuMhz = deviceNotes.cpuMhz, gpuMhz = deviceNotes.gpuMhz, asks = NativeSvpTuning.asking,
                 newInputs = (newInputsNow - lastNewInputs).toInt(),
+                skipped = leftOut, lateWithout = lateWithout,
                 wantSame = aimed.same, wantGaps = aimed.gaps, aimMs = aimed.offNs?.let { SmoothLog.msOf(it) } ?: "-",
             ).line()
             lastDropped = droppedNow
@@ -720,6 +739,7 @@ fun PlayerScreen(
             val fed = taken > 0
             lastOutputs = outputsNow
             lastNewInputs = newInputsNow
+            lastLeft = leftNow
             lastPictures = picturesNow
             lastInputs = inputsNow
             val stallsNow = if (onAdrenoGpu) stallCount() else stallsBefore
@@ -752,6 +772,7 @@ fun PlayerScreen(
                     NativeSvpTuning.waitsSinceNs.let { if (it == 0L) 0f else ((System.nanoTime() - it) / 1e6f).coerceIn(0f, 1000f) },
                 panelOpen = panelOpen[0],
                 hdr = hdrVideo, asking = NativeSvpTuning.asking, engineWidth = engine?.width ?: 0, engineHeight = engine?.height ?: 0,
+                leftOut = leftOut, lateWithout = lateWithout * 1000f / stretchMs.coerceAtLeast(1L),
             ))
             when (step) {
                 is com.deepak.videolibrary.player.SmoothingWatch.Step.Down -> {
@@ -1240,6 +1261,7 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = player.playWhenReady
+                sixty.heat.playing(playing)
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 // A headset button must not start the video while the app is in the background (not picture in picture).
@@ -1254,7 +1276,7 @@ fun PlayerScreen(
                 if (!playWhenReady) reports.now()
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) stuckWatch.jumped(SystemClock.elapsedRealtime())
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) { stuckWatch.jumped(SystemClock.elapsedRealtime()); sixty.heat.jumped() }
                 reports.jumped(oldPosition, newPosition, duration)
             }
             override fun onPlaybackSuppressionReasonChanged(reason: Int) {
@@ -1309,6 +1331,7 @@ fun PlayerScreen(
                             ratio > 0f && ratio < 0.999f -> format.width to (format.height / ratio).toInt()
                             else -> format.width to format.height
                         }
+                        sixty.heat.film(filmSize.first, filmSize.second)
                         // Once for a film in this size, not at every change of its sound or subtitles.
                         val film = "$path ${filmSize.first}x${filmSize.second} ${if (hdrVideo) "hdr" else "sdr"}"
                         if (film != startCapFor) {
@@ -1500,6 +1523,7 @@ fun PlayerScreen(
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 orientation.newVideo()
+                sixty.heat.newFilm()
                 currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
                 playingPath = queue.getOrNull(currentIndex)?.relativePath ?: playingPath
                 // The next film starts at 0 and jumps to its place once that has been read.

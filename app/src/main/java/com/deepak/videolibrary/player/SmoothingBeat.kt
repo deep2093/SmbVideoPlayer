@@ -203,7 +203,10 @@ internal class SmoothingBeat {
     fun consumed(index: Int, count: Int): Int = minOf(count, (index.toLong() * fpsNum / (OUTPUT_RATE * fpsDen)).toInt())
 
     /** Whether the output [index] lies past the film's last picture, at [lastUs]. */
-    fun pastEnd(index: Int, lastUs: Long): Boolean = index > ((lastUs - firstUs) * OUTPUT_RATE + 999_999) / 1_000_000
+    fun pastEnd(index: Int, lastUs: Long): Boolean = index > lastOutput(lastUs)
+
+    /** The film's last output: the one at its last picture, at [lastUs], or the first after it. */
+    fun lastOutput(lastUs: Long): Int = (((lastUs - firstUs) * OUTPUT_RATE + 999_999) / 1_000_000).toInt()
 
     companion object {
         /** The engine's outputs a second. */
