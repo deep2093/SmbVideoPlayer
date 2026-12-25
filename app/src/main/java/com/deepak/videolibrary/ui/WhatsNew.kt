@@ -19,10 +19,11 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-25-smooth-playback"
+    const val RELEASE = "2026-12-25-smooth-playback-hdr"
 
     val notes: List<Pair<String, String>> = listOf(
-        "Smooth playback that fits the device" to "With smooth playback (60) on, a film that is too much for this device at its full size goes to a lighter size by itself after some seconds, and the next film starts there, so it plays evenly from the start. An HDR film starts at the size this device was checked for, and a speed check that could not finish is run once more.",
+        "Smooth playback that fits the device" to "With smooth playback (60) on, a film that is too much for this device at its full size goes to a lighter size by itself after some seconds, and the next film starts there, so it plays evenly from the start. A speed check that could not finish is run once more.",
+        "HDR and Dolby Vision" to "HDR and Dolby Vision films play in regular mode. With smooth playback (60) on, the player says so when such a film starts.",
         "Jumps with smooth playback" to "With smooth playback (60) on, a film goes on reliably after a jump.",
         "Every film at its own speed" to "Smooth playback takes each film at the speed it was made with. Films that already have 60 pictures a second play as they are.",
         "Downloads only over Wi-Fi" to "On the Downloads page you can now choose \"Download films only over Wi-Fi\". Then nothing is downloaded over mobile data or a phone's hotspot, and what waits goes on by itself when there is Wi-Fi. It is off until you switch it on, for each device by itself.",
