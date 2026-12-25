@@ -530,9 +530,9 @@ class SmoothingWatchTest {
     @Test fun whatHeatAllowsDependsOnThePowerMode() {
         // Android's heat status 0 to 4; the levels are 0 (720p) to 3 (1440p). Power mode 0 is Battery, 1 Balanced, 2 Quality.
         // From the first sign of warmth every mode plays 900p at most; a device that gets hot is lowered further.
-        assertEquals(listOf(1, 1, 0, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 0, status = it, chipShare = null) })
-        assertEquals(listOf(3, 1, 1, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 1, status = it, chipShare = null) })
-        assertEquals(listOf(3, 1, 1, 1, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 2, status = it, chipShare = null) })
+        assertEquals(listOf(1, 1, 0, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 0, status = it, chipShare = null, cap = 3) })
+        assertEquals(listOf(3, 1, 1, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 1, status = it, chipShare = null, cap = 3) })
+        assertEquals(listOf(3, 1, 1, 1, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 2, status = it, chipShare = null, cap = 3) })
     }
 
     @Test fun aWarmerDeviceLowersTheLevelAtOnce() {

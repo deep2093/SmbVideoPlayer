@@ -43,7 +43,7 @@ internal object DeviceHeat {
     /** What heat allows as a player opens, so that a film's first picture is worked in that size already. */
     fun allowedNow(context: Context, powerMode: Int): Int {
         val status = runCatching { context.getSystemService(PowerManager::class.java)?.currentThermalStatus }.getOrNull() ?: 0
-        return SmoothingWatch.allowedByHeat(powerMode, status, chipShare())
+        return SmoothingWatch.allowedByHeat(powerMode, status, chipShare(), 3)
     }
 
     private fun text(path: String): String? = runCatching { File(path).readText() }.getOrNull()

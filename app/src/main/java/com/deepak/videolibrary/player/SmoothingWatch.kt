@@ -260,22 +260,25 @@ internal class SmoothingWatch {
         }
 
         /** A graphics chip that is allowed less than this share of its top clock is held back: the device is warm. */
-        const val HELD_BACK = 0.6f
+        const val WARM_BEGINS = 0.7f
+        /** From this share on it is held back no longer. Between the two nothing changes: warm stays warm, cool stays cool. */
+        const val WARM_ENDS = 0.85f
 
         /**
          * The highest level heat leaves in the power mode [powerMode]: 0 = Battery (at most 900p, lowered soonest),
          * 1 = Balanced, 2 = Quality (lowered further only when the device is getting seriously hot). A warm device
-         * plays 900p at most in every mode, so that the size is smaller before the engine falls behind. Warm is a
-         * graphics chip that is allowed less than [HELD_BACK] of its top clock ([chipShare]); where the device
-         * doesn't tell an app that (null), Android's heat [status] from 1 on.
+         * plays 900p at most in every mode, so that the size is smaller before the engine falls behind. Where the
+         * device tells an app how much of its top clock the graphics chip is allowed ([chipShare]), warm begins
+         * under [WARM_BEGINS] and ends at [WARM_ENDS]; in between it is what it was, which the [cap] in force
+         * tells (900p or lower: warm). Where the device doesn't tell (null), warm is Android's heat [status] from 1 on.
          */
-        fun allowedByHeat(powerMode: Int, status: Int, chipShare: Float?): Int {
+        fun allowedByHeat(powerMode: Int, status: Int, chipShare: Float?, cap: Int): Int {
             val byStatus = when (powerMode) {
                 2 -> when { status >= 4 -> 0; status >= 3 -> 1; else -> 3 }
                 1 -> when { status >= 3 -> 0; status >= 2 -> 1; else -> 3 }
                 else -> when { status >= 2 -> 0; else -> 1 }
             }
-            val warm = if (chipShare != null) chipShare < HELD_BACK else status >= 1
+            val warm = if (chipShare == null) status >= 1 else chipShare < WARM_BEGINS || (chipShare < WARM_ENDS && cap <= 1)
             return if (warm) minOf(byStatus, 1) else byStatus
         }
 
