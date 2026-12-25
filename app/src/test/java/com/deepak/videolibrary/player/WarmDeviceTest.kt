@@ -80,6 +80,50 @@ class WarmDeviceTest {
         assertTrue(moments.sayWarm())
     }
 
+    @Test fun `the note is due where the cap makes the size that plays smaller`() {
+        val moments = HeatMoments()
+        moments.level = 2
+        moments.film(1920, 1080)
+        assertTrue(moments.smaller(cap = 1, onChip = true))
+        assertTrue(moments.smaller(cap = 0, onChip = true))
+        assertFalse(moments.smaller(cap = 2, onChip = true))
+        assertFalse(moments.smaller(cap = 3, onChip = true))
+    }
+
+    @Test fun `a film that is no larger than the capped size gets no note`() {
+        val moments = HeatMoments()
+        moments.level = 2
+        moments.film(1280, 720)
+        assertFalse(moments.smaller(cap = 1, onChip = true))
+        assertFalse(moments.smaller(cap = 0, onChip = true))
+        moments.film(1600, 900)
+        assertFalse(moments.smaller(cap = 1, onChip = true))
+        assertTrue(moments.smaller(cap = 0, onChip = true))
+    }
+
+    @Test fun `while the film's size is not known the levels decide`() {
+        val moments = HeatMoments()
+        moments.level = 3
+        assertTrue(moments.smaller(cap = 1, onChip = true))
+        assertFalse(moments.smaller(cap = 3, onChip = true))
+    }
+
+    @Test fun `the processor's engine plays its own size and gets no note`() {
+        val moments = HeatMoments()
+        moments.level = 3
+        moments.film(1920, 1080)
+        assertFalse(moments.smaller(cap = 1, onChip = false))
+    }
+
+    @Test fun `Android's forecast is asked for every ten seconds at most however often the loop turns`() {
+        val moments = HeatMoments()
+        assertTrue(moments.forecastDue(50_000))
+        assertFalse(moments.forecastDue(50_100))
+        assertFalse(moments.forecastDue(59_999))
+        assertTrue(moments.forecastDue(60_000))
+        assertFalse(moments.forecastDue(60_001))
+    }
+
     @Test fun `a film that stands still is a quiet moment for as long as it stands`() = runBlocking<Unit> {
         val moments = HeatMoments()
         assertTrue(moments.await(1))

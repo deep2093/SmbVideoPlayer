@@ -545,14 +545,13 @@ fun PlayerScreen(
         val heat = com.deepak.videolibrary.player.SmoothingWatch.Heat()
         var lastStatus = -1
         var lastAllowed = -1
-        var round = 0
         var quiet = true // a player that opens has shown nothing yet
         while (true) {
             batterySaver = power.isPowerSaveMode
             val status = power.currentThermalStatus
             deviceNotes.heat = status
             // Android's forecast for ten seconds ahead, asked every ten seconds only: asked often, it answers nothing.
-            if (round++ % 5 == 0 && Build.VERSION.SDK_INT >= 30) {
+            if (sixty.heat.forecastDue(SystemClock.elapsedRealtime()) && Build.VERSION.SDK_INT >= 30) {
                 deviceNotes.headroom = runCatching { SmoothLog.forecast(power.getThermalHeadroom(10)) }.getOrNull()
             }
             // How far the graphics chip is held back, where the device tells an app; never read on the main thread here.
@@ -567,7 +566,7 @@ fun PlayerScreen(
             val cap = heat.cap(SystemClock.elapsedRealtime(), allowed, heatCap, quiet)
             if (cap < heatCap) {
                 // The note only where the size that plays gets smaller by it, and once for a film.
-                val smaller = cap < sixty.heat.level
+                val smaller = sixty.heat.smaller(cap, NativeSvpTuning.lastStream?.contains("OpenCL") == true)
                 heatCap = cap
                 levelNote.because("heat")
                 AppDiagnostics.record(context, "native-quality", "heat: capped at ${NativeSvpTuning.LEVEL_NAMES[cap]}")
@@ -1300,6 +1299,7 @@ fun PlayerScreen(
                             ratio > 0f && ratio < 0.999f -> format.width to (format.height / ratio).toInt()
                             else -> format.width to format.height
                         }
+                        sixty.heat.film(filmSize.first, filmSize.second)
                         // Once for a film in this size, not at every change of its sound or subtitles.
                         val film = "$path ${filmSize.first}x${filmSize.second} ${if (hdrVideo) "hdr" else "sdr"}"
                         if (film != startCapFor) {

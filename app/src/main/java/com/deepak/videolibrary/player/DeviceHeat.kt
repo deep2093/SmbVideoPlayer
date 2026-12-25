@@ -49,7 +49,35 @@ internal class HeatMoments {
 
     /** The level the film is worked in now, as the player's screen has it. */
     @Volatile var level = 3
+    @Volatile private var filmWidth = 0
+    @Volatile private var filmHeight = 0
+    private var forecastAt = 0L
     private val came = Channel<Unit>(Channel.CONFLATED)
+
+    /** The film's own size, once its track has told it. */
+    fun film(width: Int, height: Int) {
+        filmWidth = width
+        filmHeight = height
+    }
+
+    /**
+     * Whether heat's cap of [cap] makes the size that plays smaller, which is when its note is due. Not on the
+     * processor's engine ([onChip] false), which plays its own size. And not for a film that is no larger than the
+     * capped size: levels that give this film the same size are no change. While the film's size isn't known, the
+     * levels decide.
+     */
+    fun smaller(cap: Int, onChip: Boolean): Boolean {
+        if (!onChip || cap >= level) return false
+        if (filmWidth <= 0 || filmHeight <= 0) return true
+        return SmoothingWatch.pixelsAt(cap, filmWidth, filmHeight) < SmoothingWatch.pixelsAt(level, filmWidth, filmHeight)
+    }
+
+    /** Whether Android's heat forecast is due: every ten seconds at most, however often the heat loop turns. */
+    fun forecastDue(nowMs: Long): Boolean {
+        if (forecastAt != 0L && nowMs - forecastAt < 10_000L) return false
+        forecastAt = nowMs
+        return true
+    }
 
     /** The film plays, or stands still. */
     fun playing(now: Boolean) {
