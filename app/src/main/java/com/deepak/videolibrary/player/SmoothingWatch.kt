@@ -190,16 +190,20 @@ internal class SmoothingWatch {
 
     private fun rest() { playingSince = 0L; calm = 0; window.clear(); hardBefore = null }
 
-    /** Heat's cap on the level: lowered at once when the device gets warmer, raised a step after ninety calm seconds. */
+    /**
+     * Heat's cap on the level: lowered at once when the device gets warmer. Raised a step after ninety calm seconds,
+     * and then only at a quiet moment, when a film starts, jumps or stands still: in the middle of a film the change
+     * of size would be seen.
+     */
     class Heat {
         private var calmSince = 0L
 
-        /** The cap from now on, given what heat allows now and what the cap is. */
-        fun cap(nowMs: Long, allowed: Int, cap: Int): Int {
+        /** The cap from now on, given what heat allows now, what the cap is, and whether now is a [quiet] moment. */
+        fun cap(nowMs: Long, allowed: Int, cap: Int, quiet: Boolean): Int {
             if (allowed < cap) { calmSince = 0L; return allowed }
             if (allowed == cap) { calmSince = 0L; return cap }
             if (calmSince == 0L) { calmSince = nowMs; return cap }
-            if (nowMs - calmSince <= 90_000L) return cap
+            if (nowMs - calmSince <= 90_000L || !quiet) return cap
             calmSince = 0L
             return minOf(allowed, cap + 1)
         }
@@ -246,14 +250,24 @@ internal class SmoothingWatch {
             return level.coerceIn(0, 3)
         }
 
+        /** A graphics chip that is allowed less than this share of its top clock is held back: the device is warm. */
+        const val HELD_BACK = 0.6f
+
         /**
-         * The highest level Android's heat [status] leaves in the power mode [powerMode]: 0 = Battery (at most 900p,
-         * lowered soonest), 1 = Balanced, 2 = Quality (lowered only when the device is getting seriously hot).
+         * The highest level heat leaves in the power mode [powerMode]: 0 = Battery (at most 900p, lowered soonest),
+         * 1 = Balanced, 2 = Quality (lowered further only when the device is getting seriously hot). A warm device
+         * plays 900p at most in every mode, so that the size is smaller before the engine falls behind. Warm is a
+         * graphics chip that is allowed less than [HELD_BACK] of its top clock ([chipShare]); where the device
+         * doesn't tell an app that (null), Android's heat [status] from 1 on.
          */
-        fun allowedByHeat(powerMode: Int, status: Int): Int = when (powerMode) {
-            2 -> when { status >= 4 -> 0; status >= 3 -> 1; else -> 3 }
-            1 -> when { status >= 3 -> 0; status >= 2 -> 1; else -> 3 }
-            else -> when { status >= 2 -> 0; else -> 1 }
+        fun allowedByHeat(powerMode: Int, status: Int, chipShare: Float?): Int {
+            val byStatus = when (powerMode) {
+                2 -> when { status >= 4 -> 0; status >= 3 -> 1; else -> 3 }
+                1 -> when { status >= 3 -> 0; status >= 2 -> 1; else -> 3 }
+                else -> when { status >= 2 -> 0; else -> 1 }
+            }
+            val warm = if (chipShare != null) chipShare < HELD_BACK else status >= 1
+            return if (warm) minOf(byStatus, 1) else byStatus
         }
 
         /**

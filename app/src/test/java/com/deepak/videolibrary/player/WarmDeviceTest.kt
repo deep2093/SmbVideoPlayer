@@ -1,0 +1,105 @@
+package com.deepak.videolibrary.player
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A warm device plays one size smaller before the engine falls behind, and goes up again only where nobody sees it. */
+class WarmDeviceTest {
+    private fun allowed(powerMode: Int, status: Int, chipShare: Float? = null) = SmoothingWatch.allowedByHeat(powerMode, status, chipShare)
+
+    @Test fun `where the chip tells how far it is held back that decides in place of the first sign of warmth`() {
+        // Allowed 902 of 1,300: the larger size stays, at a heat status of 1 or 2 as well.
+        assertEquals(3, allowed(2, 1, 902f / 1300f))
+        assertEquals(3, allowed(2, 2, 902f / 1300f))
+        assertEquals(3, allowed(1, 1, 902f / 1300f))
+        // Allowed 500 to 646 of 1,300: 900p at most, whatever the status says.
+        for (mhz in listOf(500f, 578f, 646f)) for (mode in 1..2) assertEquals("$mhz mode $mode", 1, allowed(mode, 0, mhz / 1300f))
+    }
+
+    @Test fun `a chip that is not held back never raises what the status allows`() {
+        assertEquals(0, allowed(1, 3, 0.4f))
+        assertEquals(0, allowed(2, 4, 0.9f))
+        assertEquals(1, allowed(1, 2, 0.9f))
+        assertEquals(1, allowed(0, 0, 1f))
+    }
+
+    @Test fun `held back begins under six tenths of the top clock`() {
+        assertEquals(3, allowed(2, 0, 0.6f))
+        assertEquals(1, allowed(2, 0, 0.59f))
+    }
+
+    @Test fun `in the middle of a film the cap stays until the film starts or jumps or stands still`() {
+        val heat = SmoothingWatch.Heat()
+        heat.cap(1_000, allowed = 3, cap = 1, quiet = false)
+        assertEquals(1, heat.cap(200_000, allowed = 3, cap = 1, quiet = false))
+        assertEquals(1, heat.cap(900_000, allowed = 3, cap = 1, quiet = false))
+        assertEquals(2, heat.cap(900_100, allowed = 3, cap = 1, quiet = true))
+    }
+
+    @Test fun `each step up waits its own ninety seconds and its own quiet moment`() {
+        val heat = SmoothingWatch.Heat()
+        heat.cap(1_000, allowed = 3, cap = 1, quiet = true)
+        assertEquals(2, heat.cap(100_000, allowed = 3, cap = 1, quiet = true))
+        assertEquals(2, heat.cap(100_500, allowed = 3, cap = 2, quiet = true))
+        assertEquals(2, heat.cap(190_600, allowed = 3, cap = 2, quiet = false))
+        assertEquals(3, heat.cap(190_700, allowed = 3, cap = 2, quiet = true))
+    }
+
+    @Test fun `the chip's share is the clock it is allowed over its top clock`() {
+        assertEquals(500f / 1300f, DeviceHeat.share(listOf("500000000\n"), listOf("1300000000 902000000 646000000 500000000\n"))!!, 0.001f)
+    }
+
+    @Test fun `of two allowed clocks the lower one counts and the steps may come from either place`() {
+        assertEquals(646f / 1300f, DeviceHeat.share(listOf("902000000", "646000000"), listOf(null, "220000000 646000000 1300000000"))!!, 0.001f)
+    }
+
+    @Test fun `a device that does not tell gives no share`() {
+        assertNull(DeviceHeat.share(listOf(null, null), listOf("1300000000")))
+        assertNull(DeviceHeat.share(listOf("500000000"), listOf(null, null)))
+        assertNull(DeviceHeat.share(listOf("not a number"), listOf("")))
+        assertNull(DeviceHeat.share(listOf("0"), listOf("1300000000")))
+    }
+
+    @Test fun `clocks told in different units give no share`() {
+        assertNull(DeviceHeat.share(listOf("500"), listOf("1300000000 902000000")))
+    }
+
+    @Test fun `an allowed clock above the top clock is the whole`() {
+        assertEquals(1f, DeviceHeat.share(listOf("1400000000"), listOf("1300000000"))!!, 0.001f)
+    }
+
+    @Test fun `the note about warmth is due once for a film`() {
+        val moments = HeatMoments()
+        assertTrue(moments.sayWarm())
+        assertFalse(moments.sayWarm())
+        moments.newFilm()
+        assertTrue(moments.sayWarm())
+    }
+
+    @Test fun `a film that stands still is a quiet moment for as long as it stands`() = runBlocking<Unit> {
+        val moments = HeatMoments()
+        assertTrue(moments.await(1))
+        moments.playing(true)
+        assertFalse(moments.await(1))
+        moments.playing(false)
+        assertTrue(moments.await(1))
+        assertTrue(moments.await(1))
+    }
+
+    @Test fun `a jump and a new film are quiet moments once and end the wait at once`() = runBlocking<Unit> {
+        val moments = HeatMoments()
+        moments.playing(true)
+        moments.jumped()
+        val start = System.nanoTime()
+        assertTrue(moments.await(20_000))
+        assertTrue(System.nanoTime() - start < 5_000_000_000L)
+        assertFalse(moments.await(1))
+        moments.newFilm()
+        assertTrue(moments.await(20_000))
+        assertFalse(moments.await(1))
+    }
+}

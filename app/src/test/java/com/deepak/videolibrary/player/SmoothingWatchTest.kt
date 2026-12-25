@@ -529,39 +529,40 @@ class SmoothingWatchTest {
 
     @Test fun whatHeatAllowsDependsOnThePowerMode() {
         // Android's heat status 0 to 4; the levels are 0 (720p) to 3 (1440p). Power mode 0 is Battery, 1 Balanced, 2 Quality.
-        assertEquals(listOf(1, 1, 0, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 0, status = it) })
-        assertEquals(listOf(3, 3, 1, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 1, status = it) })
-        assertEquals(listOf(3, 3, 3, 1, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 2, status = it) })
+        // From the first sign of warmth every mode plays 900p at most; a device that gets hot is lowered further.
+        assertEquals(listOf(1, 1, 0, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 0, status = it, chipShare = null) })
+        assertEquals(listOf(3, 1, 1, 0, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 1, status = it, chipShare = null) })
+        assertEquals(listOf(3, 1, 1, 1, 0), (0..4).map { SmoothingWatch.allowedByHeat(powerMode = 2, status = it, chipShare = null) })
     }
 
     @Test fun aWarmerDeviceLowersTheLevelAtOnce() {
         val heat = SmoothingWatch.Heat()
-        assertEquals(1, heat.cap(nowMs = 1_000, allowed = 1, cap = 3))
-        assertEquals(0, heat.cap(nowMs = 3_000, allowed = 0, cap = 1))
+        assertEquals(1, heat.cap(nowMs = 1_000, allowed = 1, cap = 3, quiet = false))
+        assertEquals(0, heat.cap(nowMs = 3_000, allowed = 0, cap = 1, quiet = false))
     }
 
     @Test fun aCoolerOneRaisesItAStepAfterNinetyCalmSeconds() {
         val heat = SmoothingWatch.Heat()
-        assertEquals(0, heat.cap(nowMs = 10_000, allowed = 3, cap = 0)) // the calm time begins
-        assertEquals(0, heat.cap(nowMs = 100_000, allowed = 3, cap = 0)) // ninety seconds exactly: not yet
-        assertEquals(1, heat.cap(nowMs = 100_001, allowed = 3, cap = 0))
-        assertEquals(1, heat.cap(nowMs = 102_000, allowed = 3, cap = 1)) // and it begins anew for the next step
-        assertEquals(1, heat.cap(nowMs = 192_000, allowed = 3, cap = 1))
-        assertEquals(2, heat.cap(nowMs = 192_001, allowed = 3, cap = 1))
+        assertEquals(0, heat.cap(nowMs = 10_000, allowed = 3, cap = 0, quiet = true)) // the calm time begins
+        assertEquals(0, heat.cap(nowMs = 100_000, allowed = 3, cap = 0, quiet = true)) // ninety seconds exactly: not yet
+        assertEquals(1, heat.cap(nowMs = 100_001, allowed = 3, cap = 0, quiet = true))
+        assertEquals(1, heat.cap(nowMs = 102_000, allowed = 3, cap = 1, quiet = true)) // and it begins anew for the next step
+        assertEquals(1, heat.cap(nowMs = 192_000, allowed = 3, cap = 1, quiet = true))
+        assertEquals(2, heat.cap(nowMs = 192_001, allowed = 3, cap = 1, quiet = true))
     }
 
     @Test fun itIsRaisedNoFurtherThanHeatAllows() {
         val heat = SmoothingWatch.Heat()
-        heat.cap(nowMs = 10_000, allowed = 1, cap = 0)
-        assertEquals(1, heat.cap(nowMs = 100_001, allowed = 1, cap = 0))
+        heat.cap(nowMs = 10_000, allowed = 1, cap = 0, quiet = true)
+        assertEquals(1, heat.cap(nowMs = 100_001, allowed = 1, cap = 0, quiet = true))
     }
 
     @Test fun whereTheLevelIsWhatHeatAllowsTheCalmTimeBeginsAnew() {
         val heat = SmoothingWatch.Heat()
-        heat.cap(nowMs = 10_000, allowed = 3, cap = 1)
-        assertEquals(1, heat.cap(nowMs = 50_000, allowed = 1, cap = 1))
-        assertEquals(1, heat.cap(nowMs = 101_000, allowed = 3, cap = 1)) // begins here, not at 10 s
-        assertEquals(1, heat.cap(nowMs = 191_000, allowed = 3, cap = 1))
-        assertEquals(2, heat.cap(nowMs = 191_001, allowed = 3, cap = 1))
+        heat.cap(nowMs = 10_000, allowed = 3, cap = 1, quiet = true)
+        assertEquals(1, heat.cap(nowMs = 50_000, allowed = 1, cap = 1, quiet = true))
+        assertEquals(1, heat.cap(nowMs = 101_000, allowed = 3, cap = 1, quiet = true)) // begins here, not at 10 s
+        assertEquals(1, heat.cap(nowMs = 191_000, allowed = 3, cap = 1, quiet = true))
+        assertEquals(2, heat.cap(nowMs = 191_001, allowed = 3, cap = 1, quiet = true))
     }
 }
