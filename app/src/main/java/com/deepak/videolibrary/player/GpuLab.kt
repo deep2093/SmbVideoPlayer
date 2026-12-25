@@ -335,7 +335,6 @@ internal object GpuPlaybackReport {
             on = prefs.getBoolean("experimental_smooth_60fps", false),
             quality = prefs.getInt("native_quality", 2).coerceIn(0, 3),
             powerMode = prefs.getInt("native_power_mode", 1).coerceIn(0, 2),
-            hdrTest = prefs.getBoolean("experimental_hdr_smoothing", false),
             check = com.deepak.videolibrary.ui.GpuQualityStore.read(context),
             gpuGivenUp = prefs.getBoolean("native_gpu_failed_$version", false),
             stalls = prefs.getInt("native_gpu_stalls_$version", 0),

@@ -60,14 +60,12 @@ class PlayerSettingsTest {
         tap("2×")
         tap("Picture in picture when you leave")
         tap("Show frame rate")
-        tap("Smooth HDR (test)")
         tap("900p")
         tap("Battery")
         rule.runOnIdle {
             assertEquals(2f, prefs.getFloat("hold_speed", 0f), 0f)
             assertEquals(true, prefs.getBoolean("pip_enabled", false))
             assertEquals(false, prefs.getBoolean("show_fps_indicator", true))
-            assertEquals(true, prefs.getBoolean("experimental_hdr_smoothing", false))
             assertEquals(1, prefs.getInt("native_quality", -1))
             assertEquals(0, prefs.getInt("native_power_mode", -1))
         }
@@ -80,7 +78,14 @@ class PlayerSettingsTest {
         listOf("1.75×", "720p", "Quality").forEach { rule.onNodeWithText(it).performScrollTo().assertIsSelected() }
         switch("Picture in picture when you leave").assertIsOn()
         switch("Show frame rate").assertIsOff()
-        switch("Smooth HDR (test)").assertIsOff()
+    }
+
+    /** HDR films play in regular mode: the page has no switch for them, also where an older version saved one as on. */
+    @Test fun thereIsNoSwitchForHdrFilms() {
+        prefs.edit().putBoolean("experimental_hdr_smoothing", true).commit()
+        show()
+        rule.onNodeWithText("Smooth HDR (test)").assertDoesNotExist()
+        rule.onNodeWithText("Show frame rate").performScrollTo().assertExists()
     }
 
     @Test fun onlySizesThisDeviceKeepsUpWithAreOffered() {

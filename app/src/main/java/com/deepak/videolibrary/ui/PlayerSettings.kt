@@ -52,7 +52,6 @@ internal fun PlayerSettings(smoothing: Boolean = NativeSvpStream.available) {
                 prefs.edit().putInt("native_power_mode", it).apply()
             }
         }
-        PlayerSwitch(prefs, "Smooth HDR (test)", "experimental_hdr_smoothing")
     }
 }
 

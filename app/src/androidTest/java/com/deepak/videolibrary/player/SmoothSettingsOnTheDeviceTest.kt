@@ -13,7 +13,7 @@ class SmoothSettingsOnTheDeviceTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val prefs = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
     private val version = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-    private val keys = listOf("experimental_smooth_60fps", "native_quality", "native_power_mode", "experimental_hdr_smoothing",
+    private val keys = listOf("experimental_smooth_60fps", "native_quality", "native_power_mode",
         "native_gpu_levels_v2", "native_gpu_failed_$version", "native_gpu_stalls_$version")
     private lateinit var before: Map<String, Any?>
 
@@ -33,17 +33,17 @@ class SmoothSettingsOnTheDeviceTest {
     @Test fun aDeviceWhereNothingWasChosenHasTheAppsOwnStartValues() {
         prefs.edit().apply { keys.forEach { remove(it) } }.commit()
         assertEquals(
-            SmoothSettings(on = false, quality = 2, powerMode = 1, hdrTest = false, check = null, gpuGivenUp = false, stalls = 0),
+            SmoothSettings(on = false, quality = 2, powerMode = 1, check = null, gpuGivenUp = false, stalls = 0),
             GpuPlaybackReport.settings(context),
         )
     }
 
     @Test fun whatWasChosenAndCheckedIsRead() {
         prefs.edit().putBoolean("experimental_smooth_60fps", true).putInt("native_quality", 3).putInt("native_power_mode", 2)
-            .putBoolean("experimental_hdr_smoothing", true).putBoolean("native_gpu_failed_$version", true).putInt("native_gpu_stalls_$version", 3).commit()
+            .putBoolean("native_gpu_failed_$version", true).putInt("native_gpu_stalls_$version", 3).commit()
         GpuQualityStore.save(context, "1|900p is the highest level that kept up")
         assertEquals(
-            SmoothSettings(on = true, quality = 3, powerMode = 2, hdrTest = true, check = "1|900p is the highest level that kept up", gpuGivenUp = true, stalls = 3),
+            SmoothSettings(on = true, quality = 3, powerMode = 2, check = "1|900p is the highest level that kept up", gpuGivenUp = true, stalls = 3),
             GpuPlaybackReport.settings(context),
         )
     }

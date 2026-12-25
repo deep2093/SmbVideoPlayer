@@ -2,13 +2,18 @@ package com.deepak.videolibrary.ui
 
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -20,14 +25,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -158,6 +168,59 @@ internal fun PlayerWarning(warning: String, modifier: Modifier = Modifier, onRet
     Row(modifier.playerReadout(Color(0xDD202020), 0.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(warning, color = Color.White, modifier = Modifier.weight(1f))
         TextButton(onClick = { studioTouch?.tap(); onRetry() }) { Text(stringResource(R.string.ui_retry_9f5cd8a)) }
+    }
+}
+
+/** The tag of the player's note, for tests. */
+internal const val PLAYER_NOTE_TAG = "player-note"
+
+/** How long the player's note stays. */
+internal const val PLAYER_NOTE_MS = 4_000L
+
+/** The player's note of the moment. Showing one, also the same again, starts its time anew. */
+internal class PlayerNoteState {
+    /** The note and its number: a note shown again is another one. */
+    var shown by mutableStateOf<Pair<Int, String>?>(null)
+        private set
+    private var count = 0
+
+    val text: String? get() = shown?.second
+
+    fun show(text: String) { shown = ++count to text }
+
+    /** The time of note [number] is over: it goes, unless a newer one has taken its place. */
+    fun over(number: Int) { if (shown?.first == number) shown = null }
+}
+
+/**
+ * Shows [state]'s note for [PLAYER_NOTE_MS] and then takes it away. The small floating window ([floating]) shows none.
+ * Put last on the player's screen, so that it lies over the picture and over the buttons.
+ */
+@Composable
+internal fun PlayerNoteHost(state: PlayerNoteState, floating: Boolean, insets: WindowInsets = WindowInsets.safeDrawing) {
+    val shown = state.shown ?: return
+    LaunchedEffect(shown) {
+        kotlinx.coroutines.delay(PLAYER_NOTE_MS)
+        state.over(shown.first)
+    }
+    if (!floating) PlayerNoteLayer(shown.second, insets)
+}
+
+/**
+ * A short note of the player's own over the picture, in the look of its other readouts. It takes as many lines as
+ * it needs and is never cut: it lies inside what [insets] leave (clear of a camera hole and the screen's round
+ * corners), in the upper part of the screen, and a screen too narrow for one line gets two or three. TalkBack
+ * reads it out when it comes. It takes no taps: what lies under it stays in reach.
+ */
+@Composable
+internal fun PlayerNoteLayer(text: String, insets: WindowInsets = WindowInsets.safeDrawing) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(insets).padding(12.dp), contentAlignment = BiasAlignment(0f, -0.5f)) {
+        Text(
+            text, color = Color.White, textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 420.dp).playerReadout(Color(0xE6101010), 12.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }.testTag(PLAYER_NOTE_TAG),
+        )
     }
 }
 

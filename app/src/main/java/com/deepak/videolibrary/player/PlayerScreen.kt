@@ -204,6 +204,11 @@ fun PlayerScreen(
     // HDR10, HDR10+, HLG and Dolby Vision videos play straight to the screen: smoothing switches itself off for
     // them (the saved choice stays, so the next normal video is smoothed again).
     var hdrVideo by remember { mutableStateOf(false) }
+    var dolbyVideo by remember { mutableStateOf(false) }
+    val noSixty = com.deepak.videolibrary.player.NoSixty.of(dolbyVideo, hdrVideo)
+    // The player's own short note over the picture, and when the one about such a film comes.
+    val playerNote = remember { PlayerNoteState() }
+    val noSixtyNote = remember { com.deepak.videolibrary.player.NoSixtyNote() }
     // Videos above 60 fps (90, 120, ...) already move smoothly and cannot go through the 60 fps smoothing engine, so
     // smoothing steps aside for them too and the screen is asked for its fastest refresh rate.
     var highFpsVideo by remember { mutableStateOf(false) }
@@ -211,13 +216,10 @@ fun PlayerScreen(
     var smoothFailedPath by remember { mutableStateOf<String?>(null) }
     var smoothRetry by remember { mutableStateOf("" to 0) }
     var playingPath by remember { mutableStateOf(video.relativePath) }
-    // Experiment (5 Nov 2026): smooth HDR10, HLG and Dolby Vision videos too, keeping HDR on screen. Off by default.
-    val hdrSmoothPref = remember { prefs.getBoolean("experimental_hdr_smoothing", false) }
-    NativeSvpTuning.hdrAllowed = hdrSmoothPref
     // Films of about 60 pictures a second fit the screen already, and some rates the engine can't take:
     // smoothing steps aside for those films too (the saved choice stays). By the film's path: "fast" or "rate".
     var smoothAside by remember { mutableStateOf(mapOf<String, String>()) }
-    val wouldSmooth = smoothPref && (!hdrVideo || hdrSmoothPref) && !highFpsVideo && smoothFailedPath != playingPath
+    val wouldSmooth = com.deepak.videolibrary.player.NoSixty.smooths(smoothPref, noSixty, highFpsVideo, smoothFailedPath == playingPath)
     val smooth60 = wouldSmooth && playingPath !in smoothAside
     // A film that is smooth already keeps the screen mode it had while it went through the smoothing: 60 a second.
     val asksSixty = wouldSmooth && (playingPath !in smoothAside || smoothAside[playingPath] == "fast")
@@ -256,9 +258,8 @@ fun PlayerScreen(
         // The first-run check (run from the main screen) may finish while this screen is closed; pick it up on open.
         gpuCheck = GpuQualityStore.read(context)
     }
-    // An HDR film starts at what the device check allowed, like every other film (1080p until the check has run).
-    val gpuAllowed = if (hdrVideo && hdrSmoothPref && NativeSvpTuning.hdrFromTheTop) 3
-        else com.deepak.videolibrary.player.SmoothingWatch.allowedByCheck(gpuCheck)
+    // A film starts at what the device check allowed (1080p until the check has run).
+    val gpuAllowed = com.deepak.videolibrary.player.SmoothingWatch.allowedByCheck(gpuCheck)
     var sessionCap by remember { mutableIntStateOf(3) }
     // The level a film starts at, for each film anew (and anew when its size changes, as between a copy and the film itself).
     var startCap by remember { mutableIntStateOf(3) }
@@ -1258,8 +1259,14 @@ fun PlayerScreen(
                     val codecs = format.codecs.orEmpty()
                     val dolby = format.sampleMimeType == androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION ||
                         codecs.startsWith("dvh") || codecs.startsWith("dva") || codecs.startsWith("dav1")
+                    dolbyVideo = dolby
                     hdrVideo = dolby || transfer == androidx.media3.common.C.COLOR_TRANSFER_ST2084 ||
                         transfer == androidx.media3.common.C.COLOR_TRANSFER_HLG
+                    // Such a film plays in regular mode: said once for each opened film while "60" is on.
+                    noSixtyNote.atStart(
+                        path, com.deepak.videolibrary.player.NoSixty.of(dolby, hdrVideo), sixtyOn = smoothPref,
+                        floating = (activity as? com.deepak.videolibrary.MainActivity)?.playbackInPip == true,
+                    )?.let(playerNote::show)
                     highFpsVideo = format.frameRate > 61f
                     // A film starts under the size that was too much for this device with films of its kind.
                     if (format.width > 0 && format.height > 0) {
@@ -1284,7 +1291,7 @@ fun PlayerScreen(
                     // The file names about 60 pictures a second: smoothing steps aside before the film's first picture.
                     val smoothAlready = format.frameRate >= com.deepak.videolibrary.player.SmoothingBeat.SMOOTH_ALREADY
                     if (smoothAlready && path !in smoothAside) smoothAside = smoothAside + (path to "fast")
-                    val aside = if (!smoothPref || !nativeAvailable) null else if (hdrVideo && !hdrSmoothPref) "hdr" else if (highFpsVideo || smoothAlready) "fast" else null
+                    val aside = if (!smoothPref || !nativeAvailable) null else if (hdrVideo) "hdr" else if (highFpsVideo || smoothAlready) "fast" else null
                     if (aside != null && asideSaid[0] != path to aside) {
                         asideSaid[0] = path to aside
                         sayNow(SmoothLog.line("off", "why" to aside))
@@ -1847,8 +1854,12 @@ fun PlayerScreen(
                 },
                 smoothOn = smooth60,
                 onSmooth = {
-                    smoothPref = !smoothPref
-                    prefs.edit().putBoolean("experimental_smooth_60fps", smoothPref).apply()
+                    // In an HDR or Dolby Vision film the button only says why it is off; the choice for other films stays.
+                    val why = noSixtyNote.atTap(noSixty)
+                    if (why != null) playerNote.show(why) else {
+                        smoothPref = !smoothPref
+                        prefs.edit().putBoolean("experimental_smooth_60fps", smoothPref).apply()
+                    }
                     revealControls()
                 },
                 onAspect = {
@@ -1926,6 +1937,7 @@ fun PlayerScreen(
         message?.let { warning ->
             PlayerWarning(warning, Modifier.align(Alignment.BottomCenter)) { retryNow() }
         }
+        PlayerNoteHost(playerNote, floating = (activity as? com.deepak.videolibrary.MainActivity)?.playbackInPip == true)
     }
 }
 

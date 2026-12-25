@@ -128,9 +128,6 @@ internal object NativeSvpTuning {
     /** A film with smoothing that sticks is built anew ([StuckGuard]). Off only to compare. */
     @Volatile var stuckGuard: Boolean = true
 
-    /** An HDR film may start at the top level whatever the device check allowed, as it did before. On only to compare. */
-    @Volatile var hdrFromTheTop: Boolean = false
-
     /** A size that was too much for this device is kept, and films start under it. Off only to compare. */
     @Volatile var rememberFailed: Boolean = true
     /**
@@ -139,14 +136,6 @@ internal object NativeSvpTuning {
      * quality level's size; only the finished frame gets bigger and crisper.
      */
     @Volatile var upscaleTarget: IntArray? = null
-    /**
-     * HDR smoothing experiment (5 Nov 2026). Media3 hands HDR frames to effects as linear BT.2020 light in half-float
-     * textures. The engine still works on 8-bit pictures, so each frame is PQ-encoded (the HDR curve, which spends its
-     * steps where the eye sees them) into 8-bit YUV for the engine, and the engine's frames are decoded back to linear
-     * light for the screen. HDR stays HDR; the cost is 8 instead of 10 bits per colour (possible slight banding).
-     */
-    @Volatile var hdrAllowed: Boolean = false
-
     /**
      * The smoothing's worker stays out of Media3 while Media3 resets its place in a film ([JumpGate]). Off only to
      * compare the two ways in one app file.
@@ -185,7 +174,8 @@ internal object NativeSvpTuning {
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class NativeSvpEffect(private val controller: NativeSvpController, private val gpuOverride: Boolean? = null) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
-        check(!useHdr || NativeSvpTuning.hdrAllowed) { "Native interpolation currently supports SDR only" }
+        // HDR films play without smoothing: the player gives this effect none, and it takes none.
+        check(!useHdr) { "Native interpolation currently supports SDR only" }
         check(NativeSvpStream.available) { "Native interpolation libraries are unavailable" }
         return NativeSvpShader(NativeSvpStream.libraryDirectory(context), controller, gpuOverride, context.applicationContext, useHdr)
     }

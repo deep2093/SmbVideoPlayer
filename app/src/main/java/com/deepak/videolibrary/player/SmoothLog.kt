@@ -164,8 +164,6 @@ internal data class SmoothSettings(
     val quality: Int,
     /** 0 = Battery, 1 = Balanced, 2 = Quality. */
     val powerMode: Int,
-    /** The test switch "Smooth HDR (test)". */
-    val hdrTest: Boolean,
     /** The device check's stored answer, "<highest level that kept up>|<its numbers>"; null when it never ran. */
     val check: String?,
     /** The graphics chip was given up for this app version after stalls (Snapdragon only), and how many were counted. */
@@ -177,7 +175,7 @@ internal data class SmoothSettings(
     /** For the head of the playback report. */
     fun reportLines(): List<String> = listOf(
         "Smoothing: ${onOff(on)}; quality ${NativeSvpTuning.LEVEL_NAMES[quality.coerceIn(0, 3)]}; " +
-            "power mode ${POWER_MODES[powerMode.coerceIn(0, 2)]}; Smooth HDR (test) ${onOff(hdrTest)}",
+            "power mode ${POWER_MODES[powerMode.coerceIn(0, 2)]}",
         when (val level = checked) {
             null -> if (check == null) "Device check: not run yet (1080p is allowed until then)" else "Device check: stored answer not understood. Stored: $check"
             else -> "Device check: allows up to ${NativeSvpTuning.LEVEL_NAMES[level]}. Stored: $check"
@@ -187,7 +185,7 @@ internal data class SmoothSettings(
 
     /** For Android's log: the numbers only. */
     fun line(): String = SmoothLog.line(
-        "settings", "on" to bit(on), "quality" to quality, "powerMode" to powerMode, "hdrTest" to bit(hdrTest),
+        "settings", "on" to bit(on), "quality" to quality, "powerMode" to powerMode,
         "checked" to (checked?.toString() ?: "-"), "gpuGivenUp" to bit(gpuGivenUp), "stalls" to stalls,
     )
 
