@@ -87,4 +87,66 @@ class NoSixtyTest {
         assertEquals(NoSixtyNote.Tap.Wait, note.atTap(null, known = false))
         assertEquals(NoSixtyNote.Tap.Wait, note.atTap(NoSixty.HDR, known = false))
     }
+
+    // ---- What the player knows of the films of a list ----
+
+    private val films = FilmPictures()
+    private val hdr = FilmPictures.Track(dolbyVision = false, hdr = true)
+    private val plain = FilmPictures.Track(dolbyVision = false, hdr = false)
+    private val dolby = FilmPictures.Track(dolbyVision = true, hdr = true)
+    private fun FilmPictures.told(film: String, own: FilmPictures.Track?, noPicture: Boolean = false) =
+        tracks(film, own, noPicture, sixtyOn = true, floating = false)
+
+    /**
+     * A list of an HDR film, a film that is not HDR and a Dolby Vision film. When the player moves on, its first
+     * report about the next film has no picture track of that film yet: nothing is said and nothing is known then.
+     */
+    @Test fun inAListEachFilmIsJudgedByItsOwnTrackList() {
+        assertEquals(NoSixty.HDR.note, films.told("a", hdr))
+        assertEquals(NoSixtyNote.Tap.Say(NoSixty.HDR.note), films.tap("a"))
+        // On to the film that is not HDR: first a report without its picture track.
+        assertNull(films.told("b", null))
+        assertFalse(films.known("b"))
+        assertEquals(NoSixtyNote.Tap.Wait, films.tap("b"))
+        assertNull(films.told("b", plain))
+        assertTrue(films.known("b"))
+        assertNull(films.kind("b"))
+        assertEquals(NoSixtyNote.Tap.Toggle, films.tap("b"))
+        // On to the Dolby Vision film, again with an empty report first.
+        assertNull(films.told("c", null))
+        assertEquals(NoSixtyNote.Tap.Wait, films.tap("c"))
+        assertEquals(NoSixty.DOLBY_VISION.note, films.told("c", dolby))
+        assertEquals(NoSixty.DOLBY_VISION, films.kind("c"))
+        // Back to the first: it is still known, and opened again it says its note again.
+        assertEquals(NoSixtyNote.Tap.Say(NoSixty.HDR.note), films.tap("a"))
+        assertEquals(NoSixty.HDR.note, films.told("a", hdr))
+    }
+
+    /**
+     * A film once known as HDR or Dolby Vision stays one: its smaller copies play in regular mode too, also when
+     * their own picture is not HDR. So "60" does not come and go when Auto changes the size.
+     */
+    @Test fun aFilmKnownAsHdrStaysOneWhenASmallerCopyOfItPlays() {
+        assertEquals(NoSixty.HDR.note, films.told("a", hdr))
+        assertNull("no second note for the same film", films.told("a", plain))
+        assertEquals(NoSixty.HDR, films.kind("a"))
+        assertEquals(NoSixtyNote.Tap.Say(NoSixty.HDR.note), films.tap("a"))
+        // And the name it was first known by stays: a Dolby Vision film whose copy is plain HDR is still Dolby Vision.
+        films.told("d", dolby)
+        films.told("d", hdr)
+        assertEquals(NoSixty.DOLBY_VISION, films.kind("d"))
+    }
+
+    /** A copy that is not HDR and plays before the film itself was seen is judged by its own picture. */
+    @Test fun aCopyThatPlaysFirstIsJudgedByItsOwnPicture() {
+        assertNull(films.told("a", plain))
+        assertNull(films.kind("a"))
+        assertEquals(NoSixtyNote.Tap.Toggle, films.tap("a"))
+    }
+
+    @Test fun aFilmWithoutAnyPictureTrackIsKnownAsNoSuchFilm() {
+        assertNull(films.told("a", null, noPicture = true))
+        assertTrue(films.known("a"))
+        assertEquals(NoSixtyNote.Tap.Toggle, films.tap("a"))
+    }
 }

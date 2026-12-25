@@ -61,3 +61,42 @@ internal class NoSixtyNote {
         else -> Tap.Toggle
     }
 }
+
+/**
+ * What the player knows of the films it has played, each by its own track list. A film once known as HDR or Dolby
+ * Vision stays one: its smaller copies play in regular mode too, also when their own picture is not HDR, so that "60"
+ * does not come and go when the size changes during the film. A copy that plays before the film itself was seen is
+ * judged by its own picture.
+ */
+internal class FilmPictures {
+    /** What a film's own selected picture track says. */
+    data class Track(val dolbyVision: Boolean, val hdr: Boolean)
+
+    private val kinds = HashMap<String, NoSixty>()
+    private val told = HashSet<String>()
+    private val note = NoSixtyNote()
+
+    /**
+     * [film]'s track list came. [own] is its own selected picture track, null while it has selected none: when the
+     * player moves on in a list, its first report about the next film has none yet, and nothing is known or said
+     * then. [noPicture]: the film has no picture track at all. The note to show, if one is due.
+     */
+    fun tracks(film: String, own: Track?, noPicture: Boolean, sixtyOn: Boolean, floating: Boolean): String? {
+        if (own == null) {
+            if (noPicture) told += film
+            return null
+        }
+        NoSixty.of(own.dolbyVision, own.hdr)?.let { kinds.getOrPut(film) { it } }
+        told += film
+        return note.atStart(film, kinds[film], sixtyOn, floating)
+    }
+
+    /** Whether [film] has told its picture. */
+    fun known(film: String): Boolean = film in told
+
+    /** [film]'s kind as far as it is known; null for a film that can go through "60". */
+    fun kind(film: String): NoSixty? = kinds[film]
+
+    /** A tap on "60" while [film] plays. */
+    fun tap(film: String): NoSixtyNote.Tap = note.atTap(kinds[film], known(film))
+}
