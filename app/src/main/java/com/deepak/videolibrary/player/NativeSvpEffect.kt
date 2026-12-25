@@ -302,40 +302,12 @@ private class NativeSvpShader(
                 asideTold = false
                 provider = glObjectsProvider
                 val ids = IntArray(1); GL.glGenFramebuffers(1, ids, 0); readFbo = ids[0]
-                packedWidth = (engineWidth + 3) / 4
-                packedHeight = (engineWidth * engineHeight * 3 / 2 + packedWidth * 4 - 1) / (packedWidth * 4)
+                packedWidth = EnginePasses.packedWidth(engineWidth)
+                packedHeight = EnginePasses.packedHeight(engineWidth, engineHeight)
                 packedTexture = GlUtil.createTexture(packedWidth, packedHeight, false)
                 readback = ByteBuffer.allocateDirect(packedWidth * packedHeight * 4)
                 previous = ByteBuffer.allocateDirect(packedWidth * packedHeight * 4)
-                inputConverter = GlProgram(
-                    "attribute vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.,1.);}",
-                    "precision highp float; uniform sampler2D uRgb; uniform vec2 uSize; uniform vec2 uFilm; uniform float uMargin; uniform float uPackedWidth;" +
-                        // A point of the engine's picture reads the film a margin further in; outside the film its edge is held.
-                        "vec2 at(vec2 p){return clamp((p-uMargin)/uFilm,.5/uFilm,1.-.5/uFilm);}" +
-                        // SDR: the picture's own colours, limited-range BT.709 YUV. HDR: linear light PQ-encoded first,
-                        // then full-range BT.2020 YUV, so all 256 steps go to the picture.
-                        (if (hdr) HDR_PQ_OETF + "vec3 px(vec2 uv){return pqOetf(texture2D(uRgb,uv).rgb);}" +
-                            "const vec3 KY=vec3(.2627,.6780,.0593); const float KB=1.8814; const float KR=1.4746;" +
-                            "const float Y0=0.; const float YS=255.; const float CS=255.;"
-                        else "vec3 px(vec2 uv){return texture2D(uRgb,uv).rgb;}" +
-                            "const vec3 KY=vec3(.2126,.7152,.0722); const float KB=1.8556; const float KR=1.5748;" +
-                            "const float Y0=16.; const float YS=219.; const float CS=224.;") +
-                        "float valueAt(float i){float area=uSize.x*uSize.y; if(i>=area*1.5)return 0.;" +
-                        "if(i<area){vec2 xy=vec2(mod(i,uSize.x),floor(i/uSize.x));" +
-                        "vec3 c=px(at(xy+.5));return (Y0+YS*dot(c,KY))/255.;}" +
-                        "float j=mod(i-area,area*.25);vec2 xy=vec2(mod(j,uSize.x*.5),floor(j/(uSize.x*.5)))*2.;" +
-                        "vec3 c=(px(at(xy+vec2(.5,.5)))+px(at(xy+vec2(1.5,.5)))+" +
-                        "px(at(xy+vec2(.5,1.5)))+px(at(xy+vec2(1.5,1.5))))*.25;" +
-                        "float y=dot(c,KY);float uv=i<area*1.25?(c.b-y)/KB:(c.r-y)/KR;" +
-                        "return clamp((128.+CS*uv)/255.,0.,1.);}" +
-                        "void main(){float i=(floor(gl_FragCoord.y)*uPackedWidth+floor(gl_FragCoord.x))*4.;" +
-                        "gl_FragColor=vec4(valueAt(i),valueAt(i+1.),valueAt(i+2.),valueAt(i+3.));}").apply {
-                    setBufferAttribute("aPosition", floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f), 2)
-                    setFloatsUniform("uSize", floatArrayOf(engineWidth.toFloat(), engineHeight.toFloat()))
-                    setFloatsUniform("uFilm", floatArrayOf(width.toFloat(), height.toFloat()))
-                    setFloatUniform("uMargin", EngineMargin.POINTS.toFloat())
-                    setFloatUniform("uPackedWidth", packedWidth.toFloat())
-                }
+                inputConverter = EnginePasses.intoYuv(hdr, width, height, EngineMargin.POINTS)
             }
             check(width == texture.width and -2 && height == texture.height and -2) { "Native input size changed without a flush" }
             check(count == 0 || timeUs > lastUs) { "Native input timestamps must increase" }
@@ -516,42 +488,7 @@ private class NativeSvpShader(
                 }
                 GL.glGenFramebuffers(1, workerFbo, 0)
                 val upscaling = outWidth != width || outHeight != height
-                // Catmull-Rom bicubic (nine texture reads) for the picture detail; colour is soft enough for plain filtering.
-                val sharpLuma = "uniform vec2 uYSize; float lumaAt(vec2 uv){" +
-                    "vec2 sp=uv*uYSize; vec2 t1=floor(sp-.5)+.5; vec2 f=sp-t1;" +
-                    "vec2 w0=f*(-.5+f*(1.-.5*f)); vec2 w1=1.+f*f*(-2.5+1.5*f); vec2 w2=f*(.5+f*(2.-1.5*f)); vec2 w3=f*f*(-.5+.5*f);" +
-                    "vec2 w12=w1+w2; vec2 o12=w2/w12;" +
-                    "vec2 a=(t1-1.)/uYSize; vec2 b=(t1+o12)/uYSize; vec2 c=(t1+2.)/uYSize;" +
-                    "float r=texture2D(uY,vec2(a.x,a.y)).r*w0.x*w0.y+texture2D(uY,vec2(b.x,a.y)).r*w12.x*w0.y+texture2D(uY,vec2(c.x,a.y)).r*w3.x*w0.y" +
-                    "+texture2D(uY,vec2(a.x,b.y)).r*w0.x*w12.y+texture2D(uY,vec2(b.x,b.y)).r*w12.x*w12.y+texture2D(uY,vec2(c.x,b.y)).r*w3.x*w12.y" +
-                    "+texture2D(uY,vec2(a.x,c.y)).r*w0.x*w3.y+texture2D(uY,vec2(b.x,c.y)).r*w12.x*w3.y+texture2D(uY,vec2(c.x,c.y)).r*w3.x*w3.y;" +
-                    "return r;} "
-                val lumaRead = if (upscaling) "lumaAt(vTex)" else "texture2D(uY,vTex).r"
-                converter = GlProgram(
-                    // What is shown is read from inside the margin: the film's own part of the engine's picture.
-                    "attribute vec2 aPosition; varying vec2 vTex; uniform vec2 uFilm; uniform vec2 uEngine; uniform float uMargin;" +
-                        "void main(){gl_Position=vec4(aPosition,0.,1.);vTex=(uMargin+(aPosition*.5+.5)*uFilm)/uEngine;}",
-                    "precision highp float; varying vec2 vTex; uniform sampler2D uY; uniform sampler2D uU; uniform sampler2D uV; " +
-                        (if (upscaling) sharpLuma else "") +
-                        (if (hdr) {
-                            // Back from the engine's PQ-encoded full-range BT.2020 YUV to linear light for Media3.
-                            HDR_PQ_EOTF +
-                                "void main(){float y=" + lumaRead + ";" +
-                                "float u=texture2D(uU,vTex).r-128./255.;" +
-                                "float v=texture2D(uV,vTex).r-128./255.;" +
-                                "vec3 pq=clamp(vec3(y+1.4746*v,y-.164553*u-.571353*v,y+1.8814*u),0.,1.);" +
-                                "gl_FragColor=vec4(pqEotf(pq),1.);}"
-                        } else {
-                            "void main(){float y=((" + lumaRead + ")-16./255.)*(255./219.);" +
-                                "float u=(texture2D(uU,vTex).r-128./255.)*(255./224.);" +
-                                "float v=(texture2D(uV,vTex).r-128./255.)*(255./224.);" +
-                                "gl_FragColor=vec4(y+1.5748*v,y-.187324*u-.468124*v,y+1.8556*u,1.);}"
-                        }))
-                converter.setBufferAttribute("aPosition", floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f), 2)
-                converter.setFloatsUniform("uFilm", floatArrayOf(width.toFloat(), height.toFloat()))
-                converter.setFloatsUniform("uEngine", floatArrayOf(engineWidth.toFloat(), engineHeight.toFloat()))
-                converter.setFloatUniform("uMargin", EngineMargin.POINTS.toFloat())
-                if (upscaling) converter.setFloatsUniform("uYSize", floatArrayOf(engineWidth.toFloat(), engineHeight.toFloat()))
+                converter = EnginePasses.outOfYuv(hdr, upscaling, width, height, EngineMargin.POINTS)
                 var index = 0
                 var lastPrint = 0L
                 while (goesOn()) {
@@ -754,16 +691,6 @@ internal class NativeSvpScale(
     }
     override fun getGlMatrixArray(presentationTimeUs: Long): FloatArray = identity
 }
-
-/** BT.2100 PQ: linear light (1.0 = 10,000 nits) to the PQ curve, and back. GLSL ES 2 snippets. */
-private const val HDR_PQ_OETF =
-    "vec3 pqOetf(vec3 l){const float m1=2610./16384.;const float m2=2523./4096.*128.;const float c1=3424./4096.;" +
-        "const float c2=2413./4096.*32.;const float c3=2392./4096.*32.;" +
-        "vec3 p=pow(clamp(l,0.,1.),vec3(m1));return pow((c1+c2*p)/(1.+c3*p),vec3(m2));}"
-private const val HDR_PQ_EOTF =
-    "vec3 pqEotf(vec3 e){const float m1=2610./16384.;const float m2=2523./4096.*128.;const float c1=3424./4096.;" +
-        "const float c2=2413./4096.*32.;const float c3=2392./4096.*32.;" +
-        "vec3 t=pow(clamp(e,0.,1.),vec3(1./m2));t=max(t-c1,0.)/(c2-c3*t);return pow(t,vec3(1./m1));}"
 
 /** How far back a picture may be to count as the same once more: one picture, at the lowest rate the engine takes (10 a second). */
 private const val AGAIN_US = 100_000L

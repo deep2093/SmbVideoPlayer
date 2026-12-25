@@ -73,6 +73,10 @@ class EngineMarginTest {
     @Test fun theMarginIsWiderThanWhatIsPaintedOverByTheFiltersReach() =
         assertTrue(EngineMargin.POINTS - EngineMargin.PAINTED >= 2)
 
+    /** The colour planes are half as large, and half as much of them is painted over: one clean point stays, which is what their reading takes. */
+    @Test fun inTheColourPlanesOneCleanPointStaysBesideTheFilm() =
+        assertTrue(EngineMargin.POINTS / 2 - EngineMargin.PAINTED / 2 >= 1)
+
     /** The engine takes even sizes, and its colour planes are half as large: the margin keeps both whole. */
     @Test fun theEnginesSizesStayInFours() {
         for ((width, height) in sizes + (1212 to 2144) + (2560 to 1280) + (4 to 4)) {
