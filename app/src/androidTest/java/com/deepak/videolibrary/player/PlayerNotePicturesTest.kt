@@ -4,7 +4,10 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +62,9 @@ class PlayerNotePicturesTest {
             VideoLibraryTheme {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
                     CompositionLocalProvider(LocalConfiguration provides device) {
-                        Box(Modifier.fillMaxSize().testTag("scene")) {
+                        // The emulator's own bars and camera hole belong to its upright screen, not to the made-up
+                        // one: the scene is drawn as on a screen without them, as the player has it with its bars hidden.
+                        Box(Modifier.fillMaxSize().testTag("scene").consumeWindowInsets(WindowInsets.safeDrawing)) {
                             // A made-up picture in place of a film: an evening sky over hills.
                             Canvas(Modifier.fillMaxSize()) {
                                 drawRect(Color.Black)
