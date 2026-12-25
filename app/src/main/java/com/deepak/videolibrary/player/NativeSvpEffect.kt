@@ -224,6 +224,8 @@ private class NativeSvpShader(
     private var previous: ByteBuffer? = null // the picture that went into the engine last, for filling missed beats
     private var readFbo = 0
     private var packedTexture = 0
+    private var engineWidth = 0
+    private var engineHeight = 0
     private var packedWidth = 0
     private var packedHeight = 0
     private var inputConverter: GlProgram? = null
@@ -293,19 +295,23 @@ private class NativeSvpShader(
             if (count == 0) {
                 width = texture.width and -2; height = texture.height and -2
                 check(width > 0 && height > 0)
+                // The engine works on the film with a margin around it ([EngineMargin]); the film's own size is the one named everywhere.
+                engineWidth = EngineMargin.engine(width); engineHeight = EngineMargin.engine(height)
                 beat.first(timeUs)
                 filmIndex = controller.filmNow
                 asideTold = false
                 provider = glObjectsProvider
                 val ids = IntArray(1); GL.glGenFramebuffers(1, ids, 0); readFbo = ids[0]
-                packedWidth = (width + 3) / 4
-                packedHeight = (width * height * 3 / 2 + packedWidth * 4 - 1) / (packedWidth * 4)
+                packedWidth = (engineWidth + 3) / 4
+                packedHeight = (engineWidth * engineHeight * 3 / 2 + packedWidth * 4 - 1) / (packedWidth * 4)
                 packedTexture = GlUtil.createTexture(packedWidth, packedHeight, false)
                 readback = ByteBuffer.allocateDirect(packedWidth * packedHeight * 4)
                 previous = ByteBuffer.allocateDirect(packedWidth * packedHeight * 4)
                 inputConverter = GlProgram(
                     "attribute vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.,1.);}",
-                    "precision highp float; uniform sampler2D uRgb; uniform vec2 uSize; uniform float uPackedWidth;" +
+                    "precision highp float; uniform sampler2D uRgb; uniform vec2 uSize; uniform vec2 uFilm; uniform float uMargin; uniform float uPackedWidth;" +
+                        // A point of the engine's picture reads the film a margin further in; outside the film its edge is held.
+                        "vec2 at(vec2 p){return clamp((p-uMargin)/uFilm,.5/uFilm,1.-.5/uFilm);}" +
                         // SDR: the picture's own colours, limited-range BT.709 YUV. HDR: linear light PQ-encoded first,
                         // then full-range BT.2020 YUV, so all 256 steps go to the picture.
                         (if (hdr) HDR_PQ_OETF + "vec3 px(vec2 uv){return pqOetf(texture2D(uRgb,uv).rgb);}" +
@@ -316,16 +322,18 @@ private class NativeSvpShader(
                             "const float Y0=16.; const float YS=219.; const float CS=224.;") +
                         "float valueAt(float i){float area=uSize.x*uSize.y; if(i>=area*1.5)return 0.;" +
                         "if(i<area){vec2 xy=vec2(mod(i,uSize.x),floor(i/uSize.x));" +
-                        "vec3 c=px((xy+.5)/uSize);return (Y0+YS*dot(c,KY))/255.;}" +
+                        "vec3 c=px(at(xy+.5));return (Y0+YS*dot(c,KY))/255.;}" +
                         "float j=mod(i-area,area*.25);vec2 xy=vec2(mod(j,uSize.x*.5),floor(j/(uSize.x*.5)))*2.;" +
-                        "vec3 c=(px((xy+vec2(.5,.5))/uSize)+px((xy+vec2(1.5,.5))/uSize)+" +
-                        "px((xy+vec2(.5,1.5))/uSize)+px((xy+vec2(1.5,1.5))/uSize))*.25;" +
+                        "vec3 c=(px(at(xy+vec2(.5,.5)))+px(at(xy+vec2(1.5,.5)))+" +
+                        "px(at(xy+vec2(.5,1.5)))+px(at(xy+vec2(1.5,1.5))))*.25;" +
                         "float y=dot(c,KY);float uv=i<area*1.25?(c.b-y)/KB:(c.r-y)/KR;" +
                         "return clamp((128.+CS*uv)/255.,0.,1.);}" +
                         "void main(){float i=(floor(gl_FragCoord.y)*uPackedWidth+floor(gl_FragCoord.x))*4.;" +
                         "gl_FragColor=vec4(valueAt(i),valueAt(i+1.),valueAt(i+2.),valueAt(i+3.));}").apply {
                     setBufferAttribute("aPosition", floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f), 2)
-                    setFloatsUniform("uSize", floatArrayOf(width.toFloat(), height.toFloat()))
+                    setFloatsUniform("uSize", floatArrayOf(engineWidth.toFloat(), engineHeight.toFloat()))
+                    setFloatsUniform("uFilm", floatArrayOf(width.toFloat(), height.toFloat()))
+                    setFloatUniform("uMargin", EngineMargin.POINTS.toFloat())
                     setFloatUniform("uPackedWidth", packedWidth.toFloat())
                 }
             }
@@ -351,7 +359,7 @@ private class NativeSvpShader(
             GlUtil.checkGlError()
             NativeSvpTuning.steps.note(SmoothStep.READ, System.nanoTime() - readStart)
             // The film's own picture against the one before: a film that stands still has few new ones.
-            val inputMark = PictureMark.of(pixels, width, height)
+            val inputMark = PictureMark.of(pixels, engineWidth, engineHeight)
             if (inputMark != lastInputMark) { NativeSvpTuning.newInputs.incrementAndGet(); lastInputMark = inputMark }
             var pushed = 1
             if (count == 0) {
@@ -440,7 +448,7 @@ private class NativeSvpShader(
         }
         openStartNs = System.nanoTime()
         run = NativeSvpTuning.runs.incrementAndGet()
-        handle = NativeSvpStream.create(directory, width, height, beat.fpsNum, beat.fpsDen, useGpu, threads, ahead)
+        handle = NativeSvpStream.create(directory, engineWidth, engineHeight, beat.fpsNum, beat.fpsDen, useGpu, threads, ahead)
         check(handle != 0L)
         val createdNs = System.nanoTime()
         // Finished frames are enlarged to the requested size (never shrunk), keeping the picture's shape.
@@ -494,7 +502,7 @@ private class NativeSvpShader(
                 // The engine's pool threads are created from this thread on first use and inherit its priority and name.
                 if (!useGpu) NativeSvpTuning.boostCurrentThread()
                 check(EGL14.eglMakeCurrent(display, surface, surface, shared))
-                val pixels = ByteBuffer.allocateDirect(width * height * 3 / 2)
+                val pixels = ByteBuffer.allocateDirect(engineWidth * engineHeight * 3 / 2)
                 GL.glGenTextures(3, yuvTextures, 0)
                 GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
                 for (p in 0..2) {
@@ -503,8 +511,8 @@ private class NativeSvpShader(
                     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
                     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
                     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
-                    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_LUMINANCE, width shr (if (p == 0) 0 else 1),
-                        height shr (if (p == 0) 0 else 1), 0, GL.GL_LUMINANCE, GL.GL_UNSIGNED_BYTE, null)
+                    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_LUMINANCE, engineWidth shr (if (p == 0) 0 else 1),
+                        engineHeight shr (if (p == 0) 0 else 1), 0, GL.GL_LUMINANCE, GL.GL_UNSIGNED_BYTE, null)
                 }
                 GL.glGenFramebuffers(1, workerFbo, 0)
                 val upscaling = outWidth != width || outHeight != height
@@ -520,7 +528,9 @@ private class NativeSvpShader(
                     "return r;} "
                 val lumaRead = if (upscaling) "lumaAt(vTex)" else "texture2D(uY,vTex).r"
                 converter = GlProgram(
-                    "attribute vec2 aPosition; varying vec2 vTex; void main(){gl_Position=vec4(aPosition,0.,1.);vTex=aPosition*.5+.5;}",
+                    // What is shown is read from inside the margin: the film's own part of the engine's picture.
+                    "attribute vec2 aPosition; varying vec2 vTex; uniform vec2 uFilm; uniform vec2 uEngine; uniform float uMargin;" +
+                        "void main(){gl_Position=vec4(aPosition,0.,1.);vTex=(uMargin+(aPosition*.5+.5)*uFilm)/uEngine;}",
                     "precision highp float; varying vec2 vTex; uniform sampler2D uY; uniform sampler2D uU; uniform sampler2D uV; " +
                         (if (upscaling) sharpLuma else "") +
                         (if (hdr) {
@@ -538,7 +548,10 @@ private class NativeSvpShader(
                                 "gl_FragColor=vec4(y+1.5748*v,y-.187324*u-.468124*v,y+1.8556*u,1.);}"
                         }))
                 converter.setBufferAttribute("aPosition", floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f), 2)
-                if (upscaling) converter.setFloatsUniform("uYSize", floatArrayOf(width.toFloat(), height.toFloat()))
+                converter.setFloatsUniform("uFilm", floatArrayOf(width.toFloat(), height.toFloat()))
+                converter.setFloatsUniform("uEngine", floatArrayOf(engineWidth.toFloat(), engineHeight.toFloat()))
+                converter.setFloatUniform("uMargin", EngineMargin.POINTS.toFloat())
+                if (upscaling) converter.setFloatsUniform("uYSize", floatArrayOf(engineWidth.toFloat(), engineHeight.toFloat()))
                 var index = 0
                 var lastPrint = 0L
                 while (goesOn()) {
@@ -559,7 +572,7 @@ private class NativeSvpShader(
                     NativeSvpTuning.steps.note(SmoothStep.RENDER, System.nanoTime() - renderStart)
                     NativeSvpTuning.outputs.incrementAndGet()
                     // A cheap mark of the picture (64 points spread over it) tells new pictures from repeats.
-                    val print = PictureMark.of(pixels, width, height)
+                    val print = PictureMark.of(pixels, engineWidth, engineHeight)
                     if (print != lastPrint) { NativeSvpTuning.newPictures.incrementAndGet(); lastPrint = print }
                     if (!useGpu && android.os.Build.VERSION.SDK_INT >= 33) {
                         // Tell the system these threads need a frame every 16.7 ms, so it keeps them on fast cores.
@@ -575,8 +588,8 @@ private class NativeSvpShader(
                     val drawStart = System.nanoTime()
                     var offset = 0
                     for (p in 0..2) {
-                        val pw = width shr (if (p == 0) 0 else 1)
-                        val ph = height shr (if (p == 0) 0 else 1)
+                        val pw = engineWidth shr (if (p == 0) 0 else 1)
+                        val ph = engineHeight shr (if (p == 0) 0 else 1)
                         pixels.position(offset)
                         GL.glActiveTexture(GL.GL_TEXTURE0 + p)
                         GL.glBindTexture(GL.GL_TEXTURE_2D, yuvTextures[p])

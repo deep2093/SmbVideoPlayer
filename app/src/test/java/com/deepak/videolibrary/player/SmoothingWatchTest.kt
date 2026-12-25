@@ -331,11 +331,11 @@ class SmoothingWatchTest {
 
     /**
      * An upright film at the top level: the turned box would be 2560 high, and the engine takes no picture higher
-     * than 2160. The film is worked in at the size that fits both, in its own shape.
+     * than 2160, its margin around the film included. The film is worked in at the size that fits both, in its shape.
      */
     @Test fun anUprightFilmIsNeverWorkedInHigherThanTheEngineTakes() {
-        assertArrayEquals(intArrayOf(1212, 2160), SmoothingWatch.fit(intArrayOf(2560, 1440), 2160, 3840))
-        assertArrayEquals(intArrayOf(1212, 2160), SmoothingWatch.fit(intArrayOf(2560, 1440), 1440, 2560))
+        assertArrayEquals(intArrayOf(1204, 2144), SmoothingWatch.fit(intArrayOf(2560, 1440), 2160, 3840))
+        assertArrayEquals(intArrayOf(1204, 2144), SmoothingWatch.fit(intArrayOf(2560, 1440), 1440, 2560))
         assertArrayEquals(intArrayOf(1080, 1920), SmoothingWatch.fit(intArrayOf(2560, 1440), 1080, 1920)) // small enough as it is
     }
 
@@ -345,7 +345,8 @@ class SmoothingWatchTest {
         for (level in 0..3) for ((width, height) in films) {
             val size = SmoothingWatch.fit(NativeSvpTuning.levelSize(level), width, height)
             val what = "level $level, film ${width}x$height: ${size[0]}x${size[1]}"
-            assertTrue(what, size[0] in 4..NativeSvpStream.MAX_WIDTH && size[1] in 4..NativeSvpStream.MAX_HEIGHT)
+            assertTrue(what, size[0] >= 4 && size[1] >= 4)
+            assertTrue(what, EngineMargin.engine(size[0]) <= NativeSvpStream.MAX_WIDTH && EngineMargin.engine(size[1]) <= NativeSvpStream.MAX_HEIGHT)
             assertTrue(what, size[0] % 4 == 0 && size[1] % 4 == 0)
             assertTrue(what, size[0] <= width && size[1] <= height)
             assertTrue("$what: the shape", kotlin.math.abs(size[0].toDouble() / size[1] - width.toDouble() / height) < 0.01)

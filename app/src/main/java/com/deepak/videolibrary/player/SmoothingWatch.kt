@@ -248,11 +248,14 @@ internal class SmoothingWatch {
         /**
          * The size a picture of [width] x [height] is worked in within [box]: fitted in keeping its shape, never
          * enlarged, in fours. An upright picture gets the box turned the same way, and no size is larger than the
-         * engine takes: an upright film at the top level is worked in 2160 high, not 2560.
+         * engine takes with its margin: an upright film at the top level is worked in 2144 high, not 2560.
          */
         fun fit(box: IntArray, width: Int, height: Int): IntArray {
             val turned = if (height > width) intArrayOf(box[1], box[0]) else box
-            val max = intArrayOf(minOf(turned[0], NativeSvpStream.MAX_WIDTH), minOf(turned[1], NativeSvpStream.MAX_HEIGHT))
+            // What the engine takes, less the margin its picture has around the film.
+            val max = intArrayOf(
+                minOf(turned[0], NativeSvpStream.MAX_WIDTH - 2 * EngineMargin.POINTS), minOf(turned[1], NativeSvpStream.MAX_HEIGHT - 2 * EngineMargin.POINTS),
+            )
             val scale = minOf(1.0, max[0].toDouble() / width, max[1].toDouble() / height)
             return intArrayOf(maxOf(4, (width * scale).toInt() and -4), maxOf(4, (height * scale).toInt() and -4))
         }
