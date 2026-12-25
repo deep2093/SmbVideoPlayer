@@ -98,7 +98,14 @@ internal class SmoothingBeat {
         val named = fileRate in SLOWEST..FASTEST
         val trusted = remembered?.takeIf { abs(it.pictureUs - gapUs) < 1000.0 }
         rate = when {
-            named -> KNOWN.minBy { abs(it.perSecond - fileRate) }.takeIf { abs(it.perSecond - fileRate) < fileRate * 0.01 } ?: unevenGrid(fileRate, gapUs)
+            named -> {
+                val known = KNOWN.minBy { abs(it.perSecond - fileRate) }.takeIf { abs(it.perSecond - fileRate) < fileRate * 0.01 }
+                when {
+                    known == null -> unevenGrid(fileRate, gapUs)
+                    saysTheName(fileRate, known, gapUs) -> Rate(Math.round(fileRate * 1000), 1000)
+                    else -> known
+                }
+            }
             trusted != null -> trusted
             else -> fromGap(gapUs)
         }
@@ -109,6 +116,14 @@ internal class SmoothingBeat {
             else -> Settled.ENGINE
         }
     }
+
+    /**
+     * Whether the first gap says that a film really has the rate its file names, [fileRate], and not the [known] rate
+     * a hair beside it (29.7 beside 29.97): the gap is exact, not in whole thousandths of a second, and it fits the
+     * name to a tenth of a thousandth and the known rate not. A gap in whole thousandths can't tell the two apart.
+     */
+    private fun saysTheName(fileRate: Double, known: Rate, gapUs: Long): Boolean =
+        gapUs % 1000 != 0L && abs(1_000_000.0 / fileRate - gapUs) < EXACT_US && abs(known.pictureUs - gapUs) >= EXACT_US
 
     /**
      * The grid of a film whose file names a rate beside every known one: the average of an uneven film (a phone's camera
@@ -214,6 +229,9 @@ internal class SmoothingBeat {
          */
         const val SMOOTH_ALREADY = 59.0
         const val SMOOTH_US = 2_000_000L
+
+        /** How near an exact gap lies to a rate's picture to fit it. */
+        private const val EXACT_US = 100.0
 
         /** How long the pictures are counted before the measured rate is settled. */
         const val MEASURE_US = 4_000_000L

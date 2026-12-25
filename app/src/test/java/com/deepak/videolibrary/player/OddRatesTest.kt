@@ -70,6 +70,22 @@ class OddRatesTest {
         assertRate(29.97, 29.69, gapOf(30000, 1001))
     }
 
+    /**
+     * A film that says 29.7 and whose pictures come exactly 29.7 a second apart is one of 29.7: an exact gap that fits
+     * the name and not the known rate beside it lets the name count.
+     */
+    @Test fun aFilmWithEvenPicturesAt297ThatSaysSoIsTakenAt297() {
+        assertRate(29.7, 29.7, gapOf(297, 10))
+        assertRate(29.69, 29.69, gapOf(2969, 100))
+        assertRate(24.2, 24.2, gapOf(242, 10))
+    }
+
+    /** A name so close to a known rate that an exact gap fits both stays the known rate. */
+    @Test fun aNameAHairBesideAKnownRateStaysTheKnownRate() {
+        assertRate(23.976, 23.97, gapOf(2397, 100))
+        assertRate(29.97, 29.98, gapOf(2998, 100))
+    }
+
     /** Where the gap is in whole thousandths it can't tell 29.7 from 29.97: the known rate, as most films have it. */
     @Test fun aFileThatSays297WithGapsInWholeThousandthsIsTakenAt2997() {
         assertRate(29.97, 29.7, 33_000)
