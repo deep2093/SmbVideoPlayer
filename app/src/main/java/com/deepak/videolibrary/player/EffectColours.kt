@@ -2,6 +2,7 @@ package com.deepak.videolibrary.player
 
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.util.UnstableApi
 
 /**
  * The colours a film is handed to Media3's picture effects with. Media3 takes a film that is not HDR only with the
@@ -9,6 +10,7 @@ import androidx.media3.common.Format
  * a number it has no name for). Such a film is handed over with the ordinary curve, so that it goes through the
  * smoothing like every other film; its colour space and range stay its own. An HDR curve is never touched.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 internal object EffectColours {
     /**
      * The curve to hand a film over with, by what its file says ([space], [range], [transfer], in Media3's numbers).
