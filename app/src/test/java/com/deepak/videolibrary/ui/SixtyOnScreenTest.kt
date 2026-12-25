@@ -36,6 +36,18 @@ class SixtyOnScreenTest {
         assertFalse(sixty.asksScreen(wants = false, film = film))
     }
 
+    /** While its ask waits, a film for 60 is still one for 60: it must not ask the screen for anything else by itself. */
+    @Test fun `a film whose ask for 60 waits still counts as a film for 60`() {
+        val sixty = SixtyOnScreen()
+        assertFalse(sixty.asksScreen(wants = true, film = film))
+        assertTrue(sixty.wants)
+        sixty.told(film)
+        assertTrue(sixty.asksScreen(wants = true, film = film))
+        assertTrue(sixty.wants)
+        assertFalse(sixty.asksScreen(wants = false, film = film))
+        assertFalse(sixty.wants)
+    }
+
     @Test fun `a film that never tells its kind is asked for after its wait all the same`() {
         val sixty = SixtyOnScreen()
         assertFalse(sixty.asksScreen(wants = true, film = film))

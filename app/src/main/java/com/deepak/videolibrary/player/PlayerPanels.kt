@@ -215,7 +215,17 @@ internal class SixtyOnScreen {
      * film would else be asked for and the ask taken back a moment later. The track list comes before the first
      * picture; a film that never tells is asked for after [SCREEN_WAIT_MS]. Only the ask waits, not the smoothing.
      */
-    fun asksScreen(wants: Boolean, film: String): Boolean = wants && (told?.first == film || films.known(film) || waitedFor == film)
+    fun asksScreen(wants: Boolean, film: String): Boolean {
+        this.wants = wants
+        return wants && (told?.first == film || films.known(film) || waitedFor == film)
+    }
+
+    /**
+     * The film that was asked about last is one for "60", whether its ask of the screen waits or not: such a film
+     * does not ask the screen for anything by itself.
+     */
+    var wants = false
+        private set
 
     /** [film]'s wait for its kind is over. */
     fun waited(film: String) { waitedFor = film }

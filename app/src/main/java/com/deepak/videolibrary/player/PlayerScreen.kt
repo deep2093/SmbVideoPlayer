@@ -340,8 +340,8 @@ fun PlayerScreen(
     }
     // The film that plays is told too: a film that plays without "60" and is larger than the screen asks for the mode
     // nearest 120 where its rate goes into that (ScreenAsk), and the mode is looked at anew when that film's size or
-    // rate changes. While "60" plays the film is no reason to look anew.
-    DisposableEffect(activity, asksSixty, com.deepak.videolibrary.player.ScreenAsk.film(filmSize.first, filmSize.second, fileFps, asksSixty)) {
+    // rate changes. A film for "60" is no reason to look anew, also while its own ask for 60 still waits.
+    DisposableEffect(activity, asksSixty, com.deepak.videolibrary.player.ScreenAsk.film(filmSize.first, filmSize.second, fileFps, sixty.wants)) {
         val window = activity?.window
         val beforeId = window?.attributes?.preferredDisplayModeId ?: 0
         // Whether this run set a mode: a run that is not for "60" puts the old mode back only then (ScreenAsk.putsBack).
