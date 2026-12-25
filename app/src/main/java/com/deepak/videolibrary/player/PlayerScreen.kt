@@ -204,15 +204,9 @@ fun PlayerScreen(
     // HDR10, HDR10+, HLG and Dolby Vision videos play straight to the screen: smoothing switches itself off for
     // them (the saved choice stays, so the next normal video is smoothed again).
     var hdrVideo by remember { mutableStateOf(false) }
-    var dolbyVideo by remember { mutableStateOf(false) }
-    val noSixty = com.deepak.videolibrary.player.NoSixty.of(dolbyVideo, hdrVideo)
-    // The player's own short note over the picture, and when the one about such a film comes.
-    val playerNote = remember { PlayerNoteState() }
-    // What is known of each film by its own track list; a film once known as HDR stays one for its smaller copies.
-    val filmPictures = remember { com.deepak.videolibrary.player.FilmPictures() }
-    // The film whose own track list has told its picture, and what kind it is. Until a film has done so, the
-    // player's last picture format can still be that of the film before.
-    var pictureKind by remember { mutableStateOf<Pair<String, com.deepak.videolibrary.player.NoSixty?>?>(null) }
+    // The player's own short note over the picture, and what is known of each film by its own track list: kept in
+    // one holder, because this function has no room for more values of its own.
+    val sixty = remember { SixtyOnScreen() }
     // Videos above 60 fps (90, 120, ...) already move smoothly and cannot go through the 60 fps smoothing engine, so
     // smoothing steps aside for them too and the screen is asked for its fastest refresh rate.
     var highFpsVideo by remember { mutableStateOf(false) }
@@ -224,9 +218,7 @@ fun PlayerScreen(
     // smoothing steps aside for those films too (the saved choice stays). By the film's path: "fast" or "rate".
     var smoothAside by remember { mutableStateOf(mapOf<String, String>()) }
     // By the picture that plays, or by the film when it is known as HDR and a smaller copy of it plays.
-    val wouldSmooth = com.deepak.videolibrary.player.NoSixty.smooths(
-        smoothPref, noSixty ?: pictureKind?.takeIf { it.first == playingPath }?.second, highFpsVideo, smoothFailedPath == playingPath,
-    )
+    val wouldSmooth = com.deepak.videolibrary.player.NoSixty.smooths(smoothPref, sixty.kind(playingPath, hdrVideo), highFpsVideo, smoothFailedPath == playingPath)
     val smooth60 = wouldSmooth && playingPath !in smoothAside
     // A film that is smooth already keeps the screen mode it had while it went through the smoothing: 60 a second.
     val asksSixty = wouldSmooth && (playingPath !in smoothAside || smoothAside[playingPath] == "fast")
@@ -568,7 +560,7 @@ fun PlayerScreen(
                 heatCap = cap
                 levelNote.because("heat")
                 AppDiagnostics.record(context, "native-quality", "heat: capped at ${NativeSvpTuning.LEVEL_NAMES[cap]}")
-                playerNote.show("Phone is warm; smoothing lowered to ${NativeSvpTuning.LEVEL_NAMES[cap]}")
+                sixty.note.show("Phone is warm; smoothing lowered to ${NativeSvpTuning.LEVEL_NAMES[cap]}")
             } else if (cap > heatCap) {
                 heatCap = cap
                 levelNote.because("heat")
@@ -624,7 +616,7 @@ fun PlayerScreen(
         var shownEver = false // this film has shown a picture in this player
         var shownFor = ""
         // What the smoothing does by itself is told in the player's own note, which is never cut.
-        fun tell(text: String) = playerNote.show(text)
+        fun tell(text: String) = sixty.note.show(text)
         while (true) {
             delay(1000)
             val now = SystemClock.elapsedRealtime()
@@ -1267,26 +1259,18 @@ fun PlayerScreen(
                     .firstNotNullOfOrNull { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
                 val format = fromTracks ?: player.videoFormat
                 val floating = (activity as? com.deepak.videolibrary.MainActivity)?.playbackInPip == true
-                if (fromTracks == null) {
-                    // No picture track of this film yet: nothing is known. A film without any has told its kind too.
-                    filmPictures.tracks(path, null, noPicture = !tracks.isEmpty && tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO }, smoothPref, floating)
-                    if (filmPictures.known(path)) pictureKind = path to filmPictures.kind(path)
-                }
+                // No picture track of this film yet: nothing is known. A film without any has told its kind too.
+                if (fromTracks == null) sixty.tracks(path, null, noPicture = !tracks.isEmpty && tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO }, smoothPref, floating)
                 if (format != null) {
                     val transfer = format.colorInfo?.colorTransfer
                     val codecs = format.codecs.orEmpty()
                     val dolby = format.sampleMimeType == androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION ||
                         codecs.startsWith("dvh") || codecs.startsWith("dva") || codecs.startsWith("dav1")
-                    dolbyVideo = dolby
                     hdrVideo = dolby || transfer == androidx.media3.common.C.COLOR_TRANSFER_ST2084 ||
                         transfer == androidx.media3.common.C.COLOR_TRANSFER_HLG
                     // Such a film plays in regular mode: said once for each opened film while "60" is on. Only by
                     // what the film's own track list says, never by a format that may be the film before's.
-                    if (fromTracks != null) {
-                        val say = filmPictures.tracks(path, com.deepak.videolibrary.player.FilmPictures.Track(dolby, hdrVideo), noPicture = false, smoothPref, floating)
-                        pictureKind = path to filmPictures.kind(path)
-                        say?.let(playerNote::show)
-                    }
+                    if (fromTracks != null) sixty.tracks(path, com.deepak.videolibrary.player.FilmPictures.Track(dolby, hdrVideo), noPicture = false, smoothPref, floating)
                     highFpsVideo = format.frameRate > 61f
                     // A film starts under the size that was too much for this device with films of its kind.
                     if (format.width > 0 && format.height > 0) {
@@ -1311,7 +1295,7 @@ fun PlayerScreen(
                     // The file names about 60 pictures a second: smoothing steps aside before the film's first picture.
                     val smoothAlready = format.frameRate >= com.deepak.videolibrary.player.SmoothingBeat.SMOOTH_ALREADY
                     if (smoothAlready && path !in smoothAside) smoothAside = smoothAside + (path to "fast")
-                    val aside = if (!smoothPref || !nativeAvailable) null else if (hdrVideo || filmPictures.kind(path) != null) "hdr" else if (highFpsVideo || smoothAlready) "fast" else null
+                    val aside = if (!smoothPref || !nativeAvailable) null else if (hdrVideo || sixty.films.kind(path) != null) "hdr" else if (highFpsVideo || smoothAlready) "fast" else null
                     if (aside != null && asideSaid[0] != path to aside) {
                         asideSaid[0] = path to aside
                         sayNow(SmoothLog.line("off", "why" to aside))
@@ -1377,8 +1361,8 @@ fun PlayerScreen(
                     sayNow(SmoothLog.line("off", "why" to kind, "tries" to tries))
                     rebuildPlayer()
                     // An HDR or Dolby Vision film has its own note, and needs no second one.
-                    if (filmPictures.kind(playingPath) == null) {
-                        playerNote.show("Smoothing unavailable for this video; using normal playback")
+                    if (sixty.films.kind(playingPath) == null) {
+                        sixty.note.show("Smoothing unavailable for this video; using normal playback")
                     }
                     return
                 }
@@ -1878,8 +1862,8 @@ fun PlayerScreen(
                 smoothOn = smooth60,
                 onSmooth = {
                     // In an HDR or Dolby Vision film the button only says why it is off; the choice for other films stays.
-                    when (val tap = filmPictures.tap(playingPath)) {
-                        is com.deepak.videolibrary.player.NoSixtyNote.Tap.Say -> playerNote.show(tap.text)
+                    when (val tap = sixty.films.tap(playingPath)) {
+                        is com.deepak.videolibrary.player.NoSixtyNote.Tap.Say -> sixty.note.show(tap.text)
                         com.deepak.videolibrary.player.NoSixtyNote.Tap.Toggle -> {
                             smoothPref = !smoothPref
                             prefs.edit().putBoolean("experimental_smooth_60fps", smoothPref).apply()
@@ -1963,7 +1947,7 @@ fun PlayerScreen(
         message?.let { warning ->
             PlayerWarning(warning, Modifier.align(Alignment.BottomCenter)) { retryNow() }
         }
-        PlayerNoteHost(playerNote, floating = (activity as? com.deepak.videolibrary.MainActivity)?.playbackInPip == true)
+        PlayerNoteHost(sixty.note)
     }
 }
 

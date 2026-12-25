@@ -121,7 +121,11 @@ class PlayerNoteTest {
             node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
             val layout = layouts.single()
             assertEquals(what, t, layout.layoutInput.text.text)
-            assertFalse("$what: the text runs over", layout.hasVisualOverflow)
+            assertFalse(
+                "$what: the text runs over: laid out ${layout.size}, needs ${layout.multiParagraph.width} x ${layout.multiParagraph.height}, " +
+                    "${layout.lineCount} lines, may be ${layout.layoutInput.constraints}, the note ${node.size}",
+                layout.hasVisualOverflow,
+            )
             assertEquals("$what: the last line ends before the text does", t.length, layout.getLineEnd(layout.lineCount - 1))
             for (line in 0 until layout.lineCount) assertFalse("$what: line $line is cut short", layout.isLineEllipsized(line))
             assertTrue("$what: the text is taller than its note", layout.size.height <= node.size.height && layout.size.width <= node.size.width)

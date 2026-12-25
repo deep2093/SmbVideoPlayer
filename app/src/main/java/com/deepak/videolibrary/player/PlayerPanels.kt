@@ -193,11 +193,45 @@ internal class PlayerNoteState {
 }
 
 /**
+ * What the player's screen keeps about "60" and the film that plays, in one place: the note of the moment, what is
+ * known of each film by its own track list, and the film that has told its picture last.
+ */
+internal class SixtyOnScreen {
+    val note = PlayerNoteState()
+    val films = com.deepak.videolibrary.player.FilmPictures()
+
+    /** The film whose own track list has told its picture last, and its kind. */
+    private var told by mutableStateOf<Pair<String, com.deepak.videolibrary.player.NoSixty?>?>(null)
+
+    /**
+     * [film]'s kind for the choice whether it goes through "60": by the picture that plays ([hdrPicture]), or by
+     * the film when it is known as HDR and a smaller copy of it plays. Null for a film that can go through.
+     */
+    fun kind(film: String, hdrPicture: Boolean): com.deepak.videolibrary.player.NoSixty? =
+        if (hdrPicture) com.deepak.videolibrary.player.NoSixty.HDR else told?.takeIf { it.first == film }?.second
+
+    /** [film]'s track list came ([com.deepak.videolibrary.player.FilmPictures.tracks]); its note is shown if one is due. */
+    fun tracks(film: String, own: com.deepak.videolibrary.player.FilmPictures.Track?, noPicture: Boolean, sixtyOn: Boolean, floating: Boolean) {
+        val say = films.tracks(film, own, noPicture, sixtyOn, floating)
+        if (films.known(film)) told = film to films.kind(film)
+        say?.let(note::show)
+    }
+}
+
+/** Whether the player is in the small floating window now. */
+@Composable
+private fun inFloatingWindow(): Boolean {
+    var context = androidx.compose.ui.platform.LocalContext.current
+    while (context is android.content.ContextWrapper && context !is com.deepak.videolibrary.MainActivity) context = context.baseContext
+    return (context as? com.deepak.videolibrary.MainActivity)?.playbackInPip == true
+}
+
+/**
  * Shows [state]'s note for [PLAYER_NOTE_MS] and then takes it away. The small floating window ([floating]) shows none.
  * Put last on the player's screen, so that it lies over the picture and over the buttons.
  */
 @Composable
-internal fun PlayerNoteHost(state: PlayerNoteState, floating: Boolean, insets: WindowInsets = WindowInsets.safeDrawing) {
+internal fun PlayerNoteHost(state: PlayerNoteState, floating: Boolean = inFloatingWindow(), insets: WindowInsets = WindowInsets.safeDrawing) {
     val shown = state.shown ?: return
     LaunchedEffect(shown) {
         kotlinx.coroutines.delay(PLAYER_NOTE_MS)
