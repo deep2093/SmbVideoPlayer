@@ -11,6 +11,7 @@ import java.nio.ByteBuffer
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -307,6 +308,10 @@ class EnginePassesTest {
             intArrayOf(EGL14.EGL_WIDTH, 16, EGL14.EGL_HEIGHT, 16, EGL14.EGL_NONE), 0)
         check(EGL14.eglMakeCurrent(display, surface, surface, context))
         try {
+            // A chip made of software (an emulator without a real one) does the colour arithmetic a step coarser than
+            // the rounding this test allows, in the middle of the picture too: there the test steps aside and says so.
+            val chip = GL.glGetString(GL.GL_RENDERER).orEmpty()
+            assumeFalse("a software chip ($chip): its arithmetic is coarser than the rounding this test allows", softwareChip(chip))
             block()
         } finally {
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -314,6 +319,9 @@ class EnginePassesTest {
             EGL14.eglDestroyContext(display, context)
         }
     }
+
+    /** Whether a chip of this name draws in software. */
+    private fun softwareChip(name: String): Boolean = listOf("swiftshader", "llvmpipe", "softpipe", "software").any { name.contains(it, ignoreCase = true) }
 
     private companion object {
         /** The brightness of the grey film's frame; everything inside it is darker by more than [CLEAR]. */
