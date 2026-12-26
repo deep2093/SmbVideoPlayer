@@ -29,6 +29,12 @@ class EngineTextsTest {
         assertEquals("{rate:{abs:true,num:60,den:1},algo:11,mask:{cover:80,area:30}}", handed[1])
     }
 
+    /**
+     * What a device was measured with and what was too much for it is kept under names with this number. Whoever changes
+     * a text above that has gone out to people raises it, so that nothing measured with the old text goes on counting.
+     */
+    @Test fun theNumberUnderWhichADevicesLimitsAreKeptBelongsToTheseTexts() = assertEquals(3, SmoothingState.ENGINE)
+
     /** The built file is not in git: where it lies in the folder, it must be the one of this source. */
     @Test fun theBuiltWrapperHoldsTheTextsOfItsSource() {
         val built = File("src/main/jniLibs/arm64-v8a/libskywing_svp_stream.so")

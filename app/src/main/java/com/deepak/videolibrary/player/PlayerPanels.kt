@@ -198,6 +198,13 @@ internal class SixtyOnScreen {
     /** The moments in which heat may raise the size again, and whether this film has had its note about warmth. */
     val heat = com.deepak.videolibrary.player.HeatMoments()
 
+    /** The sizes that were too much for this device ([of]). */
+    lateinit var sizes: com.deepak.videolibrary.player.KeptSizes
+
+    /** The points of the size that was too much for this device; 0 when none is kept. */
+    fun failedPixels(hdr: Boolean): Long =
+        if (com.deepak.videolibrary.player.NativeSvpTuning.rememberFailed) sizes.failed(hdr) else 0L
+
     /** The film whose own track list has told its picture last, and its kind. */
     private var told by mutableStateOf<Pair<String, com.deepak.videolibrary.player.NoSixty?>?>(null)
 
@@ -237,6 +244,12 @@ internal class SixtyOnScreen {
         val say = films.tracks(film, own, noPicture, sixtyOn, floating)
         if (films.known(film)) told = film to films.kind(film)
         say?.let(note::show)
+    }
+
+    companion object {
+        /** For a player that opens on this device, with the sizes that were too much for it. */
+        fun of(context: android.content.Context) =
+            SixtyOnScreen().also { it.sizes = com.deepak.videolibrary.player.KeptSizes.of(context) }
     }
 }
 

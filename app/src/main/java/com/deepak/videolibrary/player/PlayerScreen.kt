@@ -206,7 +206,7 @@ fun PlayerScreen(
     var hdrVideo by remember { mutableStateOf(false) }
     // The player's own short note over the picture, and what is known of each film by its own track list: kept in
     // one holder, because this function has no room for more values of its own.
-    val sixty = remember { SixtyOnScreen() }
+    val sixty = remember { SixtyOnScreen.of(context) }
     // Videos above 60 fps (90, 120, ...) already move smoothly and cannot go through the 60 fps smoothing engine, so
     // smoothing steps aside for them too and the screen is asked for its fastest refresh rate.
     var highFpsVideo by remember { mutableStateOf(false) }
@@ -265,14 +265,10 @@ fun PlayerScreen(
     var startCap by remember { mutableIntStateOf(3) }
     var startCapFor by remember { mutableStateOf("") }
     // The film's own size, known from its track. And the size that was too much for this device, kept for HDR films
-    // and the others apart, for this app version: a film starts under it.
+    // and the others apart, across app updates: a film starts under it.
     var filmSize by remember { mutableStateOf(0 to 0) }
     // A panel of the player lies over the picture (set further down, where the panels are): such seconds call no size failed.
     val panelOpen = remember { booleanArrayOf(false) }
-    fun failedKey(hdr: Boolean) = "native_failed_pixels_${if (hdr) "hdr" else "sdr"}_$versionCode"
-    fun failedPixels(hdr: Boolean) = if (NativeSvpTuning.rememberFailed) prefs.getLong(failedKey(hdr), 0L) else 0L
-    // That size failed again when it was tried from below: settled for this app version.
-    fun settledKey(hdr: Boolean) = "native_failed_settled_${if (hdr) "hdr" else "sdr"}_$versionCode"
     // Power mode: 0 = Battery (at most 900p, lowered sooner when the phone warms), 1 = Balanced (default; also at most 900p
     // while Android's battery saver is on), 2 = Quality (lowered only when the phone is getting seriously hot).
     val powerMode = remember { prefs.getInt("native_power_mode", 1).coerceIn(0, 2) }
@@ -766,9 +762,9 @@ fun PlayerScreen(
                 positionMs = player.currentPosition, shownFps = fps,
                 level = if (onGpu) currentGpuLevel else currentCpuLevel, target = if (onGpu) gpuTarget else cpuTarget,
                 canLeaveTheChip = onAdrenoGpu,
-                filmWidth = filmSize.first, filmHeight = filmSize.second, failedPixels = failedPixels(hdrVideo),
+                filmWidth = filmSize.first, filmHeight = filmSize.second, failedPixels = sixty.failedPixels(hdrVideo),
                 fullSize = planned[playingPath]?.plan !is StreamPlan.Converted,
-                failedSettled = prefs.getBoolean(settledKey(hdrVideo), false),
+                failedSettled = sixty.sizes.settled(hdrVideo),
                 // What tells whether the engine itself was the cause of a slow second.
                 run = NativeSvpTuning.runs.get(), inputs = taken, filmFps = nativeController.fileRate,
                 // The worker's waiting for a free texture: what ended in this second, and a wait that is still going on.
@@ -784,16 +780,14 @@ fun PlayerScreen(
                     levelNote.because("slow")
                     AppDiagnostics.record(context, "native-quality", "down to ${NativeSvpTuning.LEVEL_NAMES[step.to]} at ${step.fps} fps")
                     tell("Smoothing kept up only at ${step.fps} fps; lowered to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
-                    // The size that was left is kept for the device: the smallest one that was too much for films of this kind.
-                    val kept = failedPixels(hdrVideo)
-                    if (NativeSvpTuning.rememberFailed && step.failedPixels > 0 && (kept == 0L || step.failedPixels < kept)) {
-                        prefs.edit().putLong(failedKey(hdrVideo), step.failedPixels).apply()
-                        NativeSvpTuning.say(SmoothLog.line("failed", "what" to "kept", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to step.failedPixels, "level" to step.to))
-                    }
                     // It was a size that had failed before and was tried again from below: no more tries in this app version.
                     if (NativeSvpTuning.rememberFailed && step.settled) {
-                        prefs.edit().putBoolean(settledKey(hdrVideo), true).apply()
+                        sixty.sizes.settle(hdrVideo)
                         NativeSvpTuning.say(SmoothLog.line("failed", "what" to "settled", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to step.failedPixels, "level" to step.to))
+                    }
+                    // The size that was left is kept for the device: the smallest one that was too much for films of this kind.
+                    if (NativeSvpTuning.rememberFailed && sixty.sizes.keep(hdrVideo, step.failedPixels)) {
+                        NativeSvpTuning.say(SmoothLog.line("failed", "what" to "kept", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to step.failedPixels, "level" to step.to))
                     }
                 }
                 com.deepak.videolibrary.player.SmoothingWatch.Step.LeaveTheChip -> {
@@ -819,8 +813,8 @@ fun PlayerScreen(
                 }
                 com.deepak.videolibrary.player.SmoothingWatch.Step.Forget -> {
                     // The size that had been too much holds now: it is no longer kept.
-                    NativeSvpTuning.say(SmoothLog.line("failed", "what" to "forgotten", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to failedPixels(hdrVideo), "level" to (if (onGpu) currentGpuLevel else currentCpuLevel)))
-                    prefs.edit().remove(failedKey(hdrVideo)).remove(settledKey(hdrVideo)).apply()
+                    NativeSvpTuning.say(SmoothLog.line("failed", "what" to "forgotten", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to sixty.failedPixels(hdrVideo), "level" to (if (onGpu) currentGpuLevel else currentCpuLevel)))
+                    sixty.sizes.forget(hdrVideo)
                     AppDiagnostics.record(context, "native-quality", "a size that had been too much holds again")
                 }
                 null -> Unit
@@ -1347,7 +1341,7 @@ fun PlayerScreen(
                             // counts no longer, so that the screen's mode is looked at for this film at once.
                             com.deepak.videolibrary.player.ScreenAsk.newFilm()
                             fileFps = 0f
-                            val failed = failedPixels(hdrVideo)
+                            val failed = sixty.failedPixels(hdrVideo)
                             val start = com.deepak.videolibrary.player.SmoothingWatch.startLevel(3, filmSize.first, filmSize.second, failed)
                             if (start != startCap) { startCap = start; levelNote.because("failed") }
                             if (start < 3) sayNow(SmoothLog.line("failed", "what" to "start", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to failed, "level" to start))
