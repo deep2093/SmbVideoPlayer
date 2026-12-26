@@ -20,7 +20,7 @@ import kotlin.math.abs
  * that led to it ([enginesOwn]); the screen keeps it for the device. A film starts below such a size ([startLevel]),
  * and the watch goes up into it again only after ten calm minutes, once for each opened film; when it then holds for
  * five calm minutes, in use all the while and for a film of the same kind, it is forgotten. When that try fails as well the size is settled: no film goes up into it again
- * until the screen forgets it, which it does with a new app version.
+ * in this app version. The next one tries it once more.
  */
 internal class SmoothingWatch {
     /** What one second of a film looked like. */
