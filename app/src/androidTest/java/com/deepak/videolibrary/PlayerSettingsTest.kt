@@ -11,13 +11,16 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
+import com.deepak.videolibrary.player.CheckNotNow
 import com.deepak.videolibrary.ui.GpuQualityStore
 import com.deepak.videolibrary.ui.PlayerSettings
 import com.deepak.videolibrary.ui.VideoLibraryTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -48,9 +51,12 @@ class PlayerSettingsTest {
         edit.commit()
     }
 
-    private fun show(smoothing: Boolean = true) {
-        rule.setContent { VideoLibraryTheme { Column(Modifier.verticalScroll(rememberScrollState())) { PlayerSettings(smoothing) } } }
+    private fun show(smoothing: Boolean = true, check: suspend (Context, (String) -> Unit) -> String = { _, _ -> error("not started by a test") }) {
+        rule.setContent { VideoLibraryTheme { Column(Modifier.verticalScroll(rememberScrollState())) { PlayerSettings(smoothing, check) } } }
     }
+
+    private val checkRow = "Check what this device can do"
+    private fun says(words: String) = rule.waitUntil("it says \"$words\"", 5_000) { rule.onAllNodesWithText(words, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
     private fun tap(words: String) = rule.onNodeWithText(words).performScrollTo().performClick()
     private fun switch(words: String) = rule.onNode(isToggleable() and hasAnyAncestor(hasText(words)))
@@ -102,10 +108,47 @@ class PlayerSettingsTest {
         rule.onNodeWithText("1080p").assertDoesNotExist()
     }
 
+    /** It runs when it is tapped, says how it went and on which day, and the sizes above it follow at once. */
+    @Test fun theCheckRunsWhenItIsTappedAndTheSizesFollow() {
+        var runs = 0
+        val goesOn = CompletableDeferred<Unit>()
+        show { _, onStatus -> runs++; onStatus("testing 900p (1600x900)"); goesOn.await(); "1|900p is the highest level that kept up" }
+        says("Not checked yet.")
+        rule.onNodeWithText("1080p").performScrollTo().assertExists()
+        assertEquals("not by itself", 0, runs)
+        tap(checkRow)
+        says("Trying 900p…")
+        goesOn.complete(Unit)
+        says("this device kept up with 900p.")
+        rule.onNodeWithText("Checked on", substring = true).assertExists()
+        rule.onNodeWithText("1080p").assertDoesNotExist()
+        assertEquals(1, runs)
+        assertEquals("1|900p is the highest level that kept up", GpuQualityStore.read(context))
+    }
+
+    @Test fun aCheckThatFailsSaysSoAndCanBeStartedAgain() {
+        var tries = 0
+        show { _, _ -> if (++tries == 1) throw IllegalStateException("The driver gave up") else "2|sample" }
+        tap(checkRow)
+        says("The check couldn't run. Try again.")
+        assertEquals("nothing is saved", null, GpuQualityStore.read(context))
+        tap(checkRow)
+        says("this device kept up with")
+        assertEquals(2, tries)
+    }
+
+    @Test fun aCheckThatHasToWaitSaysWhy() {
+        show { _, _ -> throw CheckNotNow("This device is too warm.") }
+        tap(checkRow)
+        says("This device is too warm.")
+        assertEquals("nothing is saved", null, GpuQualityStore.read(context))
+    }
+
     @Test fun withoutTheSmoothingEngineItsRowsAreAway() {
         show(smoothing = false)
         rule.onNodeWithText("Hold to speed up").assertExists()
         rule.onNodeWithText("Smoothing quality").assertDoesNotExist()
         rule.onNodeWithText("Smoothing power").assertDoesNotExist()
+        rule.onNodeWithText(checkRow).assertDoesNotExist()
     }
 }

@@ -30,6 +30,9 @@ internal object SmoothingState {
         return startSize(if (prefs.contains(PICKED)) prefs.getInt(PICKED, 0) else null, shortSideDp(context))
     }
 
+    /** The size this device starts at where nobody picked one. */
+    fun startSize(context: Context): Int = startSize(picked = null, shortSideDp(context))
+
     /** Somebody picked [size] in Settings. */
     fun pick(context: Context, size: Int) {
         context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE).edit().putInt(PICKED, size).apply()

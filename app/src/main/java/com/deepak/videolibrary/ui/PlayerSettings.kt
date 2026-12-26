@@ -10,9 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.deepak.videolibrary.player.GpuLabRunner
 import com.deepak.videolibrary.player.NativeSvpStream
 import com.deepak.videolibrary.player.NativeSvpTuning
 import com.deepak.videolibrary.player.SmoothingState
+import com.deepak.videolibrary.player.SmoothingWatch
 
 private val HOLD_SPEEDS = listOf(1.5f, 1.75f, 2f)
 
@@ -21,7 +23,10 @@ private val HOLD_SPEEDS = listOf(1.5f, 1.75f, 2f)
  * nobody loses one; the player reads them when it opens. [smoothing]: this app file has the smoothing engine in it.
  */
 @Composable
-internal fun PlayerSettings(smoothing: Boolean = NativeSvpStream.available) {
+internal fun PlayerSettings(
+    smoothing: Boolean = NativeSvpStream.available,
+    check: suspend (Context, (String) -> Unit) -> String = { context, onStatus -> GpuLabRunner.runLevels(context, onStatus) },
+) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE) }
     var hold by remember { mutableFloatStateOf(prefs.getFloat("hold_speed", 1.5f)) }
@@ -37,7 +42,7 @@ internal fun PlayerSettings(smoothing: Boolean = NativeSvpStream.available) {
         if (smoothing) {
             // The highest size this device kept up with in its check; the top one (1440p) is offered from 1080p on, as
             // 1080p smoothing enlarged and sharpened to the screen. Not checked yet: as after a check that passed 1080p.
-            val allowed = remember { com.deepak.videolibrary.player.SmoothingWatch.allowedByCheck(GpuQualityStore.read(context)) }
+            var allowed by remember { mutableIntStateOf(SmoothingWatch.allowedByCheck(GpuQualityStore.read(context))) }
             val top = if (allowed >= 2) 3 else allowed
             var quality by remember { mutableIntStateOf(SmoothingState.size(context)) }
             RowPick(
@@ -52,6 +57,7 @@ internal fun PlayerSettings(smoothing: Boolean = NativeSvpStream.available) {
                 power = it
                 prefs.edit().putInt("native_power_mode", it).apply()
             }
+            DeviceCheckRow(onChecked = { allowed = SmoothingWatch.allowedByCheck(GpuQualityStore.read(context)) }, check = check)
         }
     }
 }

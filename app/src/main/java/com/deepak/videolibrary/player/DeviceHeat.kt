@@ -46,9 +46,9 @@ internal object DeviceHeat {
      * the device is warm or its graphics chip is held back. Held back at a heat status of 0, it is to save power.
      */
     fun notNow(now: Reading): String? = when {
-        now.status >= 1 -> "This device is warm. Let it cool down, then start the check."
+        now.status >= 1 -> "This device is too warm for the check right now. Try again later."
         now.chipShare != null && now.chipShare < SmoothingWatch.WARM_BEGINS ->
-            "This device saves power and holds its graphics chip back. Turn that off, then start the check."
+            "This device saves power and holds its graphics chip back. Try again when that is off."
         else -> null
     }
 

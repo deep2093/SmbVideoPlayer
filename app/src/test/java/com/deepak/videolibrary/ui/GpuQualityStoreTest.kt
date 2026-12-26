@@ -5,12 +5,10 @@ import com.deepak.videolibrary.player.DeviceHeat
 import com.deepak.videolibrary.player.KeptSizes
 import com.deepak.videolibrary.player.SmoothingWatch
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The device check's stored answer: which one counts, when its window comes by itself, and when a check has to wait. */
+/** The device check's stored answer: which one counts, and when a check has to wait. */
 class GpuQualityStoreTest {
     private val prefs = SavedSettings()
     private val answer = "3|1440p is the highest level that kept up"
@@ -28,16 +26,6 @@ class GpuQualityStoreTest {
         assertEquals(answer, GpuQualityStore.read(prefs))
     }
 
-    @Test fun theWindowComesOnlyOnADeviceThatWasNeverChecked() {
-        assertTrue(GpuQualityStore.windowDue(prefs, smoothing = true))
-        assertFalse(GpuQualityStore.windowDue(prefs, smoothing = false))
-        prefs.values["native_gpu_levels_v2"] = answer
-        assertFalse("an earlier engine was checked", GpuQualityStore.windowDue(prefs, smoothing = true))
-        prefs.values.clear()
-        prefs.values["native_gpu_levels_v3"] = answer
-        assertFalse(GpuQualityStore.windowDue(prefs, smoothing = true))
-    }
-
     /** Who starts a check gets a fresh start: sizes that were too much are tried again. What was picked stays. */
     @Test fun aCheckThatHasBeenThroughClearsWhatWasTooMuch() {
         val sizes = KeptSizes(prefs, 1800)
@@ -51,8 +39,8 @@ class GpuQualityStoreTest {
     // ---- The answer stays for good, so it isn't measured while the device is held back ----
 
     private fun notNow(status: Int, share: Float?) = DeviceHeat.notNow(DeviceHeat.Reading(status, share))
-    private val warm = "This device is warm. Let it cool down, then start the check."
-    private val savesPower = "This device saves power and holds its graphics chip back. Turn that off, then start the check."
+    private val warm = "This device is too warm for the check right now. Try again later."
+    private val savesPower = "This device saves power and holds its graphics chip back. Try again when that is off."
 
     @Test fun aCoolDeviceIsChecked() {
         assertNull(notNow(status = 0, share = 1f))

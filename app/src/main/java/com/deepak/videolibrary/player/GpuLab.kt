@@ -198,34 +198,40 @@ internal object GpuLabRunner {
 
     /**
      * Runs the GPU quality-level check in the lab process and returns "<highest passing level>|<summary>". A hang at
-     * some level counts as that level failing; level 0 (720p) is assumed workable.
+     * some level counts as that level failing; level 0 (720p) is assumed workable. It takes about a minute. Throws
+     * [CheckNotNow] while the device is warm or held back. Whoever stops waiting for it stops it: a check that ran on
+     * would take the graphics chip from the next film.
      */
-    /** The device check, about a minute long. Throws [CheckNotNow] while the device is warm or held back. */
     suspend fun runLevels(context: Context, onStatus: (String) -> Unit): String {
         withContext(Dispatchers.IO) { DeviceHeat.notNow(DeviceHeat.now(context)) }?.let { throw CheckNotNow(it) }
         val dir = File(context.filesDir, "gpulab").apply { mkdirs() }
         labPid(context)?.let { android.os.Process.killProcess(it); delay(1000) }
         val file = File(dir, "levels.log")
         file.delete()
-        context.startService(
-            Intent(context, GpuLabService::class.java)
-                .putExtra(GpuLabService.EXTRA_LEVELS, true)
-                .putExtra(GpuLabService.EXTRA_LOG, file.absolutePath),
-        )
-        var last: String? = null
-        var lastChange = SystemClock.elapsedRealtime()
-        while (true) {
-            delay(500)
-            val now = lastLab(file)
-            if (now != last) { last = now; lastChange = SystemClock.elapsedRealtime() }
-            onStatus(now?.substringAfter("s ", now) ?: "starting…")
-            if (now?.contains("DONE max=") == true) break
-            // Each level takes about 15 s; 45 s without a new line means the GPU hung at the level being tested.
-            if (SystemClock.elapsedRealtime() - lastChange > 45_000L) {
-                labPid(context)?.let { android.os.Process.killProcess(it) }
-                file.appendText("[lab] HANG: no progress for 45 s; lab process killed\n")
-                break
+        try {
+            context.startService(
+                Intent(context, GpuLabService::class.java)
+                    .putExtra(GpuLabService.EXTRA_LEVELS, true)
+                    .putExtra(GpuLabService.EXTRA_LOG, file.absolutePath),
+            )
+            var last: String? = null
+            var lastChange = SystemClock.elapsedRealtime()
+            while (true) {
+                delay(500)
+                val now = lastLab(file)
+                if (now != last) { last = now; lastChange = SystemClock.elapsedRealtime() }
+                onStatus(now?.substringAfter("s ", now) ?: "starting…")
+                if (now?.contains("DONE max=") == true) break
+                // Each level takes about 15 s; 45 s without a new line means the GPU hung at the level being tested.
+                if (SystemClock.elapsedRealtime() - lastChange > 45_000L) {
+                    labPid(context)?.let { android.os.Process.killProcess(it) }
+                    file.appendText("[lab] HANG: no progress for 45 s; lab process killed\n")
+                    break
+                }
             }
+        } finally {
+            context.stopService(Intent(context, GpuLabService::class.java)) // also one that has not begun yet
+            labPid(context)?.let { android.os.Process.killProcess(it) }
         }
         val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
         return checkNotNull(answer(lines)) { "The check measured no level" }

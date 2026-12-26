@@ -14,7 +14,7 @@ class SmoothSettingsOnTheDeviceTest {
     private val prefs = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
     private val version = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
     private val keys = listOf("experimental_smooth_60fps", "native_quality", "native_power_mode",
-        GpuQualityStore.KEY, "native_gpu_failed_$version", "native_gpu_stalls_$version")
+        GpuQualityStore.KEY, GpuQualityStore.CHECKED_AT, "native_gpu_failed_$version", "native_gpu_stalls_$version")
     private lateinit var before: Map<String, Any?>
 
     @Before fun keep() { before = keys.associateWith { prefs.all[it] } }
@@ -25,6 +25,7 @@ class SmoothSettingsOnTheDeviceTest {
             null -> edit.remove(key)
             is Boolean -> edit.putBoolean(key, value)
             is Int -> edit.putInt(key, value)
+            is Long -> edit.putLong(key, value)
             is String -> edit.putString(key, value)
         }
         edit.commit()

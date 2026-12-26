@@ -7,28 +7,25 @@ import com.deepak.videolibrary.player.SmoothingState
 /**
  * The saved result of the GPU quality check ("<highest level that kept up>|<summary>"). It is stored once per device
  * and survives app updates, until a new state of the engine ([SmoothingState.ENGINE]) makes it meaningless: then the
- * device counts as not checked, and a new check is started in Settings.
+ * device counts as not checked. A check runs only when somebody starts it in Settings ([DeviceCheckRow]).
  */
 internal object GpuQualityStore {
     const val KEY = "native_gpu_levels_v${SmoothingState.ENGINE}"
-    /** Where the answers of the engine before lie. They are not read as an answer any more. */
-    private const val EARLIER = "native_gpu_levels_v2"
+    /** The day of that check, in milliseconds. */
+    const val CHECKED_AT = "${KEY}_at"
 
     private fun prefs(context: Context) = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
 
     fun read(context: Context): String? = read(prefs(context))
     fun read(prefs: SharedPreferences): String? = prefs.getString(KEY, null)
 
-    /**
-     * Whether the set-up window comes by itself: only where the [smoothing] is in the app file and the device was never
-     * checked, neither with this engine nor with an earlier one.
-     */
-    fun windowDue(context: Context, smoothing: Boolean): Boolean = windowDue(prefs(context), smoothing)
-    fun windowDue(prefs: SharedPreferences, smoothing: Boolean): Boolean = smoothing && !prefs.contains(KEY) && !prefs.contains(EARLIER)
+    /** When the check ran that the answer is from; null without one. */
+    fun checkedAt(context: Context): Long? = checkedAt(prefs(context))
+    fun checkedAt(prefs: SharedPreferences): Long? = prefs.getLong(CHECKED_AT, 0L).takeIf { it > 0L }
 
-    fun save(context: Context, result: String) {
-        prefs(context).edit().putString(KEY, result).apply()
-    }
+    fun save(context: Context, result: String) = save(prefs(context), result, System.currentTimeMillis())
+    fun save(prefs: SharedPreferences, result: String, nowMs: Long) =
+        prefs.edit().putString(KEY, result).putLong(CHECKED_AT, nowMs).apply()
 
     /**
      * A fresh check has just been through: the marker that the in-playback fallback had given the graphics chip up is

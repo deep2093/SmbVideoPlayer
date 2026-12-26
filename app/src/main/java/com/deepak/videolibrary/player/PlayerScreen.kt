@@ -255,13 +255,8 @@ fun PlayerScreen(
     // the device falls behind and raises it again after a calm stretch.
     // Where nobody picked a size: 900p on a phone, 1080p on a tablet.
     val quality = remember { SmoothingState.size(context) }
-    var gpuCheck by remember { mutableStateOf(GpuQualityStore.read(context)) } // "<max level>|summary"
-    LaunchedEffect(Unit) {
-        // The first-run check (run from the main screen) may finish while this screen is closed; pick it up on open.
-        gpuCheck = GpuQualityStore.read(context)
-    }
-    // A film starts at what the device check allowed (1080p until the check has run).
-    val gpuAllowed = com.deepak.videolibrary.player.SmoothingWatch.allowedByCheck(gpuCheck)
+    // A film starts at what the device check allowed (1080p until the check has run, in Settings).
+    val gpuAllowed = remember { com.deepak.videolibrary.player.SmoothingWatch.allowedByCheck(GpuQualityStore.read(context)) }
     var sessionCap by remember { mutableIntStateOf(3) }
     // The level a film starts at, for each film anew (and anew when its size changes, as between a copy and the film itself).
     var startCap by remember { mutableIntStateOf(3) }
