@@ -250,7 +250,9 @@ internal data class SmoothSecond(
     /**
      * Where the pictures aimed within the screen's refresh ([AimWatch]): how many aimed at the refresh of the picture
      * before, how many came a whole picture's time or more late (on a screen of 60: left a refresh out), and how far
-     * from a refresh they aimed in the middle, in ms ("-": not known).
+     * from a refresh they aimed in the middle, in ms ("-": not known). These are the times as the smoothing asks for
+     * them. The player's library evens them out before it picks a refresh, so [wantSame] and [wantGaps] are no sign
+     * that a picture was left out or stood twice on the screen: in no second did the screen's own record show what these had counted.
      */
     val wantSame: Int = 0,
     val wantGaps: Int = 0,
