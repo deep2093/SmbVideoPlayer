@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.deepak.videolibrary.player.CheckNotNow
 import com.deepak.videolibrary.player.GpuLabRunner
 import com.deepak.videolibrary.player.NativeSvpStream
 import kotlinx.coroutines.CancellationException
@@ -29,10 +30,10 @@ internal fun FirstRunGpuCheck(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var needed by remember { mutableStateOf(smoothing && GpuQualityStore.read(context) == null) }
+    var needed by remember { mutableStateOf(GpuQualityStore.windowDue(context, smoothing)) }
     var running by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    var failed by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
     if (!needed) return
     AlertDialog(
@@ -46,7 +47,7 @@ internal fun FirstRunGpuCheck(
                             "You can change the quality in Settings, Player.",
                     )
                     running -> Text(status.ifEmpty { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
-                    failed -> Text("The check couldn't run. Try again.")
+                    failed != null -> Text(failed.orEmpty())
                     else -> Text(
                         "SkyWing will test your phone's graphics chip once (about 1 minute) to find the best smoothing quality it " +
                             "can keep at 60 fps. The result is saved, so this is only needed once. Keep the app open.",
@@ -60,7 +61,7 @@ internal fun FirstRunGpuCheck(
                 running -> {}
                 else -> TextButton(onClick = settingsClick {
                     running = true
-                    failed = false
+                    failed = null
                     status = ""
                     scope.launch {
                         // As in Settings (SmoothingTools): it is said, and the buttons come back.
@@ -71,8 +72,10 @@ internal fun FirstRunGpuCheck(
                             result = text
                         } catch (e: CancellationException) {
                             throw e
+                        } catch (e: CheckNotNow) {
+                            failed = e.message
                         } catch (e: Exception) {
-                            failed = true
+                            failed = "The check couldn't run. Try again."
                         } finally {
                             running = false
                         }

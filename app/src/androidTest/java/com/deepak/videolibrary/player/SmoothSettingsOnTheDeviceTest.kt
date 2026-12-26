@@ -14,7 +14,7 @@ class SmoothSettingsOnTheDeviceTest {
     private val prefs = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
     private val version = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
     private val keys = listOf("experimental_smooth_60fps", "native_quality", "native_power_mode",
-        "native_gpu_levels_v2", "native_gpu_failed_$version", "native_gpu_stalls_$version")
+        GpuQualityStore.KEY, "native_gpu_failed_$version", "native_gpu_stalls_$version")
     private lateinit var before: Map<String, Any?>
 
     @Before fun keep() { before = keys.associateWith { prefs.all[it] } }

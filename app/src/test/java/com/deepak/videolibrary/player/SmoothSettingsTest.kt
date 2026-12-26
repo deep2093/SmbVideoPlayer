@@ -21,7 +21,7 @@ class SmoothSettingsTest {
     )
 
     @Test fun aDeviceThatWasNeverCheckedSaysSo() = assertEquals(
-        "Device check: not run yet (1080p is allowed until then)",
+        "Device check: none with this engine yet (1080p is allowed until then)",
         settings.copy(check = null).reportLines()[1],
     )
 

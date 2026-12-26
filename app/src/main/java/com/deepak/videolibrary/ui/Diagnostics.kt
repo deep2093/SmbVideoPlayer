@@ -217,6 +217,8 @@ internal fun SmoothingTools(smoothing: Boolean = com.deepak.videolibrary.player.
                         "Done: smooths up to ${com.deepak.videolibrary.player.NativeSvpTuning.LEVEL_NAMES[(level.toIntOrNull() ?: 0).coerceIn(0, 3)]}"
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
+                    } catch (e: com.deepak.videolibrary.player.CheckNotNow) {
+                        e.message
                     } catch (e: Exception) {
                         "The check couldn't run. Try again."
                     } finally {

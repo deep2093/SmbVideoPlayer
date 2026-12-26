@@ -164,7 +164,7 @@ internal data class SmoothSettings(
     val quality: Int,
     /** 0 = Battery, 1 = Balanced, 2 = Quality. */
     val powerMode: Int,
-    /** The device check's stored answer, "<highest level that kept up>|<its numbers>"; null when it never ran. */
+    /** The device check's stored answer, "<highest level that kept up>|<its numbers>"; null when it has not run with this engine. */
     val check: String?,
     /** The graphics chip was given up for this app version after stalls (Snapdragon only), and how many were counted. */
     val gpuGivenUp: Boolean,
@@ -177,7 +177,7 @@ internal data class SmoothSettings(
         "Smoothing: ${onOff(on)}; quality ${NativeSvpTuning.LEVEL_NAMES[quality.coerceIn(0, 3)]}; " +
             "power mode ${POWER_MODES[powerMode.coerceIn(0, 2)]}",
         when (val level = checked) {
-            null -> if (check == null) "Device check: not run yet (1080p is allowed until then)" else "Device check: stored answer not understood. Stored: $check"
+            null -> if (check == null) "Device check: none with this engine yet (1080p is allowed until then)" else "Device check: stored answer not understood. Stored: $check"
             else -> "Device check: allows up to ${NativeSvpTuning.LEVEL_NAMES[level]}. Stored: $check"
         },
         "Graphics chip given up for this version: ${if (gpuGivenUp) "yes" else "no"}; stalls counted: $stalls",

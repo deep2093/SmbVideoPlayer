@@ -41,6 +41,17 @@ internal object DeviceHeat {
     fun note(status: Int, level: String): String =
         if (status == 0) "Phone saves power; smoothing lowered to $level" else "Phone is warm; smoothing lowered to $level"
 
+    /**
+     * Why the device check has to wait, or null when it may run: its answer stays for good, so it isn't measured while
+     * the device is warm or its graphics chip is held back. Held back at a heat status of 0, it is to save power.
+     */
+    fun notNow(now: Reading): String? = when {
+        now.status >= 1 -> "This device is warm. Let it cool down, then start the check."
+        now.chipShare != null && now.chipShare < SmoothingWatch.WARM_BEGINS ->
+            "This device saves power and holds its graphics chip back. Turn that off, then start the check."
+        else -> null
+    }
+
     /** [share] as the device tells it now: a few small reads of the system's own files. */
     fun chipShare(): Float? = share(ALLOWED.map(::text), STEPS.map(::text))
 

@@ -11,7 +11,9 @@ import android.os.Environment
 import android.os.IBinder
 import android.os.SystemClock
 import android.provider.MediaStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -137,6 +139,9 @@ private fun runLevels(context: Context, log: File) {
     }
 }
 
+/** The device check doesn't run now; [message] says why, for the person who started it. */
+internal class CheckNotNow(override val message: String) : Exception(message)
+
 /** Runs the lab variants one after another from the app's own process. */
 internal object GpuLabRunner {
     val variants = listOf("trace", "flushwait", "flushall", "blockwrite", "all")
@@ -195,7 +200,9 @@ internal object GpuLabRunner {
      * Runs the GPU quality-level check in the lab process and returns "<highest passing level>|<summary>". A hang at
      * some level counts as that level failing; level 0 (720p) is assumed workable.
      */
+    /** The device check, about a minute long. Throws [CheckNotNow] while the device is warm or held back. */
     suspend fun runLevels(context: Context, onStatus: (String) -> Unit): String {
+        withContext(Dispatchers.IO) { DeviceHeat.notNow(DeviceHeat.now(context)) }?.let { throw CheckNotNow(it) }
         val dir = File(context.filesDir, "gpulab").apply { mkdirs() }
         labPid(context)?.let { android.os.Process.killProcess(it); delay(1000) }
         val file = File(dir, "levels.log")
