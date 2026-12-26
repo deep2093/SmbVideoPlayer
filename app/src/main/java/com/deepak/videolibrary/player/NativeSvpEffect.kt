@@ -509,12 +509,12 @@ private class NativeSvpShader(
                 controller.aim.rest() // a new run: its first picture has no picture before it
                 var lastPrint = 0L
                 val catchUp = SmoothingPace()
+                val waits = WorkerWaits(NativeSvpTuning.steps, catchUp, fences)
                 val hintDue = OnceFrom(30)
                 val timeOf: (Int) -> Long = beat::outputUs
                 var costUs = 0L
                 var saidLeftOut = false
                 var saidGaveUp = false
-                var fenceNs = 0L // how long the picture before waited for the chip to be done with its texture
                 while (goesOn()) {
                     val waitStart = System.nanoTime()
                     NativeSvpTuning.waitsSinceNs = waitStart
@@ -524,8 +524,7 @@ private class NativeSvpShader(
                     }
                     NativeSvpTuning.waitsSinceNs = 0L
                     if (texture == null) break
-                    val waitedNs = System.nanoTime() - waitStart
-                    NativeSvpTuning.steps.note(SmoothStep.WAIT, waitedNs)
+                    waits.forATexture(System.nanoTime() - waitStart)
                     if (pastEnd(index)) { synchronized(lock) { free.add(texture) }; break }
                     if (NativeSvpTuning.skipAhead) {
                         // An output whose time has passed is not made: the worker goes on with the first one that can
@@ -537,8 +536,6 @@ private class NativeSvpShader(
                                 SmoothingPace.lastSafe(index, beat.fpsNum, beat.fpsDen, creditLimit)) to (if (ended) beat.lastOutput(lastUs) else null)
                         }
                         val place = controller.placeSeen
-                        // While it waited for a texture it had time to spare: that makes up for work it saved by leaving out.
-                        catchUp.waited((waitedNs + fenceNs) / 1_000)
                         val to = catchUp.next(index, place.us, place.ageUs(System.nanoTime()), costUs, last, lastOfFilm, timeOf)
                         // For the watch: what is left out, and the output made now if it would have come too late without leaving out.
                         NativeSvpTuning.leftOut.add(to - index, catchUp.lateNow)
@@ -589,11 +586,10 @@ private class NativeSvpShader(
                     }
                     if (!goesOn()) break
                     // The chip may still have Media3's drawing of this texture before it: not a point is drawn before that.
-                    // A texture the chip is not done with is not free yet, so this counts as waiting for one, not as work.
+                    // It is neither work, so it is left out of what the picture took, nor time to spare (WorkerWaits).
                     val fenceStart = System.nanoTime()
-                    val answer = fences.beforeDrawing(texture.texId)
-                    fenceNs = System.nanoTime() - fenceStart
-                    NativeSvpTuning.steps.note(SmoothStep.WAIT, fenceNs)
+                    val answer = waits.forTheChip(texture.texId)
+                    val fenceNs = System.nanoTime() - fenceStart
                     if (answer == TextureFences.Answer.GAVE_UP && !saidGaveUp) {
                         saidGaveUp = true
                         NativeSvpTuning.say(SmoothLog.line("fence", "run" to run, "what" to "gaveup", "index" to index, "ms" to SmoothLog.msOf(fenceNs)))

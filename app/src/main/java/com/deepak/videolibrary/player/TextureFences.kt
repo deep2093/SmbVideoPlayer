@@ -49,8 +49,8 @@ internal class FenceCount {
  * A driver may then keep two memories for that texture for a while, and an older picture can take the place of a newer.
  *
  * So Media3's thread sets a [Fence] behind its drawing as the texture comes back ([givenBack]), and the worker waits
- * for it before it draws into the texture ([beforeDrawing]). Media3's thread never waits. The
- * worker mostly stands waiting for the next free texture anyway, and one the chip is not done with is not free yet.
+ * for it before it draws into the texture ([beforeDrawing]). Media3's thread never waits. While
+ * the chip keeps up, the worker would stand waiting for its next texture anyway.
  */
 internal class TextureFences(private val count: FenceCount, private val clock: () -> Long = System::nanoTime, private val make: () -> Fence?) {
     enum class Answer {

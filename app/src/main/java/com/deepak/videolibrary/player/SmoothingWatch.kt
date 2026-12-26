@@ -53,7 +53,7 @@ internal class SmoothingWatch {
         /** Film pictures the engine took in this second, and the film's own rate (0: not known). */
         val inputs: Int = 60,
         val filmFps: Float = 0f,
-        /** How long the worker waited for a free texture in this second: time in which it had nothing to do. */
+        /** How long the worker waited for a texture to come back in this second: time to spare. Its waits for the chip are not in it ([WorkerWaits]). */
         val workerWaitMs: Float = 0f,
         /** A panel of the player lies over the picture. */
         val panelOpen: Boolean = false,
