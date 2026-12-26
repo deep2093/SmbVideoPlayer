@@ -341,8 +341,9 @@ fun PlayerScreen(
         onDispose { if (window != null && Build.VERSION.SDK_INT >= 26) window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT }
     }
     // The film that plays is told too: a film that plays without "60" and is larger than the screen asks for the mode
-    // nearest 120 where its rate goes into that (ScreenAsk), and the mode is looked at anew when that film's size or
-    // rate changes. A film for "60" is no reason to look anew, also while its own ask for 60 still waits.
+    // nearest 120 where its rate goes into that and the screen has a mode of its own under 60 (ScreenAsk), and the mode
+    // is looked at anew when that film's size or rate changes. On any other screen such a film sets nothing and puts
+    // nothing back. A film for "60" is no reason to look anew, also while its own ask for 60 still waits.
     DisposableEffect(activity, asksSixty, com.deepak.videolibrary.player.ScreenAsk.film(filmSize.first, filmSize.second, fileFps, sixty.wants)) {
         val window = activity?.window
         val beforeId = window?.attributes?.preferredDisplayModeId ?: 0

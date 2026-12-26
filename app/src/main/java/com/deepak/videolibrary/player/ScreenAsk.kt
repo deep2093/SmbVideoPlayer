@@ -7,16 +7,22 @@ import kotlin.math.abs
 
 /**
  * Which rate the player asks the screen for. While smooth playback (60) runs: the screen's mode nearest 60. For a
- * film that plays without it, is larger than the screen and whose rate goes into 120: the mode nearest 120, where
- * the screen has one. Each of the film's pictures then stays for a whole number of refreshes, and a refresh the
- * device misses costs 8 ms instead of the 21 ms of a screen at 48. Every other film leaves the screen as it is.
+ * film that plays without it, is larger than the screen and whose rate goes into 120: the mode nearest 120, on a
+ * screen that has one and also a mode of its own under 60. A screen with a mode of 48 can be put to that for a
+ * film of 24, where a refresh the device misses costs 21 ms; at 120 each of the film's pictures stays for a whole
+ * number of refreshes and a missed one costs 8 ms. A screen whose modes are 60 and 120 alone has no slow mode to be
+ * kept from: it is left as it is, with the player library's own wish for the film's rate, and is not held at 120
+ * for a whole film with nothing to gain. Every other film leaves the screen as it is.
  *
  * It also keeps the film that plays now, for the player's screen, which looks at the screen's mode anew when that
  * film's size or rate changes.
  */
 internal object ScreenAsk {
-    /** The rate among the screen's [rates] that lies nearest [hz], when one lies within 2 of it. */
-    private fun near(rates: List<Float>, hz: Float): Float? = rates.minByOrNull { abs(it - hz) }?.takeIf { abs(it - hz) < 2f }
+    /** A mode whose rate lies within this of 60 or of 120 is the screen's 60 or its 120. */
+    private const val NEAR = 2f
+
+    /** The rate among the screen's [rates] that lies nearest [hz], when one lies within [NEAR] of it. */
+    private fun near(rates: List<Float>, hz: Float): Float? = rates.minByOrNull { abs(it - hz) }?.takeIf { abs(it - hz) < NEAR }
 
     /**
      * The rate of the mode to ask for among the screen's [rates] at its size now; null: nothing is asked. With
@@ -31,9 +37,14 @@ internal object ScreenAsk {
      * [rate] goes into 120 to within a hundredth (23.976, 24, 29.97, 30, 60), on a screen that has such a mode among
      * its [rates], and not while Android's battery saver is on. A film of more than 60 pictures a second is not
      * asked for here: the player gives those the screen's fastest mode, as it always did.
+     *
+     * And only on a screen that also has a mode of its own under 60 (48 or 30, say; a mode a little under 60 is its
+     * 60). That is the kind of screen the system can put to a slow mode for a film, where each missed refresh costs
+     * most, and the ask for 120 is what keeps it from that. A screen of 60 and 120 alone has no such mode: it is
+     * not asked, no mode is set, and the player library's own wish for the film's rate stays in force.
      */
     fun filmAsks(width: Int, height: Int, rate: Float, screenWidth: Int, screenHeight: Int, rates: List<Float>, batterySaver: Boolean): Boolean {
-        if (batterySaver || rate <= 0f || rate > FASTEST || near(rates, 120f) == null) return false
+        if (batterySaver || rate <= 0f || rate > FASTEST || near(rates, 120f) == null || rates.none { it <= 60f - NEAR }) return false
         val larger = maxOf(width, height) > maxOf(screenWidth, screenHeight) || minOf(width, height) > minOf(screenWidth, screenHeight)
         val times = 120f / rate
         return larger && Math.round(times) >= 1 && abs(times - Math.round(times)) < 0.01f

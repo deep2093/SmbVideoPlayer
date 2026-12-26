@@ -4,14 +4,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Which rate the player asks the screen for: 60 while smooth playback runs, and 120 for a large film without it. */
+/**
+ * Which rate the player asks the screen for: 60 while smooth playback runs, and 120 for a large film without it on a
+ * screen that also has a mode of its own under 60.
+ */
 class ScreenAskTest {
-    /** A tablet of 2560 by 1600 that can do 60 and 120. */
+    /** A tablet of 2560 by 1600 whose screen has the modes 120, 96, 60, 48 and 30. */
+    private val tablet = listOf(120f, 96f, 60f, 48f, 30f)
+
+    /** A screen that can do 60 and 120 and nothing else, as a phone's. */
     private val both = listOf(60f, 120f)
 
     private fun filmAsks(
         width: Int = 3840, height: Int = 2160, rate: Float = 23.976f, screenWidth: Int = 2560, screenHeight: Int = 1600,
-        rates: List<Float> = both, batterySaver: Boolean = false,
+        rates: List<Float> = tablet, batterySaver: Boolean = false,
     ) = ScreenAsk.filmAsks(width, height, rate, screenWidth, screenHeight, rates, batterySaver)
 
     // ---- Smooth playback asks as it always did ----
@@ -60,8 +66,8 @@ class ScreenAskTest {
 
     /** A film of more than 60 pictures a second has the player's own way with the screen (its fastest mode): that stays. */
     @Test fun aFilmFasterThanSixtyIsLeftToThePlayersOwnWay() {
-        for (rate in listOf(90f, 119.88f, 120f, 61.5f)) assertEquals("at $rate", false, filmAsks(rate = rate, rates = listOf(60f, 120f, 144f)))
-        assertEquals(true, filmAsks(rate = 60f, rates = listOf(60f, 120f, 144f)))
+        for (rate in listOf(90f, 119.88f, 120f, 61.5f)) assertEquals("at $rate", false, filmAsks(rate = rate, rates = listOf(48f, 60f, 120f, 144f)))
+        assertEquals(true, filmAsks(rate = 60f, rates = listOf(48f, 60f, 120f, 144f)))
     }
 
     /** A run for smooth playback puts the screen's mode back as it always did; another run only when it set one. */
@@ -78,11 +84,49 @@ class ScreenAskTest {
         assertEquals(false, filmAsks(width = 0, height = 0))
     }
 
+    /** Also where the screen has a mode under 60: without a mode near 120 there is nothing to ask for. */
     @Test fun aScreenWithoutAModeNear120IsNotAsked() {
+        assertEquals(false, filmAsks(rates = listOf(96f, 60f, 48f, 30f)))
+        assertEquals(false, filmAsks(rates = listOf(48f, 60f)))
+        assertEquals(false, filmAsks(rates = listOf(48f, 60f, 90f)))
         assertEquals(false, filmAsks(rates = listOf(60f)))
-        assertEquals(false, filmAsks(rates = listOf(60f, 90f)))
         assertEquals(false, filmAsks(rates = emptyList()))
-        assertEquals(true, filmAsks(rates = listOf(60f, 119.88f)))
+        assertEquals(true, filmAsks(rates = listOf(48f, 60f, 119.88f)))
+    }
+
+    // ---- Only a screen with a mode of its own under 60 is asked ----
+
+    /** A screen with a mode of its own under 60 can be put to a slow mode for a film: there the ask for 120 is made. */
+    @Test fun aScreenWithAModeOfItsOwnUnderSixtyIsAsked() {
+        for (rate in listOf(23.976f, 29.97f)) assertEquals("at $rate", true, filmAsks(rate = rate, rates = tablet))
+        assertEquals(true, filmAsks(rates = listOf(48f, 60f, 120f)))
+        assertEquals(true, filmAsks(rates = listOf(30f, 60f, 120f)))
+        assertEquals(true, filmAsks(rates = listOf(50f, 60f, 120f)))
+        // Under 60 begins where the screen's 60 ends: 2 under it.
+        assertEquals(true, filmAsks(rates = listOf(58f, 120f)))
+    }
+
+    /** A screen of 60 and 120 alone is left as it is, whatever the film's rate. */
+    @Test fun aScreenWithNoModeOfItsOwnUnderSixtyIsLeftAsItIs() {
+        for (rate in listOf(23.976f, 24f, 29.97f, 30f, 59.94f, 60f)) assertEquals("at $rate", false, filmAsks(rate = rate, rates = both))
+        assertEquals(false, filmAsks(rates = listOf(60f, 90f, 120f)))
+        // A mode a little under 60 is the screen's 60, not a mode of its own under it.
+        assertEquals(false, filmAsks(rates = listOf(59.94f, 119.88f)))
+        assertEquals(false, filmAsks(rates = listOf(58.1f, 120f)))
+    }
+
+    /** On such a screen no mode is asked for at all, so nothing is set there and nothing is put back. */
+    @Test fun onAScreenWithNoModeUnderSixtyNoModeIsAskedFor() {
+        assertNull(ScreenAsk.wanted(sixty = false, film = filmAsks(rates = both), rates = both))
+        assertEquals(120f, ScreenAsk.wanted(sixty = false, film = filmAsks(rates = tablet), rates = tablet))
+    }
+
+    /** The film that plays now is asked about in the same way: the screens differ in their modes alone. */
+    @Test fun theFilmThatPlaysAsksOnlyOnAScreenWithAModeUnderSixty() {
+        ScreenAsk.newFilm()
+        ScreenAsk.film(3840, 2160, 23.976f, sixty = false)
+        assertEquals(true, ScreenAsk.asksNow(2560, 1600, tablet, batterySaver = false))
+        assertEquals(false, ScreenAsk.asksNow(2560, 1600, both, batterySaver = false))
     }
 
     @Test fun notWhileAndroidsBatterySaverIsOn() = assertEquals(false, filmAsks(batterySaver = true))
@@ -94,17 +138,17 @@ class ScreenAskTest {
         ScreenAsk.newFilm()
         assertEquals(0, ScreenAsk.film(3840, 2160, 23.976f, sixty = true))
         assertEquals(0, ScreenAsk.film(1920, 1080, 25f, sixty = true))
-        assertEquals(false, ScreenAsk.asksNow(2560, 1600, both, batterySaver = false))
+        assertEquals(false, ScreenAsk.asksNow(2560, 1600, tablet, batterySaver = false))
     }
 
     @Test fun withoutSmoothPlaybackAnotherSizeOrRateIsAReasonToLookAnew() {
         ScreenAsk.newFilm()
         val first = ScreenAsk.film(3840, 2160, 23.976f, sixty = false)
         assertEquals(first, ScreenAsk.film(3840, 2160, 23.976f, sixty = false))
-        assertEquals(true, ScreenAsk.asksNow(2560, 1600, both, batterySaver = false))
+        assertEquals(true, ScreenAsk.asksNow(2560, 1600, tablet, batterySaver = false))
         val second = ScreenAsk.film(1920, 1080, 23.976f, sixty = false)
         assertEquals(false, first == second)
-        assertEquals(false, ScreenAsk.asksNow(2560, 1600, both, batterySaver = false))
+        assertEquals(false, ScreenAsk.asksNow(2560, 1600, tablet, batterySaver = false))
         assertEquals(false, second == ScreenAsk.film(1920, 1080, 25f, sixty = false))
     }
 
@@ -178,11 +222,11 @@ class ScreenAskTest {
     @Test fun aFilmWithoutANamedRateAsksOnceItsPicturesHaveToldIt() {
         ScreenAsk.newFilm()
         val unknown = ScreenAsk.film(3840, 2160, 0f, sixty = false)
-        assertEquals(false, ScreenAsk.asksNow(2560, 1600, both, batterySaver = false))
+        assertEquals(false, ScreenAsk.asksNow(2560, 1600, tablet, batterySaver = false))
         for (k in 0 until 48) ScreenAsk.picture(1_000_000_000_000L + (k * 41_708.3).toLong())
         val known = ScreenAsk.film(3840, 2160, 0f, sixty = false)
         assertEquals(false, unknown == known)
-        assertEquals(true, ScreenAsk.asksNow(2560, 1600, both, batterySaver = false))
+        assertEquals(true, ScreenAsk.asksNow(2560, 1600, tablet, batterySaver = false))
         assertEquals(known, ScreenAsk.film(3840, 2160, 0f, sixty = false))
     }
 
@@ -192,7 +236,7 @@ class ScreenAskTest {
         ScreenAsk.film(3840, 2160, 0f, sixty = true)
         for (k in 0 until 48) ScreenAsk.picture(1_000_000_000_000L + k * 16_667L)
         ScreenAsk.film(3840, 2160, 0f, sixty = false)
-        assertEquals(false, ScreenAsk.asksNow(2560, 1600, both, batterySaver = false))
+        assertEquals(false, ScreenAsk.asksNow(2560, 1600, tablet, batterySaver = false))
     }
 
     @Test fun anotherFilmBeginsUnmeasured() {
@@ -200,9 +244,9 @@ class ScreenAskTest {
         ScreenAsk.film(3840, 2160, 0f, sixty = false)
         for (k in 0 until 48) ScreenAsk.picture(1_000_000_000_000L + (k * 41_708.3).toLong())
         ScreenAsk.film(3840, 2160, 0f, sixty = false)
-        assertEquals(true, ScreenAsk.asksNow(2560, 1600, both, batterySaver = false))
+        assertEquals(true, ScreenAsk.asksNow(2560, 1600, tablet, batterySaver = false))
         ScreenAsk.newFilm()
         ScreenAsk.film(3840, 2160, 0f, sixty = false)
-        assertEquals(false, ScreenAsk.asksNow(2560, 1600, both, batterySaver = false))
+        assertEquals(false, ScreenAsk.asksNow(2560, 1600, tablet, batterySaver = false))
     }
 }
