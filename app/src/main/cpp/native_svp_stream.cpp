@@ -80,8 +80,9 @@ Java_com_deepak_videolibrary_player_NativeSvpStream_create(JNIEnv *env, jobject,
         // Blocks of so many points, each lying a quarter over the next.
         "{block:{w:16,overlap:2}}",
         // How it draws the pictures between two of the film's.
-        // The middle one of three: the two pictures moved to the time asked for, and their mixture.
-        "{rate:{abs:true,num:60,den:1},algo:13,mask:{cover:80,area:30}}",
+        // Way 11 puts what moves at its place in time from both film pictures alike; where two film pictures are hard to
+        // match, the engine draws with its way 13 by itself.
+        "{rate:{abs:true,num:60,den:1},algo:11,mask:{cover:80,area:30}}",
         1);
     if (!result->output) { error(env, osvp_error()); return 0; }
     return reinterpret_cast<jlong>(result.release());

@@ -25,8 +25,8 @@ class EngineTextsTest {
 
     /** Where what moves is drawn between two film pictures. */
     @Test fun theDrawingsText() {
-        // Way 13 takes the middle one of three pictures.
-        assertEquals("{rate:{abs:true,num:60,den:1},algo:13,mask:{cover:80,area:30}}", handed[1])
+        // Way 11 puts what moves at its place in time from both film pictures alike.
+        assertEquals("{rate:{abs:true,num:60,den:1},algo:11,mask:{cover:80,area:30}}", handed[1])
     }
 
     /** The built file is not in git: where it lies in the folder, it must be the one of this source. */
