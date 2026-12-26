@@ -24,7 +24,7 @@ internal object WhatsNew {
     val notes: List<Pair<String, String>> = listOf(
         "Smooth playback that fits the device" to "With smooth playback (60) on, a film that is too much for this device at its full size goes to a lighter size by itself after some seconds, and the next film usually starts there, so it plays evenly from the start.",
         "Smooth playback is smoother" to "With smooth playback (60) on, older pictures no longer flash up between the new ones, and movement is more even.",
-        "A lighter start on phones" to "On a phone, smooth playback (60) now starts at 900p, because larger sizes don't last there once the phone is warm. A size you picked yourself stays. You can pick one in Settings > Player.",
+        "A lighter start on phones" to "On a phone, smooth playback (60) now starts at 900p, because larger sizes don't last there once the phone is warm. If you had picked a larger size on your phone, pick it again in Settings > Player.",
         "No test at the first start" to "SkyWing no longer asks for a test when you start it for the first time. The test is in Settings > Player now, as \"Check what this device can do\". It runs only when you tap it. A result from before this version no longer counts.",
         "HDR and Dolby Vision" to "HDR and Dolby Vision films play in regular mode. With smooth playback (60) on, the player says so when such a film starts.",
         "4K films play more evenly" to "A film that is larger than your screen and plays without smooth playback (60) plays more evenly on screens that can do 120 and also a slower rate such as 48, as some tablets can. On other screens it plays as before.",

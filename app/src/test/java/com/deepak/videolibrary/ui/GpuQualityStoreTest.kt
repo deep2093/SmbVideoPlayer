@@ -3,6 +3,7 @@ package com.deepak.videolibrary.ui
 import com.deepak.videolibrary.SavedSettings
 import com.deepak.videolibrary.player.DeviceHeat
 import com.deepak.videolibrary.player.KeptSizes
+import com.deepak.videolibrary.player.SmoothingState
 import com.deepak.videolibrary.player.SmoothingWatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -31,9 +32,9 @@ class GpuQualityStoreTest {
         val sizes = KeptSizes(prefs, 1800)
         for (warm in listOf(true, false)) { sizes.keep(hdr = false, warm = warm, pixels = 1600L * 900); sizes.settle(hdr = false, warm = warm, pixels = 1600L * 900) }
         prefs.values["native_gpu_failed_1800"] = true
-        prefs.values["native_quality"] = 1
+        prefs.values[SmoothingState.PICKED] = 1
         GpuQualityStore.clearFailure(prefs)
-        assertEquals(mapOf<String, Any?>("native_quality" to 1), prefs.values)
+        assertEquals(mapOf<String, Any?>(SmoothingState.PICKED to 1), prefs.values)
     }
 
     // ---- The answer stays for good, so it isn't measured while the device is held back ----

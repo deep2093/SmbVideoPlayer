@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deepak.videolibrary.player.CheckNotNow
+import com.deepak.videolibrary.player.SmoothingState
 import com.deepak.videolibrary.ui.GpuQualityStore
 import com.deepak.videolibrary.ui.PlayerSettings
 import com.deepak.videolibrary.ui.VideoLibraryTheme
@@ -72,7 +73,7 @@ class PlayerSettingsTest {
             assertEquals(2f, prefs.getFloat("hold_speed", 0f), 0f)
             assertEquals(true, prefs.getBoolean("pip_enabled", false))
             assertEquals(false, prefs.getBoolean("show_fps_indicator", true))
-            assertEquals(1, prefs.getInt("native_quality", -1))
+            assertEquals(1, prefs.getInt(SmoothingState.PICKED, -1))
             assertEquals(0, prefs.getInt("native_power_mode", -1))
         }
     }
@@ -90,7 +91,7 @@ class PlayerSettingsTest {
     @Test fun whereNobodyPickedASizeTheOneForThisDeviceIsShown() {
         show()
         rule.onNodeWithText(if (context.resources.configuration.smallestScreenWidthDp < 600) "900p" else "1080p").performScrollTo().assertIsSelected()
-        rule.runOnIdle { assertEquals(false, prefs.contains("native_quality")) }
+        rule.runOnIdle { assertEquals(false, prefs.contains(SmoothingState.PICKED)) }
     }
 
     /** HDR films play in regular mode: the page has no switch for them, also where an older version saved one as on. */

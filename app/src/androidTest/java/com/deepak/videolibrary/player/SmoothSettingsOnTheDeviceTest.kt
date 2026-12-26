@@ -13,7 +13,7 @@ class SmoothSettingsOnTheDeviceTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val prefs = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
     private val version = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-    private val keys = listOf("experimental_smooth_60fps", "native_quality", "native_power_mode",
+    private val keys = listOf("experimental_smooth_60fps", SmoothingState.PICKED, SmoothingState.PICKED_BEFORE, "native_power_mode",
         GpuQualityStore.KEY, GpuQualityStore.CHECKED_AT, "native_gpu_failed_$version", "native_gpu_stalls_$version")
     private lateinit var before: Map<String, Any?>
 
@@ -42,7 +42,7 @@ class SmoothSettingsOnTheDeviceTest {
     }
 
     @Test fun whatWasChosenAndCheckedIsRead() {
-        prefs.edit().putBoolean("experimental_smooth_60fps", true).putInt("native_quality", 3).putInt("native_power_mode", 2)
+        prefs.edit().putBoolean("experimental_smooth_60fps", true).putInt(SmoothingState.PICKED, 3).putInt("native_power_mode", 2)
             .putBoolean("native_gpu_failed_$version", true).putInt("native_gpu_stalls_$version", 3).commit()
         GpuQualityStore.save(context, "1|900p is the highest level that kept up")
         assertEquals(

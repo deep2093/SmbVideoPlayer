@@ -1,5 +1,6 @@
 package com.deepak.videolibrary.player
 
+import com.deepak.videolibrary.SavedSettings
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -20,6 +21,35 @@ class SmoothingStateTest {
 
     @Test fun aPickedSizeStaysOnEveryDevice() {
         for (picked in 0..3) for (side in listOf(phone, tablet)) assertEquals(picked, SmoothingState.startSize(picked, side))
+    }
+
+    // ---- What was picked before phones started at 900p ----
+
+    private val prefs = SavedSettings()
+    private fun pickedBefore(size: Int) { prefs.values["native_quality"] = size }
+
+    /** 1080p was the size every device started at then, and a phone holds it for minutes only: it is set back, once. */
+    @Test fun aLargerSizePickedBeforeIsSetBackOnAPhone() {
+        for (size in 2..3) { pickedBefore(size); assertEquals(1, SmoothingState.size(prefs, phone)) }
+    }
+
+    @Test fun aSmallerSizePickedBeforeStaysOnAPhone() {
+        for (size in 0..1) { pickedBefore(size); assertEquals(size, SmoothingState.size(prefs, phone)) }
+    }
+
+    @Test fun onATabletWhatWasPickedBeforeStays() {
+        for (size in 0..3) { pickedBefore(size); assertEquals(size, SmoothingState.size(prefs, tablet)) }
+    }
+
+    /** Whoever picks a size from now on gets it, whatever was picked before, and after every update. */
+    @Test fun whatIsPickedFromNowOnStays() {
+        for (before in listOf(null, 0, 3)) for (size in 0..3) {
+            prefs.values.clear()
+            before?.let(::pickedBefore)
+            SmoothingState.pick(prefs, size)
+            assertEquals("$size after $before", size, SmoothingState.size(prefs, phone))
+            assertEquals("$size after $before", size, SmoothingState.size(prefs, tablet))
+        }
     }
 
     @Test fun aSavedSizeThatDoesNotExistIsTheNearestOne() {
