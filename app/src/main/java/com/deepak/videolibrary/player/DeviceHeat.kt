@@ -22,6 +22,10 @@ internal object DeviceHeat {
      * How much of its top clock the graphics chip is allowed: the lowest of the [allowed] clocks over the highest of
      * its [steps], each the text of a file, or null where the device doesn't let an app read it. Null where either
      * is missing or makes no sense: then the device doesn't tell.
+     *
+     * The top clock is the highest the chip has, not the highest a power-saving profile allows. In a profile that
+     * holds the chip at 902 of 1,300 MHz (Samsung's "Light") the share is 0.69 all the time, cool or warm, which is
+     * under [SmoothingWatch.WARM_BEGINS].
      */
     fun share(allowed: List<String?>, steps: List<String?>): Float? {
         val limit = allowed.mapNotNull { it?.trim()?.toLongOrNull() }.filter { it > 0 }.minOrNull() ?: return null

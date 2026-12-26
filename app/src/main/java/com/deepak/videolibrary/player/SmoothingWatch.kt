@@ -259,7 +259,12 @@ internal class SmoothingWatch {
             return level.coerceIn(0, 3)
         }
 
-        /** A graphics chip that is allowed less than this share of its top clock is held back: the device is warm. */
+        /**
+         * A graphics chip that is allowed less than this share of its top clock is held back: the device is warm.
+         * The share counts against the chip's own top clock ([DeviceHeat.share]), not against what a power-saving
+         * profile leaves of it. Where such a profile holds the chip at 902 of 1,300 MHz (Samsung's "Light": 0.69),
+         * the share is under this limit all the time, so smooth playback is worked in 900p at most there, cool or warm.
+         */
         const val WARM_BEGINS = 0.7f
         /** From this share on it is held back no longer. Between the two nothing changes: warm stays warm, cool stays cool. */
         const val WARM_ENDS = 0.85f
