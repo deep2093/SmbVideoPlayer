@@ -619,6 +619,7 @@ fun PlayerScreen(
         nativeController.lateness.take() // what was gathered before this loop began belongs to no second of it
         nativeController.aim.forget()
         NativeSvpTuning.steps.take()
+        NativeSvpTuning.fences.take()
         // The app's and the device's memory and the clock speeds, read every second, never on the main thread.
         val pageBytes = runCatching { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) }.getOrDefault(4096L)
         fun text(path: String): String? = runCatching { java.io.File(path).readText() }.getOrNull()
@@ -697,6 +698,7 @@ fun PlayerScreen(
                 newInputs = (newInputsNow - lastNewInputs).toInt(),
                 skipped = leftOut, lateWithout = lateWithout,
                 wantSame = aimed.same, wantGaps = aimed.gaps, aimMs = aimed.offNs?.let { SmoothLog.msOf(it) } ?: "-",
+                fences = NativeSvpTuning.fences.take(),
             ).line()
             lastDropped = droppedNow
             android.util.Log.i(SmoothLog.TAG, logLine)

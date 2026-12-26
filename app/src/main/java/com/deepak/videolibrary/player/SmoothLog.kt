@@ -255,6 +255,8 @@ internal data class SmoothSecond(
     val wantSame: Int = 0,
     val wantGaps: Int = 0,
     val aimMs: String = "-",
+    /** For how many textures the chip was not done with the showing yet when the worker wanted them again, and how long it waited in all ([TextureFences]). */
+    val fences: FenceSecond = FenceSecond(),
 ) {
     fun line(): String = "${SmoothLog.WORD} $KIND v=${SmoothLog.VERSION} ms=$ms run=$run state=$state playing=${if (playing) 1 else 0} " +
         "speed=${SmoothLog.decimal(speed.toDouble(), 2)} pos=${SmoothLog.decimal(posS, 1)} shown=$shown engineOut=$engineOut " +
@@ -265,7 +267,7 @@ internal data class SmoothSecond(
         SmoothStep.entries.joinToString(" ") { "${it.key}Max=${SmoothLog.ms(steps[it].maxUs)} ${it.key}Sum=${SmoothLog.ms(steps[it].sumUs)}" } +
         " engineMsgs=$engineMsgs otherMsgs=$otherMsgs heat=$heat headroom=${headroom?.let { SmoothLog.decimal(it.toDouble(), 2) } ?: "-"} " +
         "rssMb=$rssMb nativeMb=$nativeMb availMb=$availMb cpuMhz=$cpuMhz gpuMhz=$gpuMhz asks=${if (asks) 1 else 0} newInputs=$newInputs skipped=$skipped lateWithout=$lateWithout " +
-        "wantSame=$wantSame wantGaps=$wantGaps aim=$aimMs"
+        "wantSame=$wantSame wantGaps=$wantGaps aim=$aimMs fenceLate=${fences.late} fenceWait=${SmoothLog.ms(fences.waitedUs)}"
 
     companion object {
         const val KIND = "sec"
@@ -316,6 +318,7 @@ internal data class SmoothSecond(
                 wantSame = int("wantSame"),
                 wantGaps = int("wantGaps"),
                 aimMs = pairs["aim"] ?: "-",
+                fences = FenceSecond(int("fenceLate"), SmoothLog.us(pairs["fenceWait"]) ?: 0L),
             )
         }
     }

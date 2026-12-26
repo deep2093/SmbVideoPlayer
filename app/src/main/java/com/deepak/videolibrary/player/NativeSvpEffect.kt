@@ -139,6 +139,9 @@ internal object NativeSvpTuning {
 
     /** The worker leaves out an output whose time has passed and goes on with the first that can still be reached. */
     @Volatile var skipAhead: Boolean = true
+    /** For how many textures the chip was not done yet when the worker wanted to draw into them again, and how long it waited ([TextureFences]). */
+    val fences = FenceCount()
+
     /** A size that was too much for this device is kept, and films start under it. Off only to compare. */
     @Volatile var rememberFailed: Boolean = true
     /**
@@ -239,6 +242,9 @@ private class NativeSvpShader(
     private var inputConverter: GlProgram? = null
     private val textures = mutableListOf<GlTextureInfo>()
     private val free = java.util.ArrayDeque<GlTextureInfo>()
+    // Behind Media3's drawing of each texture it gives back: the worker draws into it again only after that.
+    private val fences = TextureFences(NativeSvpTuning.fences, make = EglFences::make)
+    private var saidNoFence = false
     private var handedOver = 0 // under lock: finished pictures that lie with Media3
     @Volatile private var openStartNs = 0L // when the engine in use began to open
     @Volatile private var run = 0 // its number among all openings
@@ -416,11 +422,12 @@ private class NativeSvpShader(
             useGpu -> NativeSvpTuning.GPU_AHEAD
             else -> NativeSvpTuning.CPU_AHEAD
         }
-        val outputs = when {
+        val fenced = fences.has()
+        val outputs = TextureFences.ring(when {
             adrenoGpuPath -> NativeSvpTuning.ADRENO_GPU_TEXTURES
             useGpu -> NativeSvpTuning.GPU_TEXTURES
             else -> NativeSvpTuning.CPU_TEXTURES
-        }
+        }, fenced)
         creditLimit = when {
             adrenoGpuPath -> NativeSvpTuning.ADRENO_GPU_CREDIT
             useGpu -> NativeSvpTuning.GPU_CREDIT
@@ -454,7 +461,8 @@ private class NativeSvpShader(
         }
         NativeSvpTuning.say(SmoothLog.line("open", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - openStartNs),
             "engineMs" to SmoothLog.msOf(createdNs - openStartNs), "size" to "${width}x$height", "backend" to backend,
-            "threads" to threads, "ahead" to ahead, "outputs" to outputs, "hdr" to (if (hdr) 1 else 0), "rate" to "${beat.fpsNum}/${beat.fpsDen}"))
+            "threads" to threads, "ahead" to ahead, "outputs" to outputs, "hdr" to (if (hdr) 1 else 0), "rate" to "${beat.fpsNum}/${beat.fpsDen}",
+            "fence" to (if (fenced) 1 else "none")))
     }
     private fun startWorker() {
         val display = EGL14.eglGetCurrentDisplay()
@@ -505,6 +513,8 @@ private class NativeSvpShader(
                 val timeOf: (Int) -> Long = beat::outputUs
                 var costUs = 0L
                 var saidLeftOut = false
+                var saidGaveUp = false
+                var fenceNs = 0L // how long the picture before waited for the chip to be done with its texture
                 while (goesOn()) {
                     val waitStart = System.nanoTime()
                     NativeSvpTuning.waitsSinceNs = waitStart
@@ -528,7 +538,7 @@ private class NativeSvpShader(
                         }
                         val place = controller.placeSeen
                         // While it waited for a texture it had time to spare: that makes up for work it saved by leaving out.
-                        catchUp.waited(waitedNs / 1_000)
+                        catchUp.waited((waitedNs + fenceNs) / 1_000)
                         val to = catchUp.next(index, place.us, place.ageUs(System.nanoTime()), costUs, last, lastOfFilm, timeOf)
                         // For the watch: what is left out, and the output made now if it would have come too late without leaving out.
                         NativeSvpTuning.leftOut.add(to - index, catchUp.lateNow)
@@ -577,6 +587,17 @@ private class NativeSvpShader(
                         GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, pw, ph, GL.GL_LUMINANCE, GL.GL_UNSIGNED_BYTE, pixels)
                         offset += pw * ph
                     }
+                    if (!goesOn()) break
+                    // The chip may still have Media3's drawing of this texture before it: not a point is drawn before that.
+                    // A texture the chip is not done with is not free yet, so this counts as waiting for one, not as work.
+                    val fenceStart = System.nanoTime()
+                    val answer = fences.beforeDrawing(texture.texId)
+                    fenceNs = System.nanoTime() - fenceStart
+                    NativeSvpTuning.steps.note(SmoothStep.WAIT, fenceNs)
+                    if (answer == TextureFences.Answer.GAVE_UP && !saidGaveUp) {
+                        saidGaveUp = true
+                        NativeSvpTuning.say(SmoothLog.line("fence", "run" to run, "what" to "gaveup", "index" to index, "ms" to SmoothLog.msOf(fenceNs)))
+                    }
                     GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, workerFbo[0])
                     GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, texture.texId, 0)
                     GL.glViewport(0, 0, outWidth, outHeight)
@@ -587,9 +608,9 @@ private class NativeSvpShader(
                     converter.bindAttributesAndUniforms()
                     GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
                     GL.glFinish(); GlUtil.checkGlError()
-                    NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart)
+                    NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart - fenceNs)
                     // What a picture takes at the moment, for the outputs to leave out. Not the first: the engine starts up in it.
-                    if (index > 0) costUs = SmoothingPace.cost(costUs, (System.nanoTime() - renderStart) / 1_000)
+                    if (index > 0) costUs = SmoothingPace.cost(costUs, (System.nanoTime() - renderStart - fenceNs) / 1_000)
                     if (!goesOn()) break
                     // The worker's calls into Media3 go through the gate: while Media3 resets its place they wait there,
                     // and a worker that is stopped meanwhile leaves without its call.
@@ -642,6 +663,11 @@ private class NativeSvpShader(
     override fun releaseOutputFrame(texture: GlTextureInfo) {
         synchronized(lock) {
             if (active && textures.contains(texture) && !free.contains(texture)) {
+                // Before the worker can take it.
+                if (!fences.givenBack(texture.texId) && !saidNoFence) {
+                    saidNoFence = true
+                    NativeSvpTuning.say(SmoothLog.line("fence", "run" to run, "what" to "none"))
+                }
                 free.add(texture); lock.notifyAll()
                 NativeSvpTuning.waiting.set(--handedOver)
             }
@@ -691,7 +717,7 @@ private class NativeSvpShader(
         // same 1.5 s on Media3's video thread. Report it once as a lasting failure so the player turns smoothing off
         // for this video instead of retrying.
         if (stuck && reportStuck) errorExecutor.execute { errors.onError(VideoFrameProcessingException(IllegalStateException(STUCK_MESSAGE))) }
-        textures.forEach { it.release() }; textures.clear(); free.clear()
+        textures.forEach { it.release() }; textures.clear(); free.clear(); fences.clear()
         synchronized(lock) { handedOver = 0; NativeSvpTuning.waiting.set(0) }
         if (readFbo != 0) GL.glDeleteFramebuffers(1, intArrayOf(readFbo), 0)
         if (packedTexture != 0) GL.glDeleteTextures(1, intArrayOf(packedTexture), 0)
