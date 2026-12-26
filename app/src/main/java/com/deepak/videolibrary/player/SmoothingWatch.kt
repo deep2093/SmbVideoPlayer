@@ -283,9 +283,17 @@ internal class SmoothingWatch {
                 1 -> when { status >= 3 -> 0; status >= 2 -> 1; else -> 3 }
                 else -> when { status >= 2 -> 0; else -> 1 }
             }
-            val warm = if (chipShare == null) status >= 1 else chipShare < WARM_BEGINS || (chipShare < WARM_ENDS && cap <= 1)
-            return if (warm) minOf(byStatus, 1) else byStatus
+            return if (heldBack(status, chipShare, before = cap <= 1)) minOf(byStatus, 1) else byStatus
         }
+
+        private fun heldBack(status: Int, chipShare: Float?, before: Boolean): Boolean =
+            if (chipShare == null) status >= 1 else chipShare < WARM_BEGINS || (chipShare < WARM_ENDS && before)
+
+        /**
+         * Whether the device is warm: its graphics chip is held back, by the same two limits as in [allowedByHeat], or
+         * Android's heat [status] is 2 or more. Between the limits it is what it was [before].
+         */
+        fun warm(status: Int, chipShare: Float?, before: Boolean): Boolean = status >= 2 || heldBack(status, chipShare, before)
 
         /**
          * The size a picture of [width] x [height] is worked in within [box]: fitted in keeping its shape, never

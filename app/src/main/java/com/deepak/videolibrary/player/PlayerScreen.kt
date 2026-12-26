@@ -265,7 +265,7 @@ fun PlayerScreen(
     var startCap by remember { mutableIntStateOf(3) }
     var startCapFor by remember { mutableStateOf("") }
     // The film's own size, known from its track. And the size that was too much for this device, kept for HDR films
-    // and the others apart, across app updates: a film starts under it.
+    // and the others apart, and for a warm device and a cool one, across app updates: a film starts under it.
     var filmSize by remember { mutableStateOf(0 to 0) }
     // A panel of the player lies over the picture (set further down, where the panels are): such seconds call no size failed.
     val panelOpen = remember { booleanArrayOf(false) }
@@ -274,7 +274,7 @@ fun PlayerScreen(
     val powerMode = remember { prefs.getInt("native_power_mode", 1).coerceIn(0, 2) }
     var batterySaver by remember { mutableStateOf(false) }
     // What heat allows is in force from the film's first picture on: read as the player opens, not a moment later.
-    var heatCap by remember { mutableIntStateOf(com.deepak.videolibrary.player.DeviceHeat.allowedNow(context, powerMode)) }
+    var heatCap by remember { mutableIntStateOf(sixty.heat.opened(context, powerMode)) }
     val modeCap = if (powerMode == 0 || (powerMode == 1 && batterySaver)) 1 else 3
     val gpuLevel = minOf(minOf(quality, gpuAllowed, sessionCap), minOf(startCap, heatCap, modeCap)).coerceAtLeast(0)
     val cpuLevel = minOf(quality, 0, sessionCap).coerceAtLeast(0)
@@ -572,6 +572,7 @@ fun PlayerScreen(
             // How far the graphics chip is held back, where the device tells an app; never read on the main thread here.
             val chipShare = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.deepak.videolibrary.player.DeviceHeat.chipShare() }
             val allowed = com.deepak.videolibrary.player.SmoothingWatch.allowedByHeat(powerMode, status, chipShare, heatCap)
+            sixty.heat.warm = com.deepak.videolibrary.player.SmoothingWatch.warm(status, chipShare, sixty.heat.warm)
             if (status != lastStatus || allowed != lastAllowed) {
                 lastStatus = status
                 lastAllowed = allowed
@@ -764,7 +765,7 @@ fun PlayerScreen(
                 canLeaveTheChip = onAdrenoGpu,
                 filmWidth = filmSize.first, filmHeight = filmSize.second, failedPixels = sixty.failedPixels(hdrVideo),
                 fullSize = planned[playingPath]?.plan !is StreamPlan.Converted,
-                failedSettled = sixty.sizes.settled(hdrVideo),
+                failedSettled = sixty.sizes.settled(hdrVideo, sixty.heat.warm),
                 // What tells whether the engine itself was the cause of a slow second.
                 run = NativeSvpTuning.runs.get(), inputs = taken, filmFps = nativeController.fileRate,
                 // The worker's waiting for a free texture: what ended in this second, and a wait that is still going on.
@@ -781,13 +782,12 @@ fun PlayerScreen(
                     AppDiagnostics.record(context, "native-quality", "down to ${NativeSvpTuning.LEVEL_NAMES[step.to]} at ${step.fps} fps")
                     tell("Smoothing kept up only at ${step.fps} fps; lowered to ${NativeSvpTuning.LEVEL_NAMES[step.to]}")
                     // It was a size that had failed before and was tried again from below: no more tries in this app version.
-                    if (NativeSvpTuning.rememberFailed && step.settled) {
-                        sixty.sizes.settle(hdrVideo)
-                        NativeSvpTuning.say(SmoothLog.line("failed", "what" to "settled", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to step.failedPixels, "level" to step.to))
+                    if (NativeSvpTuning.rememberFailed && step.settled && sixty.sizes.settle(hdrVideo, sixty.heat.warm, step.failedPixels)) {
+                        NativeSvpTuning.say(SmoothLog.line("failed", "what" to "settled", "hdr" to (if (hdrVideo) 1 else 0), "warm" to (if (sixty.heat.warm) 1 else 0), "pixels" to step.failedPixels, "level" to step.to))
                     }
                     // The size that was left is kept for the device: the smallest one that was too much for films of this kind.
-                    if (NativeSvpTuning.rememberFailed && sixty.sizes.keep(hdrVideo, step.failedPixels)) {
-                        NativeSvpTuning.say(SmoothLog.line("failed", "what" to "kept", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to step.failedPixels, "level" to step.to))
+                    if (NativeSvpTuning.rememberFailed && sixty.sizes.keep(hdrVideo, sixty.heat.warm, step.failedPixels)) {
+                        NativeSvpTuning.say(SmoothLog.line("failed", "what" to "kept", "hdr" to (if (hdrVideo) 1 else 0), "warm" to (if (sixty.heat.warm) 1 else 0), "pixels" to step.failedPixels, "level" to step.to))
                     }
                 }
                 com.deepak.videolibrary.player.SmoothingWatch.Step.LeaveTheChip -> {
@@ -814,7 +814,7 @@ fun PlayerScreen(
                 com.deepak.videolibrary.player.SmoothingWatch.Step.Forget -> {
                     // The size that had been too much holds now: it is no longer kept.
                     NativeSvpTuning.say(SmoothLog.line("failed", "what" to "forgotten", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to sixty.failedPixels(hdrVideo), "level" to (if (onGpu) currentGpuLevel else currentCpuLevel)))
-                    sixty.sizes.forget(hdrVideo)
+                    sixty.sizes.forget(hdrVideo, sixty.heat.warm)
                     AppDiagnostics.record(context, "native-quality", "a size that had been too much holds again")
                 }
                 null -> Unit
@@ -1344,7 +1344,7 @@ fun PlayerScreen(
                             val failed = sixty.failedPixels(hdrVideo)
                             val start = com.deepak.videolibrary.player.SmoothingWatch.startLevel(3, filmSize.first, filmSize.second, failed)
                             if (start != startCap) { startCap = start; levelNote.because("failed") }
-                            if (start < 3) sayNow(SmoothLog.line("failed", "what" to "start", "hdr" to (if (hdrVideo) 1 else 0), "pixels" to failed, "level" to start))
+                            if (start < 3) sayNow(SmoothLog.line("failed", "what" to "start", "hdr" to (if (hdrVideo) 1 else 0), "warm" to (if (sixty.heat.warm) 1 else 0), "pixels" to failed, "level" to start))
                         }
                     }
                     // For the log: smoothing is chosen and steps aside for this film (once for each film and reason).

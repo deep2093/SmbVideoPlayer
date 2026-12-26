@@ -201,9 +201,9 @@ internal class SixtyOnScreen {
     /** The sizes that were too much for this device ([of]). */
     lateinit var sizes: com.deepak.videolibrary.player.KeptSizes
 
-    /** The points of the size that was too much for this device; 0 when none is kept. */
+    /** The points of the size that was too much for the device as warm as it is now; 0 when none is kept. */
     fun failedPixels(hdr: Boolean): Long =
-        if (com.deepak.videolibrary.player.NativeSvpTuning.rememberFailed) sizes.failed(hdr) else 0L
+        if (com.deepak.videolibrary.player.NativeSvpTuning.rememberFailed) sizes.failed(hdr, heat.warm) else 0L
 
     /** The film whose own track list has told its picture last, and its kind. */
     private var told by mutableStateOf<Pair<String, com.deepak.videolibrary.player.NoSixty?>?>(null)

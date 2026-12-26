@@ -44,11 +44,12 @@ internal object DeviceHeat {
     /** [share] as the device tells it now: a few small reads of the system's own files. */
     fun chipShare(): Float? = share(ALLOWED.map(::text), STEPS.map(::text))
 
-    /** What heat allows as a player opens, so that a film's first picture is worked in that size already. */
-    fun allowedNow(context: Context, powerMode: Int): Int {
-        val status = runCatching { context.getSystemService(PowerManager::class.java)?.currentThermalStatus }.getOrNull() ?: 0
-        return SmoothingWatch.allowedByHeat(powerMode, status, chipShare(), 3)
-    }
+    /** Android's heat status, and the chip's [share]; null where the device doesn't tell. */
+    class Reading(val status: Int, val chipShare: Float?)
+
+    /** How warm the device is now. */
+    fun now(context: Context): Reading =
+        Reading(runCatching { context.getSystemService(PowerManager::class.java)?.currentThermalStatus }.getOrNull() ?: 0, chipShare())
 
     private fun text(path: String): String? = runCatching { File(path).readText() }.getOrNull()
 }
@@ -60,6 +61,19 @@ internal class HeatMoments {
 
     /** The level the film is worked in now, as the player's screen has it. */
     @Volatile var level = 3
+
+    /** The device is warm now ([SmoothingWatch.warm]): which of the kept sizes counts, and where one is kept ([KeptSizes]). */
+    @Volatile var warm = false
+
+    /** The same for the device as it is now. */
+    fun opened(context: Context, powerMode: Int): Int = opened(DeviceHeat.now(context), powerMode)
+
+    /** A player opens on a device that is as warm as [now] says: what heat allows, so that a film's first picture is worked in that size already. */
+    fun opened(now: DeviceHeat.Reading, powerMode: Int): Int {
+        warm = SmoothingWatch.warm(now.status, now.chipShare, before = false)
+        return SmoothingWatch.allowedByHeat(powerMode, now.status, now.chipShare, 3)
+    }
+
     @Volatile private var filmWidth = 0
     @Volatile private var filmHeight = 0
     private var forecastAt = 0L
