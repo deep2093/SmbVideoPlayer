@@ -19,7 +19,7 @@ android {
         // Every CI run and its update-test build gets a higher installable version.
         versionCode = providers.gradleProperty("previewVersionCode").orNull?.toInt()
             ?: (1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) * 2)
-        versionName = "0.19.0"
+        versionName = "0.20.0"
         resValue("string", "app_name", "SkyWing")
     }
 
@@ -140,6 +140,11 @@ android {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// EngineTextsTest reads the engine's wrapper, its source and its built file: when one of them changes, the tests run anew.
+tasks.withType<Test>().configureEach {
+    inputs.files("src/main/cpp/native_svp_stream.cpp", fileTree("src/main/jniLibs")).withPropertyName("engineWrapper").withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 dependencies {

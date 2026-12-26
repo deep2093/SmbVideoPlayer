@@ -19,9 +19,18 @@ import androidx.compose.ui.unit.dp
  * (not on every build), and can be opened again from Settings.
  */
 internal object WhatsNew {
-    const val RELEASE = "2026-12-24-shared-folders"
+    const val RELEASE = "2026-12-26-smooth-playback"
 
     val notes: List<Pair<String, String>> = listOf(
+        "Smooth playback that fits the device" to "With smooth playback (60) on, a film that is too much for this device at its full size goes to a lighter size by itself after some seconds, and the next film usually starts there, so it plays evenly from the start.",
+        "Smooth playback is smoother" to "With smooth playback (60) on, older pictures no longer flash up between the new ones, and movement is more even.",
+        "A lighter start on phones" to "On a phone, smooth playback (60) now starts at 900p, because larger sizes don't last there once the phone is warm. If you had picked a larger size on your phone, pick it again in Settings > Player.",
+        "No test at the first start" to "SkyWing no longer asks for a test when you start it for the first time. The test is in Settings > Player now, as \"Check what this device can do\". It runs only when you tap it. A result from before this version no longer counts.",
+        "HDR and Dolby Vision" to "HDR and Dolby Vision films play in regular mode. With smooth playback (60) on, the player says so when such a film starts.",
+        "4K films play more evenly" to "A film that is larger than your screen and plays without smooth playback (60) plays more evenly on screens that can do 120 and also a slower rate such as 48, as some tablets can. On other screens it plays as before.",
+        "Jumps with smooth playback" to "With smooth playback (60) on, a film goes on reliably after a jump.",
+        "Every film at its own speed" to "Smooth playback takes each film at the speed it was made with. Films that already have 60 pictures a second play as they are.",
+        "Downloads only over Wi-Fi" to "On the Downloads page you can now choose \"Download films only over Wi-Fi\". Then nothing is downloaded over mobile data or a phone's hotspot, and what waits goes on by itself when there is Wi-Fi. It is off until you switch it on, for each device by itself.",
         "Your folders on every device" to "Virtual and Custom folders you make on one device show on your others too, with the subfolders you renamed or took out and what you hid. The first time, the folders of your devices are put together, and folders with the same name become one. It needs SkyWing Server 0.10.",
         "The right picture at once" to "After a jump, and when Auto goes back to the full size, an MKV film goes on with the picture of that place at once.",
         "Subtitles when the connection breaks off" to "A video with a subtitle on plays on as far as it is loaded, and loads the rest when the connection is back.",

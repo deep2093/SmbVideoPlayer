@@ -73,8 +73,17 @@ Java_com_deepak_videolibrary_player_NativeSvpStream_create(JNIEnv *env, jobject,
     auto *owner = new std::shared_ptr<Source>(result->source);
     result->input = osvp_source(result->context, &info, read_source, release_source, owner);
     if (!result->input) { delete owner; error(env, osvp_error()); return 0; }
+    // The engine's texts: EngineTextsTest names them, and looks for them in the built file too.
     result->output = osvp_smooth_fps(result->context, result->input, use_gpu ? "{gpu:1,pel:2}" : "{gpu:0,pel:2}",
-        "{block:{w:16,overlap:2}}", "{rate:{abs:true,num:60,den:1},algo:13,mask:{cover:80,area:30}}", 1);
+        // How it searches for what moves, in a picture of half the size (the last number): a block covers twice as many
+        // points of the film's picture.
+        // Blocks of so many points, each lying a quarter over the next.
+        "{block:{w:16,overlap:2}}",
+        // How it draws the pictures between two of the film's.
+        // Way 11 puts what moves at its place in time from both film pictures alike; where two film pictures are hard to
+        // match, the engine draws with its way 13 by itself.
+        "{rate:{abs:true,num:60,den:1},algo:11,mask:{cover:80,area:30}}",
+        1);
     if (!result->output) { error(env, osvp_error()); return 0; }
     return reinterpret_cast<jlong>(result.release());
 }

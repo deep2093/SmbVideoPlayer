@@ -78,9 +78,8 @@ class FoldersNoticeWindowTest {
         }
     }
 
-    /** The notes have the folders in them, and are shown once more because of that. */
+    /** The notes have the folders in them, also when newer notes stand above. */
     @Test fun whatsNewTellsOfTheFolders() {
-        assertEquals("Your folders on every device", WhatsNew.notes.first().first)
-        assertEquals("2026-12-24-shared-folders", WhatsNew.RELEASE)
+        assertEquals(1, WhatsNew.notes.count { it.first == "Your folders on every device" })
     }
 }

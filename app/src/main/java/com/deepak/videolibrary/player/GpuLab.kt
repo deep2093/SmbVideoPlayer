@@ -11,7 +11,9 @@ import android.os.Environment
 import android.os.IBinder
 import android.os.SystemClock
 import android.provider.MediaStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -137,6 +139,9 @@ private fun runLevels(context: Context, log: File) {
     }
 }
 
+/** The device check doesn't run now; [message] says why, for the person who started it. */
+internal class CheckNotNow(override val message: String) : Exception(message)
+
 /** Runs the lab variants one after another from the app's own process. */
 internal object GpuLabRunner {
     val variants = listOf("trace", "flushwait", "flushall", "blockwrite", "all")
@@ -193,34 +198,56 @@ internal object GpuLabRunner {
 
     /**
      * Runs the GPU quality-level check in the lab process and returns "<highest passing level>|<summary>". A hang at
-     * some level counts as that level failing; level 0 (720p) is assumed workable.
+     * some level counts as that level failing; level 0 (720p) is assumed workable. It takes about a minute. Throws
+     * [CheckNotNow] while the device is warm or held back. Whoever stops waiting for it stops it: a check that ran on
+     * would take the graphics chip from the next film.
      */
     suspend fun runLevels(context: Context, onStatus: (String) -> Unit): String {
+        withContext(Dispatchers.IO) { DeviceHeat.notNow(DeviceHeat.now(context)) }?.let { throw CheckNotNow(it) }
         val dir = File(context.filesDir, "gpulab").apply { mkdirs() }
         labPid(context)?.let { android.os.Process.killProcess(it); delay(1000) }
         val file = File(dir, "levels.log")
         file.delete()
-        context.startService(
-            Intent(context, GpuLabService::class.java)
-                .putExtra(GpuLabService.EXTRA_LEVELS, true)
-                .putExtra(GpuLabService.EXTRA_LOG, file.absolutePath),
-        )
-        var last: String? = null
-        var lastChange = SystemClock.elapsedRealtime()
-        while (true) {
-            delay(500)
-            val now = lastLab(file)
-            if (now != last) { last = now; lastChange = SystemClock.elapsedRealtime() }
-            onStatus(now?.substringAfter("s ", now) ?: "starting…")
-            if (now?.contains("DONE max=") == true) break
-            // Each level takes about 15 s; 45 s without a new line means the GPU hung at the level being tested.
-            if (SystemClock.elapsedRealtime() - lastChange > 45_000L) {
-                labPid(context)?.let { android.os.Process.killProcess(it) }
-                file.appendText("[lab] HANG: no progress for 45 s; lab process killed\n")
-                break
+        try {
+            context.startService(
+                Intent(context, GpuLabService::class.java)
+                    .putExtra(GpuLabService.EXTRA_LEVELS, true)
+                    .putExtra(GpuLabService.EXTRA_LOG, file.absolutePath),
+            )
+            var last: String? = null
+            var lastChange = SystemClock.elapsedRealtime()
+            while (true) {
+                delay(500)
+                val now = lastLab(file)
+                if (now != last) { last = now; lastChange = SystemClock.elapsedRealtime() }
+                onStatus(now?.substringAfter("s ", now) ?: "starting…")
+                if (now?.contains("DONE max=") == true) break
+                // Each level takes about 15 s; 45 s without a new line means the GPU hung at the level being tested.
+                if (SystemClock.elapsedRealtime() - lastChange > 45_000L) {
+                    labPid(context)?.let { android.os.Process.killProcess(it) }
+                    file.appendText("[lab] HANG: no progress for 45 s; lab process killed\n")
+                    break
+                }
             }
+        } finally {
+            context.stopService(Intent(context, GpuLabService::class.java)) // also one that has not begun yet
+            labPid(context)?.let { android.os.Process.killProcess(it) }
         }
         val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
+        return checkNotNull(answer(lines)) { "The check measured no level" }
+    }
+
+    /**
+     * The check's answer from the lines of its log: "<highest level that kept up>|<what was measured>". The check
+     * measures 900p, 1080p and 1440p in turn; 720p is never measured and counts as workable. A level that hung while
+     * it was measured didn't keep up. No answer when nothing was measured at all: a check that could not run says
+     * nothing about the device, and nothing is stored for it.
+     */
+    fun answer(lines: List<String>): String? {
+        val measured = lines.any { Regex("level=\\d \\S+ (PASS|FAIL)").containsMatchIn(it) }
+        val begun = lines.indexOfFirst { it.contains("testing ") }
+        val hungWhileMeasuring = begun >= 0 && lines.drop(begun).any { it.contains("HANG") }
+        if (!measured && !hungWhileMeasuring) return null
         val passed = lines.mapNotNull { Regex("level=(\\d) \\S+ PASS").find(it)?.groupValues?.get(1)?.toIntOrNull() }
         val max = passed.maxOrNull() ?: 0
         val details = lines.filter { it.contains("level=") || it.contains("HANG") || it.contains("error") }
@@ -289,7 +316,7 @@ internal object GpuPlaybackReport {
     fun log(context: Context, line: String) {
         runCatching {
             val file = playbackLog(context)
-            if (file.length() > 2_000_000L) file.delete()
+            if (file.length() > 8_000_000L) file.delete() // about four hours of smoothing, a line a second
             file.appendText(line + "\n")
         }
     }
@@ -313,6 +340,20 @@ internal object GpuPlaybackReport {
         }
     }
 
+    /** What smoothing is set to on this device, read from where the player's settings and the device check keep it. */
+    fun settings(context: Context): SmoothSettings {
+        val prefs = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
+        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(0L)
+        return SmoothSettings(
+            on = prefs.getBoolean("experimental_smooth_60fps", false),
+            quality = SmoothingState.size(context),
+            powerMode = prefs.getInt("native_power_mode", 1).coerceIn(0, 2),
+            check = com.deepak.videolibrary.ui.GpuQualityStore.read(context),
+            gpuGivenUp = prefs.getBoolean("native_gpu_failed_$version", false),
+            stalls = prefs.getInt("native_gpu_stalls_$version", 0),
+        )
+    }
+
     /** Builds the report, saves it to Downloads and returns its URI for sharing. */
     fun save(context: Context): Uri? = runCatching {
         fun tail(file: File, lines: Int): String {
@@ -325,6 +366,7 @@ internal object GpuPlaybackReport {
             appendLine("App version code: ${runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrNull()}")
             appendLine("GPU on Snapdragon: ${NativeSvpTuning.adrenoGpu}; last stream: ${NativeSvpTuning.lastStream}")
             appendLine("Last video: ${NativeSvpTuning.lastVideoInfo}")
+            settings(context).reportLines().forEach { appendLine(it) }
             appendLine()
             appendLine("===== normal playback, no smoothing (one line a second) =====")
             append(NativeSvpTuning.normalLogText())

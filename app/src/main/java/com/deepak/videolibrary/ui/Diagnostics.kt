@@ -192,39 +192,17 @@ fun DiagnosticsSettings() {
 }
 
 /**
- * The checks of the smoothing engine, which were under Advanced in the player's menu until 2026-12-21. The first two need
- * the engine in this app file ([smoothing]).
+ * The technical tools of the smoothing engine. The lab needs the engine in this app file ([smoothing]). The check of what
+ * the device can do stands with the smoothing's own choices ([DeviceCheckRow]).
  */
 @Composable
 internal fun SmoothingTools(smoothing: Boolean = com.deepak.videolibrary.player.NativeSvpStream.available) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var checking by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf<String?>(null) }
     var lab by remember { mutableStateOf(false) }
     SettingsGroup("Smoothing") {
         if (smoothing) {
-            RowDo("Re-run GPU quality check", note = status ?: "About 1 minute; keep this page open", busy = checking) {
-                checking = true
-                status = "Starting…"
-                scope.launch {
-                    status = try {
-                        val text = com.deepak.videolibrary.player.GpuLabRunner.runLevels(context) { status = it }
-                        GpuQualityStore.save(context, text)
-                        GpuQualityStore.clearFailure(context)
-                        val level = text.substringBefore('|')
-                        AppDiagnostics.record(context, "native-quality", "GPU check max=$level")
-                        "Done: smooths up to ${com.deepak.videolibrary.player.NativeSvpTuning.LEVEL_NAMES[(level.toIntOrNull() ?: 0).coerceIn(0, 3)]}"
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        "The check couldn't run. Try again."
-                    } finally {
-                        checking = false
-                    }
-                }
-            }
-            RowDo("GPU lab", enabled = !checking) { lab = true }
+            RowDo("GPU lab") { lab = true }
         }
         RowDo("Share GPU playback report") {
             scope.launch {

@@ -15,7 +15,6 @@ import androidx.media3.effect.GlShaderProgram
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
-import kotlin.math.abs
 
 internal object NativeSvpStream {
     val available: Boolean by lazy { runCatching { System.loadLibrary("skywing_svp_stream") }.isSuccess }
@@ -23,6 +22,11 @@ internal object NativeSvpStream {
     external fun create(directory: String, width: Int, height: Int, fpsNum: Long, fpsDen: Long, useGpu: Boolean, threads: Int, ahead: Int): Long
     external fun push(handle: Long, yuv: ByteBuffer)
     external fun render(handle: Long, index: Int, yuv: ByteBuffer): Boolean
+    /** The largest picture the engine's wrapper takes (the check in native_svp_stream.cpp). */
+    const val MAX_WIDTH = 4096
+    const val MAX_HEIGHT = 2160
+    /** The film pictures the engine's store keeps (`slots` in native_svp_stream.cpp): an older one is refused. */
+    const val SLOTS = 32
     external fun end(handle: Long)
     external fun cancel(handle: Long)
     external fun close(handle: Long)
@@ -59,15 +63,38 @@ internal object NativeSvpTuning {
 
     /** What the last native stream actually runs with, for the on-screen overlay. */
     @Volatile var lastStream: String? = null
+    /** The same for the line a second: the size the engine works at and what it was asked to run on. */
+    @Volatile var lastEngine: EngineFacts? = null
+    /** Whether the smoothing has asked Media3 for a film picture and none has come yet (for the line a second). */
+    @Volatile var asking = false
+
+    /** Since when the worker waits for a free texture (0: it doesn't): its waiting is counted when it ends, and this tells of one still going on. */
+    @Volatile var waitsSinceNs = 0L
+    /** Finished pictures that lie with Media3 now and are neither shown nor thrown away yet. */
+    val waiting = java.util.concurrent.atomic.AtomicInteger()
 
     /** Running counters for the playback report: input frames, output frames, outputs that differ from the previous one. */
     val inputs = java.util.concurrent.atomic.AtomicLong()
     val outputs = java.util.concurrent.atomic.AtomicLong()
+    /** The outputs the worker left out because their time had passed, and those that would have come too late without that, since the app started. */
+    val leftOut = LeftOutCount()
     val newPictures = java.util.concurrent.atomic.AtomicLong()
-    /** Slowest single output since the last read, in nanoseconds (read and reset with [takeSlowest]). */
-    private val slowest = java.util.concurrent.atomic.AtomicLong()
-    fun noteRender(ns: Long) { slowest.accumulateAndGet(ns) { a, b -> maxOf(a, b) } }
-    fun takeSlowest(): Long = slowest.getAndSet(0)
+    /** The film's own pictures that differed from the one before, by the same mark. */
+    val newInputs = java.util.concurrent.atomic.AtomicLong()
+    /** Lines about what happens once (the engine opens, gives its first picture, closes), for the report's file. */
+    val notes = SmoothNotes()
+    /** Writes such a [line] into Android's log and keeps it for the report's file. Waits for nothing. */
+    fun say(line: String) { android.util.Log.i(SmoothLog.TAG, line); notes.add(line) }
+    /** How often an engine was opened since the app's start: each opening's number, for the log. */
+    val runs = java.util.concurrent.atomic.AtomicInteger()
+    /** How many messages the engine itself has written since the app's start. */
+    val engineSaid = java.util.concurrent.atomic.AtomicInteger()
+    /** The engine wrote [words] to the error output. A flood is thinned out for the log, and counted in full. */
+    fun engineSays(words: String) {
+        if (EngineWords.worthWriting(engineSaid.incrementAndGet())) say(SmoothLog.engineLine(words))
+    }
+    /** How long each of the smoothing's own steps takes: the longest and the sum of a second, for the line a second. */
+    val steps = StepTimes()
 
     /** Whether the GPU of the last native stream was an Adreno (set on the GL thread). */
     @Volatile var lastAdreno: Boolean = false
@@ -106,6 +133,17 @@ internal object NativeSvpTuning {
 
     /** Smoothing quality levels: processing size (the picture is fitted inside, keeping its shape). */
     val LEVEL_NAMES = listOf("720p", "900p", "1080p", "1440p")
+
+    /** A film with smoothing that sticks is built anew ([StuckGuard]). Off only to compare. */
+    @Volatile var stuckGuard: Boolean = true
+
+    /** The worker leaves out an output whose time has passed and goes on with the first that can still be reached. */
+    @Volatile var skipAhead: Boolean = true
+    /** For how many textures the chip was not done yet when the worker wanted to draw into them again, and how long it waited ([TextureFences]). */
+    val fences = FenceCount()
+
+    /** A size that was too much for this device is kept, and films start under it. Off only to compare. */
+    @Volatile var rememberFailed: Boolean = true
     /**
      * When set (width, height), smoothed frames smaller than this are enlarged to fit inside it with a sharp bicubic
      * filter, in the same GPU pass that turns the engine's picture into colour. The motion work still runs at the
@@ -113,18 +151,13 @@ internal object NativeSvpTuning {
      */
     @Volatile var upscaleTarget: IntArray? = null
     /**
-     * HDR smoothing experiment (5 Nov 2026). Media3 hands HDR frames to effects as linear BT.2020 light in half-float
-     * textures. The engine still works on 8-bit pictures, so each frame is PQ-encoded (the HDR curve, which spends its
-     * steps where the eye sees them) into 8-bit YUV for the engine, and the engine's frames are decoded back to linear
-     * light for the screen. HDR stays HDR; the cost is 8 instead of 10 bits per colour (possible slight banding).
+     * The smoothing's worker stays out of Media3 while Media3 resets its place in a film ([JumpGate]). Off only to
+     * compare the two ways in one app file.
      */
-    @Volatile var hdrAllowed: Boolean = false
+    @Volatile var jumpGate: Boolean = true
 
     /** For the playback report: what the last played video was (HDR detection, codec, colour info) and the screen's HDR state. */
     @Volatile var lastVideoInfo: String = "(none yet)"
-    /** The frame rate the file says it has (0 when unknown). Phone-camera videos vary from frame to frame, so the
-     *  file's own figure is a better beat to snap frames to than the gap between the first two frames. */
-    @Volatile var sourceFpsHint: Float = 0f
     /** One line a second while a video plays WITHOUT smoothing (frames shown, dropped, file fps, screen refresh rate); last 180 kept. */
     private val normalLog = java.util.ArrayDeque<String>()
     @Synchronized fun logNormal(line: String) { normalLog.addLast(line); while (normalLog.size > 180) normalLog.removeFirst() }
@@ -155,7 +188,8 @@ internal object NativeSvpTuning {
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class NativeSvpEffect(private val controller: NativeSvpController, private val gpuOverride: Boolean? = null) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
-        check(!useHdr || NativeSvpTuning.hdrAllowed) { "Native interpolation currently supports SDR only" }
+        // HDR films play without smoothing: the player gives this effect none, and it takes none.
+        check(!useHdr) { "Native interpolation currently supports SDR only" }
         check(NativeSvpStream.available) { "Native interpolation libraries are unavailable" }
         return NativeSvpShader(NativeSvpStream.libraryDirectory(context), controller, gpuOverride, context.applicationContext, useHdr)
     }
@@ -179,6 +213,8 @@ private class NativeSvpShader(
     private var count = 0
     private var consumed = 0
     private var creditLimit = NativeSvpTuning.GPU_CREDIT
+    /** The outputs the engine may prepare before they are asked for, on the way this run takes. */
+    @Volatile private var ahead = NativeSvpTuning.GPU_AHEAD
     private var useGpu = true
     @Volatile private var ended = false
     @Volatile private var active = true
@@ -189,27 +225,45 @@ private class NativeSvpShader(
     private var height = 0
     private var outWidth = 0
     private var outHeight = 0
-    @Volatile private var firstUs = 0L
+    /** The film's rate and grid: on which beat each picture falls, and when each output is shown. */
+    private val beat = SmoothingBeat()
     @Volatile private var lastUs = 0L
     @Volatile private var requestedEndUs = Long.MAX_VALUE
     private var first: ByteBuffer? = null
     private var readback: ByteBuffer? = null
-    private var fpsNum = 24L
-    private var fpsDen = 1L
+    private var lastInputMark = 0L
+    private var previous: ByteBuffer? = null // the picture that went into the engine last, for filling missed beats
     private var readFbo = 0
     private var packedTexture = 0
+    private var engineWidth = 0
+    private var engineHeight = 0
     private var packedWidth = 0
     private var packedHeight = 0
     private var inputConverter: GlProgram? = null
     private val textures = mutableListOf<GlTextureInfo>()
     private val free = java.util.ArrayDeque<GlTextureInfo>()
+    // Behind Media3's drawing of each texture it gives back: the worker draws into it again only after that.
+    private val fences = TextureFences(NativeSvpTuning.fences, make = EglFences::make)
+    private var saidNoFence = false
+    private var handedOver = 0 // under lock: finished pictures that lie with Media3
+    @Volatile private var openStartNs = 0L // when the engine in use began to open
+    @Volatile private var run = 0 // its number among all openings
+    private var filmIndex = -1 // which film of the list this stream is
+    @Volatile private var standsAside = false // the engine can't take this film's rate and the screen was asked to play it without smoothing
+    private var asideTold = false
     private var provider: GlObjectsProvider? = null
+    // How often a worker was stopped. A worker goes on only while this is what it was at its start: one that was given
+    // up as stuck (stop() waits for it only so long) finds it moved when it wakes, and ends without touching a later run.
+    private val stops = java.util.concurrent.atomic.AtomicInteger()
     private val decoderEnd: (Long) -> Unit = { timeUs ->
         synchronized(lock) {
             requestedEndUs = timeUs
-            if (active && count > 0 && lastUs >= timeUs) {
+            if (active && count > 0 && lastUs >= timeUs && !standsAside) {
                 if (handle == 0L) fail(IllegalStateException("Native smoothing requires two decoded frames"))
-                else { ended = true; NativeSvpStream.end(handle) }
+                else {
+                    ended = true; NativeSvpStream.end(handle)
+                    NativeSvpTuning.say(SmoothLog.line("end", "run" to run, "why" to "decoder", "pictures" to count))
+                }
             }
         }
     }
@@ -217,7 +271,7 @@ private class NativeSvpShader(
 
     override fun setInputListener(listener: GlShaderProgram.InputListener) {
         input = listener
-        synchronized(lock) { credit = false }
+        synchronized(lock) { credit = false; NativeSvpTuning.asking = false }
         offerInput()
     }
     override fun setOutputListener(listener: GlShaderProgram.OutputListener) { output = listener }
@@ -228,21 +282,24 @@ private class NativeSvpShader(
         active = false
         if (handle != 0L) NativeSvpStream.cancel(handle)
         synchronized(lock) { lock.notifyAll() }
+        controller.gate.wake()
         errorExecutor.execute { errors.onError(VideoFrameProcessingException(e)) }
     }
     private fun offerInput() {
         val ready = synchronized(lock) {
-            if (active && (!ended || finished) && !credit && (finished || count - consumed < creditLimit)) { credit = true; true } else false
+            if (active && (!ended || finished) && !credit && (finished || count - consumed < creditLimit)) { credit = true; NativeSvpTuning.asking = true; true } else false
         }
+        if (ready) controller.stale.asking()
         if (ready) input.onReadyToAcceptInputFrame()
     }
     override fun queueInputFrame(glObjectsProvider: GlObjectsProvider, texture: GlTextureInfo, timeUs: Long) {
         try {
             if (finished) {
-                stop()
+                stop("restart")
+                standsAside = false
                 count = 0; consumed = 0; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
             }
-            synchronized(lock) { check(credit); credit = false }
+            synchronized(lock) { check(credit); credit = false; NativeSvpTuning.asking = false }
             if (count > 0 && isAgain(timeUs, lastUs)) {
                 // Left out, and the time stays that of the later one. If the film ends with it, decoderEnd has ended the stream.
                 input.onInputFrameProcessed(texture)
@@ -252,42 +309,24 @@ private class NativeSvpShader(
             if (count == 0) {
                 width = texture.width and -2; height = texture.height and -2
                 check(width > 0 && height > 0)
-                firstUs = timeUs
+                // The engine works on the film with a margin around it ([EngineMargin]); the film's own size is the one named everywhere.
+                engineWidth = EngineMargin.engine(width); engineHeight = EngineMargin.engine(height)
+                beat.first(timeUs)
+                filmIndex = controller.filmNow
+                asideTold = false
                 provider = glObjectsProvider
                 val ids = IntArray(1); GL.glGenFramebuffers(1, ids, 0); readFbo = ids[0]
-                packedWidth = (width + 3) / 4
-                packedHeight = (width * height * 3 / 2 + packedWidth * 4 - 1) / (packedWidth * 4)
+                packedWidth = EnginePasses.packedWidth(engineWidth)
+                packedHeight = EnginePasses.packedHeight(engineWidth, engineHeight)
                 packedTexture = GlUtil.createTexture(packedWidth, packedHeight, false)
                 readback = ByteBuffer.allocateDirect(packedWidth * packedHeight * 4)
-                inputConverter = GlProgram(
-                    "attribute vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.,1.);}",
-                    "precision highp float; uniform sampler2D uRgb; uniform vec2 uSize; uniform float uPackedWidth;" +
-                        // SDR: the picture's own colours, limited-range BT.709 YUV. HDR: linear light PQ-encoded first,
-                        // then full-range BT.2020 YUV, so all 256 steps go to the picture.
-                        (if (hdr) HDR_PQ_OETF + "vec3 px(vec2 uv){return pqOetf(texture2D(uRgb,uv).rgb);}" +
-                            "const vec3 KY=vec3(.2627,.6780,.0593); const float KB=1.8814; const float KR=1.4746;" +
-                            "const float Y0=0.; const float YS=255.; const float CS=255.;"
-                        else "vec3 px(vec2 uv){return texture2D(uRgb,uv).rgb;}" +
-                            "const vec3 KY=vec3(.2126,.7152,.0722); const float KB=1.8556; const float KR=1.5748;" +
-                            "const float Y0=16.; const float YS=219.; const float CS=224.;") +
-                        "float valueAt(float i){float area=uSize.x*uSize.y; if(i>=area*1.5)return 0.;" +
-                        "if(i<area){vec2 xy=vec2(mod(i,uSize.x),floor(i/uSize.x));" +
-                        "vec3 c=px((xy+.5)/uSize);return (Y0+YS*dot(c,KY))/255.;}" +
-                        "float j=mod(i-area,area*.25);vec2 xy=vec2(mod(j,uSize.x*.5),floor(j/(uSize.x*.5)))*2.;" +
-                        "vec3 c=(px((xy+vec2(.5,.5))/uSize)+px((xy+vec2(1.5,.5))/uSize)+" +
-                        "px((xy+vec2(.5,1.5))/uSize)+px((xy+vec2(1.5,1.5))/uSize))*.25;" +
-                        "float y=dot(c,KY);float uv=i<area*1.25?(c.b-y)/KB:(c.r-y)/KR;" +
-                        "return clamp((128.+CS*uv)/255.,0.,1.);}" +
-                        "void main(){float i=(floor(gl_FragCoord.y)*uPackedWidth+floor(gl_FragCoord.x))*4.;" +
-                        "gl_FragColor=vec4(valueAt(i),valueAt(i+1.),valueAt(i+2.),valueAt(i+3.));}").apply {
-                    setBufferAttribute("aPosition", floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f), 2)
-                    setFloatsUniform("uSize", floatArrayOf(width.toFloat(), height.toFloat()))
-                    setFloatUniform("uPackedWidth", packedWidth.toFloat())
-                }
+                previous = ByteBuffer.allocateDirect(packedWidth * packedHeight * 4)
+                inputConverter = EnginePasses.intoYuv(hdr, width, height, EngineMargin.POINTS)
             }
             check(width == texture.width and -2 && height == texture.height and -2) { "Native input size changed without a flush" }
             check(count == 0 || timeUs > lastUs) { "Native input timestamps must increase" }
             val pixels = checkNotNull(readback)
+            val readStart = System.nanoTime()
             GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, readFbo)
             GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, packedTexture, 0)
             check(GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER) == GL.GL_FRAMEBUFFER_COMPLETE)
@@ -304,46 +343,64 @@ private class NativeSvpShader(
             if (dither) GL.glEnable(GL.GL_DITHER)
             if (blend) GL.glEnable(GL.GL_BLEND)
             GlUtil.checkGlError()
+            NativeSvpTuning.steps.note(SmoothStep.READ, System.nanoTime() - readStart)
+            // The film's own picture against the one before: a film that stands still has few new ones.
+            val inputMark = PictureMark.of(pixels, engineWidth, engineHeight)
+            if (inputMark != lastInputMark) { NativeSvpTuning.newInputs.incrementAndGet(); lastInputMark = inputMark }
             var pushed = 1
             if (count == 0) {
+                val pushStart = System.nanoTime()
                 first = ByteBuffer.allocateDirect(pixels.capacity()).apply { put(pixels); rewind() }
+                NativeSvpTuning.steps.note(SmoothStep.PUSH, System.nanoTime() - pushStart)
             } else {
                 if (handle == 0L) {
-                    val hint = NativeSvpTuning.sourceFpsHint.toDouble()
-                    val measured = if (hint in 10.0..61.0) hint else 1_000_000.0 / (timeUs - firstUs)
-                    val rates = listOf(24000L to 1001L, 24L to 1L, 25L to 1L, 28L to 1L, 30000L to 1001L, 30L to 1L, 50L to 1L, 60000L to 1001L, 60L to 1L)
-                    val nearest = rates.minBy { abs(it.first.toDouble() / it.second - measured) }
-                    if (abs(nearest.first.toDouble() / nearest.second - measured) < measured * 0.01) {
-                        fpsNum = nearest.first; fpsDen = nearest.second
-                    } else { fpsNum = 1_000_000; fpsDen = timeUs - firstUs }
-                    check(measured in 10.0..61.0) { "Unsupported source frame rate" }
+                    val settled = beat.settle(controller.fileRate.toDouble(), timeUs, remembered = controller.measured)
+                    // A film of about 60 pictures a second plays without smoothing where the player's screen can arrange
+                    // that: the screen is told once, and the engine goes on until the screen has built the player anew.
+                    if (settled == Settled.SMOOTH_ALREADY && !asideTold) { asideTold = true; controller.aside(filmIndex, "fast") }
+                    // A rate the engine can't take: no engine can be opened. Where the screen can play the film without
+                    // smoothing, no more pictures are asked for until it has built the player anew; else it is an error.
+                    if (settled == Settled.UNSUPPORTED) {
+                        check(controller.aside(filmIndex, "rate")) { "Unsupported source frame rate" }
+                        standsAside = true
+                        input.onInputFrameProcessed(texture)
+                        return
+                    }
                     open()
                     NativeSvpStream.push(handle, checkNotNull(first)); first = null
                 }
-                // Phone cameras record at a varying rate: snap every frame to the nearest beat of a steady grid.
-                // A frame landing on a beat already filled is skipped; missed beats are filled by repeating this
-                // frame. A gap of more than a second is a real discontinuity, which needs a Media3 flush instead.
-                var slot = Math.round((timeUs - firstUs) * fpsNum.toDouble() / (fpsDen * 1_000_000.0)).toInt()
-                if (slot - count > MAX_FILL) {
-                    // A jump forward that Media3 didn't flush (frames skipped while fast-forwarding or catching up,
-                    // or a quick seek). Failing here used to restart the whole player and stall for a few seconds;
-                    // instead the steady grid carries on from this frame.
-                    firstUs = timeUs - Math.round(count * fpsDen * 1_000_000.0 / fpsNum)
-                    slot = count
+                // The picture is snapped to its beat of the film's steady grid: left out, or pushed once, after the picture
+                // before it has filled the beats that were missed.
+                val push = beat.pushes(timeUs, count)
+                pushed = push.before + push.now
+                beat.takeMeasured()?.let { controller.measuredFor(filmIndex, it) } // for this film's next opening
+                // Two seconds of pictures showed about 60 a second: the screen is told once, and smoothing goes on until it acts.
+                if (!asideTold && beat.alreadySmooth) { asideTold = true; controller.aside(filmIndex, "fast") }
+                val pushStart = System.nanoTime()
+                if (push.before > 0) {
+                    val before = checkNotNull(previous)
+                    repeat(push.before) {
+                        before.rewind()
+                        NativeSvpStream.push(handle, before)
+                    }
                 }
-                pushed = if (slot < count) 0 else slot - count + 1
-                repeat(pushed) {
+                if (push.now > 0) {
                     pixels.rewind()
                     NativeSvpStream.push(handle, pixels)
                 }
+                NativeSvpTuning.steps.note(SmoothStep.PUSH, System.nanoTime() - pushStart)
             }
+            // This picture went in: it is the one before the next, and the next is read into the other buffer.
+            if (pushed > 0) { readback = previous; previous = pixels }
             synchronized(lock) {
                 lastUs = timeUs
+                controller.newestFilmUs = timeUs
                 count += pushed
                 NativeSvpTuning.inputs.incrementAndGet()
                 if (lastUs >= requestedEndUs) {
                     check(handle != 0L) { "Native smoothing requires two decoded frames" }
                     ended = true; NativeSvpStream.end(handle)
+                    NativeSvpTuning.say(SmoothLog.line("end", "run" to run, "why" to "reached", "pictures" to count))
                 }
             }
             input.onInputFrameProcessed(texture)
@@ -360,23 +417,27 @@ private class NativeSvpShader(
         if (useGpu && adreno) NativeSvpTuning.enableAdrenoFix(appContext)
         val adrenoGpuPath = useGpu && adreno
         val threads = if (useGpu) NativeSvpTuning.GPU_THREADS else NativeSvpTuning.CPU_THREADS
-        val ahead = when {
+        ahead = when {
             adrenoGpuPath -> NativeSvpTuning.ADRENO_GPU_AHEAD
             useGpu -> NativeSvpTuning.GPU_AHEAD
             else -> NativeSvpTuning.CPU_AHEAD
         }
-        val outputs = when {
+        val fenced = fences.has()
+        val outputs = TextureFences.ring(when {
             adrenoGpuPath -> NativeSvpTuning.ADRENO_GPU_TEXTURES
             useGpu -> NativeSvpTuning.GPU_TEXTURES
             else -> NativeSvpTuning.CPU_TEXTURES
-        }
+        }, fenced)
         creditLimit = when {
             adrenoGpuPath -> NativeSvpTuning.ADRENO_GPU_CREDIT
             useGpu -> NativeSvpTuning.GPU_CREDIT
             else -> NativeSvpTuning.CPU_CREDIT
         }
-        handle = NativeSvpStream.create(directory, width, height, fpsNum, fpsDen, useGpu, threads, ahead)
+        openStartNs = System.nanoTime()
+        run = NativeSvpTuning.runs.incrementAndGet()
+        handle = NativeSvpStream.create(directory, engineWidth, engineHeight, beat.fpsNum, beat.fpsDen, useGpu, threads, ahead)
         check(handle != 0L)
+        val createdNs = System.nanoTime()
         // Finished frames are enlarged to the requested size (never shrunk), keeping the picture's shape.
         outWidth = width
         outHeight = height
@@ -388,15 +449,20 @@ private class NativeSvpShader(
             }
         }
         val backend = if (useGpu) "OpenCL" else "CPU"
+        NativeSvpTuning.lastEngine = EngineFacts(width, height, backend)
         NativeSvpTuning.lastStream = "${width}x$height $backend · $threads threads · $ahead ahead" +
             (if (outWidth != width) " → ${outWidth}x$outHeight sharp" else "") +
             (if (hdr) " · HDR (PQ 8-bit)" else "")
-        android.util.Log.i("NativeSvp", "Stream ${width}x$height source=$fpsNum/$fpsDen output=60 analysis=half backend=$backend threads=$threads ahead=$ahead outputs=$outputs")
+        android.util.Log.i("NativeSvp", "Stream ${width}x$height source=${beat.fpsNum}/${beat.fpsDen} output=60 analysis=half backend=$backend threads=$threads ahead=$ahead outputs=$outputs")
         repeat(outputs) {
             // HDR frames leave as half-float linear light, as Media3 expects between HDR effects.
             val texture = checkNotNull(provider).createBuffersForTexture(GlUtil.createTexture(outWidth, outHeight, hdr), outWidth, outHeight)
             textures.add(texture); free.add(texture)
         }
+        NativeSvpTuning.say(SmoothLog.line("open", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - openStartNs),
+            "engineMs" to SmoothLog.msOf(createdNs - openStartNs), "size" to "${width}x$height", "backend" to backend,
+            "threads" to threads, "ahead" to ahead, "outputs" to outputs, "hdr" to (if (hdr) 1 else 0), "rate" to "${beat.fpsNum}/${beat.fpsDen}",
+            "fence" to (if (fenced) 1 else "none")))
     }
     private fun startWorker() {
         val display = EGL14.eglGetCurrentDisplay()
@@ -413,6 +479,8 @@ private class NativeSvpShader(
             intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
         check(surface != EGL14.EGL_NO_SURFACE)
         GL.glFinish()
+        val mine = stops.get()
+        val goesOn = { active && stops.get() == mine }
         worker = Thread({
             val yuvTextures = IntArray(3)
             val workerFbo = IntArray(1)
@@ -422,7 +490,7 @@ private class NativeSvpShader(
                 // The engine's pool threads are created from this thread on first use and inherit its priority and name.
                 if (!useGpu) NativeSvpTuning.boostCurrentThread()
                 check(EGL14.eglMakeCurrent(display, surface, surface, shared))
-                val pixels = ByteBuffer.allocateDirect(width * height * 3 / 2)
+                val pixels = ByteBuffer.allocateDirect(engineWidth * engineHeight * 3 / 2)
                 GL.glGenTextures(3, yuvTextures, 0)
                 GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
                 for (p in 0..2) {
@@ -431,64 +499,72 @@ private class NativeSvpShader(
                     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
                     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
                     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
-                    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_LUMINANCE, width shr (if (p == 0) 0 else 1),
-                        height shr (if (p == 0) 0 else 1), 0, GL.GL_LUMINANCE, GL.GL_UNSIGNED_BYTE, null)
+                    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_LUMINANCE, engineWidth shr (if (p == 0) 0 else 1),
+                        engineHeight shr (if (p == 0) 0 else 1), 0, GL.GL_LUMINANCE, GL.GL_UNSIGNED_BYTE, null)
                 }
                 GL.glGenFramebuffers(1, workerFbo, 0)
                 val upscaling = outWidth != width || outHeight != height
-                // Catmull-Rom bicubic (nine texture reads) for the picture detail; colour is soft enough for plain filtering.
-                val sharpLuma = "uniform vec2 uYSize; float lumaAt(vec2 uv){" +
-                    "vec2 sp=uv*uYSize; vec2 t1=floor(sp-.5)+.5; vec2 f=sp-t1;" +
-                    "vec2 w0=f*(-.5+f*(1.-.5*f)); vec2 w1=1.+f*f*(-2.5+1.5*f); vec2 w2=f*(.5+f*(2.-1.5*f)); vec2 w3=f*f*(-.5+.5*f);" +
-                    "vec2 w12=w1+w2; vec2 o12=w2/w12;" +
-                    "vec2 a=(t1-1.)/uYSize; vec2 b=(t1+o12)/uYSize; vec2 c=(t1+2.)/uYSize;" +
-                    "float r=texture2D(uY,vec2(a.x,a.y)).r*w0.x*w0.y+texture2D(uY,vec2(b.x,a.y)).r*w12.x*w0.y+texture2D(uY,vec2(c.x,a.y)).r*w3.x*w0.y" +
-                    "+texture2D(uY,vec2(a.x,b.y)).r*w0.x*w12.y+texture2D(uY,vec2(b.x,b.y)).r*w12.x*w12.y+texture2D(uY,vec2(c.x,b.y)).r*w3.x*w12.y" +
-                    "+texture2D(uY,vec2(a.x,c.y)).r*w0.x*w3.y+texture2D(uY,vec2(b.x,c.y)).r*w12.x*w3.y+texture2D(uY,vec2(c.x,c.y)).r*w3.x*w3.y;" +
-                    "return r;} "
-                val lumaRead = if (upscaling) "lumaAt(vTex)" else "texture2D(uY,vTex).r"
-                converter = GlProgram(
-                    "attribute vec2 aPosition; varying vec2 vTex; void main(){gl_Position=vec4(aPosition,0.,1.);vTex=aPosition*.5+.5;}",
-                    "precision highp float; varying vec2 vTex; uniform sampler2D uY; uniform sampler2D uU; uniform sampler2D uV; " +
-                        (if (upscaling) sharpLuma else "") +
-                        (if (hdr) {
-                            // Back from the engine's PQ-encoded full-range BT.2020 YUV to linear light for Media3.
-                            HDR_PQ_EOTF +
-                                "void main(){float y=" + lumaRead + ";" +
-                                "float u=texture2D(uU,vTex).r-128./255.;" +
-                                "float v=texture2D(uV,vTex).r-128./255.;" +
-                                "vec3 pq=clamp(vec3(y+1.4746*v,y-.164553*u-.571353*v,y+1.8814*u),0.,1.);" +
-                                "gl_FragColor=vec4(pqEotf(pq),1.);}"
-                        } else {
-                            "void main(){float y=((" + lumaRead + ")-16./255.)*(255./219.);" +
-                                "float u=(texture2D(uU,vTex).r-128./255.)*(255./224.);" +
-                                "float v=(texture2D(uV,vTex).r-128./255.)*(255./224.);" +
-                                "gl_FragColor=vec4(y+1.5748*v,y-.187324*u-.468124*v,y+1.8556*u,1.);}"
-                        }))
-                converter.setBufferAttribute("aPosition", floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f), 2)
-                if (upscaling) converter.setFloatsUniform("uYSize", floatArrayOf(width.toFloat(), height.toFloat()))
+                converter = EnginePasses.outOfYuv(hdr, upscaling, width, height, EngineMargin.POINTS)
                 var index = 0
+                controller.aim.rest() // a new run: its first picture has no picture before it
                 var lastPrint = 0L
-                while (active) {
+                val catchUp = SmoothingPace()
+                val waits = WorkerWaits(NativeSvpTuning.steps, catchUp, fences)
+                val hintDue = OnceFrom(30)
+                val timeOf: (Int) -> Long = beat::outputUs
+                var costUs = 0L
+                var saidLeftOut = false
+                var saidGaveUp = false
+                while (goesOn()) {
+                    val waitStart = System.nanoTime()
+                    NativeSvpTuning.waitsSinceNs = waitStart
                     val texture = synchronized(lock) {
-                        while (active && free.isEmpty()) lock.wait()
-                        if (active) free.removeFirst() else null
-                    } ?: break
+                        while (goesOn() && free.isEmpty()) lock.wait()
+                        if (goesOn()) free.removeFirst() else null
+                    }
+                    NativeSvpTuning.waitsSinceNs = 0L
+                    if (texture == null) break
+                    waits.forATexture(System.nanoTime() - waitStart)
                     if (pastEnd(index)) { synchronized(lock) { free.add(texture) }; break }
+                    if (NativeSvpTuning.skipAhead) {
+                        // An output whose time has passed is not made: the worker goes on with the first one that can
+                        // still be reached, never past what the engine holds, what keeps its store in order, or the
+                        // film's end. The film pictures before that one are let go, and Media3 is asked for more,
+                        // through the gate as always.
+                        val (last, lastOfFilm) = synchronized(lock) {
+                            minOf(SmoothingPace.lastHeld(count, beat.fpsNum, beat.fpsDen, ahead),
+                                SmoothingPace.lastSafe(index, beat.fpsNum, beat.fpsDen, creditLimit)) to (if (ended) beat.lastOutput(lastUs) else null)
+                        }
+                        val place = controller.placeSeen
+                        val to = catchUp.next(index, place.us, place.ageUs(System.nanoTime()), costUs, last, lastOfFilm, timeOf)
+                        // For the watch: what is left out, and the output made now if it would have come too late without leaving out.
+                        NativeSvpTuning.leftOut.add(to - index, catchUp.lateNow)
+                        if (to > index) {
+                            // The first time in a run it is written down, with how late the output would have come.
+                            if (!saidLeftOut) {
+                                saidLeftOut = true
+                                NativeSvpTuning.say(SmoothLog.line("skip", "run" to run, "from" to index, "to" to to,
+                                    "lateMs" to SmoothLog.msOf(catchUp.lateUs * 1_000), "costMs" to SmoothLog.msOf(costUs * 1_000)))
+                            }
+                            index = to
+                            // Pictures left out on purpose are no step of the kind that is counted for the screen's refresh.
+                            controller.aim.rest()
+                            synchronized(lock) { consumed = beat.consumed(index, count) }
+                            if (!controller.gate.pass(goesOn) { offerInput() }) { synchronized(lock) { free.add(texture) }; break }
+                        }
+                    }
                     val renderStart = System.nanoTime()
-                    if (!NativeSvpStream.render(handle, index, pixels) || !active || pastEnd(index)) {
+                    if (!NativeSvpStream.render(handle, index, pixels) || !goesOn() || pastEnd(index)) {
                         synchronized(lock) { free.add(texture) }; break
                     }
-                    NativeSvpTuning.noteRender(System.nanoTime() - renderStart)
+                    NativeSvpTuning.steps.note(SmoothStep.RENDER, System.nanoTime() - renderStart)
                     NativeSvpTuning.outputs.incrementAndGet()
-                    // Cheap picture fingerprint (64 luma samples) to tell new pictures from repeats in the report.
-                    var print = 17L
-                    val step = maxOf(1, width * height / 64)
-                    for (k in 0 until 64) print = print * 31 + pixels.get(minOf(k * step, width * height - 1))
+                    // A cheap mark of the picture (64 points spread over it) tells new pictures from repeats.
+                    val print = PictureMark.of(pixels, engineWidth, engineHeight)
                     if (print != lastPrint) { NativeSvpTuning.newPictures.incrementAndGet(); lastPrint = print }
                     if (!useGpu && android.os.Build.VERSION.SDK_INT >= 33) {
                         // Tell the system these threads need a frame every 16.7 ms, so it keeps them on fast cores.
-                        if (hint == null && index == 30) hint = runCatching {
+                        if (hintDue.now(index)) hint = runCatching {
                             val ids = NativeSvpTuning.threadIds("SkyWing-native")
                             appContext.getSystemService(android.os.PerformanceHintManager::class.java)
                                 ?.takeIf { ids.isNotEmpty() }?.createHintSession(ids, 16_666_667L)
@@ -497,15 +573,26 @@ private class NativeSvpShader(
                             runCatching { session.reportActualWorkDuration(System.nanoTime() - renderStart) }
                         }
                     }
+                    val drawStart = System.nanoTime()
                     var offset = 0
                     for (p in 0..2) {
-                        val pw = width shr (if (p == 0) 0 else 1)
-                        val ph = height shr (if (p == 0) 0 else 1)
+                        val pw = engineWidth shr (if (p == 0) 0 else 1)
+                        val ph = engineHeight shr (if (p == 0) 0 else 1)
                         pixels.position(offset)
                         GL.glActiveTexture(GL.GL_TEXTURE0 + p)
                         GL.glBindTexture(GL.GL_TEXTURE_2D, yuvTextures[p])
                         GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, pw, ph, GL.GL_LUMINANCE, GL.GL_UNSIGNED_BYTE, pixels)
                         offset += pw * ph
+                    }
+                    if (!goesOn()) break
+                    // The chip may still have Media3's drawing of this texture before it: not a point is drawn before that.
+                    // It is neither work, so it is left out of what the picture took, nor time to spare (WorkerWaits).
+                    val fenceStart = System.nanoTime()
+                    val answer = waits.forTheChip(texture.texId)
+                    val fenceNs = System.nanoTime() - fenceStart
+                    if (answer == TextureFences.Answer.GAVE_UP && !saidGaveUp) {
+                        saidGaveUp = true
+                        NativeSvpTuning.say(SmoothLog.line("fence", "run" to run, "what" to "gaveup", "index" to index, "ms" to SmoothLog.msOf(fenceNs)))
                     }
                     GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, workerFbo[0])
                     GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, texture.texId, 0)
@@ -517,17 +604,44 @@ private class NativeSvpShader(
                     converter.bindAttributesAndUniforms()
                     GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
                     GL.glFinish(); GlUtil.checkGlError()
-                    if (!active) break
-                    output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, firstUs + index * 1_000_000L / 60) else firstUs + index * 1_000_000L / 60)
+                    NativeSvpTuning.steps.note(SmoothStep.DRAW, System.nanoTime() - drawStart - fenceNs)
+                    // What a picture takes at the moment, for the outputs to leave out. Not the first: the engine starts up in it.
+                    if (index > 0) costUs = SmoothingPace.cost(costUs, (System.nanoTime() - renderStart - fenceNs) / 1_000)
+                    if (!goesOn()) break
+                    // The worker's calls into Media3 go through the gate: while Media3 resets its place they wait there,
+                    // and a worker that is stopped meanwhile leaves without its call.
+                    val number = index
+                    // Where this picture aims within the screen's refresh is counted for the line a second.
+                    controller.aim.picture(beat.outputUs(number), System.nanoTime())
+                    if (!controller.gate.pass(goesOn) {
+                            synchronized(lock) { NativeSvpTuning.waiting.set(++handedOver) }
+                            controller.stale.handing()
+                            output.onOutputFrameAvailable(texture, if (ended) minOf(lastUs, beat.outputUs(number)) else beat.outputUs(number))
+                        }) break
+                    if (index == 0) NativeSvpTuning.say(SmoothLog.line("first", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - openStartNs),
+                        "renderMs" to SmoothLog.msOf(drawStart - renderStart)))
                     index++
-                    synchronized(lock) { consumed = minOf(count, (index.toLong() * fpsNum / (60 * fpsDen)).toInt()) }
-                    offerInput()
+                    synchronized(lock) { consumed = beat.consumed(index, count) }
+                    if (!controller.gate.pass(goesOn) { offerInput() }) break
                 }
-                if (active && ended) {
-                    synchronized(lock) { while (active && free.size < textures.size) lock.wait() }
-                    if (active) finishStream()
+                if (goesOn() && ended) {
+                    // The stream can only be finished when every picture is back from Media3. How long that takes is
+                    // written down after 1, 2, 4, 8 ... seconds of waiting.
+                    val waitStart = System.nanoTime()
+                    var said = 0
+                    synchronized(lock) {
+                        while (goesOn() && free.size < textures.size) {
+                            lock.wait(1000)
+                            val seconds = ((System.nanoTime() - waitStart) / 1_000_000_000L).toInt()
+                            if (goesOn() && free.size < textures.size && seconds >= (1 shl said)) {
+                                said++
+                                NativeSvpTuning.say(SmoothLog.line("endwait", "run" to run, "s" to seconds, "out" to textures.size - free.size))
+                            }
+                        }
+                    }
+                    controller.gate.pass(goesOn) { finishStream() }
                 }
-            } catch (e: Throwable) { if (active) fail(e) }
+            } catch (e: Throwable) { if (goesOn()) fail(e) }
             finally {
                 runCatching { hint?.close() }
                 converter?.delete()
@@ -540,57 +654,91 @@ private class NativeSvpShader(
         }, "SkyWing-native-interpolation").also { it.start() }
     }
     private fun pastEnd(index: Int): Boolean = synchronized(lock) {
-        ended && index > ((lastUs - firstUs) * 60 + 999_999) / 1_000_000
+        ended && beat.pastEnd(index, lastUs)
     }
     override fun releaseOutputFrame(texture: GlTextureInfo) {
         synchronized(lock) {
-            if (active && textures.contains(texture) && !free.contains(texture)) { free.add(texture); lock.notifyAll() }
+            if (active && textures.contains(texture) && !free.contains(texture)) {
+                // Before the worker can take it.
+                if (!fences.givenBack(texture.texId) && !saidNoFence) {
+                    saidNoFence = true
+                    NativeSvpTuning.say(SmoothLog.line("fence", "run" to run, "what" to "none"))
+                }
+                free.add(texture); lock.notifyAll()
+                NativeSvpTuning.waiting.set(--handedOver)
+            }
         }
     }
     private fun finishStream() {
+        NativeSvpTuning.say(SmoothLog.line("finish", "run" to run, "pictures" to count))
         finished = true
         output.onCurrentOutputStreamEnded()
         // End-of-stream can consume the last input credit while draining a full queue.
         // Advertise one credit for the next stream; queueInputFrame resets its graph on the GL thread.
-        val ready = synchronized(lock) { if (!credit) { credit = true; true } else false }
+        val ready = synchronized(lock) { if (!credit) { credit = true; NativeSvpTuning.asking = true; true } else false }
         if (ready) input.onReadyToAcceptInputFrame()
     }
     override fun signalEndOfCurrentInputStream() {
+        NativeSvpTuning.say(SmoothLog.line("end", "run" to run, "why" to "media3", "pictures" to count, "engine" to (if (handle != 0L) 1 else 0)))
         ended = true
-        if (count == 0) { finishStream(); return }
+        // Without a picture the stream is finished at once. So is a stream that ends when the one before it was finished
+        // and no film picture has come since: every end Media3 tells of is passed on.
+        if (count == 0 || standsAside || finished) { finishStream(); return }
         try {
             if (handle == 0L) { open(); NativeSvpStream.push(handle, checkNotNull(first)); first = null }
             NativeSvpStream.end(handle)
             if (worker == null) startWorker()
         } catch (e: Throwable) { fail(e) }
     }
-    private fun stop(reportStuck: Boolean = false) {
+    private fun stop(why: String, reportStuck: Boolean = false) {
+        val stopStartNs = System.nanoTime()
+        val hadEngine = handle != 0L
         active = false
+        stops.incrementAndGet()
         if (handle != 0L) NativeSvpStream.cancel(handle)
         synchronized(lock) { lock.notifyAll() }
+        controller.gate.wake() // a worker that waits at the gate sees that it is stopped
         // Never wait forever: a worker stuck inside the GPU driver would otherwise freeze Media3's video thread and
         // with it any fallback. A stuck worker and its native stream are abandoned (a small leak) instead.
         val running = worker
         running?.join(1500)
         val stuck = running?.isAlive == true
         worker = null
+        val joinedNs = System.nanoTime()
         if (handle != 0L) { if (!stuck) NativeSvpStream.close(handle); handle = 0 }
+        if (hadEngine) NativeSvpTuning.say(SmoothLog.line("close", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - stopStartNs),
+            "joinMs" to SmoothLog.msOf(joinedNs - stopStartNs), "engineMs" to SmoothLog.msOf(System.nanoTime() - joinedNs),
+            "stuck" to (if (stuck) 1 else 0), "why" to why))
         // A worker that did not stop within 1.5 s is stuck in the graphics driver, and every later seek would wait the
         // same 1.5 s on Media3's video thread. Report it once as a lasting failure so the player turns smoothing off
         // for this video instead of retrying.
         if (stuck && reportStuck) errorExecutor.execute { errors.onError(VideoFrameProcessingException(IllegalStateException(STUCK_MESSAGE))) }
-        textures.forEach { it.release() }; textures.clear(); free.clear()
+        textures.forEach { it.release() }; textures.clear(); free.clear(); fences.clear()
+        synchronized(lock) { handedOver = 0; NativeSvpTuning.waiting.set(0) }
         if (readFbo != 0) GL.glDeleteFramebuffers(1, intArrayOf(readFbo), 0)
         if (packedTexture != 0) GL.glDeleteTextures(1, intArrayOf(packedTexture), 0)
         inputConverter?.delete(); inputConverter = null; packedTexture = 0
-        readFbo = 0; first = null; readback = null
+        readFbo = 0; first = null; readback = null; previous = null
     }
     override fun flush() {
-        stop(reportStuck = true)
-        count = 0; consumed = 0; credit = false; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
-        input.onFlush(); offerInput()
+        // Written down for Android's log: that this flush came to its end, and how long it took; or that it failed.
+        val flushStartNs = System.nanoTime()
+        try {
+            stop("flush", reportStuck = true)
+            // The worker is stopped: what it handed to Media3 or asked of it since Media3 began this jump is written down.
+            controller.stale.close(run, flushStartNs)?.let { NativeSvpTuning.say(it) }
+            controller.newestFilmUs = Long.MIN_VALUE
+            standsAside = false
+            count = 0; consumed = 0; credit = false; ended = false; active = true; finished = false; requestedEndUs = Long.MAX_VALUE
+            NativeSvpTuning.asking = false
+            input.onFlush(); offerInput()
+            NativeSvpTuning.say(SmoothLog.line("flushed", "run" to run, "ms" to SmoothLog.msOf(System.nanoTime() - flushStartNs)))
+        } catch (e: Throwable) {
+            NativeSvpTuning.say(SmoothLog.line("flushfail", "run" to run, "what" to e.javaClass.simpleName))
+            throw e
+        }
     }
-    override fun release() { controller.unbind(decoderEnd); stop() }
+    override fun release() { controller.unbind(decoderEnd); stop("release") }
 }
 
 /**
@@ -608,26 +756,11 @@ internal class NativeSvpScale(
         val cpu = NativeSvpTuning.isAdreno() && !NativeSvpTuning.adrenoGpu
         val box = if (cpu) cpuMax else gpuMax
         // Upright (portrait) videos get the box turned the same way: 1080x1920 instead of squeezing into 1920x1080.
-        val max = if (inputHeight > inputWidth) intArrayOf(box[1], box[0]) else box
-        val scale = minOf(1.0, max[0].toDouble() / inputWidth, max[1].toDouble() / inputHeight)
-        return androidx.media3.common.util.Size(maxOf(4, (inputWidth * scale).toInt() and -4),
-            maxOf(4, (inputHeight * scale).toInt() and -4))
+        val size = SmoothingWatch.fit(box, inputWidth, inputHeight)
+        return androidx.media3.common.util.Size(size[0], size[1])
     }
     override fun getGlMatrixArray(presentationTimeUs: Long): FloatArray = identity
 }
-
-/** BT.2100 PQ: linear light (1.0 = 10,000 nits) to the PQ curve, and back. GLSL ES 2 snippets. */
-private const val HDR_PQ_OETF =
-    "vec3 pqOetf(vec3 l){const float m1=2610./16384.;const float m2=2523./4096.*128.;const float c1=3424./4096.;" +
-        "const float c2=2413./4096.*32.;const float c3=2392./4096.*32.;" +
-        "vec3 p=pow(clamp(l,0.,1.),vec3(m1));return pow((c1+c2*p)/(1.+c3*p),vec3(m2));}"
-private const val HDR_PQ_EOTF =
-    "vec3 pqEotf(vec3 e){const float m1=2610./16384.;const float m2=2523./4096.*128.;const float c1=3424./4096.;" +
-        "const float c2=2413./4096.*32.;const float c3=2392./4096.*32.;" +
-        "vec3 t=pow(clamp(e,0.,1.),vec3(1./m2));t=max(t-c1,0.)/(c2-c3*t);return pow(t,vec3(1./m1));}"
-
-/** Longest gap (in source frames, about a second) the variable-rate snapping fills by repeating a frame. */
-private const val MAX_FILL = 30
 
 /** How far back a picture may be to count as the same once more: one picture, at the lowest rate the engine takes (10 a second). */
 private const val AGAIN_US = 100_000L
