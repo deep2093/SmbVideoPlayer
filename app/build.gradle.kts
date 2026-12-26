@@ -142,6 +142,11 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// EngineTextsTest reads the engine's wrapper, its source and its built file: when one of them changes, the tests run anew.
+tasks.withType<Test>().configureEach {
+    inputs.files("src/main/cpp/native_svp_stream.cpp", fileTree("src/main/jniLibs")).withPropertyName("engineWrapper").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.04.01")
     implementation(composeBom)
