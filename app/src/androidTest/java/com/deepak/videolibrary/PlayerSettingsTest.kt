@@ -80,6 +80,13 @@ class PlayerSettingsTest {
         switch("Show frame rate").assertIsOff()
     }
 
+    /** The page shows the size the device starts at, and to look at it picks nothing. */
+    @Test fun whereNobodyPickedASizeTheOneForThisDeviceIsShown() {
+        show()
+        rule.onNodeWithText(if (context.resources.configuration.smallestScreenWidthDp < 600) "900p" else "1080p").performScrollTo().assertIsSelected()
+        rule.runOnIdle { assertEquals(false, prefs.contains("native_quality")) }
+    }
+
     /** HDR films play in regular mode: the page has no switch for them, also where an older version saved one as on. */
     @Test fun thereIsNoSwitchForHdrFilms() {
         prefs.edit().putBoolean("experimental_hdr_smoothing", true).commit()

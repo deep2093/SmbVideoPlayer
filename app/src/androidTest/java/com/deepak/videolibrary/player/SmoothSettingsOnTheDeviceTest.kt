@@ -30,10 +30,12 @@ class SmoothSettingsOnTheDeviceTest {
         edit.commit()
     }
 
+    /** The size is the one for the kind of device: 900p on a phone, 1080p on a tablet. */
     @Test fun aDeviceWhereNothingWasChosenHasTheAppsOwnStartValues() {
+        val size = if (context.resources.configuration.smallestScreenWidthDp < 600) 1 else 2
         prefs.edit().apply { keys.forEach { remove(it) } }.commit()
         assertEquals(
-            SmoothSettings(on = false, quality = 2, powerMode = 1, check = null, gpuGivenUp = false, stalls = 0),
+            SmoothSettings(on = false, quality = size, powerMode = 1, check = null, gpuGivenUp = false, stalls = 0),
             GpuPlaybackReport.settings(context),
         )
     }

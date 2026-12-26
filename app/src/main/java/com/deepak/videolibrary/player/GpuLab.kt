@@ -340,7 +340,7 @@ internal object GpuPlaybackReport {
         val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(0L)
         return SmoothSettings(
             on = prefs.getBoolean("experimental_smooth_60fps", false),
-            quality = prefs.getInt("native_quality", 2).coerceIn(0, 3),
+            quality = SmoothingState.size(context),
             powerMode = prefs.getInt("native_power_mode", 1).coerceIn(0, 2),
             check = com.deepak.videolibrary.ui.GpuQualityStore.read(context),
             gpuGivenUp = prefs.getBoolean("native_gpu_failed_$version", false),

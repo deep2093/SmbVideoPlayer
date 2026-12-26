@@ -86,6 +86,7 @@ import com.deepak.videolibrary.player.NativeSvpTuning
 import com.deepak.videolibrary.player.GpuPlaybackReport
 import com.deepak.videolibrary.player.SmoothLog
 import com.deepak.videolibrary.player.SmoothSecond
+import com.deepak.videolibrary.player.SmoothingState
 import com.deepak.videolibrary.data.VideoEntity
 import com.deepak.videolibrary.player.SmbPlaybackDataSource
 import com.deepak.videolibrary.player.GONE_FROM_THE_DRIVE
@@ -252,7 +253,8 @@ fun PlayerScreen(
     // to the highest level its quality check passed (1080p until checked; 1440p only after passing). CPU smoothing on
     // Snapdragon stays at 720p unless the CPU 1080p check passed. During playback the watchdog lowers [sessionCap] when
     // the device falls behind and raises it again after a calm stretch.
-    val quality = remember { prefs.getInt("native_quality", 2).coerceIn(0, 3) }
+    // Where nobody picked a size: 900p on a phone, 1080p on a tablet.
+    val quality = remember { SmoothingState.size(context) }
     var gpuCheck by remember { mutableStateOf(GpuQualityStore.read(context)) } // "<max level>|summary"
     LaunchedEffect(Unit) {
         // The first-run check (run from the main screen) may finish while this screen is closed; pick it up on open.

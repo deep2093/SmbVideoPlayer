@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.deepak.videolibrary.player.NativeSvpStream
 import com.deepak.videolibrary.player.NativeSvpTuning
+import com.deepak.videolibrary.player.SmoothingState
 
 private val HOLD_SPEEDS = listOf(1.5f, 1.75f, 2f)
 
@@ -38,13 +39,13 @@ internal fun PlayerSettings(smoothing: Boolean = NativeSvpStream.available) {
             // 1080p smoothing enlarged and sharpened to the screen. Not checked yet: as after a check that passed 1080p.
             val allowed = remember { com.deepak.videolibrary.player.SmoothingWatch.allowedByCheck(GpuQualityStore.read(context)) }
             val top = if (allowed >= 2) 3 else allowed
-            var quality by remember { mutableIntStateOf(prefs.getInt("native_quality", 2).coerceIn(0, 3)) }
+            var quality by remember { mutableIntStateOf(SmoothingState.size(context)) }
             RowPick(
                 "Smoothing quality", NativeSvpTuning.LEVEL_NAMES.take(top + 1), quality.coerceAtMost(top),
                 note = if (top < 3) "Higher sizes are too heavy for this device" else null,
             ) {
                 quality = it
-                prefs.edit().putInt("native_quality", it).apply()
+                SmoothingState.pick(context, it)
             }
             var power by remember { mutableIntStateOf(prefs.getInt("native_power_mode", 1).coerceIn(0, 2)) }
             RowPick("Smoothing power", listOf("Battery", "Balanced", "Quality"), power) {

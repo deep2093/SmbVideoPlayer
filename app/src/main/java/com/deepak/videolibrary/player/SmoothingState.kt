@@ -1,10 +1,46 @@
 package com.deepak.videolibrary.player
 
-/** What the smoothing keeps about this device from one film to the next, and for how long that counts. */
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.util.DisplayMetrics
+import android.view.Display
+
+/** The size the smoothing starts from on this device, and for how long counts what it has learnt about the device. */
 internal object SmoothingState {
     /**
      * The state of the engine that a device's limits were measured with. It goes up when the engine's texts change so
      * that a picture takes another time to make: what was measured before then no longer counts.
      */
     const val ENGINE = 3
+
+    /** From this width of the short side on, in points of the display, a device is a tablet: Android's own line. */
+    private const val TABLET_FROM_DP = 600f
+    private const val PICKED = "native_quality"
+
+    /**
+     * The size smooth playback works in, 0 = 720p to 3 = 1440p: the one [picked] in Settings. Where nobody picked one,
+     * 1080p on a tablet and 900p on a phone, which holds larger sizes for minutes only, until it is warm.
+     */
+    fun startSize(picked: Int?, shortSideDp: Float): Int =
+        picked?.coerceIn(0, 3) ?: if (shortSideDp < TABLET_FROM_DP) 1 else 2
+
+    /** That size on this device now. */
+    fun size(context: Context): Int {
+        val prefs = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
+        return startSize(if (prefs.contains(PICKED)) prefs.getInt(PICKED, 0) else null, shortSideDp(context))
+    }
+
+    /** Somebody picked [size] in Settings. */
+    fun pick(context: Context, size: Int) {
+        context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE).edit().putInt(PICKED, size).apply()
+    }
+
+    /** The short side of the whole display, also while the app has only a part of it. */
+    private fun shortSideDp(context: Context): Float {
+        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+            ?: return context.resources.configuration.smallestScreenWidthDp.toFloat()
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION") display.getRealMetrics(metrics)
+        return minOf(metrics.widthPixels, metrics.heightPixels) / metrics.density
+    }
 }
